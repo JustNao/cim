@@ -37,6 +37,9 @@ pub enum DecodeReq {
         page: usize,
         path: PathBuf,
         probe: bool,
+        /// Where the sequence enters the file (see [`TiffEntry`]); the default
+        /// for every page of a concatenation.
+        entry: TiffEntry,
     },
     /// Decode this standalone file — one frame of a numbered still sequence.
     File(PathBuf),
@@ -253,6 +256,22 @@ pub struct VideoSeq {
     pub(super) frames: SeqCache,
 }
 
+/// How a multi-page TIFF sequence enters its file, from an offset token on the
+/// command line (`PATH,PAGE@OFFSET` or `PATH@OFFSET`, typically from a
+/// database of IFD offsets). Every reader of the file is opened with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TiffEntry {
+    /// The IFD byte offset that is the sequence's page 0 (`PATH@OFFSET`): the
+    /// file is read from there on, so the jumped-at page is frame 0 and looping
+    /// comes back to it. Pages before it in the file aren't part of the
+    /// sequence. `None` = the header's first IFD, as usual.
+    pub origin: Option<u64>,
+    /// A page whose IFD offset is known up front (`PATH,PAGE@OFFSET`), seeded
+    /// into each reader's [`PageTable`](super::PageTable) so it is read
+    /// without walking the chain. Page numbers count from `origin`.
+    pub known: Option<(usize, u64)>,
+}
+
 pub struct TiffSeq {
     pub(super) name: String,
     pub(super) path: PathBuf,
@@ -265,6 +284,7 @@ pub struct TiffSeq {
     pub(super) frames: SeqCache,
     /// Set once a probe past `frames.len()` found no more pages: the real end.
     pub(super) at_end: bool,
+    pub(super) entry: TiffEntry,
 }
 
 /// A sequence whose frames are individual numbered image files (one file per
@@ -601,6 +621,7 @@ impl Media {
                 page: idx,
                 path: t.path.clone(),
                 probe,
+                entry: t.entry,
             }),
             // A numbered still run knows its length up front, so it is only ever
             // decoded, never probed.
@@ -804,6 +825,7 @@ impl ConcatSeq {
             page,
             path: path.clone(),
             probe,
+            entry: TiffEntry::default(),
         })
     }
 

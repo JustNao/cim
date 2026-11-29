@@ -562,6 +562,8 @@ error.overlay_size: >-
 
   Une superposition doit avoir les mêmes dimensions que l'image.
 error.empty_sequence: séquence d'images vide
+error.offset_not_tiff: "un offset d'IFD (%{path}) ne s'applique qu'à un fichier TIFF"
+error.no_ifd_at: "%{path} : aucune page TIFF à l'offset %{offset} (%{why})"
 error.short_tiff: "tampon TIFF trop court : %{got} < %{expected}"
 error.tiff_color_type: "type de couleur TIFF non pris en charge : %{kind}"
 error.tiff_sample_format: "format d'échantillon TIFF non pris en charge : %{kind}"
@@ -609,6 +611,11 @@ cli.help: |
           Les vidéos (%{vexts} ; décodées par la CLI ffmpeg, qui doit être dans
           le PATH) ouvrent toujours un panneau chacune — y compris celles
           trouvées dans un dossier.
+          Un TIFF multi-pages peut être ouvert sur une page dont l'offset d'IFD
+          est connu (par ex. depuis une base de données) : FICHIER,PAGE@OFFSET
+          lit la page PAGE directement à OFFSET et s'y place ; FICHIER@OFFSET
+          fait de la page à OFFSET l'image 0 et lit le fichier à partir d'elle
+          (la boucle y revient). OFFSET est décimal ou hexadécimal en 0x.
           Un jeton compute:<type>:<sources> (type = mean|std|add|sub ;
           sources = un indice de panneau, ou A,B pour add/sub) recrée un panneau
           de calcul ; il est normalement généré par le panneau « Cmd vue », pas

@@ -319,7 +319,9 @@ impl CimApp {
             ExportSource::Concat { files, map }
         } else {
             match p.media.decode_job(0) {
-                Some(media::DecodeReq::Tiff { path, .. }) => ExportSource::Seq { path },
+                Some(media::DecodeReq::Tiff { path, entry, .. }) => {
+                    ExportSource::Seq { path, entry }
+                }
                 Some(media::DecodeReq::Video { path, .. }) => ExportSource::Video { path },
                 // A numbered still sequence: hand export its frame file list.
                 Some(media::DecodeReq::File(_)) => match &p.source {

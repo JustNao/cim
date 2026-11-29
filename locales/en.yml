@@ -540,6 +540,8 @@ error.overlay_size: >-
 
   An overlay must match the image dimensions.
 error.empty_sequence: empty image sequence
+error.offset_not_tiff: "an IFD offset (%{path}) only applies to a TIFF file"
+error.no_ifd_at: "%{path}: no TIFF page at byte offset %{offset} (%{why})"
 error.short_tiff: "short TIFF buffer: %{got} < %{expected}"
 error.tiff_color_type: "unsupported TIFF color type: %{kind}"
 error.tiff_sample_format: "unsupported TIFF sample format: %{kind}"
@@ -583,6 +585,11 @@ cli.help: |
           sorted alphabetically, concatenated into one pane. Videos (%{vexts};
           decoded via the ffmpeg CLI, which must be on the PATH) always open as
           one pane each — including those found in a directory.
+          A multi-page TIFF can be opened at a page whose IFD byte offset is
+          known (e.g. from a database): FILE,PAGE@OFFSET reads page PAGE
+          directly from OFFSET and lands there; FILE@OFFSET makes the page at
+          OFFSET frame 0, reading the file onward from it (looping comes back
+          to it). OFFSET is decimal or 0x-hex.
           A compute:<kind>:<srcs> token (kind = mean|std|add|sub; srcs = one
           pane index, or A,B for add/sub) recreates a Compute pane; it is
           normally generated for you by the "View cmd" panel, not typed by hand.

@@ -17,7 +17,7 @@ impl CimApp {
     /// a Compute pane (no file — it uses its own Auto-refresh).
     fn watch_paths(source: &Source) -> Option<Vec<PathBuf>> {
         match source {
-            Source::File(p) => Some(vec![p.clone()]),
+            Source::File(p, _) => Some(vec![p.clone()]),
             Source::Sequence { files, .. } => Some(files.clone()),
             Source::Computed => None,
         }

@@ -784,8 +784,11 @@ enum Deferred {
 /// How a pane's media was opened, so it can be reloaded from disk and emitted
 /// back into a replay command.
 enum Source {
-    /// A single file (still or multi-page TIFF).
-    File(PathBuf),
+    /// A single file (still or multi-page TIFF), and how a TIFF was entered —
+    /// the default, or at a known IFD offset from an offset token
+    /// (`FILE,PAGE@OFFSET` / `FILE@OFFSET`), which reload and the view
+    /// command keep.
+    File(PathBuf, crate::media::TiffEntry),
     /// A numbered still sequence: the compact `PREFIX%0Xu SUFFIX,START,END` token
     /// it was opened from, plus the individual frame files.
     Sequence { token: String, files: Vec<PathBuf> },

@@ -47,6 +47,12 @@ pub enum Input {
         token: String,
         files: Vec<PathBuf>,
     },
+    /// A multi-page TIFF opened at a known IFD byte offset (an offset token,
+    /// `FILE,PAGE@OFFSET` or `FILE@OFFSET` — see [`parse_offset_token`]).
+    Entry {
+        path: PathBuf,
+        entry: crate::media::TiffEntry,
+    },
     /// A Compute pane recreated from a view command (`compute:<kind>:<srcs>`).
     /// Its sources are given as **pane indices** (0-based over the whole pane
     /// list) — resolved to the newly created panes once they all exist. The
@@ -733,6 +739,14 @@ fn expand_arg(arg: &str, out: &mut Vec<Input>) {
         out.push(input);
         return;
     }
+    // `FILE,PAGE@OFFSET` / `FILE@OFFSET`: a TIFF entered at a known IFD offset.
+    // A file that really is named like that still opens as itself.
+    if !Path::new(arg).exists() {
+        if let Some(input) = parse_offset_token(arg) {
+            out.push(input);
+            return;
+        }
+    }
     // A directory opens all the loadable files directly inside it, sorted
     // alphabetically, as one concatenated pane — the same downstream path as a
     // numbered token, but the frames come from a listing so any naming works.
@@ -856,6 +870,68 @@ fn parse_compute_token(arg: &str) -> Option<Input> {
         (srcs.trim().parse().ok()?, None)
     };
     Some(Input::Compute { kind, a, b })
+}
+
+/// Parse an **offset token** — a multi-page TIFF entered at a page whose IFD
+/// byte offset is known, typically from a database of offsets:
+///
+/// - `FILE,PAGE@OFFSET` — page `PAGE` (0-based, the file's own numbering) is
+///   at `OFFSET`: it is read from there without walking the pages before it,
+///   and the pane lands on it.
+/// - `FILE@OFFSET` — the page at `OFFSET` becomes **frame 0**: the sequence is
+///   the file read onward from there (so looping comes back to it), for when
+///   the page's index isn't known.
+///
+/// `OFFSET` is decimal or `0x`-hex. Both forms pass through PowerShell
+/// unquoted: a comma (not a colon) keeps a Windows drive letter out of the
+/// way, and an `@` right after a comma would be read as splatting, which is why
+/// the page-less form has none. `None` when `arg` isn't one.
+fn parse_offset_token(arg: &str) -> Option<Input> {
+    let (head, offset) = arg.rsplit_once('@')?;
+    let offset = match offset
+        .strip_prefix("0x")
+        .or_else(|| offset.strip_prefix("0X"))
+    {
+        Some(hex) => u64::from_str_radix(hex, 16).ok()?,
+        None => offset.parse().ok()?,
+    };
+    let page = head
+        .rsplit_once(',')
+        .and_then(|(path, page)| Some((path, page.parse::<usize>().ok()?)));
+    let (path, entry) = match page {
+        Some((path, page)) => (
+            path,
+            crate::media::TiffEntry {
+                origin: None,
+                known: Some((page, offset)),
+            },
+        ),
+        None => (
+            head,
+            crate::media::TiffEntry {
+                origin: Some(offset),
+                known: None,
+            },
+        ),
+    };
+    if path.is_empty() {
+        return None;
+    }
+    Some(Input::Entry {
+        path: PathBuf::from(path),
+        entry,
+    })
+}
+
+/// The offset token that reopens `path` entered as `entry` — the inverse of
+/// [`parse_offset_token`], for the view command.
+pub fn offset_token(path: &Path, entry: crate::media::TiffEntry) -> String {
+    let path = path.display();
+    match (entry.known, entry.origin) {
+        (Some((page, offset)), _) => format!("{path},{page}@{offset}"),
+        (None, Some(offset)) => format!("{path}@{offset}"),
+        (None, None) => path.to_string(),
+    }
 }
 
 /// Expand a `PREFIX%0Xu SUFFIX,START,END` token into the files it stands for, or
@@ -1769,5 +1845,61 @@ mod tests {
             split_index("frame_00012.tif"),
             Some(("frame_".into(), 12, 5, ".tif".into()))
         );
+    }
+
+    #[test]
+    fn offset_tokens_parse_and_round_trip() {
+        use crate::media::TiffEntry;
+        let Cli::Run { inputs, .. } = parse(vec![
+            r"C:\data\run.tif,40000@734521088".into(),
+            r"C:\data\run.tif@0x2BC7A000".into(),
+            "plain.tif".into(),
+            "bad.tif,x@12".into(),
+        ]) else {
+            panic!("expected Run");
+        };
+        let entry = |i: usize| match &inputs[i] {
+            Input::Entry { path, entry } => (path.clone(), *entry),
+            _ => panic!("input {i} isn't an offset token"),
+        };
+        let (path, known) = entry(0);
+        assert_eq!(path, PathBuf::from(r"C:\data\run.tif"));
+        assert_eq!(
+            known,
+            TiffEntry {
+                origin: None,
+                known: Some((40000, 734521088)),
+            }
+        );
+        let (path, origin) = entry(1);
+        assert_eq!(path, PathBuf::from(r"C:\data\run.tif"));
+        assert_eq!(origin.origin, Some(0x2BC7A000));
+        assert!(matches!(inputs[2], Input::Single(_)));
+        // `x` isn't a page, so the comma is part of the path.
+        assert_eq!(entry(3).0, PathBuf::from("bad.tif,x"));
+
+        for (p, e) in [(path.clone(), known), (path, origin)] {
+            let tok = offset_token(&p, e);
+            let Cli::Run { inputs, .. } = parse(vec![tok.clone()]) else {
+                panic!("expected Run");
+            };
+            assert!(
+                matches!(&inputs[0], Input::Entry { path, entry } if *path == p && *entry == e),
+                "{tok} round-trips"
+            );
+        }
+    }
+
+    /// A file whose real name looks like a token opens as that file.
+    #[test]
+    fn an_existing_file_named_like_a_token_wins() {
+        let dir = crate::testutil::fixture_dir("token_name");
+        let path = dir.join("odd.tif,3@5");
+        std::fs::write(&path, b"x").unwrap();
+        let arg = path.display().to_string();
+        let Cli::Run { inputs, .. } = parse(vec![arg]) else {
+            panic!("expected Run");
+        };
+        assert!(matches!(&inputs[0], Input::Single(p) if *p == path));
     }
 }

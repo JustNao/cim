@@ -15,7 +15,7 @@ impl CimApp {
             return;
         };
         let paths = match &p.source {
-            Source::File(path) => vec![path.clone()],
+            Source::File(path, _) => vec![path.clone()],
             Source::Sequence { files, .. } => files.clone(),
             Source::Computed => return,
         };

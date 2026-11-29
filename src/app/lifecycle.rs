@@ -78,7 +78,10 @@ fn load_inputs(inputs: Vec<cli::Input>) -> Loaded {
 
 fn load_input(input: cli::Input) -> Result<OpenItem, String> {
     let (res, source) = match input {
-        cli::Input::Single(p) => (media::load_ready(&p), Source::File(p)),
+        cli::Input::Single(p) => (media::load_ready(&p), Source::File(p, Default::default())),
+        cli::Input::Entry { path, entry } => {
+            (media::load_entry(&path, entry), Source::File(path, entry))
+        }
         cli::Input::Sequence { token, files } => (
             media::load_sequence_ready(&files, token.clone()),
             Source::Sequence { token, files },
@@ -353,7 +356,10 @@ impl CimApp {
             // `absolute_path` is lexical, so a token's `%0Xu…,START,END` tail
             // survives it.
             match &p.source {
-                Source::File(path) => parts.push(quote_path(&absolute_path(path))),
+                Source::File(path, entry) if *entry != media::TiffEntry::default() => {
+                    parts.push(quote_arg(&cli::offset_token(&absolute_path(path), *entry)))
+                }
+                Source::File(path, _) => parts.push(quote_path(&absolute_path(path))),
                 Source::Sequence { token, .. } => parts.push(quote_arg(
                     &absolute_path(Path::new(token)).display().to_string(),
                 )),
@@ -787,6 +793,21 @@ impl CimApp {
         // it opens, so the scrubber shows the true length and any index is
         // instantly seekable without the user pressing "Load offsets".
         let i = self.panes.len() - 1;
+        // Opened at a known page (`FILE,PAGE@OFFSET`): land on it. `load_entry`
+        // left it resident and the known length running through it, so this
+        // is an ordinary in-range position, not a seek to discover. The shared
+        // timeline follows unless something already moved it (an earlier
+        // pane's landing); `--frame`, applied after the panes open, still wins.
+        let landing = match &self.panes[i].source {
+            Source::File(_, entry) => entry.known.map(|(page, _)| page),
+            _ => None,
+        };
+        if let Some(page) = landing {
+            self.panes[i].frame = page;
+            if self.shared_frame == 0 && self.pending_seek.is_none() {
+                self.shared_frame = page;
+            }
+        }
         self.request_offset_scan(i);
         self.request_dai(i);
     }
@@ -881,7 +902,10 @@ impl CimApp {
             }
         }
         let loaded = match &self.panes[i].source {
-            Source::File(p) => media::load(p),
+            Source::File(p, entry) if *entry != media::TiffEntry::default() => {
+                media::load_entry(p, *entry)
+            }
+            Source::File(p, _) => media::load(p),
             Source::Sequence { token, files } => media::load_sequence(files, token.clone()),
             Source::Computed => unreachable!(),
         };

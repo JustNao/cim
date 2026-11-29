@@ -19,13 +19,16 @@ mod stats;
 mod video;
 
 pub use fastscan::{
-    apply_offset_counts, availability as fast_jump_availability, fast_jump, fast_jump_to_file,
-    offset_jump, offset_paths, scan_offset_counts, PageAnchor,
+    apply_offset_counts, availability as fast_jump_availability, check_ifd, fast_jump,
+    fast_jump_to_file, offset_jump, offset_paths, scan_offset_counts, PageAnchor,
 };
 pub use format::{Format, LOADABLE_EXTS, VIDEO_EXTS};
-pub use loader::{decode_file, load, load_ready, load_sequence, load_sequence_ready, SeqReader};
+pub use loader::{
+    decode_file, load, load_entry, load_ready, load_sequence, load_sequence_ready, PageTable,
+    SeqReader,
+};
 pub use render::{Region, RgbaSink, ToneLut};
-pub use source::{DecodeReq, Media};
+pub use source::{DecodeReq, Media, TiffEntry};
 pub use stats::{combine_frames, reduce_frames, HistData, Reduce, RegionStats};
 pub use video::VideoReader;
 
