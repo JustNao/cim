@@ -12,6 +12,16 @@
 //! order they were queued**, via a ticket per job ([`Slot`]): with a plain
 //! mutex one worker can win the reader repeatedly while the frame playback
 //! waits on starves (for a video, falling behind the stream costs a seek).
+//!
+//! **Frontier probes** (metadata-only length discovery: "Load offsets", seeks,
+//! lookahead) don't go through that queue. They run on a dedicated thread with
+//! **their own file handles** (`spawn_probe_thread`), so a burst of probes —
+//! each a small read at a scattered offset, i.e. one round trip on a network
+//! mount — never sits in a file's ticket queue ahead of the frame playback is
+//! waiting for, nor occupies a decode worker. The IFD offsets either side
+//! learns are shared through a per-file [`PageTable`], so the decode reader
+//! still jumps straight to pages the probes discovered instead of re-walking
+//! the chain.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +30,7 @@ use std::thread;
 
 use anyhow::Result;
 
-use crate::media::{self, DecodeReq, FrameData, SeqReader, VideoReader};
+use crate::media::{self, DecodeReq, FrameData, PageTable, SeqReader, VideoReader};
 
 struct Job {
     id: u64,
@@ -84,6 +94,22 @@ enum Reader {
 /// uses file index 0; a concatenation keeps one reader per file so each file's
 /// IFD offset cache stays warm. The map mutex is held only for the lookup.
 type Readers = Arc<Mutex<HashMap<(u64, usize), Arc<Slot>>>>;
+
+/// Each TIFF file's shared IFD offsets, keyed like [`Readers`]: what lets the
+/// decode reader and the probe thread's reader (separate handles) reuse each
+/// other's chain walks.
+type Pages = Arc<Mutex<HashMap<(u64, usize), Arc<PageTable>>>>;
+
+fn pages_for(pages: &Pages, key: (u64, usize)) -> Arc<PageTable> {
+    Arc::clone(pages.lock().unwrap().entry(key).or_default())
+}
+
+/// What the probe thread is told, in order — so a `Forget` lands after the
+/// probes queued before it and before any queued after.
+enum ProbeMsg {
+    Probe(Job),
+    Forget(u64),
+}
 
 /// One file's persistent reader, used by one job at a time **in queue order**.
 ///
@@ -178,8 +204,10 @@ fn take_ticket(readers: &Readers, key: (u64, usize)) -> (Arc<Slot>, u64) {
 
 pub struct BackgroundDecoder {
     job_tx: mpsc::Sender<Job>,
+    probe_tx: mpsc::Sender<ProbeMsg>,
     done_rx: mpsc::Receiver<Done>,
     readers: Readers,
+    pages: Pages,
     /// Bumped by `cancel_pending`; workers skip any job queued under an older
     /// epoch. Jobs stamp the value at submit time (see `request`).
     epoch: Arc<AtomicU64>,
@@ -196,12 +224,20 @@ impl BackgroundDecoder {
         let (done_tx, done_rx) = mpsc::channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let readers: Readers = Arc::new(Mutex::new(HashMap::new()));
+        let pages: Pages = Arc::new(Mutex::new(HashMap::new()));
         let epoch = Arc::new(AtomicU64::new(0));
+        let probe_tx = spawn_probe_thread(
+            done_tx.clone(),
+            Arc::clone(&pages),
+            Arc::clone(&epoch),
+            ctx.clone(),
+        );
 
         for _ in 0..threads.max(1) {
             let job_rx = Arc::clone(&job_rx);
             let done_tx = done_tx.clone();
             let readers = Arc::clone(&readers);
+            let pages = Arc::clone(&pages);
             let epoch = Arc::clone(&epoch);
             let ctx = ctx.clone();
             thread::spawn(move || loop {
@@ -237,14 +273,19 @@ impl BackgroundDecoder {
                     // check) `page` through the file's persistent reader (keyed
                     // by pane id + file) so seeks reuse cached IFD offsets.
                     DecodeReq::Tiff {
-                        page, path, probe, ..
+                        file,
+                        page,
+                        path,
+                        probe,
+                        entry,
                     } => {
                         let (slot, n) = slot(&ticket);
                         let mut held = slot.wait_turn(n);
-                        match (
-                            held.reader(|| SeqReader::open(path).map(Reader::Tiff)),
-                            *probe,
-                        ) {
+                        let open = || {
+                            let pages = pages_for(&pages, (job.id, *file));
+                            SeqReader::open_entry(path, pages, *entry).map(Reader::Tiff)
+                        };
+                        match (held.reader(open), *probe) {
                             (Ok(Reader::Tiff(reader)), true) => reader.probe(*page).map(|exists| {
                                 if exists {
                                     Decoded::Exists
@@ -327,8 +368,10 @@ impl BackgroundDecoder {
 
         Self {
             job_tx,
+            probe_tx,
             done_rx,
             readers,
+            pages,
             epoch,
         }
     }
@@ -345,14 +388,19 @@ impl BackgroundDecoder {
         bounds: Option<Option<f32>>,
     ) {
         let epoch = self.epoch.load(Ordering::Relaxed);
-        let _ = self.job_tx.send(Job {
+        let job = Job {
             id,
             frame,
             req,
             epoch,
             scale,
             bounds,
-        });
+        };
+        if matches!(job.req, DecodeReq::Tiff { probe: true, .. }) {
+            let _ = self.probe_tx.send(ProbeMsg::Probe(job));
+        } else {
+            let _ = self.job_tx.send(job);
+        }
     }
 
     /// Discard every job queued so far (workers skip anything older than the new
@@ -368,12 +416,80 @@ impl BackgroundDecoder {
     /// the next decode reopens them. Call when a sequence is reloaded or removed.
     pub fn forget(&self, id: u64) {
         self.readers.lock().unwrap().retain(|(k, _), _| *k != id);
+        self.pages.lock().unwrap().retain(|(k, _), _| *k != id);
+        let _ = self.probe_tx.send(ProbeMsg::Forget(id));
     }
 
     /// Take every finished frame available right now (non-blocking).
     pub fn drain(&self) -> Vec<Done> {
         self.done_rx.try_iter().collect()
     }
+}
+
+/// Start the frontier-probe thread: one is plenty (a probe is a header read,
+/// and a file's probes are serial anyway), and being alone it needs no
+/// tickets — it simply owns its readers, one per `(pane id, file)`, each on its
+/// own handle. Exits when the decoder (its sender) is dropped.
+fn spawn_probe_thread(
+    done_tx: mpsc::Sender<Done>,
+    pages: Pages,
+    epoch: Arc<AtomicU64>,
+    ctx: eframe::egui::Context,
+) -> mpsc::Sender<ProbeMsg> {
+    let (tx, rx) = mpsc::channel::<ProbeMsg>();
+    thread::spawn(move || {
+        let mut readers: HashMap<(u64, usize), SeqReader> = HashMap::new();
+        while let Ok(msg) = rx.recv() {
+            let job = match msg {
+                ProbeMsg::Forget(id) => {
+                    readers.retain(|(k, _), _| *k != id);
+                    continue;
+                }
+                ProbeMsg::Probe(job) => job,
+            };
+            if job.epoch < epoch.load(Ordering::Relaxed) {
+                continue; // cancelled backlog, like the decode workers
+            }
+            let DecodeReq::Tiff {
+                file,
+                page,
+                path,
+                entry,
+                ..
+            } = &job.req
+            else {
+                continue; // only TIFF pages are ever probed
+            };
+            let started = std::time::Instant::now();
+            let key = (job.id, *file);
+            let reader = match readers.entry(key) {
+                std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    SeqReader::open_entry(path, pages_for(&pages, key), *entry).map(|r| e.insert(r))
+                }
+            };
+            let result = reader.and_then(|r| r.probe(*page)).map(|exists| {
+                if exists {
+                    Decoded::Exists
+                } else {
+                    Decoded::End
+                }
+            });
+            let done = Done {
+                id: job.id,
+                frame: job.frame,
+                scale: job.scale,
+                result,
+                elapsed: started.elapsed(),
+                io: std::time::Duration::ZERO,
+            };
+            if done_tx.send(done).is_err() {
+                break;
+            }
+            ctx.request_repaint();
+        }
+    });
+    tx
 }
 
 #[cfg(test)]

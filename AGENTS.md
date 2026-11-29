@@ -352,6 +352,16 @@ decoder per call makes `seek_to_image(k)` O(k) and a sweep O(N²); keeping one
 reader warm avoids that. `load(path)` dispatches by extension (TIFF page-0 vs the
 `image` crate).
 
+`open_shared(path, pages)` additionally shares a **`PageTable`** (page → IFD byte
+offset) with the file's other readers: every successful seek records its page's
+offset, and a page found there but outside this decoder's own cache (behind it, or
+more than `WALK_RATHER_THAN_REBASE` = 16 pages past it) is reached by **re-basing** —
+a fresh `Decoder` over a clone of the same handle whose header first-IFD pointer is
+patched in flight (`TimedFile::patch`, classic and BigTIFF, either byte order), so
+that page is its image 0 (`base`). The crate has no public way to seed its offset
+cache; this is the workaround. It is what lets the probe thread (§5) own a separate
+handle without the decode reader having to re-walk the chain it discovered.
+
 ---
 
 ## 4. Lazy sequence-length discovery
@@ -533,6 +543,34 @@ it doesn't, the chain is walked once (headers only, `MAX_ANCHOR_WALK`) to rebuil
 Same invariant as everything else here: nothing is trusted unvalidated, and a failed
 check falls back rather than showing a wrong frame.
 
+**Entering a file at a known IFD offset (`TiffEntry`, offset tokens §11).** An external
+index (a database of `(path, page, IFD offset)` rows) can open a TIFF straight at a
+page. `TiffEntry { origin, known }` rides on `TiffSeq.entry`, every
+`DecodeReq::Tiff`, `ExportSource::Seq` and `Source::File`, and every `SeqReader` is
+opened with it (`open_entry`):
+- **`known = (page, offset)`** (`FILE,PAGE@OFFSET`) — seeded into the reader's
+  `PageTable` on each open, so the page is reached by **re-basing** (§3), not walking.
+  Numbering is the file's own; `load_entry` decodes that page, grows the known length
+  through it, and `add_pane` lands the pane (and an unmoved shared timeline) on it.
+  Discovery past it is ordinary; pages before it walk from page 0 when visited.
+- **`origin = offset`** (`FILE@OFFSET`) — the page at `offset` *is* page 0: the
+  reader's page-0 decoder is opened with the header's first-IFD pointer patched to it
+  (`SeqReader.start`, also used when it restarts behind a re-base), and `FastScan`
+  measures everything from it (`open_from` / `open_header_from` set `ifd0 = origin`),
+  so stride prediction, `page_count`, `walk_to`, anchors, `fast_jump` and
+  `offset_jump` all count from the origin. Pages before it in the file are out of the
+  sequence; looping wraps back to it. The pane is named `file @offset`. The
+  **background offset scan is off** for it (`offset_paths` → `None`: that scan counts
+  files from their own start), so its length is discovered lazily; a DAI csv still
+  binds rows from the file's page 0, so rows don't follow an origin.
+- **Validation.** The offset comes from outside cim, so `load_entry` checks it
+  (`check_ifd` → `FastScan::plausible_ifd`: in bounds, sane entry count, next pointer
+  in the file, width and height present — looser than `read_ifd`, so tiled and
+  compressed pages pass) and then decodes the page through the patched decoder; either
+  failing is an open **error**, never a guess. Reload re-runs `load_entry`, so a
+  rewritten file is re-checked. A `known` page index can't be cross-checked against
+  the chain without walking it, so it is taken as given.
+
 ---
 
 ## 5. Background decode pool (`decoder.rs`)
@@ -561,6 +599,15 @@ check falls back rather than showing a wrong frame.
   ffmpeg child via `Drop`). A `File` job has no persistent reader and takes no ticket.
   A video job's `elapsed` is timed from its turn, not its wait, so the latency EMA below
   measures decode rather than queueing.
+- **Frontier probes run on their own thread and file handles** (`spawn_probe_thread`):
+  `request` routes every `DecodeReq::Tiff { probe: true }` there instead of the
+  ticket queue. One thread owning one `SeqReader` per `(pane id, file)` (no tickets
+  needed); `forget` reaches it as an in-order `ProbeMsg::Forget`; the epoch check is
+  shared. Why: "Load offsets" keeps ~`FRONTIER_PROBES` probes queued per update, each a
+  small scattered read — one round trip on a network mount — and in the shared ticket
+  queue every playback frame waited behind them (25 fps media playing at ~13 Hz on an
+  SMB mount while discovering). The two readers share the file's `PageTable` (§3
+  `SeqReader`), so after discovery a far decode re-bases instead of walking.
 - `request` enqueues; `drain()` collects finished `Done` non-blocking each update.
   `Done.result: Result<Decoded>` — `Decoded::Frame` a decoded frame, `Decoded::Exists`
   a **metadata-only** frontier probe hit (`DecodeReq::Tiff { probe: true }`, page exists
@@ -2374,6 +2421,15 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   ≥2 files → `Sequence` opening as **one** pane (`.tif` run → `ConcatSeq`, else
   `FileSeq`). `token` is kept on the pane's `Source` so reload/round-trip work.
   Drag-and-drop / the file dialog only produce `Single`s.
+- A positional **offset token** opens a multi-page TIFF at a known IFD byte offset
+  (§4, `TiffEntry`) → `Input::Entry` → `Source::File(path, entry)`:
+  `FILE,PAGE@OFFSET` lands on page `PAGE` read straight from `OFFSET`;
+  `FILE@OFFSET` makes the page at `OFFSET` frame 0. `OFFSET` is decimal or `0x`-hex.
+  Parsed only when the arg isn't an existing path (`parse_offset_token`), and
+  `view_command` writes it back (`cli::offset_token`). Both forms survive PowerShell
+  unquoted (a comma-separated arg joins back into one string for a native command);
+  `,@…` would not — PowerShell reads it as splatting — hence no comma in the
+  page-less form.
 - A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub`;
   `srcs` = one pane index for the reductions or `A,B` for the binary ops) →
   `Input::Compute`, recreating a **Compute pane** from a

@@ -91,6 +91,9 @@ pub enum ExportSource {
     Still(Arc<FrameData>),
     Seq {
         path: std::path::PathBuf,
+        /// How the pane's sequence enters the file (an offset token, §4), so
+        /// the export reads the same frames the pane shows.
+        entry: crate::media::TiffEntry,
     },
     /// A numbered still sequence: one file per frame.
     Files {
@@ -301,9 +304,12 @@ fn decode_source(
     };
     match source {
         ExportSource::Still(f) => Some(f.clone()),
-        ExportSource::Seq { path } => {
+        ExportSource::Seq { path, entry } => {
             if reader.is_none() {
-                *reader = Some(ExportReader::Tiff(SeqReader::open(path).ok()?));
+                let pages = Arc::default();
+                *reader = Some(ExportReader::Tiff(
+                    SeqReader::open_entry(path, pages, *entry).ok()?,
+                ));
             }
             tiff_decode(reader, idx)
         }
@@ -2590,7 +2596,10 @@ mod tests {
             4,
             true,
             0,
-            ExportSource::Seq { path: src },
+            ExportSource::Seq {
+                path: src,
+                entry: Default::default(),
+            },
         );
         let mut plan = ExportPlan {
             panes: vec![pane],
@@ -2707,7 +2716,10 @@ mod tests {
         let make_source = || ExportSource::Computed {
             kind: crate::media::Reduce::Sub,
             a: Box::new(SourceInput::new(
-                ExportSource::Seq { path: seq.clone() },
+                ExportSource::Seq {
+                    path: seq.clone(),
+                    entry: Default::default(),
+                },
                 3,
                 true,
                 0,
@@ -2821,6 +2833,7 @@ mod tests {
         plan.set_share_clip_control(
             ExportSource::Seq {
                 path: ctrl_path.clone(),
+                entry: Default::default(),
             },
             2,
             true,

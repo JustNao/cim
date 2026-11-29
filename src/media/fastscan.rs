@@ -185,7 +185,15 @@ impl FastScan {
     /// pages differing in shape, an irregular stride, or sample layouts the raw
     /// reader can't reproduce bit-exactly.
     pub fn open(path: &Path) -> Result<FastScan, String> {
-        let mut scan = FastScan::open_header(path)?;
+        FastScan::open_from(path, None)
+    }
+
+    /// [`Self::open`] for a sequence that starts at IFD `origin` instead of the
+    /// header's first IFD (an `@OFFSET` token, §4): page 0 is the page at
+    /// `origin` and everything — stride, prediction, counting, walking — is
+    /// measured from there. `None` = the file's own first IFD.
+    pub fn open_from(path: &Path, origin: Option<u64>) -> Result<FastScan, String> {
+        let mut scan = FastScan::open_header_from(path, origin)?;
         let ifd0 = scan.ifd0;
         let p0 = scan.read_ifd(ifd0).ok_or("unreadable first page header")?;
 
@@ -224,6 +232,12 @@ impl FastScan {
     /// (`predicted`/`validate`/`read_page`/`page_count`) need them, and the
     /// offset-anchored path (`offset_jump`) works without either.
     fn open_header(path: &Path) -> Result<FastScan, String> {
+        FastScan::open_header_from(path, None)
+    }
+
+    /// [`Self::open_header`] with page 0 at IFD `origin` when given (see
+    /// [`Self::open_from`]).
+    fn open_header_from(path: &Path, origin: Option<u64>) -> Result<FastScan, String> {
         let file = File::open(path).map_err(|e| format!("can't open the file: {e}"))?;
         let file_len = file
             .metadata()
@@ -260,7 +274,7 @@ impl FastScan {
             file_len,
             big_endian,
             big,
-            ifd0,
+            ifd0: origin.unwrap_or(ifd0),
             stride: 0,                    // measured by `open`
             template: PageIfd::default(), // replaced by `open`
         })
@@ -491,6 +505,47 @@ impl FastScan {
         let mut next = [0u8; 8];
         read_at(&self.file, off + cw + n * es as u64, &mut next[..fw])?;
         Some(self.read_field(&next))
+    }
+
+    /// Whether `off` holds a plausible page header: in the file, a sane entry
+    /// count, entries and next-IFD pointer inside the file, a next pointer that
+    /// is 0 or inside the file, and a nonzero width and height. Looser than
+    /// [`Self::read_ifd`] (which needs strips): a tiled or compressed page
+    /// passes. Used to check an offset given from outside (`check_ifd`).
+    fn plausible_ifd(&mut self, off: u64) -> bool {
+        let (cw, fw) = (self.count_width(), self.field_width());
+        let es = 4 + 2 * fw as u64;
+        if off < 8 || off + cw > self.file_len {
+            return false;
+        }
+        let mut cb = [0u8; 8];
+        if read_at(&self.file, off, &mut cb[..cw as usize]).is_none() {
+            return false;
+        }
+        let n = self.read_count(&cb);
+        if n == 0 || n > 4096 || off + cw + n * es + fw as u64 > self.file_len {
+            return false;
+        }
+        let mut buf = vec![0u8; (n * es) as usize + fw];
+        if read_at(&self.file, off + cw, &mut buf).is_none() {
+            return false;
+        }
+        let next = self.read_field(&buf[(n * es) as usize..]);
+        if next != 0 && (next < 8 || next >= self.file_len) {
+            return false;
+        }
+        let (mut width, mut height) = (0, 0);
+        for e in buf[..(n * es) as usize].chunks_exact(es as usize) {
+            let be = self.big_endian;
+            let (tag, ty) = (get_u16(&e[0..2], be), get_u16(&e[2..4], be));
+            let count = self.read_field(&e[4..4 + fw]);
+            match tag {
+                T_WIDTH => width = self.value(ty, count, &e[4 + fw..]).unwrap_or(0),
+                T_HEIGHT => height = self.value(ty, count, &e[4 + fw..]).unwrap_or(0),
+                _ => {}
+            }
+        }
+        width > 0 && height > 0
     }
 
     /// Parse the IFD at `off` into the fields prediction cares about. `None`
@@ -751,6 +806,21 @@ fn get_u64(b: &[u8], big_endian: bool) -> u64 {
 
 // ---- the Fast-jump feature entry points ------------------------------------
 
+/// Check that byte `offset` of the TIFF at `path` holds a plausible page
+/// header (IFD) before an offset given from outside — an `OFFSET` token on the
+/// command line, typically from a database — is trusted as a page: inside the
+/// file, a sane entry count, a next-IFD pointer inside the file, and a width
+/// and height. Decoding the page (done by the caller at open) is the rest of
+/// the check. `Err` is user-facing.
+pub fn check_ifd(path: &Path, offset: u64) -> Result<(), String> {
+    let mut scan = FastScan::open_header(path)?;
+    if scan.plausible_ifd(offset) {
+        Ok(())
+    } else {
+        Err("no plausible page header there".into())
+    }
+}
+
 /// Whether a fast path (jump / offset discovery) can work on this media at all,
 /// measured from its (first) file. `Err(reason)` is user-facing — it's shown in
 /// the frame bar's **Load offsets** hover text, and gates whether the **Load
@@ -758,7 +828,7 @@ fn get_u64(b: &[u8], big_endian: bool) -> u64 {
 /// I/O, so callers cache it per pane.
 pub fn availability(media: &Media) -> Result<(), String> {
     match media {
-        Media::TiffSeq(t) => FastScan::open(&t.path).map(drop),
+        Media::TiffSeq(t) => FastScan::open_from(&t.path, t.entry.origin).map(drop),
         Media::ConcatSeq(c) => match c.files.first() {
             Some(f) => FastScan::open(f).map(drop),
             None => Err("empty sequence".into()),
@@ -779,6 +849,9 @@ pub fn availability(media: &Media) -> Result<(), String> {
 /// background scan without touching the disk.
 pub fn offset_paths(media: &Media) -> Option<Vec<PathBuf>> {
     match media {
+        // The background scan counts a file from its own first page, so a
+        // sequence that starts mid-file (`@OFFSET`) is left to lazy discovery.
+        Media::TiffSeq(t) if t.entry.origin.is_some() => None,
         Media::TiffSeq(t) => Some(vec![t.path.clone()]),
         Media::ConcatSeq(c) => Some(c.files.clone()),
         _ => None,
@@ -894,7 +967,7 @@ pub fn apply_offset_counts(media: &mut Media, counts: &[usize]) -> Result<(), St
 pub fn fast_jump(media: &mut Media, target: usize) -> Result<(), String> {
     match media {
         Media::TiffSeq(t) => {
-            let mut scan = FastScan::open(&t.path)?;
+            let mut scan = FastScan::open_from(&t.path, t.entry.origin)?;
             let frame = scan
                 .read_page(target)
                 .ok_or("no page at the predicted position (past the end, or irregular)")?;
@@ -1045,7 +1118,7 @@ pub fn offset_jump(
         // still / file run / video has nothing to walk.
         return Err("offset jump only applies to a single multi-page TIFF".into());
     };
-    let mut scan = FastScan::open_header(&t.path)?;
+    let mut scan = FastScan::open_header_from(&t.path, t.entry.origin)?;
     let anchor = match last.filter(|a| a.pins(&t.path, target) && scan.still_anchored(a)) {
         Some(a) => a.clone(),
         None => scan.walk_to(target)?,
@@ -1658,5 +1731,64 @@ mod tests {
         // But a jump that *does* need the bad file still fails, unchanged.
         let mut media = load_sequence(&mixed, "mixed".into()).unwrap();
         assert!(fast_jump(&mut media, 40).is_err());
+    }
+
+    /// A sequence entered at `FILE@OFFSET` keeps its numbering in every fast
+    /// path: stride prediction and counting measure from the origin, a typed
+    /// index jumps relative to it, the reload anchor walks from it, and the
+    /// background scan (which counts files from their own start) stays off.
+    #[test]
+    fn fast_paths_count_from_an_origin() {
+        use crate::media::{load_entry, TiffEntry};
+        use crate::testutil::write_multipage_tiff_u16_lzw;
+        let dir = fixture_dir("fastscan_origin");
+        let raw = dir.join("raw.tif");
+        write_multipage_tiff_u16(&raw, &[[9, 7]; 20]);
+        let origin = FastScan::open_header(&raw)
+            .unwrap()
+            .walk_to(5)
+            .unwrap()
+            .offset;
+        let entry = TiffEntry {
+            origin: Some(origin),
+            known: None,
+        };
+        let mut plain = SeqReader::open(&raw).unwrap();
+
+        let mut scan = FastScan::open_from(&raw, Some(origin)).unwrap();
+        assert_eq!(scan.page_count().unwrap(), 15, "pages from the origin on");
+
+        let mut m = load_entry(&raw, entry).unwrap();
+        assert!(availability(&m).is_ok());
+        assert!(offset_paths(&m).is_none(), "no file-wide background scan");
+        fast_jump(&mut m, 3).unwrap();
+        assert_eq!(m.frame_count(), 4);
+        let want = plain.decode(8).unwrap().unwrap();
+        assert_eq!(u16s(&m.resident(3).unwrap()), u16s(&want));
+        assert!(fast_jump(&mut m, 15).is_err(), "past the file's end");
+
+        let lzw = dir.join("lzw.tif");
+        write_multipage_tiff_u16_lzw(&lzw, &[[9, 7]; 20]);
+        let origin = FastScan::open_header(&lzw)
+            .unwrap()
+            .walk_to(5)
+            .unwrap()
+            .offset;
+        let entry = TiffEntry {
+            origin: Some(origin),
+            known: None,
+        };
+        let mut m = load_entry(&lzw, entry).unwrap();
+        let anchor = offset_jump(&mut m, 4, None).unwrap();
+        assert_eq!(m.frame_count(), 5);
+        let page9 = FastScan::open_header(&lzw)
+            .unwrap()
+            .walk_to(9)
+            .unwrap()
+            .offset;
+        assert_eq!(
+            anchor.offset, page9,
+            "frame 4 from the origin is file page 9"
+        );
     }
 }

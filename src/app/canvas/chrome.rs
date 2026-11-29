@@ -388,7 +388,7 @@ impl CimApp {
     fn with_header_parents(&self, idx: usize, name: &str) -> String {
         let n = self.config.header_parents;
         let file = match &self.panes[idx].source {
-            Source::File(p) => Some(p),
+            Source::File(p, _) => Some(p),
             Source::Sequence { files, .. } => files.first(),
             Source::Computed => None,
         };
@@ -484,7 +484,7 @@ impl CimApp {
             return Some(absolute_path(p));
         }
         match &pane.source {
-            Source::File(p) => Some(absolute_path(p)),
+            Source::File(p, _) => Some(absolute_path(p)),
             _ => None,
         }
     }
