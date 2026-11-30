@@ -263,3 +263,28 @@ the `.so` on the loader path — no rebuild of cim needed to swap a library late
   function of its input (given a fixed size) for that cache to stay correct.
 - **Precision.** The operators receive full 16-bit precision. The 8-bit downscale
   happens *after* your operator, so it never sees a pre-crushed image.
+
+## Performance: what cim does around the operator, and what is left to the shim
+
+cim's own cost around `apply` is small: the 16-bit input render and the expansion back to
+the display image run in parallel on the instance's thread budget, into buffers reused
+across frames (`PaneOps`). At roughly 100 ms per megapixel, `apply` itself is the frame.
+The remaining gains are on the shim's side, and need its cooperation:
+
+- **Parameters that can change at runtime.** cim treats every parameter as a construction
+  parameter, so an edit costs a full `destroy` + `create_with` (tens to over a hundred ms
+  at 4096², under the process-wide construction lock). A shim whose parameters can be
+  updated in place could export an optional `cim_<op>_set_params(handle, values, n)`;
+  cim would then keep one instance per size and update it.
+- **Temporal state breaks the caching contract.** If `apply` smooths its LUT across calls,
+  its output depends on what it saw before — not only on its input — which the texture
+  cache above assumes it doesn't: revisiting a frame, an export, and a freshly built
+  instance (after a parameter edit or a size change) can all disagree with what was
+  shown. Either make `apply` pure, or export an optional `cim_<op>_reset(handle)` so cim
+  can reset that state where its contract needs a pure result.
+- **Threading inside `apply`.** cim calls `apply` on one thread per pane and gives the
+  operator none of its worker pool. An operator that parallelises internally (for
+  example over row bands with a halo) is the largest remaining speed-up; size its pool
+  modestly, since several panes may run `apply` at once.
+
+None of these symbols exist yet; cim will gain them once a shim provides them.

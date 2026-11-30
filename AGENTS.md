@@ -14,7 +14,11 @@
   **VNC with no GPU**, so CPU cost / repaint volume / texture-upload size matter.
 - **Build:** `cargo build`. `main.rs` sets `windows_subsystem = "windows"` only in
   release, so **debug is a console app** (CLI output visible). `[profile.dev]`
-  uses `opt-level = 1` with deps at `opt-level = 3` so decode/render is usable.
+  uses `opt-level = 1` with deps at `opt-level = 3` so decode/render is usable —
+  so **measure performance in release**: cim's own per-pixel loops (render, operator
+  tail) run several times slower at `-O1`. `[profile.release]` adds `lto = "fat"` +
+  `codegen-units = 1` (cross-crate inlining of egui/rayon/std helpers into those
+  loops; slower CI builds). Unwinding is kept, so a worker-thread panic stays survivable.
 - **Run:** `cargo run -- [FILES|SEQUENCES]...`.
 - **Tests:** `cargo test` (inline in `media/*.rs`/`export.rs`/`cli.rs`/`renderer.rs`).
   Fixtures are **generated synthetically** at test time by `src/testutil.rs`
@@ -1066,6 +1070,14 @@ unaffected. The small-output shortcut (map arithmetically instead of building a 
 table) keys off the **output** size alone: it is bit-identical to the table either way
 (the table's entries *are* `map_u8` of their index), which is what lets a region and the
 whole-image render it must match sit on opposite sides of the threshold.
+**The operator tail is parallel and allocation-free around the C++ call**, matching the
+one parallel pass a plain pane makes: `render_gray_u16_lut` splits past `PAR_MIN_PX` like
+`fill_lut` (by pixel index when `contiguous()`, by output row for a decimated image or a
+region), the grey→RGBA expansion is `media::expand_gray16` (the sink's `par_gray` /
+`extend_gray`, never per-pixel pushes), and `PaneOps` keeps the 16-bit buffer and the
+Details companion across frames (`PaneOps.gray` / `.companion` — one owner thread, so no
+locking; the display RGBA itself can't be reused, it leaves with the texture). The
+`CIM_DEBUG` profiler times the expansion as its own row (`TailTimes.expand`, `Metrics.expand`).
 It runs in two places: the **export worker** (`export.rs::ExportPane::render` — on
 the **cropped region only**, §10) and, for live view, the off-UI-thread
 `renderer.rs` `RenderPool` (`renderer::Worker::render`). `stage` splits by weight:
@@ -2833,6 +2845,10 @@ within the cap — counting the distinct workers that actually ran, since
 resize mid-job can't deadlock; the resizing tests share a `SERIAL` mutex because the
 pool is process-global);
 `renderer` **worker output == plain LUT render** when no operator library is loaded;
+`render` **the operators' 16-bit input is independent of the split** (whole image,
+decimated, region and a serial-sized region against a naive per-pixel reference at
+1/2/4/8 threads, into a reused buffer with stale longer contents) and **the expansion
+keeps the top byte** on both sinks, above and below `PAR_MIN_PX`;
 `thumbs` **a thumbnail is the decimated pane render** (the preview is a
 decimation of `render_lut`, not a second tone path) and `step_for` bringing every size under
 `THUMB_PX` without over-decimating; `app::decode` **prefetch interleave order** + **adaptive depth**, the **texture-limit clamp**
