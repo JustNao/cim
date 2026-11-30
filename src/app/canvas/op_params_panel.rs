@@ -140,7 +140,7 @@ impl CimApp {
             ui.strong(t!("op_params.title", op = op.name()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .small_button("✕")
+                    .small_button("×")
                     .on_hover_text(t!("op_params.close"))
                     .clicked()
                 {
@@ -319,7 +319,9 @@ impl CimApp {
         // ---- Parameters ----------------------------------------------------
         let mut commit = false;
         let mut edited = false;
-        egui::ScrollArea::vertical()
+        // Both ways: a list parameter stays on one row (below), so a long one
+        // scrolls sideways rather than being clipped at the panel edge.
+        egui::ScrollArea::both()
             .max_height(LIST_MAX_H)
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -345,7 +347,9 @@ impl CimApp {
                             if !range.is_empty() {
                                 label.on_hover_text(&range);
                             }
-                            ui.horizontal_wrapped(|ui| {
+                            // One row per parameter: a wrapped list read as two
+                            // parameters, its third value under the first.
+                            ui.horizontal(|ui| {
                                 for v in &mut values[p.offset..p.offset + p.len] {
                                     let lo = if p.min.is_finite() {
                                         p.min
