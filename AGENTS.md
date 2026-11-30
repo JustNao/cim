@@ -1143,8 +1143,9 @@ disables only its own feature (`lut_alpha_available` / `boost_available` /
 library may also export the optional parameter ABI (`cim_<op>_param_*` / `_preset_*` /
 `_create_with`, all seven or none): its parameters (each a fixed-length float or int list)
 and its presets, copied once at load into an `op_params::Schema`
-(`imageproc::schema(op)`). The **⚙** beside an operator tone in the Transformations panel
-then opens a panel docked to its right (`util::dock_beside`, shared with the export
+(`imageproc::schema(op)`). An operator tone then gets a **Preset** row under LUT in the
+Transformations panel (`draw_op_preset_row` — library then user presets, so switching is one
+click), and the **⚙** right of it opens a panel docked to its right (`util::dock_beside`, shared with the export
 preview): a preset dropdown — the library's, then the user's own with ✏ rename / 🗑 delete,
 plus Save as / Reset — and every parameter below it. The pane's choice is
 `ToneOptions::op_params` (`OpParamSel`, so it rides the Visualization sync); `None` per

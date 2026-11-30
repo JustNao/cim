@@ -1,5 +1,7 @@
-//! The operator-parameters panel: opened by the ⚙ beside an operator tone
-//! (LUT_ALPHA, or Boost when its library exports parameters) and docked to the
+//! The operator-parameters panel: opened by the ⚙ right of an operator tone's
+//! **Preset** row in the Transformations panel (LUT_ALPHA, or Boost when its
+//! library exports parameters — `draw_op_preset_row`, which also switches
+//! presets without opening the panel) and docked to the
 //! Transformations panel's right edge, like the export preview to the Export
 //! panel. A preset dropdown — the library's presets, then the user's own (✏
 //! rename, 🗑 delete) — picks a starting point, and every parameter is listed
@@ -48,17 +50,38 @@ pub(crate) fn tunable_op(contrast: ContrastMode) -> Option<Op> {
     }
 }
 
+/// The values a selection stands for, else the library default preset's.
+fn sel_values(sel: Option<Sel>, schema: &Schema) -> Vec<f64> {
+    sel.and_then(|s| op_params::get(s.values))
+        .filter(|v| v.len() == schema.n)
+        .map_or_else(|| schema.default_values().to_vec(), |v| v.to_vec())
+}
+
+/// The selection storing `values` (from `origin`). The library default preset,
+/// untouched, is no selection at all, so the pane builds through plain
+/// `create` exactly as before.
+fn make_sel(schema: &Schema, values: &[f64], origin: Origin) -> Option<Sel> {
+    (origin != Origin::Library(schema.default) || values != schema.default_values()).then(|| Sel {
+        values: op_params::intern(values),
+        origin,
+    })
+}
+
+/// A library preset's name in the dropdowns, its default marked.
+fn library_label(schema: &Schema, i: usize) -> String {
+    let name = &schema.presets[i].name;
+    if i == schema.default {
+        t!("op_params.default_preset", name = name).into_owned()
+    } else {
+        name.clone()
+    }
+}
+
 impl CimApp {
     /// The values pane `idx` builds `op` with: its selection's, else the
     /// library default preset's.
     fn op_values(&self, idx: usize, op: Op, schema: &Schema) -> Vec<f64> {
-        self.visual(idx)
-            .tone
-            .op_params
-            .get(op)
-            .and_then(|s| op_params::get(s.values))
-            .filter(|v| v.len() == schema.n)
-            .map_or_else(|| schema.default_values().to_vec(), |v| v.to_vec())
+        sel_values(self.visual(idx).tone.op_params.get(op), schema)
     }
 
     /// The values a preset origin stands for (`None` for a deleted user preset).
@@ -83,12 +106,102 @@ impl CimApp {
         values: &[f64],
         origin: Origin,
     ) {
-        let sel = (origin != Origin::Library(schema.default) || values != schema.default_values())
-            .then(|| Sel {
-                values: op_params::intern(values),
-                origin,
-            });
+        let sel = make_sel(schema, values, origin);
         self.visual_mut(idx).tone.op_params.set(op, sel);
+    }
+
+    /// The **Preset** row the Transformations panel shows under an operator
+    /// tone (a `Grid` row, like Clip): the preset dropdown — the library's,
+    /// then the user's — so a preset is one click away, and right of it the ⚙
+    /// that opens the full parameters panel (editing, Save as, rename, delete).
+    /// Edits `tone`, the panel's working copy, which its writeback stores.
+    pub(crate) fn draw_op_preset_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane_id: u64,
+        op: Op,
+        tone: &mut ToneOptions,
+    ) {
+        let schema = crate::imageproc::schema(op);
+        ui.label(t!("op_params.preset"));
+        ui.horizontal(|ui| {
+            if let Some(schema) = &schema {
+                let sel = tone.op_params.get(op);
+                let origin = sel.map_or(Origin::Library(schema.default), |s| s.origin);
+                let values = sel_values(sel, schema);
+                let modified = self
+                    .origin_values(op, schema, origin)
+                    .is_none_or(|v| v != values);
+                let mut pick: Option<(Origin, Vec<f64>)> = None;
+                egui::ComboBox::from_id_salt(("opt_op_preset", pane_id, op.id()))
+                    .selected_text(self.preset_label(op, schema, origin, modified))
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for (i, p) in schema.presets.iter().enumerate() {
+                            if ui
+                                .selectable_label(
+                                    origin == Origin::Library(i) && !modified,
+                                    library_label(schema, i),
+                                )
+                                .clicked()
+                            {
+                                pick = Some((Origin::Library(i), p.values.clone()));
+                            }
+                        }
+                        let users = self.op_presets.of(op.id());
+                        if !users.is_empty() {
+                            ui.separator();
+                            ui.weak(t!("op_params.user_presets"));
+                        }
+                        for p in users {
+                            if ui
+                                .selectable_label(
+                                    origin == Origin::User(p.id) && !modified,
+                                    &p.name,
+                                )
+                                .clicked()
+                            {
+                                pick = Some((
+                                    Origin::User(p.id),
+                                    op_params::from_keys(schema, &p.params),
+                                ));
+                            }
+                        }
+                    });
+                if let Some((o, v)) = pick {
+                    // A pick replaces whatever the panel was mid-edit on.
+                    self.op_panel.draft = None;
+                    tone.op_params.set(op, make_sel(schema, &v, o));
+                }
+            }
+            if ui
+                .add_enabled(
+                    schema.is_some(),
+                    egui::Button::new("⚙").selected(self.op_panel.show),
+                )
+                .on_hover_text(t!("op_params.open_hover", op = op.name()))
+                .on_disabled_hover_text(t!("op_params.unavailable", op = op.name()))
+                .clicked()
+            {
+                self.op_panel.show = !self.op_panel.show;
+            }
+        });
+        ui.end_row();
+    }
+
+    /// The preset dropdown's caption: the origin's name, marked when the values
+    /// have been edited away from it.
+    fn preset_label(&self, op: Op, schema: &Schema, origin: Origin, modified: bool) -> String {
+        let name = match origin {
+            Origin::Library(i) => schema.presets.get(i).map(|p| p.name.clone()),
+            Origin::User(id) => self.op_presets.find(op.id(), id).map(|p| p.name.clone()),
+        }
+        .unwrap_or_else(|| t!("op_params.custom").into_owned());
+        if modified {
+            t!("op_params.modified", name = name).into_owned()
+        } else {
+            name
+        }
     }
 
     /// Save the user presets, noting a failure in the status line.
@@ -158,16 +271,7 @@ impl CimApp {
         let modified = self
             .origin_values(op, schema, origin)
             .is_none_or(|v| v != values);
-        let origin_name = match origin {
-            Origin::Library(i) => schema.presets.get(i).map(|p| p.name.clone()),
-            Origin::User(id) => self.op_presets.find(op.id(), id).map(|p| p.name.clone()),
-        }
-        .unwrap_or_else(|| t!("op_params.custom").into_owned());
-        let shown = if modified {
-            t!("op_params.modified", name = origin_name).into_owned()
-        } else {
-            origin_name
-        };
+        let shown = self.preset_label(op, schema, origin, modified);
         let mut pick: Option<(Origin, Vec<f64>)> = None;
         let mut delete: Option<u64> = None;
         let mut rename_done: Option<(u64, String)> = None;
@@ -178,13 +282,11 @@ impl CimApp {
                 .width(PANEL_W - 140.0)
                 .show_ui(ui, |ui| {
                     for (i, p) in schema.presets.iter().enumerate() {
-                        let label = if i == schema.default {
-                            t!("op_params.default_preset", name = p.name).into_owned()
-                        } else {
-                            p.name.clone()
-                        };
                         if ui
-                            .selectable_label(origin == Origin::Library(i) && !modified, label)
+                            .selectable_label(
+                                origin == Origin::Library(i) && !modified,
+                                library_label(schema, i),
+                            )
                             .clicked()
                         {
                             pick = Some((Origin::Library(i), p.values.clone()));
