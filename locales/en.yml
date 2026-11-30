@@ -57,7 +57,7 @@ frame_bar.step: Step
 frame_bar.step_hover: Fast-forward stride
 frame_bar.frame: frame
 frame_bar.shown_hz: "(%{hz} Hz)"
-frame_bar.shown_hz_hover: Frames actually shown per second, measured — the fps slider on the left is the rate asked for
+frame_bar.shown_hz_hover: Playback rate actually reached, measured — the fps slider on the left is the rate asked for. Past what the display can show, frames are skipped to keep it
 
 # ---- central canvas --------------------------------------------------------
 canvas.empty: Open images or drop files here

@@ -229,6 +229,7 @@ impl CimApp {
             // are ready. Only that one playhead moves: a pane the transport
             // doesn't drive stays exactly where the user parked it.
             self.playback.prefetch = Some(nf);
+            self.playback.prefetch_steps = n;
         }
     }
 

@@ -56,7 +56,7 @@ frame_bar.step: Pas
 frame_bar.step_hover: Pas d'avance rapide
 frame_bar.frame: image
 frame_bar.shown_hz: "(%{hz} Hz)"
-frame_bar.shown_hz_hover: Images réellement affichées par seconde, mesurées — le curseur fps à gauche est la cadence demandée
+frame_bar.shown_hz_hover: Cadence de lecture réellement atteinte, mesurée — le curseur fps à gauche est la cadence demandée. Au-delà de ce que l'écran peut afficher, des images sont sautées pour la tenir
 
 # ---- zone centrale ---------------------------------------------------------
 canvas.empty: Ouvrez des images ou déposez des fichiers ici

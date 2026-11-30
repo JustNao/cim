@@ -1448,7 +1448,9 @@ rate) — it **jumps** that many frames in one commit (`steps_due`), so 150 fps 
 60 Hz screen plays the sequence at 150 frames/s, showing ~60 of them; only
 `MAX_SKIP_SECS` (0.1 s) of backlog counts, so a real stall doesn't leap ahead, and a
 render-gated step's backlog is already capped at one step, so a slow operator still
-paces playback rather than being skipped over. With a
+paces playback rather than being skipped over. The **`(N Hz)`** readout counts those skipped
+steps too (`Playback.prefetch_steps`, weighted into `ShownRate`), so it reports the
+rate the sequence actually plays at rather than the display's commit rate. With a
 **fast-forward stride** (`fast_forward` > 1, §6) it steps by `fast_forward` frames
 (clamped to the window end), skimming those in between; `prefetch_playback` strides to
 match and `ensure_lookahead` probes (headers) rather than decoding the jumped-over
