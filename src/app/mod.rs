@@ -1263,11 +1263,6 @@ pub struct CimApp {
     warn_popup: Option<String>,
     /// Monotonic per-frame counter driving cache LRU recency.
     clock: u64,
-    /// Scratch pixel buffer for the synchronous texture render, in egui's own
-    /// pixel type so the render's output *is* the `ColorImage` (no conversion
-    /// pass). `stage` takes it and hands it to the texture, so it holds the
-    /// allocation only between renders.
-    render_scratch: Vec<egui::Color32>,
     /// The GPU display path, or `None` in CPU mode / on a machine with no usable
     /// adapter. Cleared for the rest of the session the first time the GPU
     /// refuses a frame, which sends every later render back to the CPU — see
@@ -1490,7 +1485,6 @@ impl CimApp {
             export_load_pending: false,
             warn_popup: None,
             clock: 0,
-            render_scratch: Vec::new(),
             gpu: None,
             gpu_accel_active: accel_active,
             gpu_probe: None,
