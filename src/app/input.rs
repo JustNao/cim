@@ -184,15 +184,21 @@ impl CimApp {
         if self.playback.accum < step {
             return;
         }
-        // Carry the overshoot into the next interval (else per-frame lateness —
-        // e.g. the wake landing a few ms past due — compounds into a rate error),
-        // but cap the surplus at one step so a stall can't burst several frames.
-        self.playback.accum = (self.playback.accum - step).min(step);
+        // Steps due this update. More than one means the screen can't present
+        // as fast as `fps` asks (vsync at the monitor's refresh, a VNC server's
+        // update rate): a 150 fps request on a 60 Hz display is due ~2.5 frames
+        // per update. Showing one per update played the sequence at the
+        // display's rate instead of the one asked for, so jump over the frames
+        // the display has no time to show — one commit, never a burst. Only the
+        // time of a normal update interval counts (`MAX_SKIP_SECS`): a longer
+        // stall (a dragged window, a slow gate) must not leap the playhead.
+        let (n, carry) = steps_due(self.playback.accum, step);
+        self.playback.accum = carry;
 
         // Fast-forward: advance by `ff` frames per step, skimming the ones in
         // between (they're never staged, and the frontier is discovered by header
         // only — see `ensure_lookahead`). `1` = play every frame.
-        let ff = self.playback.fast_forward.max(1);
+        let ff = self.playback.fast_forward.max(1) * n;
         let f = self.transport_frame();
         let next = if f < lo {
             Some(lo) // jump into the window
@@ -317,5 +323,51 @@ impl CimApp {
         if !dropped.is_empty() {
             self.open_paths(dropped, ctx);
         }
+    }
+}
+
+/// How many playback steps of `step` seconds are due after `accum` seconds have
+/// accumulated (`accum >= step`), and the time carried into the next interval.
+/// The overshoot is carried (else per-frame lateness — the wake landing a few ms
+/// past due — compounds into a rate error) but capped at one step, and only
+/// `MAX_SKIP_SECS` of backlog counts, so a stall can't leap the playhead.
+fn steps_due(accum: f32, step: f32) -> (usize, f32) {
+    let due = accum.min(step.max(MAX_SKIP_SECS));
+    let n = ((due / step) as usize).max(1);
+    (n, (due - n as f32 * step).clamp(0.0, step))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A request faster than the display presents skips frames so the sequence
+    /// plays at the asked rate: 150 fps on 60 Hz updates averages 2.5 a frame.
+    #[test]
+    fn playback_keeps_the_requested_rate_on_a_slower_display() {
+        let (step, dt) = (1.0 / 150.0, 1.0 / 60.0);
+        let (mut accum, mut frames) = (0.0f32, 0);
+        for _ in 0..600 {
+            accum += dt;
+            if accum >= step {
+                let (n, carry) = steps_due(accum, step);
+                frames += n;
+                accum = carry;
+            }
+        }
+        // 10 s of updates → ~1500 frames.
+        assert!((1490..=1510).contains(&frames), "{frames}");
+    }
+
+    /// A display that keeps up still steps one frame at a time, and a stall
+    /// skips at most `MAX_SKIP_SECS` worth.
+    #[test]
+    fn playback_steps_singly_when_on_time_and_caps_a_stall() {
+        assert_eq!(steps_due(1.0 / 25.0 + 0.001, 1.0 / 25.0).0, 1);
+        let (n, carry) = steps_due(5.0, 0.01);
+        assert_eq!(n, (MAX_SKIP_SECS / 0.01).round() as usize);
+        assert!(carry <= 0.01);
+        // Slower than the skip window: a single step, as before.
+        assert_eq!(steps_due(0.3, 0.2), (1, 0.0));
     }
 }
