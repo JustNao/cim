@@ -168,6 +168,11 @@ use crate::watcher::FileSig;
 /// or a fully resident sequence, running far past display rate is the point.
 const MAX_PLAY_FPS: f32 = 160.0;
 
+/// The longest update interval playback compensates by skipping frames
+/// (`advance_playback`): enough for a slow display or VNC session (≥10 Hz) to
+/// keep the requested rate, short enough that a real stall doesn't leap ahead.
+const MAX_SKIP_SECS: f32 = 0.1;
+
 /// Shortest interval `update` will ask to be woken after while playing — the
 /// repaint-pacing floor behind [`MAX_PLAY_FPS`], with headroom so the cap is set
 /// by the slider rather than silently by this.

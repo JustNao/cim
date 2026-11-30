@@ -1442,7 +1442,13 @@ elapsed time on any frame woken by a *delayed* repaint request, i.e. every paced
 requested fps unless input events kept the dts real), steps at `fps` carrying the
 overshoot into the next interval (capped at one step, so lateness doesn't compound
 into a rate error but a stall can't burst), and advances **the transport's**
-timeline only (see above). With a
+timeline only (see above). When more than one step is due in an update — the display
+presents slower than `fps` asks (vsync at the monitor's refresh, a VNC server's update
+rate) — it **jumps** that many frames in one commit (`steps_due`), so 150 fps on a
+60 Hz screen plays the sequence at 150 frames/s, showing ~60 of them; only
+`MAX_SKIP_SECS` (0.1 s) of backlog counts, so a real stall doesn't leap ahead, and a
+render-gated step's backlog is already capped at one step, so a slow operator still
+paces playback rather than being skipped over. With a
 **fast-forward stride** (`fast_forward` > 1, §6) it steps by `fast_forward` frames
 (clamped to the window end), skimming those in between; `prefetch_playback` strides to
 match and `ensure_lookahead` probes (headers) rather than decoding the jumped-over
