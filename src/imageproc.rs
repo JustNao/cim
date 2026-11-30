@@ -59,6 +59,7 @@
 //!
 //! See `INTEGRATION_CPP.md` for how to build the libraries and the exact ABI.
 
+use rayon::prelude::*;
 use std::os::raw::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -631,6 +632,12 @@ pub struct PaneOps {
     lut_alpha: Vec<Instance>,
     boost: Vec<Instance>,
     details: Vec<Instance>,
+    /// The operators' 16-bit input/output buffer, reused across this pane's
+    /// frames: a fresh one per frame meant re-faulting tens of MB of pages on
+    /// every render, which costs about as much as filling them.
+    gray: Vec<u16>,
+    /// DETAILS_ENHANCED's 8-bit companion buffer, reused the same way.
+    companion: Vec<u8>,
 }
 
 impl PaneOps {
@@ -676,8 +683,10 @@ impl PaneOps {
                 // The 8-bit companion is the current view LUT output: `gray`
                 // (post LUT_ALPHA / Boost if used, else the linear/clip map) downscaled
                 // to 8 bits.
-                let companion: Vec<u8> = gray.iter().map(|&s| (s >> 8) as u8).collect();
-                run_details(inst, gray, &companion);
+                gray.par_iter()
+                    .map(|&s| (s >> 8) as u8)
+                    .collect_into_vec(&mut self.companion);
+                run_details(inst, gray, &self.companion);
             }
         }
     }
@@ -732,7 +741,9 @@ impl PaneOps {
             };
         }
         let [w, h] = region.out;
-        let mut gray = Vec::new();
+        // Taken out of `self` (and put back below) only so `apply` can borrow
+        // `self` mutably alongside it; the allocation is what is reused.
+        let mut gray = std::mem::take(&mut self.gray);
         let t = Instant::now();
         frame.render_gray_u16_lut(curve, region, lut, &mut gray);
         let lut_time = t.elapsed();
@@ -741,10 +752,8 @@ impl PaneOps {
         let ops_time = t.elapsed();
         // Expand the processed grey back to 8-bit RGBA for the texture.
         let t = Instant::now();
-        out.begin(gray.len());
-        for &s in &gray {
-            out.push_gray((s >> 8) as u8);
-        }
+        crate::media::expand_gray16(&gray, out);
+        self.gray = gray;
         TailTimes {
             lut: lut_time,
             ops: ops_time,
@@ -783,10 +792,14 @@ impl PaneOps {
             return;
         }
         let [w, h] = region.out;
-        let mut gray = Vec::new();
+        let mut gray = std::mem::take(&mut self.gray);
         frame.render_gray_u16_lut(curve, region, lut, &mut gray);
         self.apply(&mut gray, w, h, ops);
-        out.extend(gray.iter().flat_map(|&g| [g, g, g]));
+        out.resize(gray.len() * 3, 0);
+        out.par_chunks_exact_mut(3)
+            .zip(&gray[..])
+            .for_each(|(px, &g)| px.fill(g));
+        self.gray = gray;
     }
 
     /// The instance of `op` built for `(w, h)` and `params`, reusing a cached

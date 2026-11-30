@@ -27,7 +27,7 @@ pub use loader::{
     decode_file, load, load_entry, load_ready, load_sequence, load_sequence_ready, PageTable,
     SeqReader,
 };
-pub use render::{Region, RgbaSink, ToneLut};
+pub use render::{expand_gray16, Region, RgbaSink, ToneLut};
 pub use source::{DecodeReq, Media, TiffEntry};
 pub use stats::{combine_frames, reduce_frames, HistData, Reduce, RegionStats};
 pub use video::VideoReader;

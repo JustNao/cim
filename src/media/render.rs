@@ -210,11 +210,48 @@ impl FrameData {
         out: &mut Vec<u16>,
     ) {
         let grid = region.grid(self, 1);
-        out.clear();
-        out.reserve(region.texels());
 
-        // First channel of each sampled pixel, row-wise over the grid.
-        fn fill<T: Copy>(out: &mut Vec<u16>, v: &[T], grid: Grid, map: impl Fn(T) -> u16) {
+        // First channel of each sampled pixel, in output order. Past
+        // [`PAR_MIN_PX`] the work splits across cores like [`fill_lut`]'s: the
+        // whole image at full resolution as one contiguous run by pixel index,
+        // anything else (a decimated image, an adaptive region) by output row.
+        // Either way each output sample is the same `map` of the same source
+        // sample, so the split can't change a value.
+        //
+        // `out` is the caller's reused buffer (`PaneOps` keeps one per pane), so
+        // it isn't cleared up front: `collect_into_vec` and `resize` keep its
+        // allocation, and a resize to the length it already has writes nothing.
+        fn fill<T: Copy + Sync>(
+            out: &mut Vec<u16>,
+            v: &[T],
+            grid: Grid,
+            map: impl Fn(T) -> u16 + Sync,
+        ) {
+            let px = grid.ow * grid.oh;
+            let par = px >= PAR_MIN_PX;
+            if grid.contiguous() && grid.ch == 1 {
+                let src = &v[..px];
+                if par {
+                    src.par_iter().map(|&s| map(s)).collect_into_vec(out);
+                } else {
+                    out.clear();
+                    out.extend(src.iter().map(|&s| map(s)));
+                }
+                return;
+            }
+            if par {
+                out.resize(px, 0);
+                out.par_chunks_exact_mut(grid.ow)
+                    .enumerate()
+                    .for_each(|(oy, row)| {
+                        for (d, s) in row.iter_mut().zip(grid.row(v, oy)) {
+                            *d = map(s[0]);
+                        }
+                    });
+                return;
+            }
+            out.clear();
+            out.reserve(px);
             for oy in 0..grid.oh {
                 out.extend(grid.row(v, oy).map(|s| map(s[0])));
             }
@@ -592,6 +629,23 @@ pub trait RgbaSink {
 /// A full-resolution pane worth parallelising is orders of magnitude past this,
 /// and a decimated one never reaches the parallel path at all.
 const PAR_MIN_PX: usize = 1 << 20;
+
+/// Expand the operators' processed **16-bit grey** (`gray`, one sample per
+/// output pixel) to the display image in `out`, each sample downscaled to its
+/// top 8 bits — the last pass of `imageproc::PaneOps::render_display`.
+///
+/// Goes through the sink's run / parallel entry points rather than pixel by
+/// pixel, for the reasons [`RgbaSink::extend_gray`] and [`RgbaSink::par_gray`]
+/// give; the serial and parallel paths apply the same per-sample map, so they
+/// produce identical images.
+pub fn expand_gray16<S: RgbaSink>(gray: &[u16], out: &mut S) {
+    let to8 = |&s: &u16| (s >> 8) as u8;
+    if gray.len() >= PAR_MIN_PX && out.par_gray(gray.par_iter().map(to8)) {
+        return;
+    }
+    out.begin(gray.len());
+    out.extend_gray(gray.iter().map(to8));
+}
 
 impl RgbaSink for Vec<u8> {
     #[inline]
@@ -1239,5 +1293,89 @@ mod tests {
         );
         assert_eq!([flat[0], flat[1], flat[2]], [flat[4], flat[5], flat[6]]);
         assert_eq!([flat[4], flat[5], flat[6]], [flat[8], flat[9], flat[10]]);
+    }
+
+    /// Run `f` inside a rayon pool of exactly `threads` threads.
+    fn with_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("build pool")
+            .install(f)
+    }
+
+    /// The operators' 16-bit input must not depend on how the render is split:
+    /// the whole image (one contiguous run by pixel index), a decimated image
+    /// and an adaptive region (both by output row) all equal a naive per-pixel
+    /// reference at every thread count — and so does a region small enough to
+    /// stay serial. Each render goes into a reused buffer holding stale, longer
+    /// contents, which is how `PaneOps` calls it, so a pass that left a stale
+    /// sample behind (or kept the old length) fails here too.
+    #[test]
+    fn gray16_render_is_independent_of_the_split() {
+        use crate::media::ToneLut;
+        // Past `PAR_MIN_PX` whole, decimated ×2 and as the region below.
+        const N: usize = 2100;
+        let samples = crate::testutil::gray16_page(N, N, 5);
+        let frame = FrameData::new([N, N], 1, Samples::U16(samples.clone()));
+        let curve = Curve::linear(300.0, 61000.0);
+        let tab = ToneLut::default().map16(curve, false, 1 << 16).to_vec();
+        for region in [
+            Region::whole([N, N], 1),
+            Region::whole([N, N], 2),
+            Region {
+                origin: [7, 3],
+                out: [1500, 1400],
+                step: 1,
+            },
+            Region {
+                origin: [1, 2],
+                out: [30, 20],
+                step: 3,
+            },
+        ] {
+            let Region { origin, out, step } = region;
+            let reference: Vec<u16> = (0..out[1])
+                .flat_map(|oy| {
+                    (0..out[0]).map(move |ox| (origin[1] + oy * step) * N + origin[0] + ox * step)
+                })
+                .map(|i| tab[samples[i] as usize])
+                .collect();
+            for threads in [1, 2, 4, 8] {
+                let mut got = vec![0xABCD; N * N + 5];
+                let mut lut = ToneLut::default();
+                with_threads(threads, || {
+                    frame.render_gray_u16_lut(curve, region, &mut lut, &mut got)
+                });
+                assert!(got == reference, "{region:?} at {threads} threads");
+            }
+        }
+    }
+
+    /// The operator output's expansion to the display image keeps each sample's
+    /// top 8 bits as an opaque grey, identically on the serial byte sink and the
+    /// parallel `Color32` one, above and below `PAR_MIN_PX`.
+    #[test]
+    fn gray16_expansion_keeps_the_top_byte() {
+        use eframe::egui::Color32;
+        for len in [37, super::PAR_MIN_PX + 17] {
+            let gray: Vec<u16> = (0..len).map(|i| (i * 131 % 65536) as u16).collect();
+            let top = |g: &u16| (g >> 8) as u8;
+
+            let mut bytes = vec![9u8; 3];
+            super::expand_gray16(&gray, &mut bytes);
+            let want: Vec<u8> = gray
+                .iter()
+                .flat_map(|g| [top(g), top(g), top(g), 255])
+                .collect();
+            assert!(bytes == want, "bytes, {len} px");
+
+            let want: Vec<Color32> = gray.iter().map(|g| Color32::from_gray(top(g))).collect();
+            for threads in [1, 4] {
+                let mut px = vec![Color32::RED; 3];
+                with_threads(threads, || super::expand_gray16(&gray, &mut px));
+                assert!(px == want, "Color32, {len} px, {threads} threads");
+            }
+        }
     }
 }

@@ -1015,10 +1015,10 @@ impl CimApp {
             let t = debug.then(std::time::Instant::now);
             // Rendered straight into egui's pixel type (see `media::RgbaSink`):
             // the buffer *becomes* the texture's `ColorImage`, so there's no
-            // conversion pass between the tone map and the upload. Taking it
-            // leaves the scratch empty — it's re-grown by the next render, which
-            // reserves exactly once and writes every pixel once.
-            let mut pixels = std::mem::take(&mut self.render_scratch);
+            // conversion pass between the tone map and the upload, and nothing
+            // to reuse: the buffer leaves with the texture. The render reserves
+            // exactly once and writes every pixel once.
+            let mut pixels = Vec::new();
             // On the budgeted pool: an undecimated render of this size splits
             // across cores (`media::render`), and this is the *synchronous* path
             // on the UI thread, so it must draw from the instance's share rather
