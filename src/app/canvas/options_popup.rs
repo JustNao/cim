@@ -206,29 +206,14 @@ impl CimApp {
                                             }
                                         }
                                     });
-                                // The ⚙ beside an operator tone opens its parameters
-                                // panel, docked to this one — offered when the
-                                // library exports its parameters.
-                                if let Some(op) = super::op_params_panel::tunable_op(contrast) {
-                                    let tunable = crate::imageproc::schema(op).is_some();
-                                    if ui
-                                        .add_enabled(
-                                            tunable,
-                                            egui::Button::new("⚙").selected(self.op_panel.show),
-                                        )
-                                        .on_hover_text(t!("op_params.open_hover", op = op.name()))
-                                        .on_disabled_hover_text(t!(
-                                            "op_params.unavailable",
-                                            op = op.name()
-                                        ))
-                                        .clicked()
-                                    {
-                                        self.op_panel.show = !self.op_panel.show;
-                                    }
-                                }
                             });
                             ui.end_row();
 
+                            // An operator tone's preset, right under it like
+                            // Linear's clip, with the ⚙ for its parameters panel.
+                            if let Some(op) = super::op_params_panel::tunable_op(contrast) {
+                                self.draw_op_preset_row(ui, pane_id, op, &mut tone);
+                            }
                             draw_tone_options(ui, pane_id, contrast, &mut tone);
 
                             // The operator's real name when `proprietary.yaml` gives
@@ -567,8 +552,10 @@ fn draw_tone_options(ui: &mut egui::Ui, _pane_id: u64, mode: ContrastMode, tone:
             ui.end_row();
             draw_clip_and_share(ui, tone);
         }
-        // The operator tones' parameters have their own panel (the ⚙ beside the
-        // tone). Add a knob here: one row + a field on `ToneOptions`.
+        // The operator tones' preset row (and the ⚙ to their parameters panel)
+        // is drawn by the caller, which holds the app state it needs
+        // (`draw_op_preset_row`). Add a knob here: one row + a field on
+        // `ToneOptions`.
         ContrastMode::LutAlpha | ContrastMode::Boost => {}
         // Raw is the samples as they are: nothing to set.
         ContrastMode::Raw => {}
