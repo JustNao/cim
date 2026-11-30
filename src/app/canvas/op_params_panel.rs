@@ -34,6 +34,9 @@ pub(crate) struct OpPanel {
     save_name: Option<String>,
     /// A field just opened (rename or Save as) and should take the focus once.
     focus: bool,
+    /// The width the parameter list measured last frame, which the panel grows
+    /// to (never below `PANEL_W`) so a long list parameter fits on its row.
+    list_w: f32,
 }
 
 /// The operator a tone runs, when it is one with tunable parameters.
@@ -104,11 +107,12 @@ impl CimApp {
         let Some(schema) = crate::imageproc::schema(op) else {
             return;
         };
+        let width = PANEL_W.max(self.op_panel.list_w);
         egui::Area::new(Id::new("op_params_panel"))
-            .fixed_pos(dock_beside(ctx, panel, PANEL_W))
+            .fixed_pos(dock_beside(ctx, panel, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_width(PANEL_W);
+                    ui.set_width(width);
                     self.draw_op_params(ui, idx, op, &schema);
                 });
             });
@@ -319,13 +323,12 @@ impl CimApp {
         // ---- Parameters ----------------------------------------------------
         let mut commit = false;
         let mut edited = false;
-        // Both ways: a list parameter stays on one row (below), so a long one
-        // scrolls sideways rather than being clipped at the panel edge.
-        egui::ScrollArea::both()
+        let mut list_w = 0.0;
+        egui::ScrollArea::vertical()
             .max_height(LIST_MAX_H)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                egui::Grid::new(("op_params_grid", pane_id, op.id()))
+                let grid = egui::Grid::new(("op_params_grid", pane_id, op.id()))
                     .num_columns(2)
                     .spacing([8.0, 4.0])
                     .striped(true)
@@ -391,7 +394,15 @@ impl CimApp {
                             ui.end_row();
                         }
                     });
+                // The list sizes itself to its rows; the panel follows (next
+                // frame), leaving room for the vertical scroll bar.
+                let sp = &ui.spacing().scroll;
+                list_w = grid.response.rect.width() + sp.bar_width + sp.bar_outer_margin;
             });
+        if (list_w - self.op_panel.list_w).abs() > 0.5 {
+            self.op_panel.list_w = list_w;
+            ui.ctx().request_repaint();
+        }
         for p in &schema.params {
             for v in &mut values[p.offset..p.offset + p.len] {
                 *v = p.clamp(*v);
