@@ -75,3 +75,11 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Shipped builds: optimise across crate boundaries (LTO) and as one unit, so the
+# per-pixel loops around the operators inline egui / rayon / std helpers. Slower
+# to build, which only CI pays. Unwinding is kept: a worker-thread panic stays
+# survivable rather than aborting the app.
+[profile.release]
+lto = "fat"
+codegen-units = 1
