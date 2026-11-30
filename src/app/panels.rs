@@ -680,6 +680,7 @@ impl CimApp {
                         row(ui, t!("debug.stage_decode"), &m.decode);
                         row(ui, t!("debug.stage_render"), &m.lut);
                         row(ui, t!("debug.stage_operators"), &m.operators);
+                        row(ui, t!("debug.stage_expand"), &m.expand);
                         row(ui, t!("debug.stage_upload"), &m.upload);
                         row(ui, t!("debug.stage_update"), &m.frame);
                     });

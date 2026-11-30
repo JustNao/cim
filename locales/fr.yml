@@ -378,6 +378,7 @@ debug.stage_read: Lecture
 debug.stage_decode: Décodage
 debug.stage_render: Rendu
 debug.stage_operators: Opérateurs externes
+debug.stage_expand: Sortie des opérateurs en RGBA
 debug.stage_upload: Envoi de la texture
 debug.stage_update: Mise à jour globale
 debug.regions: "Régions adaptatives : %{mb} Mio de textures en cache"

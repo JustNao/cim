@@ -81,6 +81,9 @@ pub struct RenderDone {
     pub lut_time: std::time::Duration,
     /// Proprietary-operator `apply` time (zero when no operator ran).
     pub ops_time: std::time::Duration,
+    /// Expanding the operators' 16-bit grey to the display image (zero when no
+    /// operator ran).
+    pub expand_time: std::time::Duration,
 }
 
 /// Render straight into egui's packed pixel type, skipping the RGBA-bytes
@@ -231,7 +234,7 @@ impl Worker {
         // renders the same tail into a byte buffer instead (see `RgbaSink`).
         // Whole image or region, full resolution or decimated, it is one call:
         // `Region` carries the difference.
-        let (lut_time, ops_time) =
+        let times =
             self.ops
                 .render_display(&job.data, job.tone, job.region, &mut self.lut, &mut pixels);
         let image = eframe::egui::ColorImage {
@@ -246,8 +249,9 @@ impl Worker {
             native,
             region: job.region,
             target: job.target,
-            lut_time,
-            ops_time,
+            lut_time: times.lut,
+            ops_time: times.ops,
+            expand_time: times.expand,
         }
     }
 }
