@@ -19,8 +19,6 @@ use crate::op_params::{self, Origin, Schema, Sel};
 
 /// The panel's width (it is an `Area`, so it is exactly this wide).
 const PANEL_W: f32 = 320.0;
-/// How tall the parameter list may grow before it scrolls.
-const LIST_MAX_H: f32 = 420.0;
 
 /// The panel's state on [`CimApp`].
 #[derive(Default)]
@@ -426,81 +424,74 @@ impl CimApp {
         let mut commit = false;
         let mut edited = false;
         let mut list_w = 0.0;
-        egui::ScrollArea::vertical()
-            .max_height(LIST_MAX_H)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                let grid = egui::Grid::new(("op_params_grid", pane_id, op.id()))
-                    .num_columns(2)
-                    .spacing([8.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for p in &schema.params {
-                            let range = match (p.min.is_finite(), p.max.is_finite()) {
-                                (true, true) => {
-                                    t!("op_params.range", min = p.min, max = p.max).into_owned()
-                                }
-                                (true, false) => {
-                                    t!("op_params.range_min", min = p.min).into_owned()
-                                }
-                                (false, true) => {
-                                    t!("op_params.range_max", max = p.max).into_owned()
-                                }
-                                (false, false) => String::new(),
-                            };
-                            let label = ui.label(&p.key);
-                            if !range.is_empty() {
-                                label.on_hover_text(&range);
+        // Every parameter, always: no scroll area, the panel is as tall as
+        // its list (and as wide, below).
+        ui.scope(|ui| {
+            let grid = egui::Grid::new(("op_params_grid", pane_id, op.id()))
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for p in &schema.params {
+                        let range = match (p.min.is_finite(), p.max.is_finite()) {
+                            (true, true) => {
+                                t!("op_params.range", min = p.min, max = p.max).into_owned()
                             }
-                            // One row per parameter: a wrapped list read as two
-                            // parameters, its third value under the first.
-                            ui.horizontal(|ui| {
-                                for v in &mut values[p.offset..p.offset + p.len] {
-                                    let lo = if p.min.is_finite() {
-                                        p.min
-                                    } else {
-                                        f64::NEG_INFINITY
-                                    };
-                                    let hi = if p.max.is_finite() {
-                                        p.max
-                                    } else {
-                                        f64::INFINITY
-                                    };
-                                    let speed = if p.int {
-                                        0.25
-                                    } else if p.min.is_finite() && p.max.is_finite() {
-                                        (p.max - p.min) / 500.0
-                                    } else {
-                                        (v.abs() / 100.0).max(0.001)
-                                    };
-                                    let mut drag =
-                                        egui::DragValue::new(v).speed(speed).range(lo..=hi);
-                                    if p.int {
-                                        drag = drag.fixed_decimals(0);
-                                    }
-                                    let r = ui.add(drag);
-                                    if r.changed() {
-                                        edited = true;
-                                    }
-                                    // A drag is released, a typed value confirmed,
-                                    // or a one-off change (arrow key) made outside
-                                    // a drag or an edit.
-                                    if r.drag_stopped()
-                                        || r.lost_focus()
-                                        || (r.changed() && !r.dragged() && !r.has_focus())
-                                    {
-                                        commit = true;
-                                    }
-                                }
-                            });
-                            ui.end_row();
+                            (true, false) => t!("op_params.range_min", min = p.min).into_owned(),
+                            (false, true) => t!("op_params.range_max", max = p.max).into_owned(),
+                            (false, false) => String::new(),
+                        };
+                        let label = ui.label(&p.key);
+                        if !range.is_empty() {
+                            label.on_hover_text(&range);
                         }
-                    });
-                // The list sizes itself to its rows; the panel follows (next
-                // frame), leaving room for the vertical scroll bar.
-                let sp = &ui.spacing().scroll;
-                list_w = grid.response.rect.width() + sp.bar_width + sp.bar_outer_margin;
-            });
+                        // One row per parameter: a wrapped list read as two
+                        // parameters, its third value under the first.
+                        ui.horizontal(|ui| {
+                            for v in &mut values[p.offset..p.offset + p.len] {
+                                let lo = if p.min.is_finite() {
+                                    p.min
+                                } else {
+                                    f64::NEG_INFINITY
+                                };
+                                let hi = if p.max.is_finite() {
+                                    p.max
+                                } else {
+                                    f64::INFINITY
+                                };
+                                let speed = if p.int {
+                                    0.25
+                                } else if p.min.is_finite() && p.max.is_finite() {
+                                    (p.max - p.min) / 500.0
+                                } else {
+                                    (v.abs() / 100.0).max(0.001)
+                                };
+                                let mut drag = egui::DragValue::new(v).speed(speed).range(lo..=hi);
+                                if p.int {
+                                    drag = drag.fixed_decimals(0);
+                                }
+                                let r = ui.add(drag);
+                                if r.changed() {
+                                    edited = true;
+                                }
+                                // A drag is released, a typed value confirmed,
+                                // or a one-off change (arrow key) made outside
+                                // a drag or an edit.
+                                if r.drag_stopped()
+                                    || r.lost_focus()
+                                    || (r.changed() && !r.dragged() && !r.has_focus())
+                                {
+                                    commit = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+            // The list sizes itself to its rows; the panel follows (next
+            // frame).
+            list_w = grid.response.rect.width();
+        });
         if (list_w - self.op_panel.list_w).abs() > 0.5 {
             self.op_panel.list_w = list_w;
             ui.ctx().request_repaint();
