@@ -709,7 +709,14 @@ impl CimApp {
             .first()
             .and_then(|&(idx, ..)| self.panes[idx].tex.front.as_ref())
         {
-            self.playback.shown.note(t.shown, now);
+            // A playback commit counts the steps it took (several when frames
+            // were skipped to keep the rate); any other new frame counts one.
+            let steps = if self.playback.prefetch.is_some() {
+                self.playback.prefetch_steps
+            } else {
+                1
+            };
+            self.playback.shown.note(t.shown, steps, now);
         }
         // A committed playback step advances the transport's playhead to the frame
         // we just showed — so the counter and the image stay on the same frame.

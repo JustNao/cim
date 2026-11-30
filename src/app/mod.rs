@@ -647,6 +647,10 @@ struct Playback {
     /// the swap and applies it), so the frame counter never runs ahead of the
     /// image and all panes flip in step. `None` when idle / paused / seeking.
     prefetch: Option<usize>,
+    /// How many playback steps `prefetch` stands for: more than one when the
+    /// display can't keep up and frames are skipped (`advance_playback`), so the
+    /// Hz readout counts the rate the sequence plays at, not just the commits.
+    prefetch_steps: usize,
     /// The rate new frames actually reach the screen, for the frame bar's Hz
     /// readout — against `fps`, the rate asked for.
     shown: ShownRate,
@@ -660,35 +664,44 @@ struct ShownRate {
     /// The frame the last commit showed, so a re-render of the same frame (a
     /// tone change, a pan) doesn't count.
     last: Option<usize>,
-    /// When each new frame landed, within the window.
-    times: VecDeque<f64>,
+    /// When each new frame landed, within the window, and how many playback
+    /// steps it advanced (more than one when skipping to keep the rate).
+    times: VecDeque<(f64, usize)>,
 }
 
 impl ShownRate {
     const WINDOW: f64 = 1.0;
 
-    /// A commit put `frame` on screen at `now`.
-    fn note(&mut self, frame: usize, now: f64) {
+    /// A commit put `frame` on screen at `now`, `steps` playback steps on.
+    fn note(&mut self, frame: usize, steps: usize, now: f64) {
         if self.last != Some(frame) {
             self.last = Some(frame);
-            self.times.push_back(now);
+            self.times.push_back((now, steps.max(1)));
         }
         self.trim(now);
     }
 
     fn trim(&mut self, now: f64) {
-        while self.times.front().is_some_and(|&t| now - t > Self::WINDOW) {
+        while self
+            .times
+            .front()
+            .is_some_and(|&(t, _)| now - t > Self::WINDOW)
+        {
             self.times.pop_front();
         }
     }
 
-    /// Frames per second over the window at `now`: the intervals between the
-    /// frames that landed in it (not a bare count, which only moves in whole
-    /// steps); zero with fewer than two.
+    /// Playback steps per second over the window at `now`: the steps taken
+    /// between the first and last frames that landed in it, over the time
+    /// between them (not a bare count, which only moves in whole steps); zero
+    /// with fewer than two frames.
     fn hz(&mut self, now: f64) -> f32 {
         self.trim(now);
         match (self.times.front(), self.times.back()) {
-            (Some(&a), Some(&b)) if b > a => ((self.times.len() - 1) as f64 / (b - a)) as f32,
+            (Some(&(a, _)), Some(&(b, _))) if b > a => {
+                let steps: usize = self.times.iter().skip(1).map(|&(_, n)| n).sum();
+                (steps as f64 / (b - a)) as f32
+            }
             _ => 0.0,
         }
     }
@@ -706,6 +719,7 @@ impl Default for Playback {
             last_tick: None,
             fast_forward: 1,
             prefetch: None,
+            prefetch_steps: 1,
             shown: ShownRate::default(),
         }
     }
@@ -2962,7 +2976,28 @@ fn region_view(reg: Rect) -> ViewTransform {
 
 #[cfg(test)]
 mod tests {
-    use super::limit_by_frontiers;
+    use super::{limit_by_frontiers, ShownRate};
+
+    /// The Hz readout counts playback steps, not commits: 60 commits a second
+    /// that each skip to keep 150 fps read as ~150 Hz, and a re-render of the
+    /// frame already shown doesn't count at all.
+    #[test]
+    fn shown_rate_counts_skipped_steps() {
+        let mut r = ShownRate::default();
+        for k in 0..60 {
+            let steps = if k % 2 == 0 { 2 } else { 3 }; // 2.5 per commit on average
+            r.note(k, steps, k as f64 / 60.0);
+            r.note(k, steps, k as f64 / 60.0 + 0.001); // same frame again
+        }
+        let hz = r.hz(59.0 / 60.0);
+        assert!((145.0..=155.0).contains(&hz), "{hz}");
+
+        let mut plain = ShownRate::default();
+        for k in 0..30 {
+            plain.note(k, 1, k as f64 / 30.0);
+        }
+        assert!((plain.hz(29.0 / 30.0) - 30.0).abs() < 0.5);
+    }
 
     /// A short, fully-discovered Control beside longer sequences still
     /// discovering their length: they already cover its every frame, so the
