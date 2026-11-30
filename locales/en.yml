@@ -361,6 +361,7 @@ debug.stage_read: Read
 debug.stage_decode: Decode
 debug.stage_render: Render
 debug.stage_operators: Custom operators
+debug.stage_expand: Operator output to RGBA
 debug.stage_upload: Texture upload
 debug.stage_update: Global update
 debug.regions: "Adaptive regions: %{mb} MiB of cached textures"

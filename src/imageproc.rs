@@ -571,6 +571,17 @@ impl Ops {
     }
 }
 
+/// Where [`PaneOps::render_display`]'s time went, for the `CIM_DEBUG` profiler:
+/// the tone map (`lut` — the 8-bit render, or the operators' 16-bit input),
+/// the operators' `apply`, and the expansion of their 16-bit grey back to the
+/// display RGBA. The last two are zero when no operator ran.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct TailTimes {
+    pub lut: std::time::Duration,
+    pub ops: std::time::Duration,
+    pub expand: std::time::Duration,
+}
+
 /// One live proprietary operator instance: the opaque C++ handle from `create`,
 /// the `(width, height)` it was built for, and the fn pointers to drive/free it.
 /// Owned by a single pane's worker thread; `Drop` frees the handle on that thread.
@@ -678,8 +689,8 @@ impl PaneOps {
     /// RGBA. A Colormap `tone` false-colours through its palette; otherwise, with
     /// no operator active, this is the plain LUT render.
     ///
-    /// Returns `(lut_time, ops_time)` for the `CIM_DEBUG` profiler (`ops_time`
-    /// is zero on the plain path). This is the **one** implementation of the
+    /// Returns the stage timings for the `CIM_DEBUG` profiler ([`TailTimes`];
+    /// `ops` and `expand` are zero on the plain path). This is the **one** implementation of the
     /// heavy render tail, shared by the live render worker
     /// (`renderer::Worker::render`) and export (`export::ExportPane::render`), so
     /// the two produce identical pixels.
@@ -698,8 +709,8 @@ impl PaneOps {
         region: crate::media::Region,
         lut: &mut crate::media::ToneLut,
         out: &mut S,
-    ) -> (std::time::Duration, std::time::Duration) {
-        use std::time::{Duration, Instant};
+    ) -> TailTimes {
+        use std::time::Instant;
         let Display { curve, ops, .. } = tone;
         // Colormap first: it is a display-only tone, so no operator runs under
         // it. The caller has already checked `uses_colormap` (mono, non-mask),
@@ -707,12 +718,18 @@ impl PaneOps {
         if let Some(pal) = tone.palette {
             let t = Instant::now();
             frame.render_cmap(curve, region, pal, lut, out);
-            return (t.elapsed(), Duration::ZERO);
+            return TailTimes {
+                lut: t.elapsed(),
+                ..TailTimes::default()
+            };
         }
         if !ops_active(frame, ops) {
             let t = Instant::now();
             frame.render_lut(curve, region, lut, out);
-            return (t.elapsed(), Duration::ZERO);
+            return TailTimes {
+                lut: t.elapsed(),
+                ..TailTimes::default()
+            };
         }
         let [w, h] = region.out;
         let mut gray = Vec::new();
@@ -723,11 +740,16 @@ impl PaneOps {
         self.apply(&mut gray, w, h, ops);
         let ops_time = t.elapsed();
         // Expand the processed grey back to 8-bit RGBA for the texture.
+        let t = Instant::now();
         out.begin(gray.len());
         for &s in &gray {
             out.push_gray((s >> 8) as u8);
         }
-        (lut_time, ops_time)
+        TailTimes {
+            lut: lut_time,
+            ops: ops_time,
+            expand: t.elapsed(),
+        }
     }
 
     /// [`render_display`](Self::render_display) at **16-bit**, for a

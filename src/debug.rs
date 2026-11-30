@@ -98,6 +98,9 @@ pub struct Metrics {
     pub lut: Stage,
     /// The proprietary operators (LUT_ALPHA / DETAILS_ENHANCED) `apply` call.
     pub operators: Stage,
+    /// Expanding the operators' 16-bit output back to the display RGBA (the
+    /// last pass of the operator render tail, after `operators`).
+    pub expand: Stage,
     /// Building the `ColorImage` and uploading it as a GPU texture.
     pub upload: Stage,
     /// The whole `update` call: input, decode/render bookkeeping, and building

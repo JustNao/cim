@@ -564,6 +564,9 @@ impl CimApp {
                 if !d.ops_time.is_zero() {
                     self.metrics.operators.record(d.ops_time);
                 }
+                if !d.expand_time.is_zero() {
+                    self.metrics.expand.record(d.expand_time);
+                }
             }
             // A viewport-region render lands in the region cache (it decorates
             // the base, never replacing it); a whole-image render is the pane's
