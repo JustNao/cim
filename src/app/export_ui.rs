@@ -714,14 +714,24 @@ impl CimApp {
         if self.export.range.is_none() && !self.current_at_end() {
             return true;
         }
-        let (_, end) = self.export_frames();
+        // The range as *asked for*, not `export_frames`' clamp to the known
+        // timeline: clamped, an end past the frontier became the frontier, so a
+        // range reaching beyond what was discovered read as complete and
+        // exported only its discovered part (`--export-frames 10,199` exported
+        // frame 10 alone).
+        let end = match self.export.range {
+            Some((_, e)) => e,
+            None => self.export_frames().1,
+        };
         // Frames are discovered contiguously, so a sequence covers the range once
         // it's at its true end, or has already found a frame at index `end`. A
         // still-discovering pane that hasn't reached `end` yet may still gain
         // frames within the range (changing what it shows there), so warn.
         self.export_participants().iter().any(|&i| {
             let m = &self.panes[i].media;
-            m.frame_count() > 1 && !m.at_end() && m.frame_count() <= end
+            // No `frame_count() > 1` test: a still is always `at_end`, and a
+            // TIFF that has found only its first page is a sequence all the same.
+            !m.at_end() && m.frame_count() <= end
         })
     }
 
@@ -1662,9 +1672,14 @@ impl CimApp {
                                             .range(0..=e0)
                                             .prefix(format!("{} ", t!("export.frames_from"))),
                                     );
+                                    // The bound admits an end beyond the discovered
+                                    // timeline rather than clamping it there: a
+                                    // range given on the command line (or kept
+                                    // while frames load) must survive being shown,
+                                    // and `export_frames` clamps at export time.
                                     ui.add(
                                         egui::DragValue::new(&mut e0)
-                                            .range(s0..=(tl - 1))
+                                            .range(s0..=(tl - 1).max(e))
                                             .prefix(format!("{} ", t!("export.frames_to"))),
                                     );
                                     self.export.range = Some((s0, e0));

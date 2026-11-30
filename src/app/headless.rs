@@ -309,4 +309,34 @@ mod tests {
             assert!(got.2 == want.2, "replayed pixels differ: {cmd}");
         }
     }
+
+    /// An `--export-frames` range reaching past what discovery has found so far
+    /// is discovered, not cut down to it: `10,199` used to read as complete as
+    /// soon as frame 10 was known and export that frame alone. LZW pages, so
+    /// the background offset scan can't measure the length up front.
+    #[test]
+    fn an_export_range_past_the_frontier_is_discovered() {
+        let dir = testutil::fixture_dir("headless_range");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16_lzw(&tif, &[[16, 8]; 40]);
+        let mut view = cli::ViewState::default();
+        view.export.range = Some(Some((3, 30)));
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            view,
+        );
+        app.headless = true;
+        app.show_chrome = false;
+        while app.panes.is_empty() {
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.timeline_len() <= 30, "the length is still undiscovered");
+        assert!(app.export_range_incomplete());
+        assert!(screen.prepare(&mut app, false));
+        assert_eq!(app.export_frames(), (3, 30));
+    }
 }
