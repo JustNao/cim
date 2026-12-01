@@ -1181,8 +1181,7 @@ disables only its own feature (`lut_alpha_available` / `boost_available` /
 
 **Operator parameters and presets (`op_params.rs`, `canvas/op_params_panel.rs`).** A
 library may also export the optional parameter ABI (`cim_<op>_param_*` / `_preset_*` /
-`_create_with`, all seven or none): its parameters (each a fixed-length float or int list)
-and its presets, copied once at load into an `op_params::Schema`
+`_create_with`, all seven or none): its parameters and its presets, copied once at load into an `op_params::Schema`
 (`imageproc::schema(op)`). An operator tone then gets a **Preset** row under LUT in the
 Transformations panel (`draw_op_preset_row` — library then user presets, so switching is one
 click), and the **⚙** right of it opens a panel docked to its right (`util::dock_beside`, shared with the export
@@ -1199,11 +1198,21 @@ drag isn't a storm of heavy constructions. `Ops::for_tone` is the one mapping fr
 same instances. User presets are saved by parameter **key** in `op_presets.json` beside the
 config (§12), so a library that reorders parameters still reads them; `--op-params` round-trips
 a pane's values (§11).
-**Version 2 of the parameter ABI is specified but not read yet** (`INTEGRATION_CPP.md`,
-`cpp/imageproc.h`: `cim_param_info2`, `preset_values2`, `create_with2`): each parameter is
-a variable number of elements of fixed `width`, with `CIM_SHAPE_ROWS` drawn as one panel
-row per element (`[l1 c1; l2 c2]`) and a `counts` array crossing beside the flat values.
-Libraries are told to keep exporting version 1 until cim prefers version 2.
+**A parameter is a variable number of elements** (`op_params::ParamInfo`): each element
+`width` numbers, float or int; the count bounded by `[min_count, max_count]` or **set by an
+int scalar** (`count_from` — `window_count` sizing `windows`). `Shape::List` draws one panel
+row (a scalar, a list, + / − at its end when it may resize); `Shape::Rows` one row per element
+(`[l1 c1; l2 c2]`), under its `col_names`, + / − per row unless driven. A value set
+(`op_params::Values`) holds each parameter's numbers flat; `flatten` hands the library a
+`counts` array beside them (`create_with(w, h, counts, nparams, values, n)`), and
+`preset_values` is called twice (size, then fill). **`Schema::normalize` is the one fix-up**
+every edit, user preset and replayed `--op-params` goes through — numbers clamped, counts
+clamped, a driven count following its driver (new elements: the default preset's, else a
+copy of the last) — and `Schema::fits` is what `ensure` checks before anything crosses. A
+parameter list `Schema::new` rejects loads the operator without parameters. Keys stay flat in
+`op_presets.json` and the view command (`windows=8/8/32/32`). The placeholder
+`cpp/lut_alpha.cpp` exercises every shape, and `the_placeholder_library_s_parameters_round_trip`
+loads it built (`CIM_TEST_OPS_DIR`, skipped when unset).
 
 **Off-thread live render (`RenderPool`, §5-ish).** For a heavy pane, `stage`
 computes a cheap parameter-only `tone_sig` (contrast/clip%/details/region), and

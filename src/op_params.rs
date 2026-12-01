@@ -2,10 +2,18 @@
 //! `cim_<op>_param_*` / `_preset_*` / `_create_with` ABI, `INTEGRATION_CPP.md`).
 //!
 //! An operator library that exports them describes its parameters as a
-//! [`Schema`] — each a fixed-length list of float or int values — plus its named
-//! presets. A pane picks values through its tone ([`OpParamSel`]), the render
-//! workers hand them to `create_with`, and the export does the same, so the view
-//! and the output agree.
+//! [`Schema`] plus its named presets. A parameter is a **variable number of
+//! elements**, each `width` numbers, float or int: a scalar is one element of
+//! width 1, a list `[x1 … xn]` `n` elements of width 1, and points
+//! `[l1 c1; l2 c2]` two elements of width 2 ([`Shape::Rows`], one panel row per
+//! element). An element count may be **driven by another parameter** — an int
+//! scalar such as `window_count` sizing `windows` ([`ParamInfo::count_from`]).
+//!
+//! A value set ([`Values`]) holds each parameter's numbers flat, in order, its
+//! element count being their number over `width`. A pane picks values through
+//! its tone ([`OpParamSel`]), the render workers hand them to `create_with`
+//! (flattened, with the counts beside them: [`flatten`]), and the export does
+//! the same, so the view and the output agree.
 //!
 //! **Values are interned** ([`intern`] / [`get`]): the tone options, the render
 //! job and the export plan carry only a [`ParamsRef`] — a hash of the values —
@@ -26,16 +34,33 @@ use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-/// One parameter: `len` values (a scalar when 1), float or int, bounded by
-/// `min`/`max` (`NaN` = unbounded), at `offset` in the flat value array.
-#[derive(Clone, Debug, PartialEq)]
+/// How the ⚙ panel lays a parameter out: its elements on **one** row
+/// (`CIM_SHAPE_LIST`, width 1 — a scalar or a list), or **one row per element**
+/// (`CIM_SHAPE_ROWS` — `[l1 c1; l2 c2]` is two rows).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    List,
+    Rows,
+}
+
+/// One parameter: elements of `width` numbers, between `min_count` and
+/// `max_count` of them (`None` = unbounded) — or exactly the value of the int
+/// scalar `count_from`, when another parameter drives the count. Every number
+/// is float or int and bounded by `min`/`max` (`NaN` = unbounded).
+#[derive(Clone, Debug)]
 pub struct ParamInfo {
     pub key: String,
     pub int: bool,
-    pub len: usize,
+    pub shape: Shape,
+    pub width: usize,
+    pub min_count: usize,
+    pub max_count: Option<usize>,
+    /// The index of the int scalar whose value is this parameter's count.
+    pub count_from: Option<usize>,
     pub min: f64,
     pub max: f64,
-    pub offset: usize,
+    /// `Rows` column labels (`lig`, `col`), `width` of them, or empty.
+    pub col_names: Vec<String>,
 }
 
 impl ParamInfo {
@@ -50,68 +75,174 @@ impl ParamInfo {
         }
         v
     }
+
+    /// `count` brought within the element-count bounds.
+    pub fn clamp_count(&self, count: usize) -> usize {
+        let count = count.max(self.min_count);
+        self.max_count.map_or(count, |m| count.min(m))
+    }
+
+    /// Whether this is a single number, fixed (one element of width 1) — what a
+    /// [`count_from`](Self::count_from) must name.
+    pub fn is_scalar(&self) -> bool {
+        self.width == 1 && self.min_count == 1 && self.max_count == Some(1)
+    }
+
+    /// Whether the user may add or remove elements: the count can vary and no
+    /// other parameter drives it.
+    pub fn resizable(&self) -> bool {
+        self.count_from.is_none() && self.max_count != Some(self.min_count)
+    }
 }
 
-/// A preset the library ships: its name and its flat values.
-#[derive(Clone, Debug, PartialEq)]
+/// Each parameter's numbers, flat and in order (`count × width` of them).
+pub type Values = Vec<Vec<f64>>;
+
+/// A preset the library ships: its name and its values.
+#[derive(Clone, Debug)]
 pub struct Preset {
     pub name: String,
-    pub values: Vec<f64>,
+    pub values: Values,
 }
 
 /// An operator library's parameters and presets, copied out of the library once
 /// at load (no string crosses the boundary later).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Schema {
     pub params: Vec<ParamInfo>,
     pub presets: Vec<Preset>,
     /// The preset plain `create` uses — what a pane with no selection shows.
     pub default: usize,
-    /// The flat value count, `Σ len`.
-    pub n: usize,
 }
 
 impl Schema {
-    /// Build from the parameter list `(key, int, len, min, max)` and presets,
-    /// computing offsets. `None` when it isn't usable: no parameter, no preset,
-    /// a zero-length parameter, a default out of range, or a preset whose value
-    /// count disagrees with the parameters.
-    pub fn new(
-        params: Vec<(String, bool, usize, f64, f64)>,
-        presets: Vec<Preset>,
-        default: usize,
-    ) -> Option<Self> {
-        let mut offset = 0;
-        let mut out = Vec::with_capacity(params.len());
-        for (key, int, len, min, max) in params {
-            if len == 0 {
-                return None;
-            }
-            out.push(ParamInfo {
-                key,
-                int,
-                len,
-                min,
-                max,
-                offset,
-            });
-            offset += len;
-        }
-        let ok = !out.is_empty()
-            && default < presets.len()
-            && presets.iter().all(|p| p.values.len() == offset);
-        ok.then_some(Schema {
-            params: out,
+    /// Build from the parameters and presets. `None` when it isn't usable: no
+    /// parameter or preset, a default out of range, a zero width, a list wider
+    /// than one, inverted count bounds, a `count_from` that isn't another int
+    /// scalar, or a preset that breaks any of it (see [`Schema::fits`]).
+    pub fn new(params: Vec<ParamInfo>, presets: Vec<Preset>, default: usize) -> Option<Self> {
+        let n = params.len();
+        let sound = |p: &ParamInfo, params: &[ParamInfo]| {
+            p.width >= 1
+                && (p.shape == Shape::Rows || p.width == 1)
+                && p.max_count.is_none_or(|m| m >= p.min_count)
+                && (p.col_names.is_empty() || p.col_names.len() == p.width)
+                && p.count_from.is_none_or(|d| {
+                    d < n
+                        && params[d].int
+                        && params[d].is_scalar()
+                        && params[d].count_from.is_none()
+                })
+        };
+        let schema = Schema {
+            params,
             presets,
             default,
-            n: offset,
-        })
+        };
+        let ok = n > 0
+            && schema.params.iter().all(|p| sound(p, &schema.params))
+            && schema.default < schema.presets.len()
+            && schema.presets.iter().all(|p| schema.fits(&p.values));
+        ok.then_some(schema)
+    }
+
+    /// Whether `values` is a valid set: one entry per parameter, a whole number
+    /// of elements each, every count within its bounds and equal to its driver's
+    /// value, every number within its bounds.
+    pub fn fits(&self, values: &Values) -> bool {
+        values.len() == self.params.len()
+            && self.params.iter().zip(values).all(|(p, v)| {
+                let count = v.len() / p.width;
+                v.len() % p.width == 0
+                    && p.clamp_count(count) == count
+                    && p.count_from
+                        .is_none_or(|d| self.driven_count(values, d) == Some(count))
+                    && v.iter().all(|&x| p.clamp(x) == x)
+            })
+    }
+
+    /// The count driver `d`'s value as an element count.
+    fn driven_count(&self, values: &Values, d: usize) -> Option<usize> {
+        let x = *values.get(d)?.first()?;
+        (x >= 0.0).then_some(x as usize)
     }
 
     /// The default preset's values.
-    pub fn default_values(&self) -> &[f64] {
+    pub fn default_values(&self) -> &Values {
         &self.presets[self.default].values
     }
+
+    /// `values` made valid, keeping as much of it as it can: numbers clamped,
+    /// each count clamped to its bounds — or set to its driver's (clamped) value
+    /// — by dropping trailing elements or adding new ones. A new element is the
+    /// default preset's element at that position when it has one, else a copy of
+    /// the last, else each number's lower bound (or 0). What every edit and
+    /// every value read from outside (a user preset, the view command) goes
+    /// through, so a pane only ever holds a set [`fits`](Self::fits) accepts.
+    pub fn normalize(&self, mut values: Values) -> Values {
+        values.resize(self.params.len(), Vec::new());
+        // Drivers first: a dependent's count reads its driver's final value.
+        for pass in [false, true] {
+            for (i, p) in self.params.iter().enumerate() {
+                if p.count_from.is_some() != pass {
+                    continue;
+                }
+                let have = values[i].len() / p.width;
+                let want = match p.count_from {
+                    Some(d) => {
+                        let n = self.driven_count(&values, d).unwrap_or(0);
+                        let n = p.clamp_count(n);
+                        // Write a clamped count back to the driver, so the two agree.
+                        if self.driven_count(&values, d) != Some(n) {
+                            values[d] = vec![self.params[d].clamp(n as f64)];
+                        }
+                        p.clamp_count(self.driven_count(&values, d).unwrap_or(0))
+                    }
+                    None => p.clamp_count(have),
+                };
+                values[i] = self.resize(i, std::mem::take(&mut values[i]), want);
+            }
+        }
+        values
+    }
+
+    /// Parameter `i`'s numbers `v` brought to `count` elements — dropping
+    /// trailing ones, or adding the default preset's element at that position,
+    /// else a copy of the last, else each number's lower bound (or 0) — and
+    /// clamped. What [`normalize`](Self::normalize) resizes with, and the ⚙
+    /// panel's + adds with. `count` is taken as given (not clamped).
+    pub fn resize(&self, i: usize, mut v: Vec<f64>, count: usize) -> Vec<f64> {
+        let p = &self.params[i];
+        let w = p.width;
+        v.truncate((v.len() / w).min(count) * w);
+        for e in v.len() / w..count {
+            let def = &self.default_values()[i];
+            let elem: Vec<f64> = if def.len() >= (e + 1) * w {
+                def[e * w..(e + 1) * w].to_vec()
+            } else if v.len() >= w {
+                v[v.len() - w..].to_vec()
+            } else {
+                vec![if p.min.is_finite() { p.min } else { 0.0 }; w]
+            };
+            v.extend(elem);
+        }
+        for x in &mut v {
+            *x = p.clamp(*x);
+        }
+        v
+    }
+}
+
+/// `values` as the library receives them: each parameter's element count, and
+/// every number in one flat array.
+pub fn flatten(schema: &Schema, values: &Values) -> (Vec<usize>, Vec<f64>) {
+    let counts = schema
+        .params
+        .iter()
+        .zip(values)
+        .map(|(p, v)| v.len() / p.width)
+        .collect();
+    (counts, values.concat())
 }
 
 /// Interned parameter values: the hash of the value bits. Equal values intern
@@ -119,30 +250,33 @@ impl Schema {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ParamsRef(u64);
 
-static TABLE: RwLock<Option<HashMap<u64, Arc<[f64]>>>> = RwLock::new(None);
+static TABLE: RwLock<Option<HashMap<u64, Arc<Values>>>> = RwLock::new(None);
 
-fn hash_values(values: &[f64]) -> u64 {
+fn hash_values(values: &Values) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     values.len().hash(&mut h);
-    for v in values {
-        v.to_bits().hash(&mut h);
+    for p in values {
+        p.len().hash(&mut h);
+        for v in p {
+            v.to_bits().hash(&mut h);
+        }
     }
     h.finish()
 }
 
 /// Intern `values`, returning their reference.
-pub fn intern(values: &[f64]) -> ParamsRef {
+pub fn intern(values: &Values) -> ParamsRef {
     let key = hash_values(values);
     let mut table = TABLE.write().unwrap();
     table
         .get_or_insert_with(HashMap::new)
         .entry(key)
-        .or_insert_with(|| values.into());
+        .or_insert_with(|| Arc::new(values.clone()));
     ParamsRef(key)
 }
 
 /// The values behind a reference.
-pub fn get(r: ParamsRef) -> Option<Arc<[f64]>> {
+pub fn get(r: ParamsRef) -> Option<Arc<Values>> {
     TABLE.read().unwrap().as_ref()?.get(&r.0).cloned()
 }
 
@@ -189,46 +323,43 @@ impl OpParamSel {
     }
 }
 
-/// `values` by parameter key (for user presets and the view command).
-pub fn to_keys(schema: &Schema, values: &[f64]) -> BTreeMap<String, Vec<f64>> {
+/// `values` by parameter key, each flat (for user presets and the view
+/// command; the count is the length over the parameter's width).
+pub fn to_keys(schema: &Schema, values: &Values) -> BTreeMap<String, Vec<f64>> {
     schema
         .params
         .iter()
-        .filter_map(|p| {
-            let v = values.get(p.offset..p.offset + p.len)?;
-            Some((p.key.clone(), v.to_vec()))
-        })
+        .zip(values)
+        .map(|(p, v)| (p.key.clone(), v.clone()))
         .collect()
 }
 
-/// Flat values from values by key: a missing key (or one of the wrong length)
-/// takes the library default's value, an unknown key is dropped, and every
-/// value is clamped to its parameter's bounds.
-pub fn from_keys(schema: &Schema, keyed: &BTreeMap<String, Vec<f64>>) -> Vec<f64> {
-    let mut out = schema.default_values().to_vec();
-    for p in &schema.params {
-        if let Some(v) = keyed.get(&p.key).filter(|v| v.len() == p.len) {
-            for (slot, &x) in out[p.offset..p.offset + p.len].iter_mut().zip(v) {
-                *slot = p.clamp(x);
-            }
+/// Values from values by key: a missing key (or one that isn't a whole number
+/// of elements) takes the library default's value, an unknown key is dropped,
+/// and the result is [`normalize`](Schema::normalize)d — counts and numbers
+/// brought within their bounds, a driven count following its driver.
+pub fn from_keys(schema: &Schema, keyed: &BTreeMap<String, Vec<f64>>) -> Values {
+    let mut out = schema.default_values().clone();
+    for (p, slot) in schema.params.iter().zip(&mut out) {
+        if let Some(v) = keyed.get(&p.key).filter(|v| v.len() % p.width == 0) {
+            *slot = v.clone();
         }
     }
-    out
+    schema.normalize(out)
 }
 
 /// The view command's text for `values`: the parameters that differ from the
-/// library default, `KEY=v/v/v` joined by `,`. Empty when nothing differs.
-pub fn to_token(schema: &Schema, values: &[f64]) -> String {
+/// library default, `KEY=v/v/v` (flat — an element of width 2 is two numbers)
+/// joined by `,`. Empty when nothing differs.
+pub fn to_token(schema: &Schema, values: &Values) -> String {
     let def = schema.default_values();
     schema
         .params
         .iter()
-        .filter(|p| values[p.offset..p.offset + p.len] != def[p.offset..p.offset + p.len])
-        .map(|p| {
-            let v: Vec<String> = values[p.offset..p.offset + p.len]
-                .iter()
-                .map(|x| x.to_string())
-                .collect();
+        .zip(values.iter().zip(def))
+        .filter(|(_, (v, d))| v != d)
+        .map(|(p, (v, _))| {
+            let v: Vec<String> = v.iter().map(|x| x.to_string()).collect();
             format!("{}={}", p.key, v.join("/"))
         })
         .collect::<Vec<_>>()
@@ -243,8 +374,10 @@ pub fn parse_token(s: &str) -> Result<BTreeMap<String, Vec<f64>>, String> {
         let (k, v) = part
             .split_once('=')
             .ok_or_else(|| format!("expected KEY=VALUE, got {part:?}"))?;
+        // An empty value is a parameter with no elements.
         let vals = v
             .split('/')
+            .filter(|x| !x.trim().is_empty())
             .map(|x| {
                 x.trim()
                     .parse::<f64>()
@@ -344,21 +477,57 @@ impl UserPresets {
     }
 }
 
+/// A plain parameter for the tests: `width` 1 in one row, exactly `len`
+/// numbers when `len` is given, else any number of them.
+#[cfg(test)]
+pub fn test_param(key: &str, int: bool, len: Option<usize>, min: f64, max: f64) -> ParamInfo {
+    ParamInfo {
+        key: key.into(),
+        int,
+        shape: Shape::List,
+        width: 1,
+        min_count: len.unwrap_or(0),
+        max_count: len,
+        count_from: None,
+        min,
+        max,
+        col_names: Vec::new(),
+    }
+}
+
+/// `gamma` (float scalar), `output` (two ints), `window_count` (int scalar)
+/// and `windows` (`[lig col]` rows, as many as `window_count`).
 #[cfg(test)]
 pub fn test_schema() -> Schema {
+    let windows = ParamInfo {
+        shape: Shape::Rows,
+        width: 2,
+        min_count: 0,
+        max_count: Some(8),
+        count_from: Some(2),
+        col_names: vec!["lig".into(), "col".into()],
+        ..test_param("windows", true, None, 0.0, 4096.0)
+    };
     Schema::new(
         vec![
-            ("gamma".into(), false, 1, 0.1, 10.0),
-            ("output".into(), true, 2, 0.0, 65535.0),
+            test_param("gamma", false, Some(1), 0.1, 10.0),
+            test_param("output", true, Some(2), 0.0, 65535.0),
+            test_param("window_count", true, Some(1), 0.0, 8.0),
+            windows,
         ],
         vec![
             Preset {
                 name: "Standard".into(),
-                values: vec![1.0, 0.0, 65535.0],
+                values: vec![vec![1.0], vec![0.0, 65535.0], vec![1.0], vec![16.0, 16.0]],
             },
             Preset {
                 name: "Bright".into(),
-                values: vec![0.6, 0.0, 65535.0],
+                values: vec![
+                    vec![0.6],
+                    vec![0.0, 65535.0],
+                    vec![2.0],
+                    vec![8.0, 8.0, 32.0, 32.0],
+                ],
             },
         ],
         0,
@@ -372,66 +541,134 @@ mod tests {
 
     #[test]
     fn equal_values_intern_to_one_reference() {
-        let a = intern(&[1.0, 2.0]);
-        let b = intern(&[1.0, 2.0]);
-        let c = intern(&[1.0, 2.5]);
+        let a = intern(&vec![vec![1.0], vec![2.0]]);
+        let b = intern(&vec![vec![1.0], vec![2.0]]);
+        let c = intern(&vec![vec![1.0], vec![2.5]]);
+        // Same numbers, split differently between parameters: not the same set.
+        let d = intern(&vec![vec![1.0, 2.0], vec![]]);
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert_eq!(&*get(a).unwrap(), &[1.0, 2.0]);
-        assert_eq!(&*get(c).unwrap(), &[1.0, 2.5]);
+        assert_ne!(a, d);
+        assert_eq!(*get(a).unwrap(), vec![vec![1.0], vec![2.0]]);
     }
 
     #[test]
-    fn schema_computes_offsets_and_refuses_inconsistent_presets() {
+    fn schema_refuses_inconsistent_parameters_and_presets() {
         let s = test_schema();
-        assert_eq!(s.n, 3);
-        assert_eq!(s.params[1].offset, 1);
-        let bad = Schema::new(
-            vec![("g".into(), false, 2, f64::NAN, f64::NAN)],
-            vec![Preset {
-                name: "x".into(),
-                values: vec![1.0],
-            }],
-            0,
-        );
-        assert!(bad.is_none());
+        assert!(s.fits(s.default_values()));
+        let preset = |values| Preset {
+            name: "x".into(),
+            values,
+        };
+        let one = |p: ParamInfo, values| Schema::new(vec![p], vec![preset(values)], 0);
+        // A fixed-length list given the wrong count.
+        assert!(one(
+            test_param("g", false, Some(2), f64::NAN, f64::NAN),
+            vec![vec![1.0]]
+        )
+        .is_none());
+        // A list wider than one number per element.
+        let wide = ParamInfo {
+            width: 2,
+            ..test_param("g", false, None, f64::NAN, f64::NAN)
+        };
+        assert!(one(wide.clone(), vec![vec![1.0, 2.0]]).is_none());
+        // A rows parameter whose numbers aren't a whole number of elements.
+        let rows = ParamInfo {
+            shape: Shape::Rows,
+            ..wide
+        };
+        assert!(one(rows.clone(), vec![vec![1.0, 2.0, 3.0]]).is_none());
+        assert!(one(rows, vec![vec![1.0, 2.0, 3.0, 4.0]]).is_some());
+        // A preset whose driven count disagrees with its driver.
+        let mut bad = test_schema();
+        bad.presets[1].values[2] = vec![3.0];
+        assert!(Schema::new(bad.params.clone(), bad.presets, 0).is_none());
+        // A count driver that isn't an int scalar.
+        let mut params = test_schema().params;
+        params[3].count_from = Some(0); // `gamma`: a float
+        assert!(Schema::new(params, test_schema().presets, 0).is_none());
         assert!(Schema::new(vec![], vec![], 0).is_none());
+    }
+
+    /// The driver sizes the driven parameter: raising it adds elements (the
+    /// default's, else copies of the last), lowering it drops trailing ones, and
+    /// a driver past its dependent's bounds is pulled back to them.
+    #[test]
+    fn a_driven_count_follows_its_driver() {
+        let s = test_schema();
+        let mut v = s.presets[1].values.clone();
+        v[2] = vec![4.0];
+        let up = s.normalize(v);
+        assert_eq!(up[3], vec![8.0, 8.0, 32.0, 32.0, 32.0, 32.0, 32.0, 32.0]);
+        assert!(s.fits(&up));
+        let mut v = up;
+        v[2] = vec![1.0];
+        assert_eq!(s.normalize(v)[3], vec![8.0, 8.0]);
+        // From nothing, a new element is the default preset's.
+        let mut v = s.default_values().clone();
+        v[2] = vec![0.0];
+        let none = s.normalize(v);
+        assert!(none[3].is_empty() && s.fits(&none));
+        let mut v = none;
+        v[2] = vec![1.0];
+        assert_eq!(s.normalize(v)[3], vec![16.0, 16.0]);
+        // Numbers are clamped, ints rounded.
+        let mut v = s.default_values().clone();
+        v[3] = vec![-5.0, 9999.4];
+        assert_eq!(s.normalize(v)[3], vec![0.0, 4096.0]);
     }
 
     #[test]
     fn values_round_trip_by_key_with_missing_and_unknown_keys() {
         let s = test_schema();
-        let keyed = to_keys(&s, &[0.5, 10.0, 200.0]);
-        assert_eq!(from_keys(&s, &keyed), vec![0.5, 10.0, 200.0]);
-        // A missing key takes the default; an unknown key and a wrong-length
-        // list are dropped; values are clamped and ints rounded.
+        let v = s.presets[1].values.clone();
+        assert_eq!(from_keys(&s, &to_keys(&s, &v)), v);
+        // A missing key takes the default; an unknown key is dropped; values are
+        // clamped and ints rounded; numbers that aren't whole elements are refused.
         let mut partial = BTreeMap::new();
         partial.insert("gamma".to_string(), vec![50.0]);
         partial.insert("nope".to_string(), vec![1.0]);
-        assert_eq!(from_keys(&s, &partial), vec![10.0, 0.0, 65535.0]);
+        assert_eq!(from_keys(&s, &partial)[0], vec![10.0]);
         partial.insert("output".to_string(), vec![1.4, 2.6]);
-        assert_eq!(from_keys(&s, &partial), vec![10.0, 1.0, 3.0]);
-        partial.insert("output".to_string(), vec![1.0]);
-        assert_eq!(from_keys(&s, &partial)[1..], [0.0, 65535.0]);
+        assert_eq!(from_keys(&s, &partial)[1], vec![1.0, 3.0]);
+        partial.insert("windows".to_string(), vec![1.0, 2.0, 3.0]);
+        assert_eq!(from_keys(&s, &partial)[3], vec![16.0, 16.0]);
+        // A count read by key follows the driver, not the list's own length.
+        partial.insert("window_count".to_string(), vec![2.0]);
+        partial.insert("windows".to_string(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(from_keys(&s, &partial)[3], vec![1.0, 2.0, 3.0, 4.0]);
     }
 
     #[test]
     fn token_names_only_what_differs_and_parses_back() {
         let s = test_schema();
         assert_eq!(to_token(&s, s.default_values()), "");
-        let v = [0.6, 12.0, 65535.0];
+        let v = s.presets[1].values.clone();
         let tok = to_token(&s, &v);
-        assert_eq!(tok, "gamma=0.6,output=12/65535");
+        assert_eq!(tok, "gamma=0.6,window_count=2,windows=8/8/32/32");
         assert_eq!(from_keys(&s, &parse_token(&tok).unwrap()), v);
         assert!(parse_token("gamma").is_err());
         assert!(parse_token("gamma=x").is_err());
+        assert_eq!(
+            parse_token("windows=").unwrap()["windows"],
+            Vec::<f64>::new()
+        );
+    }
+
+    #[test]
+    fn flatten_gives_the_counts_beside_the_numbers() {
+        let s = test_schema();
+        let (counts, flat) = flatten(&s, &s.presets[1].values);
+        assert_eq!(counts, vec![1, 2, 1, 2]);
+        assert_eq!(flat, vec![0.6, 0.0, 65535.0, 2.0, 8.0, 8.0, 32.0, 32.0]);
     }
 
     #[test]
     fn user_presets_add_rename_delete_and_serialise() {
         let mut u = UserPresets::default();
         let s = test_schema();
-        let a = u.add("lut_alpha", "mine".into(), to_keys(&s, &[2.0, 1.0, 2.0]));
+        let a = u.add("lut_alpha", "mine".into(), to_keys(&s, s.default_values()));
         let b = u.add("lut_alpha", "other".into(), BTreeMap::new());
         assert_ne!(a, b);
         u.rename("lut_alpha", a, "renamed".into());

@@ -15,10 +15,14 @@
 
 use crate::app::*;
 use crate::imageproc::Op;
-use crate::op_params::{self, Origin, Schema, Sel};
+use crate::op_params::{self, Origin, Schema, Sel, Shape, Values};
 
 /// The panel's width (it is an `Area`, so it is exactly this wide).
 const PANEL_W: f32 = 320.0;
+
+/// The width of one number of a per-element (`Rows`) parameter, so its rows and
+/// its column names line up.
+const COL_W: f32 = 64.0;
 
 /// The panel's state on [`CimApp`].
 #[derive(Default)]
@@ -26,7 +30,7 @@ pub(crate) struct OpPanel {
     /// Whether the panel is open (the ⚙ toggles it).
     pub show: bool,
     /// Values being dragged / typed, not yet committed: `(pane id, op, values)`.
-    draft: Option<(u64, Op, Vec<f64>)>,
+    draft: Option<(u64, Op, Values)>,
     /// The user preset being renamed and its edit buffer (the field under the
     /// preset picker).
     rename: Option<(u64, String)>,
@@ -49,16 +53,16 @@ pub(crate) fn tunable_op(contrast: ContrastMode) -> Option<Op> {
 }
 
 /// The values a selection stands for, else the library default preset's.
-fn sel_values(sel: Option<Sel>, schema: &Schema) -> Vec<f64> {
+fn sel_values(sel: Option<Sel>, schema: &Schema) -> Values {
     sel.and_then(|s| op_params::get(s.values))
-        .filter(|v| v.len() == schema.n)
-        .map_or_else(|| schema.default_values().to_vec(), |v| v.to_vec())
+        .filter(|v| schema.fits(v))
+        .map_or_else(|| schema.default_values().clone(), |v| (*v).clone())
 }
 
 /// The selection storing `values` (from `origin`). The library default preset,
 /// untouched, is no selection at all, so the pane builds through plain
 /// `create` exactly as before.
-fn make_sel(schema: &Schema, values: &[f64], origin: Origin) -> Option<Sel> {
+fn make_sel(schema: &Schema, values: &Values, origin: Origin) -> Option<Sel> {
     (origin != Origin::Library(schema.default) || values != schema.default_values()).then(|| Sel {
         values: op_params::intern(values),
         origin,
@@ -78,12 +82,12 @@ fn library_label(schema: &Schema, i: usize) -> String {
 impl CimApp {
     /// The values pane `idx` builds `op` with: its selection's, else the
     /// library default preset's.
-    fn op_values(&self, idx: usize, op: Op, schema: &Schema) -> Vec<f64> {
+    fn op_values(&self, idx: usize, op: Op, schema: &Schema) -> Values {
         sel_values(self.visual(idx).tone.op_params.get(op), schema)
     }
 
     /// The values a preset origin stands for (`None` for a deleted user preset).
-    fn origin_values(&self, op: Op, schema: &Schema, origin: Origin) -> Option<Vec<f64>> {
+    fn origin_values(&self, op: Op, schema: &Schema, origin: Origin) -> Option<Values> {
         match origin {
             Origin::Library(i) => schema.presets.get(i).map(|p| p.values.clone()),
             Origin::User(id) => self
@@ -101,7 +105,7 @@ impl CimApp {
         idx: usize,
         op: Op,
         schema: &Schema,
-        values: &[f64],
+        values: &Values,
         origin: Origin,
     ) {
         let sel = make_sel(schema, values, origin);
@@ -130,7 +134,7 @@ impl CimApp {
                 let modified = self
                     .origin_values(op, schema, origin)
                     .is_none_or(|v| v != values);
-                let mut pick: Option<(Origin, Vec<f64>)> = None;
+                let mut pick: Option<(Origin, Values)> = None;
                 egui::ComboBox::from_id_salt(("opt_op_preset", pane_id, op.id()))
                     .selected_text(self.preset_label(op, schema, origin, modified))
                     .width(130.0)
@@ -240,7 +244,7 @@ impl CimApp {
             .op_panel
             .draft
             .as_ref()
-            .is_some_and(|(p, o, v)| (*p, *o) != (pane_id, op) || v.len() != schema.n)
+            .is_some_and(|(p, o, v)| (*p, *o) != (pane_id, op) || v.len() != schema.params.len())
         {
             self.op_panel.draft = None;
         }
@@ -270,7 +274,7 @@ impl CimApp {
             .origin_values(op, schema, origin)
             .is_none_or(|v| v != values);
         let shown = self.preset_label(op, schema, origin, modified);
-        let mut pick: Option<(Origin, Vec<f64>)> = None;
+        let mut pick: Option<(Origin, Values)> = None;
         let mut delete: Option<u64> = None;
         let mut rename_done: Option<(u64, String)> = None;
         ui.horizontal(|ui| {
@@ -340,7 +344,7 @@ impl CimApp {
             {
                 pick = Some((
                     Origin::Library(schema.default),
-                    schema.default_values().to_vec(),
+                    schema.default_values().clone(),
                 ));
             }
         });
@@ -432,60 +436,88 @@ impl CimApp {
                 .spacing([8.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    for p in &schema.params {
-                        let range = match (p.min.is_finite(), p.max.is_finite()) {
-                            (true, true) => {
-                                t!("op_params.range", min = p.min, max = p.max).into_owned()
-                            }
-                            (true, false) => t!("op_params.range_min", min = p.min).into_owned(),
-                            (false, true) => t!("op_params.range_max", max = p.max).into_owned(),
-                            (false, false) => String::new(),
-                        };
-                        let label = ui.label(&p.key);
-                        if !range.is_empty() {
-                            label.on_hover_text(&range);
+                    for (i, p) in schema.params.iter().enumerate() {
+                        let count = values[i].len() / p.width;
+                        let more = p.resizable() && p.max_count.is_none_or(|m| count < m);
+                        let fewer = p.resizable() && count > p.min_count;
+                        let mut resize = None;
+                        let key = ui.label(&p.key);
+                        if let Some(range) = range_text(p) {
+                            key.on_hover_text(range);
                         }
-                        // One row per parameter: a wrapped list read as two
-                        // parameters, its third value under the first.
-                        ui.horizontal(|ui| {
-                            for v in &mut values[p.offset..p.offset + p.len] {
-                                let lo = if p.min.is_finite() {
-                                    p.min
-                                } else {
-                                    f64::NEG_INFINITY
-                                };
-                                let hi = if p.max.is_finite() {
-                                    p.max
-                                } else {
-                                    f64::INFINITY
-                                };
-                                let speed = if p.int {
-                                    0.25
-                                } else if p.min.is_finite() && p.max.is_finite() {
-                                    (p.max - p.min) / 500.0
-                                } else {
-                                    (v.abs() / 100.0).max(0.001)
-                                };
-                                let mut drag = egui::DragValue::new(v).speed(speed).range(lo..=hi);
-                                if p.int {
-                                    drag = drag.fixed_decimals(0);
+                        match p.shape {
+                            // One row: its numbers, then + / − when the length
+                            // may change (the last number goes).
+                            Shape::List => {
+                                ui.horizontal(|ui| {
+                                    for v in &mut values[i] {
+                                        let r = ui.add(number(p, v));
+                                        note_edit(&r, &mut edited, &mut commit);
+                                    }
+                                    if count == 0 {
+                                        ui.weak(t!("op_params.empty"));
+                                    }
+                                    if fewer && small(ui, "−", t!("op_params.remove_last")) {
+                                        resize = Some(count - 1);
+                                    }
+                                    if more && small(ui, "+", t!("op_params.add_one")) {
+                                        resize = Some(count + 1);
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                            // A head row (column names, +), then one row per
+                            // element, each with its − when one may go.
+                            Shape::Rows => {
+                                let h = ui.spacing().interact_size.y;
+                                let mut remove = None;
+                                ui.horizontal(|ui| {
+                                    for name in &p.col_names {
+                                        ui.add_sized(
+                                            [COL_W, h],
+                                            egui::Label::new(egui::RichText::new(name).weak()),
+                                        );
+                                    }
+                                    if count == 0 {
+                                        ui.weak(t!("op_params.empty"));
+                                    }
+                                    if let Some(d) = p.count_from {
+                                        let driver = &schema.params[d].key;
+                                        ui.weak(t!("op_params.count_from", key = driver));
+                                    }
+                                    if more && small(ui, "+", t!("op_params.add_row")) {
+                                        resize = Some(count + 1);
+                                    }
+                                });
+                                ui.end_row();
+                                for (e, elem) in values[i].chunks_mut(p.width).enumerate() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.weak((e + 1).to_string());
+                                        },
+                                    );
+                                    ui.horizontal(|ui| {
+                                        for v in elem {
+                                            let r = ui.add_sized([COL_W, h], number(p, v));
+                                            note_edit(&r, &mut edited, &mut commit);
+                                        }
+                                        if fewer && small(ui, "−", t!("op_params.remove_row")) {
+                                            remove = Some(e);
+                                        }
+                                    });
+                                    ui.end_row();
                                 }
-                                let r = ui.add(drag);
-                                if r.changed() {
-                                    edited = true;
-                                }
-                                // A drag is released, a typed value confirmed,
-                                // or a one-off change (arrow key) made outside
-                                // a drag or an edit.
-                                if r.drag_stopped()
-                                    || r.lost_focus()
-                                    || (r.changed() && !r.dragged() && !r.has_focus())
-                                {
+                                if let Some(e) = remove {
+                                    values[i].drain(e * p.width..(e + 1) * p.width);
                                     commit = true;
                                 }
                             }
-                        });
-                        ui.end_row();
+                        }
+                        if let Some(n) = resize {
+                            values[i] = schema.resize(i, std::mem::take(&mut values[i]), n);
+                            commit = true;
+                        }
                     }
                 });
             // The list sizes itself to its rows; the panel follows (next
@@ -496,11 +528,9 @@ impl CimApp {
             self.op_panel.list_w = list_w;
             ui.ctx().request_repaint();
         }
-        for p in &schema.params {
-            for v in &mut values[p.offset..p.offset + p.len] {
-                *v = p.clamp(*v);
-            }
-        }
+        // Clamp every number, and resize a driven parameter to its driver — live,
+        // so dragging `window_count` adds and drops `windows` rows as it goes.
+        values = schema.normalize(values);
         if edited {
             self.op_panel.draft = Some((pane_id, op, values.clone()));
         }
@@ -511,4 +541,58 @@ impl CimApp {
             }
         }
     }
+}
+
+/// A parameter's bounds for its key's hover, or `None` when it has none.
+fn range_text(p: &op_params::ParamInfo) -> Option<String> {
+    match (p.min.is_finite(), p.max.is_finite()) {
+        (true, true) => Some(t!("op_params.range", min = p.min, max = p.max).into_owned()),
+        (true, false) => Some(t!("op_params.range_min", min = p.min).into_owned()),
+        (false, true) => Some(t!("op_params.range_max", max = p.max).into_owned()),
+        (false, false) => None,
+    }
+}
+
+/// The editor of one number of `p`: bounded, and whole for an int.
+fn number<'a>(p: &op_params::ParamInfo, v: &'a mut f64) -> egui::DragValue<'a> {
+    let lo = if p.min.is_finite() {
+        p.min
+    } else {
+        f64::NEG_INFINITY
+    };
+    let hi = if p.max.is_finite() {
+        p.max
+    } else {
+        f64::INFINITY
+    };
+    let speed = if p.int {
+        0.25
+    } else if p.min.is_finite() && p.max.is_finite() {
+        (p.max - p.min) / 500.0
+    } else {
+        (v.abs() / 100.0).max(0.001)
+    };
+    let drag = egui::DragValue::new(v).speed(speed).range(lo..=hi);
+    if p.int {
+        drag.fixed_decimals(0)
+    } else {
+        drag
+    }
+}
+
+/// Record a number editor's response: `edited` on any change (the draft), and
+/// `commit` once a drag is released, a typed value confirmed, or a one-off
+/// change (arrow key) made outside a drag or an edit.
+fn note_edit(r: &egui::Response, edited: &mut bool, commit: &mut bool) {
+    if r.changed() {
+        *edited = true;
+    }
+    if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus()) {
+        *commit = true;
+    }
+}
+
+/// A small + / − button with its hover; whether it was clicked.
+fn small(ui: &mut egui::Ui, label: &str, hover: std::borrow::Cow<'_, str>) -> bool {
+    ui.small_button(label).on_hover_text(hover).clicked()
 }
