@@ -370,4 +370,36 @@ mod tests {
         app.panes[0].dai_req = None;
         assert_eq!(note(&mut app), None, "gone once it lands");
     }
+
+    /// Scaling a pane onto its Control replaces its frames, so it goes through
+    /// the one `frames_changed` teardown: the data generation moves (rejecting
+    /// renders and decodes still in flight for the old size), the stats and
+    /// histogram go, and the pane settles at the Control's size.
+    #[test]
+    fn a_scale_change_tears_down_what_the_old_frames_built() {
+        let dir = testutil::fixture_dir("scale_teardown");
+        let big = dir.join("big.tif");
+        let small = dir.join("small.tif");
+        testutil::write_multipage_tiff_u16(&big, &[[32, 16]; 2]);
+        testutil::write_multipage_tiff_u16(&small, &[[16, 8]; 2]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(big), cli::Input::Single(small)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        assert_eq!(app.control, 0);
+        let gen = app.panes[1].render_gen;
+        app.panes[1].scale = true;
+        assert!(screen.prepare(&mut app, false));
+        assert_ne!(app.panes[1].render_gen, gen, "the generation moved");
+        assert_eq!(app.disp_size(1), [32, 16], "now at the Control's size");
+        assert_eq!(
+            app.panes[1].tex.front.as_ref().map(|t| t.size),
+            Some([32, 16])
+        );
+    }
 }

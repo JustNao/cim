@@ -878,6 +878,37 @@ impl CimApp {
         fix(&mut self.slot_b);
     }
 
+    /// Pane `i`'s media now holds different frames (a reload, a JPEG 2000
+    /// re-level, a Scale change, a Compute recompute): everything derived from
+    /// the old ones is dropped, in one place so no path forgets a piece.
+    ///
+    /// Bumping `render_gen` is what rejects work still in flight for the old
+    /// data — it is folded into `tone_sig`, so a late render can't be committed,
+    /// and decode results carry it, so a late frame isn't inserted — and it is
+    /// how a Compute pane reading this one notices and recomputes.
+    ///
+    /// `keep_tex` keeps the shown texture up until the fresh render commits (a
+    /// recompute, which must not flash black) and keeps the pane's workers,
+    /// whose operator instances are still the right size. Otherwise the frames
+    /// may have changed size, so the texture and every worker's state go.
+    pub(super) fn frames_changed(&mut self, i: usize, keep_tex: bool) {
+        let id = self.panes[i].id;
+        if keep_tex {
+            self.work.thumb_cache.forget_pane(id);
+        } else {
+            self.forget_pane_work(id);
+            self.panes[i].tex.clear();
+        }
+        let p = &mut self.panes[i];
+        p.render_gen = p.render_gen.wrapping_add(1);
+        p.stats = None;
+        p.hist = None;
+        p.overlay_tex = None;
+        p.error = None;
+        // Overlays tinted from the old contents.
+        self.drop_overlays_from(id);
+    }
+
     /// Re-decode every open JPEG 2000 pane at the level `config.jp2_max_mp` now
     /// implies, from its **kept codestream** — no file is re-read (see
     /// `media::jp2`). The image's pixel size changes with the level, so the
@@ -892,8 +923,7 @@ impl CimApp {
                     // The frame *data* changed, not just its tone, and it
                     // changed size — so unlike a Compute recompute this drops
                     // the texture and re-fits rather than keeping the old view.
-                    self.panes[i].tex.clear();
-                    self.panes[i].error = None;
+                    self.frames_changed(i, false);
                     self.view_mut(i).needs_fit = true;
                 }
                 Err(e) => self.panes[i].error = Some(e.to_string()),
@@ -943,29 +973,19 @@ impl CimApp {
         };
         match loaded {
             Ok(m) => {
-                let id = self.panes[i].id;
-                self.forget_pane_work(id);
                 self.panes[i].media = m;
-                // New data behind the same pane: a Compute pane reading it
-                // sees the generation move and recomputes.
-                self.panes[i].render_gen = self.panes[i].render_gen.wrapping_add(1);
-                self.panes[i].tex.clear();
-                self.panes[i].stats = None; // recompute region stats from fresh data
-                self.panes[i].hist = None; // recompute histogram from fresh data
-                self.panes[i].error = None;
+                self.frames_changed(i, false);
                 self.panes[i].fast_jump = None; // re-measure the (possibly new) layout
-                                                // Overlays tinted from the old contents.
-                self.drop_overlays_from(id);
-                // Land back on what the user was viewing. For a media spanning
-                // several files (a folder, a concatenated run) that is a *file*
-                // and a page within it, not a global index — the re-listing above
-                // may have shifted every index, so the old one no longer names the
-                // same frame. Ask for the file: `locate_file` answers from what
-                // the fresh media already knows (a still run knows its whole file
-                // list up front, so it's free), and beyond that `fast_jump_to_file`
-                // page-counts the files before it by binary search and decodes the
-                // page from its own file — headers, not a decode sweep. The index
-                // it lands on becomes the new `target`, which the seek below uses.
+                                                // Land back on what the user was viewing. For a media spanning
+                                                // several files (a folder, a concatenated run) that is a *file*
+                                                // and a page within it, not a global index — the re-listing above
+                                                // may have shifted every index, so the old one no longer names the
+                                                // same frame. Ask for the file: `locate_file` answers from what
+                                                // the fresh media already knows (a still run knows its whole file
+                                                // list up front, so it's free), and beyond that `fast_jump_to_file`
+                                                // page-counts the files before it by binary search and decodes the
+                                                // page from its own file — headers, not a decode sweep. The index
+                                                // it lands on becomes the new `target`, which the seek below uses.
                 let clock = self.clock;
                 let mut landed = None;
                 if let Some((path, page)) = &anchor_file {
