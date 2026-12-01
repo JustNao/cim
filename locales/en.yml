@@ -521,6 +521,8 @@ status.libs_loaded: "Operators loaded: %{libs}"
 status.cache_full: Frame cache full — continuing with offsets only (headers) for the rest
 status.view_command_copied: View command copied to clipboard
 status.dai_read_failed: "Could not read DAI file %{err}"
+status.dai_loading_one: "Loading DAI (%{name})…"
+status.dai_loading: "Loading DAI (%{n} media)…"
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_reset: Keyboard shortcuts reset to defaults

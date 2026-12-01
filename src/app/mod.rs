@@ -76,6 +76,10 @@ const MIN_DRAG_PX: f32 = 4.0;
 /// it the window warns instead, while Copy still copies the whole line. cmd.exe's
 /// line limit, the shortest of the shells it may be pasted into.
 const VIEWCMD_SHOW_MAX: usize = 8191;
+/// How long a DAI lookup runs before the toolbar says it is loading: most
+/// finish (often finding nothing) in milliseconds, and a note on every open
+/// would only flash.
+const DAI_NOTE_DELAY: f64 = 0.3;
 /// Hairline that separates a floating chrome bar (pane header/footer, global
 /// toolbar / frame bar) from the image it overlays.
 const CHROME_BORDER: Color32 = Color32::from_gray(50);
@@ -1176,6 +1180,9 @@ pub struct CimApp {
     /// detects a fresh message and stamps its time, so every current/future
     /// call gets the timeout for free.
     status: StatusLine,
+    /// When the oldest DAI lookup still in flight started (`ctx` time), for
+    /// the toolbar's "Loading DAI…" note; `None` while none is.
+    dai_wait_since: Option<f64>,
     /// Global error not tied to a sequence — rendered as a modal popup.
     error_popup: Option<String>,
     /// The startup open (from the command line) is still pending; cleared when
@@ -1458,6 +1465,7 @@ impl CimApp {
 
             export: Export::default(),
             status: StatusLine::default(),
+            dai_wait_since: None,
             error_popup: None,
             startup_open: false,
             quit_on_dismiss: false,
