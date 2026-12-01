@@ -619,6 +619,13 @@ cli.help: |
           Les vidéos (%{vexts} ; décodées par la CLI ffmpeg, qui doit être dans
           le PATH) ouvrent toujours un panneau chacune — y compris celles
           trouvées dans un dossier.
+          Un fichier liste (.txt/.lst, par ex. `cim seq.txt`), ou `-` pour en
+          lire un sur l'entrée standard (`cat seq.txt | cim -`), donne une
+          image, une séquence ou un dossier par ligne ; ils sont concaténés en
+          un seul panneau, dans l'ordre de la liste, comme un dossier. Les
+          lignes relatives partent du dossier de la liste (le répertoire de
+          travail pour l'entrée standard) ; lignes vides et commentaires #
+          ignorés. Recharger relit un fichier liste.
           Un TIFF multi-pages peut être ouvert sur une page dont l'offset d'IFD
           est connu (par ex. depuis une base de données) : FICHIER,PAGE@OFFSET
           lit la page PAGE directement à OFFSET et s'y place ; FICHIER@OFFSET

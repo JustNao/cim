@@ -503,7 +503,7 @@ pub fn parse_command(line: &str) -> Option<(ViewState, usize)> {
     while i < args.len() {
         if parse_flag(&args, &mut i, &mut view) {
             flags += 1;
-        } else if !args[i].starts_with('-') {
+        } else if !args[i].starts_with('-') || args[i] == "-" {
             inputs += 1;
         }
         i += 1;
@@ -753,6 +753,20 @@ fn expand_arg(arg: &str, out: &mut Vec<Input>) {
             return;
         }
     }
+    // A list of media — a `.txt`/`.lst` file, or `-` for stdin — opens as one
+    // concatenated pane, exactly like a folder but in the list's own order.
+    if arg == "-" {
+        out.extend(group_inputs(
+            list_files(stdin_list(), Path::new("")),
+            arg,
+            PathBuf::from(arg),
+        ));
+        return;
+    }
+    if is_list(arg) && Path::new(arg).is_file() {
+        out.extend(list_inputs(Path::new(arg), arg));
+        return;
+    }
     // A directory opens all the loadable files directly inside it, sorted
     // alphabetically, as one concatenated pane — the same downstream path as a
     // numbered token, but the frames come from a listing so any naming works.
@@ -781,7 +795,15 @@ fn expand_arg(arg: &str, out: &mut Vec<Input>) {
 /// concatenated sequence (`token` names it, so the view command round-trips),
 /// plus one `Single` per **video** file (alphabetical, after the sequence).
 fn dir_inputs(dir: &Path, token: &str) -> Vec<Input> {
-    let (videos, mut images): (Vec<PathBuf>, Vec<PathBuf>) = list_dir_files(dir)
+    group_inputs(list_dir_files(dir), token, dir.to_path_buf())
+}
+
+/// Group `files` the way a folder opens: the images as one concatenated
+/// `Sequence` named `token` (a lone image as a `Single`), plus one `Single` per
+/// video, after it. With nothing loadable at all, `fallback` opens as a plain
+/// path, so the open reports it rather than silently doing nothing.
+fn group_inputs(files: Vec<PathBuf>, token: &str, fallback: PathBuf) -> Vec<Input> {
+    let (videos, mut images): (Vec<PathBuf>, Vec<PathBuf>) = files
         .into_iter()
         .partition(|p| is_video(&p.to_string_lossy()));
     let mut out = Vec::new();
@@ -789,7 +811,7 @@ fn dir_inputs(dir: &Path, token: &str) -> Vec<Input> {
         // Nothing loadable at all: fall through as a plain path so opening
         // surfaces a clear "failed to open" error rather than silently doing
         // nothing. (Any videos present still open below.)
-        0 if videos.is_empty() => out.push(Input::Single(dir.to_path_buf())),
+        0 if videos.is_empty() => out.push(Input::Single(fallback)),
         0 => {}
         1 => out.push(Input::Single(images.pop().unwrap())),
         _ => out.push(Input::Sequence {
@@ -806,9 +828,11 @@ fn dir_inputs(dir: &Path, token: &str) -> Vec<Input> {
 /// files (alphabetical) plus one pane per video, everything else is a plain
 /// `Single`. Shares the folder expansion with the CLI's `expand_arg`.
 pub fn inputs_for_path(path: PathBuf) -> Vec<Input> {
+    let token = path.to_string_lossy().into_owned();
     if path.is_dir() {
-        let token = path.to_string_lossy().into_owned();
         dir_inputs(&path, &token)
+    } else if is_list(&token) && path.is_file() {
+        list_inputs(&path, &token)
     } else {
         vec![Input::Single(path)]
     }
@@ -846,16 +870,99 @@ fn list_dir_files(dir: &Path) -> Vec<PathBuf> {
 ///
 /// Videos are excluded, matching [`dir_inputs`]: they open as their own panes, so
 /// they were never part of this pane's timeline.
+///
+/// A pane opened from a **list file** re-reads it the same way, so a list edited
+/// since joins its new lines. Stdin (`-`) can't be read twice: it keeps its files.
 pub fn folder_files(token: &str) -> Option<Vec<PathBuf>> {
-    let dir = Path::new(token);
-    if !dir.is_dir() {
+    let path = Path::new(token);
+    let files = if path.is_dir() {
+        list_dir_files(path)
+    } else if token != "-" && is_list(token) && path.is_file() {
+        list_files(&read_list(path).ok()?, &list_base(path))
+    } else {
         return None;
-    }
-    let images: Vec<PathBuf> = list_dir_files(dir)
+    };
+    let images: Vec<PathBuf> = files
         .into_iter()
         .filter(|p| !is_video(&p.to_string_lossy()))
         .collect();
     (images.len() >= 2).then_some(images)
+}
+
+/// Extensions of a **list file**: media to concatenate, one per line.
+const LIST_EXTS: &[&str] = &["txt", "lst"];
+
+/// Whether `name` is a list file by its extension ([`LIST_EXTS`]).
+fn is_list(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| LIST_EXTS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// The inputs a list file opens as (see [`list_files`]): one concatenated pane
+/// named `token`, plus a pane per video. An unreadable list opens as a plain
+/// path, so the open reports the error.
+fn list_inputs(path: &Path, token: &str) -> Vec<Input> {
+    let files = read_list(path)
+        .map(|text| list_files(&text, &list_base(path)))
+        .unwrap_or_default();
+    group_inputs(files, token, path.to_path_buf())
+}
+
+/// A list file's text, decoded like a DAI csv (UTF-8, UTF-16 — what a Windows
+/// "Unicode" save writes — or Latin-1).
+fn read_list(path: &Path) -> std::io::Result<String> {
+    std::fs::read(path).map(|b| crate::dai::decode_text(&b))
+}
+
+/// What a list file's relative lines are relative to: its own folder.
+fn list_base(path: &Path) -> PathBuf {
+    path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The list piped on stdin (`cim -`), read once: a second `-` on the command
+/// line gets the same list rather than an exhausted stream.
+fn stdin_list() -> &'static str {
+    static LIST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut bytes);
+        crate::dai::decode_text(&bytes)
+    })
+}
+
+/// The files a list names, in its order: one entry per line — an image or
+/// video, a numbered `PREFIX%0Xu…,START,END` token, or a folder (its images,
+/// alphabetically, as a folder opens). Blank lines and `#` comments are
+/// skipped, surrounding quotes dropped (a pasted "Copy as path"), and relative
+/// paths taken from `base`. A line naming nothing that exists is kept as a
+/// path, so its frame reports the error rather than vanishing from the timeline.
+fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line
+            .strip_prefix('"')
+            .and_then(|l| l.strip_suffix('"'))
+            .unwrap_or(line)
+            .trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let path = base.join(line);
+        if path.is_dir() {
+            out.extend(list_dir_files(&path));
+        } else if path.exists() {
+            out.push(path);
+        } else if let Some(files) = expand_sequence_token(&path.to_string_lossy()) {
+            out.extend(files);
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 /// Parse a `compute:<kind>:<srcs>` token into an `Input::Compute`, or `None`
@@ -1032,6 +1139,9 @@ pub fn complete(word: &str) -> Vec<String> {
             videos.push(format!("{dir_disp}{name}"));
         } else if is_loadable(&name) {
             files.push(name);
+        } else if is_list(&name) {
+            // A list opens as one pane of its own: listed literally.
+            videos.push(format!("{dir_disp}{name}"));
         }
     }
 
@@ -1791,6 +1901,82 @@ mod tests {
         // A numbered token names its own range and is never re-listed.
         assert_eq!(folder_files("frame_%05u.tif,0,12"), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A list file opens every line as one concatenated pane, in the list's
+    /// order: files relative to the list, a folder's images, a numbered token,
+    /// with comments, blanks and quotes ignored and videos split off. Reload
+    /// re-reads it.
+    #[test]
+    fn a_list_file_concatenates_its_lines() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("cim_list_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        for f in [
+            "z.tif",
+            "f_001.tif",
+            "f_002.tif",
+            "sub/b.tif",
+            "sub/a.tif",
+            "clip.mp4",
+        ] {
+            fs::write(dir.join(f), b"").unwrap();
+        }
+        let list = dir.join("seq.txt");
+        let abs = dir.join("z.tif");
+        fs::write(
+            &list,
+            format!(
+                "# a comment\n\nf_%03u.tif,1,2\n  \"{}\"  \nsub\nclip.mp4\n",
+                abs.display()
+            ),
+        )
+        .unwrap();
+        let token = list.to_str().unwrap();
+        let mut inputs = Vec::new();
+        expand_arg(token, &mut inputs);
+        let expected = vec![
+            dir.join("f_001.tif"),
+            dir.join("f_002.tif"),
+            abs.clone(),
+            dir.join("sub").join("a.tif"),
+            dir.join("sub").join("b.tif"),
+        ];
+        assert_eq!(inputs.len(), 2);
+        match &inputs[0] {
+            Input::Sequence { token: t, files } => {
+                assert_eq!(t, token);
+                assert_eq!(files, &expected);
+            }
+            _ => panic!("expected one sequence"),
+        }
+        assert!(matches!(&inputs[1], Input::Single(p) if *p == dir.join("clip.mp4")));
+
+        // A drop goes the same way, and a reload re-reads the edited list.
+        assert_eq!(inputs_for_path(list.clone()).len(), 2);
+        fs::write(&list, "sub\nz.tif\nmissing.tif\n").unwrap();
+        assert_eq!(
+            folder_files(token).unwrap(),
+            vec![
+                dir.join("sub").join("a.tif"),
+                dir.join("sub").join("b.tif"),
+                abs,
+                // Kept, so its frame reports the error.
+                dir.join("missing.tif"),
+            ]
+        );
+        // Stdin can't be read twice: it keeps its files.
+        assert_eq!(folder_files("-"), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The lines of a piped list are relative to the working directory.
+    #[test]
+    fn list_lines_resolve_against_the_base() {
+        let files = list_files("a.png\r\n  b.png\n#c.png\n", Path::new(""));
+        assert_eq!(files, vec![PathBuf::from("a.png"), PathBuf::from("b.png")]);
+        assert!(is_list("x.TXT") && is_list("y.lst") && !is_list("z.tif"));
     }
 
     #[test]
