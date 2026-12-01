@@ -551,6 +551,7 @@ status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
+status.settings_saved: Paramètres enregistrés
 status.settings_reset: Raccourcis clavier rétablis par défaut
 modal.error: Erreur
 modal.warning: Avertissement

@@ -250,15 +250,15 @@ impl Default for Keybindings {
         set(Action::PrevMedia, Key::ArrowLeft);
         set(Action::NextFrame, Key::F);
         set(Action::PrevFrame, Key::D);
-        // Z went to the DAI window; a saved config that has Fit on Z keeps it
-        // there (and the DAI window unbound — `migrate` never takes a used key).
-        set(Action::ResetView, Key::X);
         set(Action::ActualSize, Key::S);
         set(Action::ZoomIn, Key::Plus);
         set(Action::ZoomOut, Key::Minus);
         set(Action::LoadAll, Key::W);
         set(Action::OpenFiles, Key::O);
-        set(Action::ToggleSettings, Key::S);
+        // Fit has no default key: its old ones went to the DAI window (Z) and
+        // Settings (X). A saved config that still has Fit bound keeps it — and
+        // `migrate` never takes a key in use, so the newcomer is left unbound.
+        set(Action::ToggleSettings, Key::X);
         set(Action::ToggleManager, Key::Q);
         set(Action::ToggleVis, Key::V);
         set(Action::ToggleDai, Key::Z);
@@ -269,18 +269,9 @@ impl Default for Keybindings {
         set(Action::HideMedia, Key::T);
         set(Action::ToggleChrome, Key::A);
         set(Action::ToggleOverlay, Key::M);
-        // Media 1..=9 -> digit keys; 10..12 left unbound by default (rebindable).
-        let digits = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Quote,
-            Key::Num5,
-            Key::Minus,
-            Key::Num7,
-            Key::Num8,
-            Key::Num9,
-        ];
+        // Media 1..=5 -> the digit row (AZERTY: `'` is the 4 key); 6..12 are left
+        // unbound by default (rebindable) — the 6 key is `-`, which is Zoom out.
+        let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Quote, Key::Num5];
         for (i, k) in digits.into_iter().enumerate() {
             set(Action::SelectMedia(i), k);
         }
@@ -744,6 +735,19 @@ mod tests {
         let partial: Config = serde_json::from_value(v).unwrap();
         assert_eq!(partial.export.crf, 30);
         assert_eq!(partial.export.fps, ExportSettings::default().fps);
+    }
+
+    /// The defaults bypass `Keybindings::set` (which keeps chords unique), so a
+    /// key given twice would fire both actions on every press.
+    #[test]
+    fn default_bindings_are_unique() {
+        let kb = Keybindings::default();
+        let mut seen = std::collections::BTreeMap::new();
+        for (action, chord) in &kb.map {
+            if let Some(other) = seen.insert(chord.clone(), action.clone()) {
+                panic!("{chord} is bound to both {other} and {action}");
+            }
+        }
     }
 
     /// Top-level keys of a version-1 locale file, in file order. The format is

@@ -2317,7 +2317,7 @@ impl CimApp {
         if self.config != self.saved_config {
             self.config.save();
             self.saved_config = self.config.clone();
-            self.status.set("Settings saved");
+            self.status.set(t!("status.settings_saved"));
         }
     }
 
