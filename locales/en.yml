@@ -557,6 +557,7 @@ error.overlay_size: >-
 
   An overlay must match the image dimensions.
 error.empty_sequence: empty image sequence
+error.nothing_to_open: "%{path} names no image cim can open (supported: %{exts})"
 error.offset_not_tiff: "an IFD offset (%{path}) only applies to a TIFF file"
 error.no_ifd_at: "%{path}: no TIFF page at byte offset %{offset} (%{why})"
 error.short_tiff: "short TIFF buffer: %{got} < %{expected}"

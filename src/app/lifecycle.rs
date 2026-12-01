@@ -78,6 +78,21 @@ fn load_inputs(inputs: Vec<cli::Input>) -> Loaded {
 
 fn load_input(input: cli::Input) -> Result<OpenItem, String> {
     let (res, source) = match input {
+        // A folder or a list reaches here only when it named nothing loadable
+        // (`cli::group_inputs`): say so, rather than trying to decode it.
+        cli::Input::Single(p) if cli::names_nothing(&p) => {
+            return Err(t!(
+                "error.open_failed",
+                err = t!(
+                    "error.nothing_to_open",
+                    path = p.display(),
+                    exts = [media::LOADABLE_EXTS, media::VIDEO_EXTS]
+                        .concat()
+                        .join(", ")
+                )
+            )
+            .into_owned())
+        }
         cli::Input::Single(p) => (media::load_ready(&p), Source::File(p, Default::default())),
         cli::Input::Entry { path, entry } => {
             (media::load_entry(&path, entry), Source::File(path, entry))

@@ -2492,6 +2492,15 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   with `dai::decode_text` (UTF-16 Windows saves). A line naming nothing is kept, so its
   frame reports the error. Drops (`inputs_for_path`) and completion handle lists too.
   The view command writes the token back, so a stdin pane replays with the same pipe.
+- **Symbolic links** are followed everywhere a folder is listed (open, reload,
+  completion). A link whose own name has no extension cim knows takes its target's
+  (`Format::of` → `read_link`/`canonicalize`, only on that fallback), and raster stills are
+  decoded by **content sniffing** (`ImageReader::with_guessed_format`), so an
+  extension-less link to a PNG decodes. A folder or list naming nothing loadable fails with
+  `error.nothing_to_open` (`cli::names_nothing`) instead of being decoded as an image.
+- A leading **`~`** is expanded by cim itself (`expand_tilde`: positional args, list-file
+  lines, and the completer's read root — whose candidates keep the `~` for the shell to
+  expand), since PowerShell, quoted args and list files don't. `~user` is not.
 - `cli::folder_files(token)` re-lists a **folder** token's image files for a reload — and
   re-reads a **list file** the same way (stdin can't be re-read, so it keeps its files)
   (§9), sharing `list_dir_files` with `dir_inputs` so the order matches the open's.

@@ -273,7 +273,14 @@ fn decode_still_frame(path: &Path) -> Result<FrameData> {
     if Format::decoder_for(path) == Format::Jp2 {
         return super::jp2::decode_jp2(path);
     }
-    let dynimg = image::open(path).with_context(|| format!("decode image {}", path.display()))?;
+    // The format is sniffed from the content (the extension is only a
+    // fallback), so a path named without one — a symbolic link to an image —
+    // decodes too.
+    let dynimg = image::ImageReader::open(path)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(image::ImageError::IoError)
+        .and_then(|r| r.decode())
+        .with_context(|| format!("decode image {}", path.display()))?;
     let (w, h) = (dynimg.width() as usize, dynimg.height() as usize);
     // `into_*` hands the buffer over without a copy when the type already matches.
     let (samples, channels) = match dynimg.color() {

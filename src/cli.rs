@@ -253,7 +253,8 @@ pub fn parse(args: Vec<String>) -> Cli {
             }
             _ => {
                 if !parse_flag(&args, &mut i, &mut view) {
-                    expand_arg(&args[i], &mut inputs);
+                    // PowerShell (and a quoted arg) passes `~` on as is.
+                    expand_arg(&expand_tilde(&args[i]).to_string_lossy(), &mut inputs);
                 }
             }
         }
@@ -854,9 +855,9 @@ fn list_dir_files(dir: &Path) -> Vec<PathBuf> {
         // dangling link is left out.
         .filter(|p| p.is_file())
         .filter(|p| {
-            p.file_name()
-                .map(|n| is_loadable(&n.to_string_lossy()))
-                .unwrap_or(false)
+            // The whole path, so a link named without an extension is judged
+            // by its target's (`Format::of`).
+            is_loadable(&p.to_string_lossy())
         })
         .collect();
     files.sort();
@@ -890,6 +891,29 @@ pub fn folder_files(token: &str) -> Option<Vec<PathBuf>> {
         .filter(|p| !is_video(&p.to_string_lossy()))
         .collect();
     (images.len() >= 2).then_some(images)
+}
+
+/// `s` with a leading `~` — alone or before a separator — replaced by the home
+/// folder, as a shell would; anything else, or a `~…` that names an existing
+/// path as typed, unchanged. (`~user` isn't expanded.)
+fn expand_tilde(s: &str) -> PathBuf {
+    let rest = match s.strip_prefix('~') {
+        Some(r) if r.is_empty() || r.starts_with(['/', '\\']) => r,
+        _ => return PathBuf::from(s),
+    };
+    if Path::new(s).exists() {
+        return PathBuf::from(s);
+    }
+    match directories::BaseDirs::new() {
+        Some(b) => b.home_dir().join(rest.trim_start_matches(['/', '\\'])),
+        None => PathBuf::from(s),
+    }
+}
+
+/// Whether `path`, opened as a single media, is really a folder or a list that
+/// held nothing loadable — what [`group_inputs`] falls back to.
+pub fn names_nothing(path: &Path) -> bool {
+    path.is_dir() || path == Path::new("-") || (is_list(&path.to_string_lossy()) && path.is_file())
 }
 
 /// Extensions of a **list file**: media to concatenate, one per line.
@@ -954,7 +978,8 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let path = base.join(line);
+        // Nothing expands `~` inside a file but us.
+        let path = base.join(expand_tilde(line));
         if path.is_dir() {
             out.extend(list_dir_files(&path));
         } else if path.exists() {
@@ -1115,10 +1140,16 @@ pub fn complete(word: &str) -> Vec<String> {
         Some(i) => &word[i + 1..],
         None => word,
     };
+    // A bare `~` completes to the home folder itself.
+    if word == "~" {
+        return vec![format!("~{}", std::path::MAIN_SEPARATOR)];
+    }
+    // The shell hands the word over unexpanded: read `~/…` from the home folder,
+    // but keep the `~` in what is offered (the shell expands it on the run).
     let read_root = if dir_disp.is_empty() {
         PathBuf::from(".")
     } else {
-        PathBuf::from(dir_disp)
+        expand_tilde(dir_disp)
     };
 
     let Ok(entries) = std::fs::read_dir(&read_root) else {
@@ -1133,15 +1164,17 @@ pub fn complete(word: &str) -> Vec<String> {
         if !starts_with_ci(&name, partial) {
             continue;
         }
-        // Following symbolic links, so a linked folder is offered for descent.
-        let is_dir = entry.path().is_dir();
-        if is_dir {
+        // Following symbolic links, so a linked folder is offered for descent
+        // and a link named without an extension is judged by its target.
+        let path = entry.path();
+        let full = path.to_string_lossy();
+        if path.is_dir() {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
-        } else if is_video(&name) {
+        } else if is_video(&full) {
             // Videos are never grouped into a `%0Xu` token (each is its own
             // timeline), so list them literally.
             videos.push(format!("{dir_disp}{name}"));
-        } else if is_loadable(&name) {
+        } else if is_loadable(&full) {
             files.push(name);
         } else if is_list(&name) {
             // A list opens as one pane of its own: listed literally.
@@ -2014,6 +2047,44 @@ mod tests {
         expand_arg(root.join("linked").to_str().unwrap(), &mut out);
         assert!(matches!(&out[..], [Input::Sequence { files, .. }] if files.len() == 2));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A leading `~` is the home folder, as a shell would expand it — for the
+    /// shells and list files that don't; `~user` and a mid-path `~` are not.
+    #[test]
+    fn a_leading_tilde_is_the_home_folder() {
+        let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) else {
+            return;
+        };
+        assert_eq!(expand_tilde("~"), home);
+        assert_eq!(expand_tilde("~/a/b.tif"), home.join("a").join("b.tif"));
+        assert_eq!(expand_tilde("~user/a"), PathBuf::from("~user/a"));
+        assert_eq!(expand_tilde("a/~/b"), PathBuf::from("a/~/b"));
+        assert_eq!(
+            list_files("~/x.png\n", Path::new("base")),
+            vec![home.join("x.png")]
+        );
+        // Offered back with the `~` kept, for the shell to expand on the run.
+        assert_eq!(
+            complete("~"),
+            vec![format!("~{}", std::path::MAIN_SEPARATOR)]
+        );
+        assert!(complete("~/").iter().all(|c| c.starts_with("~/")));
+    }
+
+    /// A folder or list holding nothing loadable is reported as such, not
+    /// decoded as an image.
+    #[test]
+    fn an_empty_folder_names_nothing() {
+        let dir = std::env::temp_dir().join(format!("cim_empty_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.md"), b"").unwrap();
+        let mut out = Vec::new();
+        expand_arg(dir.to_str().unwrap(), &mut out);
+        assert!(matches!(&out[..], [Input::Single(p)] if names_nothing(p)));
+        assert!(!names_nothing(&dir.join("notes.md")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
