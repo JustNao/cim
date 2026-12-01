@@ -1528,6 +1528,7 @@ impl CimApp {
                             lut_alpha: true,
                             boost: true,
                             details: true,
+                            lut_alpha_gpu: false,
                         }
                         .names()
                     ));

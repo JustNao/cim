@@ -1688,7 +1688,12 @@ impl CimApp {
     /// loaded libraries: `imageproc::ops_active`.
     pub(super) fn ops_of(&self, i: usize) -> crate::imageproc::Ops {
         let v = self.visual(i);
-        crate::imageproc::Ops::for_tone(v.contrast, v.details, v.tone.op_params)
+        crate::imageproc::Ops::for_tone(
+            v.contrast,
+            v.details,
+            v.tone.op_params,
+            v.tone.lut_alpha_gpu,
+        )
     }
 
     /// Load any not-yet-loaded proprietary operator library from the configured
@@ -1713,6 +1718,7 @@ impl CimApp {
             lut_alpha: after.lut_alpha && !before.lut_alpha,
             boost: after.boost && !before.boost,
             details: after.details && !before.details,
+            lut_alpha_gpu: after.lut_alpha_gpu && !before.lut_alpha_gpu,
         };
         self.status
             .set(t!("status.libs_loaded", libs = added.names()).into_owned());

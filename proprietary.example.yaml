@@ -19,10 +19,13 @@ operators:
   # Each operator: the name shown in the UI, the library's file name (looked up
   # in Settings > Library folder), and the C symbol prefix it exports
   # (`<symbol>_create`, `<symbol>_apply`, `<symbol>_destroy`).
+  # LUT_ALPHA may also name a GPU build (`gpu_library`): same symbols and
+  # parameters, loaded beside the CPU one and chosen per pane by its GPU toggle.
   lut_alpha:
     name: LUT_ALPHA
     library: libcim_lut_alpha.so
     symbol: cim_lut_alpha
+    gpu_library: libcim_lut_alpha_gpu.so
   boost:
     name: Boost
     library: libcim_boost.so

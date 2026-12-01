@@ -96,6 +96,11 @@ CIM_EXPORT std::size_t cim_lut_alpha_preset_default(void);
 CIM_EXPORT int cim_lut_alpha_preset_values(std::size_t preset, double* out, std::size_t n);
 CIM_EXPORT void* cim_lut_alpha_create_with(std::size_t width, std::size_t height,
                                            const double* values, std::size_t n);
+// Optional, exported by a GPU build (libcim_lut_alpha_gpu.so — same symbols and
+// parameters as the CPU build). Reports the implementation this library is
+// actually using for new instances: 0 = CPU, 1 = GPU. Absent means unknown; a
+// library that exports it must return 0 or 1. Never fails.
+CIM_EXPORT int cim_lut_alpha_backend_active(void);
 
 // ---- Boost: alternative auto-contrast tone mapping (libcim_boost.so) --------
 // Same contract as LUT_ALPHA (full native range in, its own contrast out); a

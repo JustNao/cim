@@ -213,6 +213,12 @@ impl CimApp {
                 p.sync_tone = false;
             }
         }
+        if let Some(gpu) = &vs.lut_alpha_gpu {
+            for (p, g) in self.panes.iter_mut().zip(gpu) {
+                p.visual.tone.lut_alpha_gpu = *g;
+                p.sync_tone = false;
+            }
+        }
         // Operator construction parameters (`--op-params`), per pane like
         // --tone. The origin shown is a preset holding exactly these values when
         // there is one, else the library default (marked modified).
@@ -513,6 +519,15 @@ impl CimApp {
                 parts.push(format!("--detail {}", flags(&|i| self.visual(i).details)));
                 per_pane_transform = true;
             }
+            // The LUT_ALPHA build: its default is the replaying machine's own
+            // last choice, so state it whenever a pane runs LUT_ALPHA.
+            if (0..n).any(|i| self.visual(i).contrast == ContrastMode::LutAlpha) {
+                parts.push(format!(
+                    "--lut-alpha-gpu {}",
+                    flags(&|i| self.visual(i).tone.lut_alpha_gpu)
+                ));
+                per_pane_transform = true;
+            }
             // Operator construction parameters: the active operator tone's
             // values that differ from the library default, per pane.
             for i in 0..n {
@@ -745,6 +760,8 @@ impl CimApp {
         // 8-bit displays 1:1, so clip defaults off (a plain identity map).
         let mut visual = Visual::default();
         visual.tone.clip.enabled = media.hi_depth();
+        // The LUT_ALPHA build last chosen in the Transformations panel.
+        visual.tone.lut_alpha_gpu = self.config.lut_alpha_gpu;
         // Transformations sync is on by default; the first opened media seeds the
         // shared set (so its depth-appropriate tone becomes the group default).
         if self.panes.is_empty() {

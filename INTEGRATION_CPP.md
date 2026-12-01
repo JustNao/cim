@@ -154,6 +154,30 @@ extern "C" void*       cim_lut_alpha_create_with(size_t w, size_t h,
 - `cpp/lut_alpha.cpp` implements all of this for its placeholder class (a
   `gamma` float and an `output` int list, three presets) as a worked example.
 
+## Optional: a GPU build of LUT_ALPHA
+
+A second library, **`libcim_lut_alpha_gpu.so`** (or `proprietary.yaml`'s
+`operators.lut_alpha.gpu_library`), may sit beside `libcim_lut_alpha.so`. It exports
+the **same** `cim_lut_alpha_*` symbols and the **same** parameters and presets; cim
+loads both (`RTLD_LOCAL`, so each binds its own symbols), keeps both for the life of
+the process — never unloading either — and each pane picks one with the **GPU**
+checkbox under LUT_ALPHA's Preset row (on by default; the last choice is remembered
+for new panes and the next start). The two builds share user presets, so their
+schemas **must** match: a GPU build whose parameters differ is refused, with a hover
+saying so. Either build alone is enough to offer LUT_ALPHA.
+
+```c
+extern "C" int cim_lut_alpha_backend_active(void);  // optional: 0 = CPU, 1 = GPU
+```
+
+A GPU build that can't use its device runs its CPU code instead and still returns
+valid handles, so cim can't tell from `create`. When the build exports
+`backend_active`, cim calls it once after the start-up warm-up below and, on `0`,
+notes "using CPU" beside the checkbox. The warm-up — one `create(64, 64)` + `apply` +
+`destroy` on a thread of its own — runs the first time any pane renders LUT_ALPHA on
+the GPU, so a cim instance that never does takes no device memory. It holds the same
+construction lock as every `create`.
+
 ## Building the library — cim and the shim build separately
 
 Yes: since the C++ build was removed from cim, **you build the shim yourself**,
