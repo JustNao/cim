@@ -2119,6 +2119,10 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `work.dai_gen`), requested by `add_pane` and `reload` (a re-listed folder may bring new
   files). A reload keeps the old DAI until the new one lands, so the rotation doesn't flick.
   Headless export waits for every lookup (`headless_settled`).
+  While a lookup runs longer than `DAI_NOTE_DELAY` (0.3 s), the toolbar's top-right shows
+  a spinner and *Loading DAI (name)…* (`dai_loading_note`, `CimApp.dai_wait_since`) —
+  outside the TTL'd `status`, so it lasts as long as the load, and delayed so the usual
+  instant "no DAI here" lookup never flashes it.
 - **Reading:** bytes are decoded by `decode_text` — UTF-16 (BOM, or detected from its NUL
   bytes: Windows "Unicode" exports), UTF-8, else Latin-1. The csv header (`csv_header`) is
   the first `;` line **as wide as the data** (field count without trailing empties, the

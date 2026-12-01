@@ -27,6 +27,32 @@ impl CimApp {
             .request(p.id, gen, paths, p.media.is_sequence(), p.dai_file.clone());
     }
 
+    /// The toolbar's note while a DAI lookup is in flight — naming the media when
+    /// there is one, else how many — once it has run [`DAI_NOTE_DELAY`]; `None`
+    /// otherwise. The worker repaints when a lookup lands, which clears it; the
+    /// delay itself asks for a repaint so a resting app still shows the note.
+    pub(super) fn dai_loading_note(&mut self, ctx: &egui::Context) -> Option<String> {
+        let pending: Vec<usize> = (0..self.panes.len())
+            .filter(|&i| self.panes[i].dai_req.is_some())
+            .collect();
+        if pending.is_empty() {
+            self.dai_wait_since = None;
+            return None;
+        }
+        let now = ctx.input(|i| i.time);
+        let since = *self.dai_wait_since.get_or_insert(now);
+        if now - since < DAI_NOTE_DELAY {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                DAI_NOTE_DELAY - (now - since),
+            ));
+            return None;
+        }
+        Some(match pending[..] {
+            [i] => t!("status.dai_loading_one", name = self.pane_name(i)).into_owned(),
+            _ => t!("status.dai_loading", n = pending.len()).into_owned(),
+        })
+    }
+
     /// Apply finished DAI lookups to their still-matching pane. A file that was
     /// found but couldn't be read is worth a status note; a media with no DAI at
     /// all is the ordinary case and says nothing.

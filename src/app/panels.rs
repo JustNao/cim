@@ -159,10 +159,18 @@ impl CimApp {
 
             // Transient notifications (e.g. "Settings saved") sit on the far
             // right of this same row, at normal size; they auto-clear after
-            // `STATUS_TTL` (see `update`).
-            if !self.status.is_empty() {
+            // `STATUS_TTL` (see `update`). A DAI still loading shows beside them
+            // for as long as it takes (`dai_loading_note`).
+            let dai = self.dai_loading_note(ui.ctx());
+            if !self.status.is_empty() || dai.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(self.status.text());
+                    if let Some(note) = dai {
+                        ui.add(egui::Spinner::new());
+                        ui.label(note);
+                    }
+                    if !self.status.is_empty() {
+                        ui.label(self.status.text());
+                    }
                 });
             }
         });

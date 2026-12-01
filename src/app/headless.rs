@@ -339,4 +339,35 @@ mod tests {
         assert!(screen.prepare(&mut app, false));
         assert_eq!(app.export_frames(), (3, 30));
     }
+
+    /// The toolbar's DAI note waits out `DAI_NOTE_DELAY` (a lookup that lands
+    /// at once never flashes it), then names the media until the lookup lands.
+    #[test]
+    fn the_dai_note_shows_only_for_a_slow_lookup() {
+        let dir = testutil::fixture_dir("dai_note");
+        let tif = dir.join("seq.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[8, 8]; 2]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let note = |app: &mut CimApp| {
+            let mut out = None;
+            screen.pass(app, |app, ctx| out = Some(app.dai_loading_note(ctx)));
+            out.unwrap()
+        };
+        assert_eq!(note(&mut app), None, "no lookup in flight");
+        app.panes[0].dai_req = Some(u64::MAX); // a lookup that never lands
+        assert_eq!(note(&mut app), None, "not before the delay");
+        std::thread::sleep(Duration::from_secs_f64(DAI_NOTE_DELAY + 0.05));
+        let shown = note(&mut app).expect("shown once the lookup is slow");
+        assert!(shown.contains("seq.tif"), "{shown}");
+        app.panes[0].dai_req = None;
+        assert_eq!(note(&mut app), None, "gone once it lands");
+    }
 }
