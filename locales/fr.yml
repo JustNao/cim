@@ -381,6 +381,7 @@ viewcmd.title: Commande de vue
 viewcmd.intro: "Rouvrez les fichiers courants sur cette vue exacte en lançant :"
 viewcmd.copy: Copier dans le presse-papiers
 viewcmd.copy_hover: Ou appuyez sur Ctrl+Maj+C n'importe où
+viewcmd.too_long: "Cette commande est trop longue pour être affichée (%{len} caractères, plus de %{max}). Copiez-la avec le bouton ci-dessous. Certains shells (cmd.exe) refusent une ligne aussi longue — PowerShell ou un fichier de script l'acceptent."
 debug.title: Débogage — temps du pipeline
 debug.intro: Temps passé par image dans chaque étape avant l'affichage.
 debug.col_stage: étape
