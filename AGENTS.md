@@ -436,6 +436,12 @@ len)` grows length by one.
 - **`ConcatSeq`** reuses all of this: a frontier miss rolls to the next file's
   page 0, so the run discovers as one seamless length (∑ page counts) with no
   concat-specific code in `drive_seek`/lookahead/playback.
+- **An unreadable page at the frontier ends discovery there** (`pump_decoder`'s `Err`
+  arm calls `frontier_ended`, which ignores anything off the frontier): a TIFF ends, a
+  concatenation rolls on to its next file — a non-TIFF or broken file contributes no
+  frames. Before, the frontier never moved, so every discovery loop re-probed the same
+  file forever: *Load offsets*, lookahead, and a windowless export waiting on the length
+  never finished.
 - **Fast scan (`media/fastscan.rs`)** — an O(1) shortcut past all of the above for
   **regularly laid out** TIFFs (uniform, uncompressed pages at a fixed byte
   stride — the `tifffile`/ImageJ capture case), classic **or BigTIFF** (64-bit
@@ -472,7 +478,11 @@ len)` grows length by one.
     sequence (`media::offset_paths` is `Some`) — hands the file paths to a
     dedicated single worker thread (`crate::offsets::OffsetScanner`, mirroring the
     decode/render pools: `ctx.request_repaint` on completion, drained by
-    `pump_offset_scans`). The scan is split from the mutation on purpose:
+    `pump_offset_scans`). The counts are those of the **leading files that measured**
+    (`scan_offset_counts` stops at the first that doesn't, and `apply_offset_counts`
+    extends a concatenation through them via `extend_known`), so one unscannable file
+    costs lazy discovery from that file on only — it used to discard all 3000 counts
+    before it, leaving the whole run to a probe per update. The scan is split from the mutation on purpose:
     `media::scan_offset_counts(paths)` (the I/O-bound binary search) runs on the
     worker and returns only a `Vec<usize>` of per-file page counts — never the
     pane's `Media`, which stays UI-thread-owned — and `media::apply_offset_counts`
@@ -976,7 +986,9 @@ frame, memoized in `FrameData`'s `OnceLock` cells.
   toggle with no GPU library changes nothing; it is part of the instance key (`ensure`)
   and of `tone_sig`, so a flip rebuilds and re-renders — and the export, building its
   `Ops` through the same function, runs the same build. A GPU library whose schema differs
-  from the CPU one's is refused (`schemas_agree`, `lut_alpha_gpu_mismatch`). Its one-time
+  from the CPU one's is refused (`schemas_differ`), and `lut_alpha_gpu_mismatch` names the
+  first difference in the toggle's hover. Floats compare **by bits**: an unbounded
+  `min`/`max` is `NaN` by the ABI, and a derived `==` refused two identical libraries. Its one-time
   device start-up (~0.2 s) is paid by `warm_lut_alpha_gpu` on a thread of its own the
   first time `stage` sees a GPU LUT_ALPHA pane, which then reads the optional
   `cim_lut_alpha_backend_active` (`lut_alpha_gpu_backend`) so the panel can say when the
@@ -1169,8 +1181,7 @@ disables only its own feature (`lut_alpha_available` / `boost_available` /
 
 **Operator parameters and presets (`op_params.rs`, `canvas/op_params_panel.rs`).** A
 library may also export the optional parameter ABI (`cim_<op>_param_*` / `_preset_*` /
-`_create_with`, all seven or none): its parameters (each a fixed-length float or int list)
-and its presets, copied once at load into an `op_params::Schema`
+`_create_with`, all seven or none): its parameters and its presets, copied once at load into an `op_params::Schema`
 (`imageproc::schema(op)`). An operator tone then gets a **Preset** row under LUT in the
 Transformations panel (`draw_op_preset_row` — library then user presets, so switching is one
 click), and the **⚙** right of it opens a panel docked to its right (`util::dock_beside`, shared with the export
@@ -1187,6 +1198,21 @@ drag isn't a storm of heavy constructions. `Ops::for_tone` is the one mapping fr
 same instances. User presets are saved by parameter **key** in `op_presets.json` beside the
 config (§12), so a library that reorders parameters still reads them; `--op-params` round-trips
 a pane's values (§11).
+**A parameter is a variable number of elements** (`op_params::ParamInfo`): each element
+`width` numbers, float or int; the count bounded by `[min_count, max_count]` or **set by an
+int scalar** (`count_from` — `window_count` sizing `windows`). `Shape::List` draws one panel
+row (a scalar, a list, + / − at its end when it may resize); `Shape::Rows` one row per element
+(`[l1 c1; l2 c2]`), under its `col_names`, + / − per row unless driven. A value set
+(`op_params::Values`) holds each parameter's numbers flat; `flatten` hands the library a
+`counts` array beside them (`create_with(w, h, counts, nparams, values, n)`), and
+`preset_values` is called twice (size, then fill). **`Schema::normalize` is the one fix-up**
+every edit, user preset and replayed `--op-params` goes through — numbers clamped, counts
+clamped, a driven count following its driver (new elements: the default preset's, else a
+copy of the last) — and `Schema::fits` is what `ensure` checks before anything crosses. A
+parameter list `Schema::new` rejects loads the operator without parameters. Keys stay flat in
+`op_presets.json` and the view command (`windows=8/8/32/32`). The placeholder
+`cpp/lut_alpha.cpp` exercises every shape, and `the_placeholder_library_s_parameters_round_trip`
+loads it built (`CIM_TEST_OPS_DIR`, skipped when unset).
 
 **Off-thread live render (`RenderPool`, §5-ish).** For a heavy pane, `stage`
 computes a cheap parameter-only `tone_sig` (contrast/clip%/details/region), and
@@ -2107,6 +2133,10 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `work.dai_gen`), requested by `add_pane` and `reload` (a re-listed folder may bring new
   files). A reload keeps the old DAI until the new one lands, so the rotation doesn't flick.
   Headless export waits for every lookup (`headless_settled`).
+  While a lookup runs longer than `DAI_NOTE_DELAY` (0.3 s), the toolbar's top-right shows
+  a spinner and *Loading DAI (name)…* (`dai_loading_note`, `CimApp.dai_wait_since`) —
+  outside the TTL'd `status`, so it lasts as long as the load, and delayed so the usual
+  instant "no DAI here" lookup never flashes it.
 - **Reading:** bytes are decoded by `decode_text` — UTF-16 (BOM, or detected from its NUL
   bytes: Windows "Unicode" exports), UTF-8, else Latin-1. The csv header (`csv_header`) is
   the first `;` line **as wide as the data** (field count without trailing empties, the
@@ -2446,7 +2476,9 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
 `--name N=TEXT` (repeatable: pane `N`'s
   user-given name — keyed by index, not a positional list, since a name may hold commas),
   `--stats-region X,Y,W,H` + `--region-tone 1|0`. Generated by the in-app "View cmd" window (`view_command`), applied
-  after startup files load (`apply_view_state`). The window's **Copy to clipboard**
+  after startup files load (`apply_view_state`). A command longer than `VIEWCMD_SHOW_MAX`
+  (8191 characters, cmd.exe's line limit) is not shown — the window warns with its length
+  instead — but still copies. The window's **Copy to clipboard**
   button and a global **Ctrl+Shift+C** shortcut both route through `copy_view_command`
   (egui's `ctx.copy_text`, so it goes via eframe's clipboard backend on every platform).
   Only present flags override defaults,
@@ -2485,9 +2517,20 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   with `dir_inputs`; videos split off one pane each), the list's path (or `-`) being the
   pane's token. Relative lines are taken from the list's folder (the working directory
   for stdin); blanks, `#` comments and surrounding quotes are skipped; text is decoded
-  with `dai::decode_text` (UTF-16 Windows saves). A line naming nothing is kept, so its
-  frame reports the error. Drops (`inputs_for_path`) and completion handle lists too.
+  with `dai::decode_text` (UTF-16 Windows saves). A file of a kind cim can't open is
+  skipped (`ls | cim -` lists `notes.md` beside the images — and kept, it became frame 0
+  and decided the sequence's type); a line naming nothing is kept, so its frame reports
+  the error. Drops (`inputs_for_path`) and completion handle lists too.
   The view command writes the token back, so a stdin pane replays with the same pipe.
+- **Symbolic links** are followed everywhere a folder is listed (open, reload,
+  completion). A link whose own name has no extension cim knows takes its target's
+  (`Format::of` → `read_link`/`canonicalize`, only on that fallback), and raster stills are
+  decoded by **content sniffing** (`ImageReader::with_guessed_format`), so an
+  extension-less link to a PNG decodes. A folder or list naming nothing loadable fails with
+  `error.nothing_to_open` (`cli::names_nothing`) instead of being decoded as an image.
+- A leading **`~`** is expanded by cim itself (`expand_tilde`: positional args, list-file
+  lines, and the completer's read root — whose candidates keep the `~` for the shell to
+  expand), since PowerShell, quoted args and list files don't. `~user` is not.
 - `cli::folder_files(token)` re-lists a **folder** token's image files for a reload — and
   re-reads a **list file** the same way (stdin can't be re-read, so it keeps its files)
   (§9), sharing `list_dir_files` with `dir_inputs` so the order matches the open's.
