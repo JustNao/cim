@@ -674,6 +674,41 @@ mod tests {
         assert_eq!(map[6], (1, 2), "frame 6 = file 1 page 2 (last of clip_001)");
     }
 
+    /// A complete measured layout shorter than what discovery already found
+    /// (the files were rewritten shorter) is refused rather than adopted: the
+    /// map would end before the known length, leaving frames with no
+    /// `(file, page)` behind them.
+    #[test]
+    fn a_full_layout_shorter_than_discovery_is_refused() {
+        let dir = fixture_dir("concat_shrink");
+        let files = vec![dir.join("clip_000.tif"), dir.join("clip_001.tif")];
+        write_multipage_tiff_u16(&files[0], &[[16, 12]; 4]);
+        write_multipage_tiff_u16(&files[1], &[[16, 12]; 3]);
+        let mut m = load_sequence(&files, "clip".into()).expect("open concat");
+        while !m.at_end() {
+            let known = m.frame_count();
+            let Some(DecodeReq::Tiff { page, path, .. }) = m.decode_job(known) else {
+                break;
+            };
+            match SeqReader::open(&path).unwrap().decode(page).unwrap() {
+                Some(frame) => m.insert(known, Arc::new(frame)),
+                None => m.frontier_ended(known),
+            }
+        }
+        assert_eq!(m.frame_count(), 7);
+
+        assert!(
+            apply_offset_counts(&mut m, &[4, 2]).is_err(),
+            "6 < 7 discovered"
+        );
+        assert_eq!(m.frame_count(), 7);
+        assert_eq!(m.concat_layout().unwrap().1.len(), 7, "map left untouched");
+        assert!(
+            apply_offset_counts(&mut m, &[4, 3]).is_ok(),
+            "the true layout"
+        );
+    }
+
     /// Mask truth is the stored bit the author set, independent of the TIFF's
     /// black/white sense. The `tiff` decoder normalises to intensity (inverting
     /// WhiteIsZero), so `mask_bits` flips it back for WhiteIsZero. Both cases
