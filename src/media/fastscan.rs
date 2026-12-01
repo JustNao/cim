@@ -378,14 +378,28 @@ impl FastScan {
         let be = self.big_endian;
         let samples = match (*p.bits.first()?, p.sample_format) {
             (8, _) => Samples::U8(raw),
-            (16, _) => Samples::U16(raw.chunks_exact(2).map(|c| get_u16(c, be)).collect()),
+            (16, _) => Samples::U16(
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| get_u16(c, be))
+                    .collect(),
+            ),
             (32, 3) => Samples::F32(
-                raw.chunks_exact(4)
+                raw.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| f32::from_bits(get_u32(c, be)))
                     .collect(),
             ),
             // 32-bit uint: widen to f32, matching `decode_current`'s fallback.
-            (32, _) => Samples::F32(raw.chunks_exact(4).map(|c| get_u32(c, be) as f32).collect()),
+            (32, _) => Samples::F32(
+                raw.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| get_u32(c, be) as f32)
+                    .collect(),
+            ),
             _ => return None, // `raw_decodable` admits no other layout
         };
         Some(FrameData::new(

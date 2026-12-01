@@ -1524,7 +1524,7 @@ where
     G::Inner: Copy + PartialEq,
     [G::Inner]: tiff::encoder::TiffValue,
 {
-    let px = || rgba.chunks_exact(4);
+    let px = || rgba.as_chunks::<4>().0.iter();
     let res = if px().all(|p| p[0] == p[1] && p[1] == p[2]) {
         let grey: Vec<G::Inner> = px().map(|p| p[0]).collect();
         enc.write_image::<G>(w as u32, h as u32, &grey)
@@ -2456,7 +2456,14 @@ mod tests {
         let DecodingResult::U16(px) = dec.read_image().unwrap() else {
             panic!("16-bit")
         };
-        assert_eq!(px, wide.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>());
+        assert_eq!(
+            px,
+            wide.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[0])
+                .collect::<Vec<_>>()
+        );
         let _ = std::fs::remove_file(&path);
     }
 

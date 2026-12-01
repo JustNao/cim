@@ -113,7 +113,12 @@ impl GpuOutput {
         let mut out = Vec::with_capacity(w * h);
         for y in 0..h {
             let row = &view[y * stride..y * stride + w * 4];
-            out.extend(row.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]));
+            out.extend(
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1], p[2], p[3]]),
+            );
         }
         drop(view);
         staging.unmap();
@@ -576,7 +581,9 @@ mod tests {
             Some(p) => frame.render_cmap(tone.curve, whole, p, &mut lut, &mut out),
             None => frame.render_lut(tone.curve, whole, &mut lut, &mut out),
         }
-        out.chunks_exact(4)
+        out.as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect()
     }
@@ -950,7 +957,9 @@ mod tests {
         let got: Vec<[u8; 4]> = (0..h)
             .flat_map(|y| {
                 view[y * stride as usize..y * stride as usize + w * 4]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| [p[0], p[1], p[2], p[3]])
                     .collect::<Vec<_>>()
             })

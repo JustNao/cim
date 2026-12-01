@@ -499,8 +499,8 @@ mod tests {
             &mut par,
         );
         assert_eq!(par.len() * 4, serial.len());
-        for (i, (p, s)) in par.iter().zip(serial.chunks_exact(4)).enumerate() {
-            assert_eq!(p.to_array(), s, "grey pixel {i}");
+        for (i, (p, s)) in par.iter().zip(serial.as_chunks::<4>().0.iter()).enumerate() {
+            assert_eq!(p.to_array(), *s, "grey pixel {i}");
         }
 
         // Same for the Colormap tone, which takes the `par_rgb` branch.
@@ -521,8 +521,8 @@ mod tests {
             &mut ToneLut::default(),
             &mut par,
         );
-        for (i, (p, s)) in par.iter().zip(serial.chunks_exact(4)).enumerate() {
-            assert_eq!(p.to_array(), s, "colormap pixel {i}");
+        for (i, (p, s)) in par.iter().zip(serial.as_chunks::<4>().0.iter()).enumerate() {
+            assert_eq!(p.to_array(), *s, "colormap pixel {i}");
         }
     }
 }

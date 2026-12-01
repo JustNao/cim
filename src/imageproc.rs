@@ -1135,7 +1135,9 @@ impl PaneOps {
             let mut rgba: Vec<u8> = Vec::new();
             frame.render_cmap(curve, region, pal, lut, &mut rgba);
             out.extend(
-                rgba.chunks_exact(4)
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| [p[0], p[1], p[2]].map(|c| c as u16 * 257)),
             );
             return;
