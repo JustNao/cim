@@ -269,9 +269,10 @@ impl BackgroundDecoder {
                 let mut started = std::time::Instant::now();
                 let mut io = std::time::Duration::ZERO;
                 let result = match &job.req {
-                    // Multi-page TIFF: decode (or, when `probe`, metadata-only
-                    // check) `page` through the file's persistent reader (keyed
-                    // by pane id + file) so seeks reuse cached IFD offsets.
+                    // Multi-page TIFF: decode `page` through the file's
+                    // persistent reader (keyed by pane id + file) so seeks reuse
+                    // cached IFD offsets. Probes never come here — `request`
+                    // routes them to the probe thread.
                     DecodeReq::Tiff {
                         file,
                         page,
@@ -279,22 +280,16 @@ impl BackgroundDecoder {
                         probe,
                         entry,
                     } => {
+                        debug_assert!(!probe, "probes go to the probe thread");
                         let (slot, n) = slot(&ticket);
                         let mut held = slot.wait_turn(n);
                         let open = || {
                             let pages = pages_for(&pages, (job.id, *file));
                             SeqReader::open_entry(path, pages, *entry).map(Reader::Tiff)
                         };
-                        match (held.reader(open), *probe) {
-                            (Ok(Reader::Tiff(reader)), true) => reader.probe(*page).map(|exists| {
-                                if exists {
-                                    Decoded::Exists
-                                } else {
-                                    Decoded::End
-                                }
-                            }),
-                            (Ok(Reader::Tiff(reader)), false) => {
-                                reader.take_io(); // clear residue from prior probes
+                        match held.reader(open) {
+                            Ok(Reader::Tiff(reader)) => {
+                                reader.take_io(); // clear residue from prior reads
                                 let res = reader.decode(*page).map(|f| match f {
                                     Some(f) => Decoded::Frame(Arc::new(f)),
                                     None => Decoded::End,
@@ -302,8 +297,8 @@ impl BackgroundDecoder {
                                 io = reader.take_io(); // this decode's file-I/O share
                                 res
                             }
-                            (Ok(_), _) => Err(anyhow::anyhow!("reader kind mismatch")),
-                            (Err(e), _) => Err(e),
+                            Ok(_) => Err(anyhow::anyhow!("reader kind mismatch")),
+                            Err(e) => Err(e),
                         }
                     }
                     // Video frame: decode through the file's persistent
