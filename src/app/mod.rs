@@ -2061,16 +2061,7 @@ impl CimApp {
             if !self.panes[i].media.set_scale_to(fit) {
                 continue;
             }
-            let id = self.panes[i].id;
-            self.forget_pane_work(id);
-            let p = &mut self.panes[i];
-            p.tex.clear();
-            p.stats = None;
-            p.hist = None;
-            p.overlay_tex = None;
-            p.error = None;
-            // An overlay drawn *from* this pane is the wrong size now too.
-            self.drop_overlays_from(id);
+            self.frames_changed(i, false);
             // A synced pane shares the Control's image space, which scaling onto
             // it is the point of — so only a pane with its own view re-fits.
             if !self.panes[i].sync_spatial {

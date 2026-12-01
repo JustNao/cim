@@ -12,6 +12,18 @@ impl CimApp {
         let debug = crate::debug::enabled();
         for d in self.work.decoder.drain() {
             self.work.inflight.remove(&(d.id, d.frame));
+            // Decoded for media the pane has since replaced (a reload, a
+            // re-level, a Scale change): whatever it says — a frame, a page's
+            // existence, an error — is about other data. Not in `inflight` any
+            // more, so the frame is simply re-requested if still wanted.
+            if self
+                .panes
+                .iter()
+                .find(|p| p.id == d.id)
+                .is_some_and(|p| p.render_gen != d.gen)
+            {
+                continue;
+            }
             match d.result {
                 Ok(Decoded::Frame(frame)) => {
                     // Only a real decode (not a metadata-only probe) counts.
@@ -85,7 +97,10 @@ impl CimApp {
         if let Some(req) = self.panes[idx].media.decode_job(frame) {
             let scale = self.panes[idx].media.scale_to();
             let bounds = self.bounds_hint(idx);
-            self.work.decoder.request(id, frame, req, scale, bounds);
+            let gen = self.panes[idx].render_gen;
+            self.work
+                .decoder
+                .request(id, frame, req, scale, gen, bounds);
             self.work.inflight.insert((id, frame));
         }
     }
@@ -116,7 +131,8 @@ impl CimApp {
         }
         if let Some(req) = self.panes[idx].media.probe_job(frame) {
             let scale = self.panes[idx].media.scale_to();
-            self.work.decoder.request(id, frame, req, scale, None);
+            let gen = self.panes[idx].render_gen;
+            self.work.decoder.request(id, frame, req, scale, gen, None);
             self.work.inflight.insert((id, frame));
         }
     }

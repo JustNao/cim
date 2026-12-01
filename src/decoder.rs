@@ -45,6 +45,9 @@ struct Job {
     /// frame is nearest-resampled to it here, on the worker, rather than on the
     /// UI thread when it lands.
     scale: Option<[usize; 2]>,
+    /// The pane's data generation when queued (`Pane::render_gen`), echoed back
+    /// so the UI can drop a result decoded for media it has since replaced.
+    gen: u64,
     /// Whole-frame display bounds to compute once decoded (`Some(clip)`, see
     /// `tone::frame_bounds`): they are memoized in the frame, so the UI's
     /// first render of it finds them ready instead of scanning the frame.
@@ -58,6 +61,9 @@ pub struct Done {
     /// a frame whose target no longer matches the pane's — it would be the wrong
     /// size, and resampling a resample would compound the nearest pick.
     pub scale: Option<[usize; 2]>,
+    /// The pane's data generation when queued (`Job::gen`): a result from an
+    /// older one (the pane reloaded, re-levelled or rescaled since) is dropped.
+    pub gen: u64,
     pub result: Result<Decoded>,
     /// Wall-clock spent reading + decoding this job (for the `CIM_DEBUG` profiler).
     pub elapsed: std::time::Duration,
@@ -348,6 +354,7 @@ impl BackgroundDecoder {
                         id: job.id,
                         frame: job.frame,
                         scale: job.scale,
+                        gen: job.gen,
                         result,
                         elapsed: started.elapsed(),
                         io,
@@ -380,6 +387,7 @@ impl BackgroundDecoder {
         frame: usize,
         req: DecodeReq,
         scale: Option<[usize; 2]>,
+        gen: u64,
         bounds: Option<Option<f32>>,
     ) {
         let epoch = self.epoch.load(Ordering::Relaxed);
@@ -389,6 +397,7 @@ impl BackgroundDecoder {
             req,
             epoch,
             scale,
+            gen,
             bounds,
         };
         if matches!(job.req, DecodeReq::Tiff { probe: true, .. }) {
@@ -474,6 +483,7 @@ fn spawn_probe_thread(
                 id: job.id,
                 frame: job.frame,
                 scale: job.scale,
+                gen: job.gen,
                 result,
                 elapsed: started.elapsed(),
                 io: std::time::Duration::ZERO,

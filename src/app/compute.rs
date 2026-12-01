@@ -526,16 +526,12 @@ impl CimApp {
                 let fit = self.panes[idx].media.scale_to();
                 m.set_scale_to(fit);
                 self.panes[idx].media = m;
-                // Bump the data generation rather than clearing `tex`: `stage`
-                // re-renders the new result into `pending` while the last frame
-                // keeps showing, so an auto-refreshing pane never flashes black
-                // (nulling `tex` would blank a large/off-thread render until it
-                // lands). The commit swaps in the fresh frame once it's ready.
-                self.panes[idx].render_gen = self.panes[idx].render_gen.wrapping_add(1);
-                self.panes[idx].hist = None; // recompute for the new result
-                self.panes[idx].error = None;
-                // Its preview thumbnails show the previous result.
-                self.work.thumb_cache.forget_pane(self.panes[idx].id);
+                // Keep `tex`: `stage` re-renders the new result into `pending`
+                // while the last frame keeps showing, so an auto-refreshing pane
+                // never flashes black (nulling `tex` would blank a
+                // large/off-thread render until it lands). The commit swaps in
+                // the fresh frame once it's ready.
+                self.frames_changed(idx, true);
 
                 if let Some(c) = self.panes[idx].compute.as_mut() {
                     c.computed = true; // switch from the config form to the result
