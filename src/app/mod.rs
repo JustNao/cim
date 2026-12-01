@@ -72,6 +72,10 @@ const PANE_BG: Color32 = Color32::from_gray(24);
 /// both treat the gesture as "clear". The profile line has its own threshold,
 /// in image space.
 const MIN_DRAG_PX: f32 = 4.0;
+/// The longest view command the View command window shows (characters); past
+/// it the window warns instead, while Copy still copies the whole line. cmd.exe's
+/// line limit, the shortest of the shells it may be pasted into.
+const VIEWCMD_SHOW_MAX: usize = 8191;
 /// Hairline that separates a floating chrome bar (pane header/footer, global
 /// toolbar / frame bar) from the image it overlays.
 const CHROME_BORDER: Color32 = Color32::from_gray(50);

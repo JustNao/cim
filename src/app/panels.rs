@@ -616,13 +616,23 @@ impl CimApp {
             .show(ctx, |ui| {
                 ui.label(t!("viewcmd.intro"));
                 ui.add_space(4.0);
-                let mut text = cmd.clone();
-                ui.add(
-                    egui::TextEdit::multiline(&mut text)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(3)
-                        .font(egui::TextStyle::Monospace),
-                );
+                let len = cmd.chars().count();
+                if len > VIEWCMD_SHOW_MAX {
+                    // Too long to read (and to type into some shells): say so
+                    // rather than fill the window; the button still copies it.
+                    ui.colored_label(
+                        Color32::from_rgb(240, 180, 90),
+                        t!("viewcmd.too_long", len = len, max = VIEWCMD_SHOW_MAX),
+                    );
+                } else {
+                    let mut text = cmd.clone();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut text)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(3)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                }
                 ui.add_space(6.0);
                 if ui
                     .button(t!("viewcmd.copy"))

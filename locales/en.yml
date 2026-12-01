@@ -364,6 +364,7 @@ viewcmd.title: View command
 viewcmd.intro: "Reopen the current files at this exact view by running:"
 viewcmd.copy: Copy to clipboard
 viewcmd.copy_hover: Or press Ctrl+Shift+C anywhere
+viewcmd.too_long: "This command is too long to show (%{len} characters, more than %{max}). Copy it with the button below. Some shells (cmd.exe) refuse a line this long — PowerShell or a script file will take it."
 debug.title: Debug — pipeline timing
 debug.intro: Time each frame spends per stage on its way to the screen.
 debug.col_stage: stage
