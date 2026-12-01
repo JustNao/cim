@@ -62,6 +62,15 @@ impl CimApp {
                 Err(e) => {
                     if let Some(p) = self.panes.iter_mut().find(|p| p.id == d.id) {
                         p.error = Some(t!("error.frame", n = d.frame + 1, err = e).into_owned());
+                        // A page that can't be read **at the frontier** ends
+                        // discovery there, as a missing page does: a TIFF ends,
+                        // a concatenation rolls on to its next file (a non-TIFF
+                        // or broken file contributes no frames). Otherwise the
+                        // frontier never moves and every discovery loop — Load
+                        // offsets, lookahead, a windowless export waiting on the
+                        // length — re-probes the same file forever. Away from
+                        // the frontier this is a no-op, like a miss.
+                        p.media.frontier_ended(d.frame);
                     }
                 }
             }

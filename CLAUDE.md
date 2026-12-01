@@ -436,6 +436,12 @@ len)` grows length by one.
 - **`ConcatSeq`** reuses all of this: a frontier miss rolls to the next file's
   page 0, so the run discovers as one seamless length (∑ page counts) with no
   concat-specific code in `drive_seek`/lookahead/playback.
+- **An unreadable page at the frontier ends discovery there** (`pump_decoder`'s `Err`
+  arm calls `frontier_ended`, which ignores anything off the frontier): a TIFF ends, a
+  concatenation rolls on to its next file — a non-TIFF or broken file contributes no
+  frames. Before, the frontier never moved, so every discovery loop re-probed the same
+  file forever: *Load offsets*, lookahead, and a windowless export waiting on the length
+  never finished.
 - **Fast scan (`media/fastscan.rs`)** — an O(1) shortcut past all of the above for
   **regularly laid out** TIFFs (uniform, uncompressed pages at a fixed byte
   stride — the `tifffile`/ImageJ capture case), classic **or BigTIFF** (64-bit
@@ -472,7 +478,11 @@ len)` grows length by one.
     sequence (`media::offset_paths` is `Some`) — hands the file paths to a
     dedicated single worker thread (`crate::offsets::OffsetScanner`, mirroring the
     decode/render pools: `ctx.request_repaint` on completion, drained by
-    `pump_offset_scans`). The scan is split from the mutation on purpose:
+    `pump_offset_scans`). The counts are those of the **leading files that measured**
+    (`scan_offset_counts` stops at the first that doesn't, and `apply_offset_counts`
+    extends a concatenation through them via `extend_known`), so one unscannable file
+    costs lazy discovery from that file on only — it used to discard all 3000 counts
+    before it, leaving the whole run to a probe per update. The scan is split from the mutation on purpose:
     `media::scan_offset_counts(paths)` (the I/O-bound binary search) runs on the
     worker and returns only a `Vec<usize>` of per-file page counts — never the
     pane's `Media`, which stays UI-thread-owned — and `media::apply_offset_counts`
@@ -2489,8 +2499,10 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   with `dir_inputs`; videos split off one pane each), the list's path (or `-`) being the
   pane's token. Relative lines are taken from the list's folder (the working directory
   for stdin); blanks, `#` comments and surrounding quotes are skipped; text is decoded
-  with `dai::decode_text` (UTF-16 Windows saves). A line naming nothing is kept, so its
-  frame reports the error. Drops (`inputs_for_path`) and completion handle lists too.
+  with `dai::decode_text` (UTF-16 Windows saves). A file of a kind cim can't open is
+  skipped (`ls | cim -` lists `notes.md` beside the images — and kept, it became frame 0
+  and decided the sequence's type); a line naming nothing is kept, so its frame reports
+  the error. Drops (`inputs_for_path`) and completion handle lists too.
   The view command writes the token back, so a stdin pane replays with the same pipe.
 - **Symbolic links** are followed everywhere a folder is listed (open, reload,
   completion). A link whose own name has no extension cim knows takes its target's

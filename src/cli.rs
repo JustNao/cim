@@ -962,9 +962,9 @@ fn stdin_list() -> &'static str {
 
 /// The files a list names, in its order: one entry per line — an image or
 /// video, a numbered `PREFIX%0Xu…,START,END` token, or a folder (its images,
-/// alphabetically, as a folder opens). Blank lines and `#` comments are
-/// skipped, surrounding quotes dropped (a pasted "Copy as path"), and relative
-/// paths taken from `base`. A line naming nothing that exists is kept as a
+/// alphabetically, as a folder opens). Blank lines, `#` comments and files of
+/// a kind cim can't open are skipped, surrounding quotes dropped (a pasted
+/// "Copy as path"), and relative paths taken from `base`. A line naming nothing that exists is kept as a
 /// path, so its frame reports the error rather than vanishing from the timeline.
 fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -983,7 +983,11 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
         if path.is_dir() {
             out.extend(list_dir_files(&path));
         } else if path.exists() {
-            out.push(path);
+            // A file cim can't open (`ls` lists `notes.md` beside the images)
+            // is skipped, as a folder skips it.
+            if is_loadable(&path.to_string_lossy()) {
+                out.push(path);
+            }
         } else if let Some(files) = expand_sequence_token(&path.to_string_lossy()) {
             out.extend(files);
         } else {

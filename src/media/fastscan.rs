@@ -860,16 +860,27 @@ pub fn offset_paths(media: &Media) -> Option<Vec<PathBuf>> {
 
 /// Measure each file's exact page count by binary search (§4) — the I/O-bound
 /// half of a fast offset discovery, split out so it can run **off the UI thread**
-/// (`crate::offsets`), taking only paths (never the pane's `Media`). `Err` means
-/// the layout isn't fast-scannable; the caller then leaves the sequence to
-/// discover its length lazily.
+/// (`crate::offsets`), taking only paths (never the pane's `Media`).
+///
+/// The counts are those of the **leading files that measured**, stopping at the
+/// first that didn't — so one unscannable file (a PNG among TIFFs, a compressed
+/// page) costs lazy discovery only from that file on, rather than throwing away
+/// the counts of every file before it. `Err` when not even the first file is
+/// fast-scannable; the caller then leaves the sequence to discover its length
+/// lazily.
 pub fn scan_offset_counts(paths: &[PathBuf]) -> Result<Vec<usize>, String> {
     if paths.is_empty() {
         return Err("empty sequence".into());
     }
-    scan_counts_batch(paths, Measure::Predict)
-        .into_iter()
-        .collect()
+    let mut counts = Vec::with_capacity(paths.len());
+    for r in scan_counts_batch(paths, Measure::Predict) {
+        match r {
+            Ok(n) => counts.push(n),
+            Err(e) if counts.is_empty() => return Err(e),
+            Err(_) => break,
+        }
+    }
+    Ok(counts)
 }
 
 /// How many files a scan measures at once.
@@ -937,7 +948,9 @@ fn scan_counts_batch(paths: &[PathBuf], how: Measure) -> Vec<Result<usize, Strin
 /// known length to the total and mark the end, so the whole timeline is instantly
 /// seekable. The mutating half, run on the UI thread. A `ConcatSeq` verifies the
 /// counts against whatever prefix ordinary discovery already built (`Err`,
-/// nothing changed, on disagreement — see `set_full_layout`).
+/// nothing changed, on disagreement — see `set_full_layout`). Counts for only
+/// its **leading** files extend the timeline through them and leave the rest to
+/// ordinary discovery, from the first file that wasn't measured.
 pub fn apply_offset_counts(media: &mut Media, counts: &[usize]) -> Result<(), String> {
     match media {
         Media::TiffSeq(t) => {
@@ -948,7 +961,15 @@ pub fn apply_offset_counts(media: &mut Media, counts: &[usize]) -> Result<(), St
             t.at_end = true;
             Ok(())
         }
-        Media::ConcatSeq(c) => c.set_full_layout(counts),
+        Media::ConcatSeq(c) if counts.len() >= c.files.len() => c.set_full_layout(counts),
+        Media::ConcatSeq(c) => {
+            // Through the last page of the last measured file that has one;
+            // the frontier then probes on from there.
+            let Some(last) = counts.iter().rposition(|&n| n > 0) else {
+                return Ok(());
+            };
+            c.extend_known(&counts[..last], last, counts[last] - 1)
+        }
         _ => Err("fast offset discovery only applies to multi-page TIFF sequences".into()),
     }
 }
@@ -1372,6 +1393,33 @@ mod tests {
         let mixed_media = load(&mixed).unwrap();
         let mixed_paths = offset_paths(&mixed_media).unwrap();
         assert!(scan_offset_counts(&mixed_paths).is_err());
+    }
+
+    /// One unscannable file in a concatenation (here a PNG after two regular
+    /// TIFFs) costs lazy discovery only from that file on: the files before it
+    /// are measured and applied, and the frontier carries on from it.
+    #[test]
+    fn an_unscannable_file_keeps_the_files_before_it() {
+        let dir = fixture_dir("scan_prefix");
+        let (a, b, png) = (dir.join("a.tif"), dir.join("b.tif"), dir.join("c.png"));
+        write_multipage_tiff_u16(&a, &[[6, 5]; 3]);
+        write_multipage_tiff_u16(&b, &[[6, 5]; 4]);
+        std::fs::write(&png, b"not a tiff").unwrap();
+        let files = vec![a, b, png];
+        assert_eq!(scan_offset_counts(&files).unwrap(), vec![3, 4]);
+        let mut media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        apply_offset_counts(&mut media, &[3, 4]).expect("apply the prefix");
+        assert_eq!(media.frame_count(), 7);
+        assert!(
+            !media.at_end(),
+            "the file after the prefix is still to discover"
+        );
+        // The frontier is now page 4 of `b`: its end rolls on to the PNG, whose
+        // unreadable page 0 then ends the run (`pump_decoder` → frontier_ended).
+        media.frontier_ended(7);
+        media.frontier_ended(7);
+        assert!(media.at_end());
+        assert_eq!(media.frame_count(), 7);
     }
 
     #[test]
