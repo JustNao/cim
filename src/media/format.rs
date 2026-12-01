@@ -26,7 +26,18 @@ pub enum Format {
 
 impl Format {
     /// The format `path`'s extension names, or `None` when cim can't open it.
+    /// A **symbolic link** whose own name has no extension cim knows takes its
+    /// target's (`frame_001 -> /store/abc.tif`), so a folder of such links opens
+    /// like a folder of images. Only then does it touch the filesystem.
     pub fn of(path: &Path) -> Option<Format> {
+        Self::of_name(path).or_else(|| {
+            std::fs::read_link(path).ok()?;
+            Self::of_name(&std::fs::canonicalize(path).ok()?)
+        })
+    }
+
+    /// [`of`](Self::of) by the extension of `path`'s own name alone.
+    fn of_name(path: &Path) -> Option<Format> {
         let ext = path.extension()?.to_string_lossy().to_lowercase();
         let ext = ext.as_str();
         if VIDEO_EXTS.contains(&ext) {
@@ -63,6 +74,22 @@ mod tests {
         assert_eq!(f("a.mp4"), Some(Format::Video));
         assert_eq!(f("a.txt"), None);
         assert_eq!(f("noext"), None);
+    }
+
+    /// A link named without an extension takes its target's.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_without_an_extension_takes_its_target_s() {
+        let dir = std::env::temp_dir().join(format!("cim_fmt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.tif"), b"").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"").unwrap();
+        std::os::unix::fs::symlink(dir.join("a.tif"), dir.join("frame")).unwrap();
+        std::os::unix::fs::symlink(dir.join("notes.txt"), dir.join("other")).unwrap();
+        assert_eq!(Format::of(&dir.join("frame")), Some(Format::Tiff));
+        assert_eq!(Format::of(&dir.join("other")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
