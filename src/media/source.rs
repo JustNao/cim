@@ -808,6 +808,18 @@ impl Media {
     }
 }
 
+const DISAGREE: &str = "measured page counts disagree with the discovered timeline";
+
+/// The global `(file, page)` map of files with `counts` pages each, with room
+/// for `extra` more entries.
+fn layout_map(counts: &[usize], extra: usize) -> Vec<(usize, usize)> {
+    let mut map = Vec::with_capacity(counts.iter().sum::<usize>() + extra);
+    for (i, &n) in counts.iter().enumerate() {
+        map.extend((0..n).map(|p| (i, p)));
+    }
+    map
+}
+
 impl ConcatSeq {
     /// Map global frame `idx` to a decode (or, with `probe`, a metadata-only)
     /// request. Frames already in `map` resolve directly; the frontier
@@ -877,17 +889,9 @@ impl ConcatSeq {
         page: usize,
     ) -> Result<(), String> {
         debug_assert_eq!(counts.len(), file);
-        let mut new_map: Vec<(usize, usize)> =
-            Vec::with_capacity(counts.iter().sum::<usize>() + page + 1);
-        for (i, &n) in counts.iter().enumerate() {
-            new_map.extend((0..n).map(|p| (i, p)));
-        }
+        let mut new_map = layout_map(counts, page + 1);
         new_map.extend((0..=page).map(|p| (file, p)));
-
-        let known = self.map.len().min(new_map.len());
-        if self.map[..known] != new_map[..known] {
-            return Err("measured page counts disagree with the discovered timeline".into());
-        }
+        self.agrees_with(&new_map)?;
         if new_map.len() <= self.map.len() {
             return Ok(()); // already discovered this far — nothing to extend
         }
@@ -895,6 +899,16 @@ impl ConcatSeq {
         self.disc_file = file;
         self.disc_page = page + 1;
         self.frames.note_len_to(self.map.len());
+        Ok(())
+    }
+
+    /// `Err` unless `new_map` matches the map discovery already built over the
+    /// span both cover.
+    fn agrees_with(&self, new_map: &[(usize, usize)]) -> Result<(), String> {
+        let known = self.map.len().min(new_map.len());
+        if self.map[..known] != new_map[..known] {
+            return Err(DISAGREE.into());
+        }
         Ok(())
     }
 
@@ -906,13 +920,13 @@ impl ConcatSeq {
     /// (`Err` on disagreement, nothing changed).
     pub(super) fn set_full_layout(&mut self, counts: &[usize]) -> Result<(), String> {
         debug_assert_eq!(counts.len(), self.files.len());
-        let mut new_map: Vec<(usize, usize)> = Vec::with_capacity(counts.iter().sum());
-        for (i, &n) in counts.iter().enumerate() {
-            new_map.extend((0..n).map(|p| (i, p)));
-        }
-        let known = self.map.len().min(new_map.len());
-        if self.map[..known] != new_map[..known] {
-            return Err("measured page counts disagree with the discovered timeline".into());
+        let new_map = layout_map(counts, 0);
+        self.agrees_with(&new_map)?;
+        // The complete layout replaces the map outright, so unlike
+        // `extend_known` a shorter one can't be a no-op: it would leave frames
+        // discovered past its end with no `(file, page)` behind them.
+        if new_map.len() < self.map.len() {
+            return Err(DISAGREE.into());
         }
         self.map = new_map;
         self.frames.note_len_to(self.map.len());
