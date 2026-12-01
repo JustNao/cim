@@ -1653,7 +1653,7 @@ Per pane: the image fills the **whole cell**; the header (top, `HEADER_H`) and f
 (bottom, `footer_area`/`FOOTER_H`) are opaque strips floating **over** the image's
 edges, so showing/hiding them never moves the image. All chrome — these pane bars
 plus the global toolbar and frame bar — hides together via **`Action::ToggleChrome`**
-(default `T`, transient, always back on at startup) for an image-only view; every
+(default `A`, transient, always back on at startup) for an image-only view; every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
@@ -2109,9 +2109,9 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   yaml per image); `Dai::value(media, frame, col)` reads one. The yaml parser is a small
   hand-written subset (no YAML dependency).
 - **The DAI window** (`app/dai_panel.rs`, toolbar **DAI**, shown while any pane has DAI;
-  `Action::ToggleDai`, default `Z` — Fit's default moved to `X`, and a saved config with
-  Fit on `Z` keeps it, leaving the DAI window unbound since `migrate` never takes a key in
-  use)
+  `Action::ToggleDai`, default `Z` — Fit has no default key any more (`X` went to
+  Settings), and a saved config with Fit on `Z` keeps it, leaving the DAI window unbound
+  since `migrate` never takes a key in use)
   follows `current` and keeps the selected columns **by name**, so switching to a media
   with the same layout keeps them. Ctrl+click selects several: the table shows them side
   by side (sticky header, horizontal scroll for many, truncated cells with the full value
@@ -2678,7 +2678,9 @@ config storing a bare key name still parses (a no-modifier chord). Matching is
 **exact** (`Chord::pressed` — key **and** modifier set), so `R` (reload focused) and
 `Ctrl+R` (reload all) stay distinct; rebinding captures the key press together with
 the modifiers held at that moment (`Chord::from_modifiers`, egui emits no Key event
-for a bare modifier). Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = H`.
+for a bare modifier). Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media
+1–5 on the (AZERTY) digit row, 6–12 unbound (the 6 key is `-`, Zoom out), Fit unbound.
+The defaults skip `set`'s uniqueness, so `default_bindings_are_unique` guards them.
 The pane header also has a **Reload** button (left of Hide). New default bindings do
 **not** retroactively apply to a saved config (shows `—` until rebound).
 `handle_input` skips the shortcut scan while `ctx.wants_keyboard_input()` (a text
