@@ -134,6 +134,13 @@ transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation)
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Enhancement / sharpening
+transform.gpu: GPU
+transform.gpu_hover: Run this operator on the graphics card — much faster. Its output may differ very slightly from the CPU's.
+transform.gpu_missing: GPU operator library not found
+transform.gpu_mismatch: The GPU operator library's parameters differ from the CPU library's, so it is not used
+transform.gpu_fallback: using CPU
+transform.gpu_fallback_hover: "No usable graphics card: the GPU library runs its CPU code instead"
+transform.gpu_library: "%{op} (GPU)"
 transform.op_missing_lib: "%{lib} operator library not found"
 transform.op_needs_u16: Only available for single-channel 16-bit (uint16) images
 transform.rc_raw: Off under the Raw LUT, which shows the image unmodified
@@ -623,6 +630,7 @@ cli.help: |
           --global-stats <B,B,...> Per-pane min/max over all frames in memory (1/0)
           --curve <K,K,...>        Per-pane tone curve: auto | VALUE:LEVEL/VALUE:LEVEL/...
           --detail <B,B,...>       Per-pane details-operator toggles (1/0)
+          --lut-alpha-gpu <B,B,...> Per-pane LUT_ALPHA GPU toggles (1/0)
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
                                    repeat per pane
           --show <B,B,...>         Per-pane visibility / show-hide (1/0)

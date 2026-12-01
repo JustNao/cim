@@ -123,6 +123,8 @@ pub struct ViewState {
     pub curves: Option<Vec<Option<Curve>>>,
     /// Per-pane DETAILS_ENHANCED toggles (`--detail`), in pane order.
     pub details: Option<Vec<bool>>,
+    /// Per-pane LUT_ALPHA GPU toggles (`--lut-alpha-gpu`), in pane order.
+    pub lut_alpha_gpu: Option<Vec<bool>>,
     /// Per-pane visibility / show-hide (`--show`), in pane order.
     pub visible: Option<Vec<bool>>,
     /// Per-pane Scale-to-Control toggles (`--scale`), in pane order.
@@ -318,6 +320,10 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--detail" => {
             view.details = next(*i).and_then(parse_details);
+            *i += 1;
+        }
+        "--lut-alpha-gpu" => {
+            view.lut_alpha_gpu = next(*i).and_then(parse_details);
             *i += 1;
         }
         "--show" => {
@@ -1250,6 +1256,14 @@ mod tests {
         ));
         assert_eq!(view.details, Some(vec![false, true]));
         assert_eq!(view.loop_range, Some((3, 9)));
+        let args = "a.tif b.tif --lut-alpha-gpu 1,0"
+            .split(' ')
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let Cli::Run { view, .. } = parse(args) else {
+            panic!("expected a run");
+        };
+        assert_eq!(view.lut_alpha_gpu, Some(vec![true, false]));
     }
 
     #[test]

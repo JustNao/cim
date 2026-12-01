@@ -143,6 +143,13 @@ transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géom
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Rehaussement / netteté
+transform.gpu: GPU
+transform.gpu_hover: Exécuter cet opérateur sur la carte graphique — bien plus rapide. Son résultat peut différer très légèrement de celui du CPU.
+transform.gpu_missing: Bibliothèque GPU de l'opérateur introuvable
+transform.gpu_mismatch: "Les paramètres de la bibliothèque GPU diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée"
+transform.gpu_fallback: CPU utilisé
+transform.gpu_fallback_hover: "Aucune carte graphique utilisable : la bibliothèque GPU exécute son code CPU à la place"
+transform.gpu_library: "%{op} (GPU)"
 transform.op_missing_lib: "Bibliothèque de l'opérateur %{lib} introuvable"
 transform.op_needs_u16: Disponible uniquement pour les images 16 bits monocanal (uint16)
 transform.rc_raw: Désactivé avec la LUT Brut, qui affiche l'image sans modification
@@ -651,6 +658,7 @@ cli.help: |
           --global-stats <B,B,...> Min/max de toutes les images en mémoire par panneau (1/0)
           --curve <K,K,...>        Courbe de tons par panneau : auto | VALEUR:NIVEAU/VALEUR:NIVEAU/...
           --detail <B,B,...>       Bascules de l'opérateur de détails par panneau (1/0)
+          --lut-alpha-gpu <B,B,...> Bascules GPU de LUT_ALPHA par panneau (1/0)
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
                                    à répéter par panneau
           --show <B,B,...>         Visibilité par panneau (1/0)

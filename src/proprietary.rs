@@ -43,6 +43,9 @@ pub struct Operator {
     /// The C symbol prefix: the library exports `<symbol>_create` / `_apply` /
     /// `_destroy`.
     pub symbol: Option<String>,
+    /// The file name of a GPU build of the same operator (same symbols, same
+    /// parameters), loaded beside `library` when present. Only LUT_ALPHA has one.
+    pub gpu_library: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -94,6 +97,7 @@ impl Proprietary {
                         "name" => op.name = text(),
                         "library" => op.library = text(),
                         "symbol" => op.symbol = text(),
+                        "gpu_library" => op.gpu_library = text(),
                         _ => {}
                     }
                 }
@@ -211,6 +215,7 @@ operators:
     name: Alpha
     library: libalpha.so
     symbol: alpha_op
+    gpu_library: libalpha_gpu.so
   details:
     name: Fine
   unknown:
@@ -226,6 +231,7 @@ other: ignored
                 name: Some("Alpha".into()),
                 library: Some("libalpha.so".into()),
                 symbol: Some("alpha_op".into()),
+                gpu_library: Some("libalpha_gpu.so".into()),
             }
         );
         assert_eq!(p.details.name.as_deref(), Some("Fine"));
@@ -244,5 +250,6 @@ other: ignored
         let p = Proprietary::parse(text).unwrap();
         assert!(!p.csv_rotation.is_empty() && !p.yaml_rotation.is_empty());
         assert!(p.lut_alpha.library.is_some());
+        assert!(p.lut_alpha.gpu_library.is_some());
     }
 }

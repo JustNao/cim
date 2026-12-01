@@ -186,6 +186,9 @@ pub struct ExportPane {
     /// The operator tones' construction parameters (the pane's
     /// `ToneOptions::op_params`), so the export builds the same instances.
     pub op_params: crate::op_params::OpParamSel,
+    /// The pane's LUT_ALPHA GPU toggle (`ToneOptions::lut_alpha_gpu`), so the
+    /// export runs the same build of the operator as the view.
+    pub lut_alpha_gpu: bool,
     /// Linear-clip state: `Some(percent)` clips that percentile off each tail,
     /// `None` maps the full range. Snapshotted from the pane's tone (LUT_ALPHA
     /// always `None` — it takes the full range and does its own contrast).
@@ -406,6 +409,7 @@ impl ExportPane {
             contrast,
             details,
             op_params: Default::default(),
+            lut_alpha_gpu: true,
             clip,
             window: None,
             region: None,
@@ -552,7 +556,12 @@ impl ExportPane {
         // auto-contrast over it), so it renders the whole frame — exactly the
         // classic (non-adaptive) view; adaptive regions are view-dependent by
         // design and are not reproduced.
-        let ops = crate::imageproc::Ops::for_tone(self.contrast, self.details, self.op_params);
+        let ops = crate::imageproc::Ops::for_tone(
+            self.contrast,
+            self.details,
+            self.op_params,
+            self.lut_alpha_gpu,
+        );
         let [fw, fh] = frame.size;
         let [x0, y0, cw, ch] = if crate::imageproc::ops_active(&frame, ops) {
             [0, 0, fw, fh]
