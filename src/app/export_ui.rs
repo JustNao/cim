@@ -235,6 +235,13 @@ fn anchor_name(a: LabelAnchor) -> String {
     .into_owned()
 }
 
+/// Output height an export may ask for, in pixels — one range for the panel's
+/// field and the `--export-height` flag, so a launch value isn't silently
+/// clamped the moment the panel shows it.
+const OUT_HEIGHT: std::ops::RangeInclusive<u32> = 2..=16384;
+/// Export frame rate, likewise shared by the panel and `--fps`.
+const EXPORT_FPS: std::ops::RangeInclusive<f32> = 1.0..=240.0;
+
 impl CimApp {
     pub(super) fn toggle_export(&mut self) {
         self.export.show = !self.export.show;
@@ -1128,7 +1135,7 @@ impl CimApp {
             self.export.range = range.map(|(s, e)| (s, e.max(s)));
         }
         if let Some(h) = a.height {
-            self.export.out_height = h.clamp(2, 16384);
+            self.export.out_height = h.clamp(*OUT_HEIGHT.start(), *OUT_HEIGHT.end());
         }
         if let Some(out) = &a.output {
             self.export.name = out.clone();
@@ -1136,7 +1143,7 @@ impl CimApp {
         }
         let e = &mut self.config.export;
         if let Some(fps) = a.fps {
-            e.fps = fps.clamp(1.0, 240.0);
+            e.fps = fps.clamp(*EXPORT_FPS.start(), *EXPORT_FPS.end());
         }
         if let Some(crf) = a.crf {
             e.crf = crf.min(51);
@@ -1706,10 +1713,11 @@ impl CimApp {
                             ui.horizontal(|ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut self.export.out_height)
-                                        .range(120..=2160),
+                                        .range(OUT_HEIGHT),
                                 );
                                 if ui.button(t!("export.out_height_view")).clicked() {
-                                    self.export.out_height = region.height().round() as u32;
+                                    self.export.out_height = (region.height().round() as u32)
+                                        .clamp(*OUT_HEIGHT.start(), *OUT_HEIGHT.end());
                                 }
                                 ui.monospace(format!("→ {out_w}×{out_h}"));
                             });
@@ -1725,7 +1733,7 @@ impl CimApp {
 
                             ui.label("FPS");
                             ui.add(
-                                egui::DragValue::new(&mut self.config.export.fps).range(1.0..=60.0),
+                                egui::DragValue::new(&mut self.config.export.fps).range(EXPORT_FPS),
                             );
                             ui.end_row();
 
