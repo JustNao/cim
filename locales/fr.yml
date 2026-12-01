@@ -239,6 +239,12 @@ op_params.save_failed: "Impossible d'enregistrer les préréglages : %{err}"
 op_params.range: "%{min} – %{max}"
 op_params.range_min: "≥ %{min}"
 op_params.range_max: "≤ %{max}"
+op_params.empty: (aucun)
+op_params.add_one: Ajouter une valeur
+op_params.remove_last: Retirer la dernière valeur
+op_params.add_row: Ajouter une ligne
+op_params.remove_row: Retirer cette ligne
+op_params.count_from: "(une par %{key})"
 transform.reset: Réinit.
 transform.histogram: Histogramme
 transform.frame_not_loaded: image non chargée

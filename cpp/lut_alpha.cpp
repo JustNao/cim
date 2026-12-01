@@ -46,7 +46,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <array>
 #include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace {
 
@@ -56,33 +59,82 @@ namespace {
 // destroy lifecycle, per-pane instance reuse, the off-thread render — can be
 // exercised end-to-end before the proprietary code is available. Swap it out.
 //
-// It also demonstrates the OPTIONAL parameter ABI (imageproc.h): two parameters —
-// a float `gamma` and an int list `output` = [lo hi], the output range of the
-// stretch — and three presets standing in for the vendor's preset file. A real
-// shim would parse that file once (a function-local static, say) and serve its
-// presets and parameter list from it.
+// It also demonstrates the OPTIONAL parameter ABI (imageproc.h), with one
+// parameter of each shape the ABI has — and three presets standing in for the
+// vendor's preset file. A real shim would parse that file once (a function-local
+// static, say) and serve its presets and parameter list from it.
+//
+//   gamma         float scalar          the stretch's gamma
+//   output        int list [lo hi]      the stretch's output range (exactly 2)
+//   window_count  int scalar, 0..8      how many `windows` there are
+//   windows       int rows [lig col]    one row per window; its count IS
+//                                       `window_count` (count_from = 2)
+//
+// `windows` only stands in for a vector-of-vectors parameter: the placeholder
+// stretch below doesn't read it.
 struct Params {
-    double gamma;
-    double out_lo;
-    double out_hi;
+    double gamma = 1.0;
+    double out_lo = 0.0;
+    double out_hi = 65535.0;
+    std::vector<std::array<double, 2>> windows;
 };
 
-constexpr std::size_t N_VALUES = 3; // gamma (1) + output (2)
+enum : std::size_t { P_GAMMA, P_OUTPUT, P_WINDOW_COUNT, P_WINDOWS, N_PARAMS };
 
+// Numbers per element, per parameter.
+constexpr std::size_t WIDTH[N_PARAMS] = {1, 1, 1, 2};
+constexpr std::size_t MAX_WINDOWS = 8;
+
+// A preset as the shim would hold it after parsing the file: each parameter's
+// element count and its flat numbers.
 struct Preset {
     const char* name;
-    double values[N_VALUES];
+    std::size_t counts[N_PARAMS];
+    std::vector<double> values;
 };
 
-const Preset PRESETS[] = {
-    {"Standard", {1.0, 0.0, 65535.0}},
-    {"Bright", {0.6, 0.0, 65535.0}},
-    {"Soft", {1.0, 4096.0, 61439.0}},
-};
-constexpr std::size_t N_PRESETS = sizeof(PRESETS) / sizeof(PRESETS[0]);
+const std::vector<Preset>& presets() {
+    static const std::vector<Preset> p = {
+        {"Standard", {1, 2, 1, 1}, {1.0, 0.0, 65535.0, 1.0, 16.0, 16.0}},
+        {"Bright", {1, 2, 1, 2}, {0.6, 0.0, 65535.0, 2.0, 8.0, 8.0, 32.0, 32.0}},
+        {"Soft", {1, 2, 1, 0}, {1.0, 4096.0, 61439.0, 0.0}},
+    };
+    return p;
+}
 constexpr std::size_t DEFAULT_PRESET = 0;
 
-Params params_from(const double* v) { return Params{v[0], v[1], v[2]}; }
+// Whether `counts` / `n` describe a valid set: every count within its bounds,
+// `windows` as many as `window_count` says, and `n` their total.
+bool counts_valid(const std::size_t* counts, std::size_t nparams, const double* v,
+                  std::size_t n) {
+    if (nparams != N_PARAMS || counts[P_GAMMA] != 1 || counts[P_OUTPUT] != 2 ||
+        counts[P_WINDOW_COUNT] != 1 || counts[P_WINDOWS] > MAX_WINDOWS) {
+        return false;
+    }
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < N_PARAMS; ++i) {
+        total += counts[i] * WIDTH[i];
+    }
+    // `window_count` is the 4th number (after gamma and the two of output).
+    return total == n && v[3] == static_cast<double>(counts[P_WINDOWS]);
+}
+
+Params params_from(const std::size_t* counts, const double* v) {
+    Params p;
+    p.gamma = v[0];
+    p.out_lo = v[1];
+    p.out_hi = v[2];
+    const double* w = v + 4; // past gamma, output and window_count
+    for (std::size_t e = 0; e < counts[P_WINDOWS]; ++e) {
+        p.windows.push_back({w[2 * e], w[2 * e + 1]});
+    }
+    return p;
+}
+
+Params default_params() {
+    const Preset& d = presets()[DEFAULT_PRESET];
+    return params_from(d.counts, d.values.data());
+}
 
 struct LutAlpha {
     std::size_t width;
@@ -121,7 +173,7 @@ struct LutAlpha {
 } // namespace
 
 extern "C" void* cim_lut_alpha_create(std::size_t width, std::size_t height) {
-    return new LutAlpha(width, height, params_from(PRESETS[DEFAULT_PRESET].values));
+    return new LutAlpha(width, height, default_params());
 }
 
 extern "C" void cim_lut_alpha_apply(void* handle, std::uint16_t* data, std::size_t len) {
@@ -134,41 +186,59 @@ extern "C" void cim_lut_alpha_destroy(void* handle) {
 
 // ---- Optional parameter ABI (see imageproc.h) -------------------------------
 
-extern "C" std::size_t cim_lut_alpha_param_count(void) { return 2; }
+extern "C" std::size_t cim_lut_alpha_param_count(void) { return N_PARAMS; }
 
 extern "C" int cim_lut_alpha_param_info(std::size_t i, cim_param_info* out) {
+    static const char* const WINDOW_COLS[] = {"lig", "col"};
+    const double unbounded = std::numeric_limits<double>::quiet_NaN();
     switch (i) {
-    case 0:
-        *out = cim_param_info{"gamma", CIM_PARAM_FLOAT, 1, 0.1, 10.0};
+    case P_GAMMA:
+        *out = {"gamma", CIM_PARAM_FLOAT, CIM_SHAPE_LIST, -1, 1, 1, 1, 0.1, 10.0, nullptr};
         return 0;
-    case 1:
-        *out = cim_param_info{"output", CIM_PARAM_INT, 2, 0.0, 65535.0};
+    case P_OUTPUT:
+        *out = {"output", CIM_PARAM_INT, CIM_SHAPE_LIST, -1, 1, 2, 2, 0.0, 65535.0, nullptr};
+        return 0;
+    case P_WINDOW_COUNT:
+        *out = {"window_count", CIM_PARAM_INT, CIM_SHAPE_LIST, -1, 1, 1, 1, 0.0,
+                static_cast<double>(MAX_WINDOWS), nullptr};
+        return 0;
+    case P_WINDOWS:
+        *out = {"windows", CIM_PARAM_INT, CIM_SHAPE_ROWS, P_WINDOW_COUNT, 2, 0, MAX_WINDOWS,
+                0.0, unbounded, WINDOW_COLS};
         return 0;
     default:
         return 1;
     }
 }
 
-extern "C" std::size_t cim_lut_alpha_preset_count(void) { return N_PRESETS; }
+extern "C" std::size_t cim_lut_alpha_preset_count(void) { return presets().size(); }
 
 extern "C" const char* cim_lut_alpha_preset_name(std::size_t preset) {
-    return preset < N_PRESETS ? PRESETS[preset].name : nullptr;
+    return preset < presets().size() ? presets()[preset].name : nullptr;
 }
 
 extern "C" std::size_t cim_lut_alpha_preset_default(void) { return DEFAULT_PRESET; }
 
-extern "C" int cim_lut_alpha_preset_values(std::size_t preset, double* out, std::size_t n) {
-    if (preset >= N_PRESETS || n != N_VALUES) {
-        return 1;
+extern "C" std::size_t cim_lut_alpha_preset_values(std::size_t preset, std::size_t* counts,
+                                                   std::size_t nparams, double* out,
+                                                   std::size_t cap) {
+    if (preset >= presets().size() || nparams != N_PARAMS) {
+        return static_cast<std::size_t>(-1);
     }
-    std::copy(PRESETS[preset].values, PRESETS[preset].values + N_VALUES, out);
-    return 0;
+    const Preset& p = presets()[preset];
+    std::copy(p.counts, p.counts + N_PARAMS, counts);
+    const std::size_t n = p.values.size();
+    if (out != nullptr && cap >= n) {
+        std::copy(p.values.begin(), p.values.end(), out);
+    }
+    return n;
 }
 
 extern "C" void* cim_lut_alpha_create_with(std::size_t width, std::size_t height,
+                                           const std::size_t* counts, std::size_t nparams,
                                            const double* values, std::size_t n) {
-    if (n != N_VALUES) {
+    if (!counts_valid(counts, nparams, values, n)) {
         return nullptr;
     }
-    return new LutAlpha(width, height, params_from(values));
+    return new LutAlpha(width, height, params_from(counts, values));
 }

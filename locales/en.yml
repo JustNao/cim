@@ -229,6 +229,12 @@ op_params.save_failed: "Could not save the presets: %{err}"
 op_params.range: "%{min} – %{max}"
 op_params.range_min: "≥ %{min}"
 op_params.range_max: "≤ %{max}"
+op_params.empty: (none)
+op_params.add_one: Add a value
+op_params.remove_last: Remove the last value
+op_params.add_row: Add a row
+op_params.remove_row: Remove this row
+op_params.count_from: "(one per %{key})"
 transform.reset: Reset
 transform.histogram: Histogram
 transform.frame_not_loaded: frame not loaded

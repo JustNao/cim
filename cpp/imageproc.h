@@ -45,36 +45,29 @@
 // `cim_<op>_preset_*` / `cim_<op>_create_with` symbols below. cim then offers the
 // library's presets as starting points and every parameter for editing (the ⚙
 // button beside the tone, in the Transformations panel). All seven or none: a
-// library missing any of them loads exactly as before, with no parameter UI.
+// library missing any of them loads with no parameter UI (plain `create` only).
+// See INTEGRATION_CPP.md, "Optional: tunable parameters and presets".
 //
-//   * A parameter is a `len`-long list of numbers (`len == 1` for a scalar),
-//     float or int (`kind`). `min`/`max` bound the editor; NaN = unbounded.
-//   * Values cross as ONE flat `double` array: the parameters in index order,
-//     each contributing its `len` values (`n == sum of len`). Ints are whole
-//     doubles.
+//   * A parameter is a list of ELEMENTS, each `width` numbers, float or int: a
+//     scalar is one element of width 1, `[x1 ... xn]` n elements of width 1, and
+//     `[l1 c1; l2 c2]` two elements of width 2. The element COUNT may vary — per
+//     preset, and as the user edits — within [min_count, max_count], or be set by
+//     another parameter: `count_from` names an int scalar (`window_count`) whose
+//     value is this one's count (`windows`).
+//   * Values cross as ONE flat `double` array — parameters in index order, then
+//     elements, then an element's numbers — beside `counts`, one element count per
+//     parameter (`nparams == param_count()`): `n == sum of counts[i] * width[i]`.
+//     Ints are whole doubles.
+//   * `preset_values` writes a preset's counts, returns its total `n` whatever
+//     `cap`, and writes the values only when `cap >= n` (cim calls it once with
+//     out = NULL to size the buffer); (size_t)-1 on a bad preset or nparams.
 //   * `preset_default` is the preset plain `create` uses; `create_with` builds
-//     the instance from explicit values instead. All parameters are construction
+//     the instance from explicit counts and values, returning NULL when nparams /
+//     n disagree or a count is out of bounds. All parameters are construction
 //     parameters: cim builds a fresh instance whenever they change.
-//   * Strings (`key`, preset names) must stay valid while the library is loaded;
-//     cim copies them once, at load.
-//   * The info / values calls return 0 on success, non-zero on a bad index.
-//
-// ---------- Optional, version 2: variable-length / nested parameters ----------
-// The same idea with each parameter's ELEMENT COUNT free to vary (per preset, and
-// as the user edits), an element being `width` numbers: [l1 c1; l2 c2] is
-// CIM_SHAPE_ROWS, width 2, count 2. Seven symbols, all or none: the four shared
-// with version 1 (param_count, preset_count, preset_name, preset_default) plus
-// param_info2 / preset_values2 / create_with2 below. A library may export both
-// versions; a cim that reads version 2 prefers it. See INTEGRATION_CPP.md.
-//
-//   * Values cross as one flat `double` array (parameters, then elements, then an
-//     element's numbers, in order) plus `counts`: one element count per parameter
-//     (`nparams == param_count()`), so `n == sum of counts[i] * width[i]`.
-//   * preset_values2 writes the counts, returns the total `n` whatever `cap`, and
-//     writes the values only when `cap >= n` (call once with out = NULL to size);
-//     (size_t)-1 on a bad preset or nparams.
-//   * create_with2 returns NULL when nparams / n disagree or a count is out of its
-//     [min_count, max_count] (max_count 0 = unbounded).
+//   * Strings (`key`, `col_names`, preset names) must stay valid while the library
+//     is loaded; cim copies them once, at load.
+//   * `param_info` returns 0 on success, non-zero on a bad index.
 #pragma once
 
 #include <cstddef>
@@ -89,30 +82,23 @@
 extern "C" {
 
 // One tunable parameter (see "Optional: tunable construction parameters").
-typedef struct {
-    const char* key;  // stable name, shown in the UI and saved in presets
-    int kind;         // CIM_PARAM_FLOAT or CIM_PARAM_INT
-    std::size_t len;  // number of values (1 = scalar, n = a list "[x1 ... xn]")
-    double min;       // NaN = unbounded
-    double max;       // NaN = unbounded
-} cim_param_info;
-
 enum { CIM_PARAM_FLOAT = 0, CIM_PARAM_INT = 1 };
-
-// Version 2's parameter description (see the header comment above).
-enum { CIM_SHAPE_LIST = 0, CIM_SHAPE_ROWS = 1 };  // one editor row / one per element
+// How cim lays a parameter out: its elements on one row (width must be 1), or one
+// row per element (`[l1 c1; l2 c2]` is two rows).
+enum { CIM_SHAPE_LIST = 0, CIM_SHAPE_ROWS = 1 };
 
 typedef struct {
     const char* key;               // stable name, shown in the UI and saved in presets
-    int kind;                      // CIM_PARAM_FLOAT or CIM_PARAM_INT
-    int shape;                     // CIM_SHAPE_LIST (width must be 1) or CIM_SHAPE_ROWS
+    int kind;                      // CIM_PARAM_FLOAT or CIM_PARAM_INT (every number)
+    int shape;                     // CIM_SHAPE_LIST or CIM_SHAPE_ROWS
+    int count_from;                // index of the int scalar setting the count, or -1
     std::size_t width;             // numbers per element, >= 1
-    std::size_t min_count;         // fewest elements
-    std::size_t max_count;         // most elements; 0 = unbounded
-    double min;                    // every value's bound; NaN = unbounded
+    std::size_t min_count;         // fewest elements (a scalar: 1)
+    std::size_t max_count;         // most elements (a scalar: 1); 0 = unbounded
+    double min;                    // every number's bound; NaN = unbounded
     double max;                    // NaN = unbounded
-    const char* const* col_names;  // CIM_SHAPE_ROWS: `width` labels, or NULL
-} cim_param_info2;
+    const char* const* col_names;  // CIM_SHAPE_ROWS: `width` column labels, or NULL
+} cim_param_info;
 
 // ---- LUT_ALPHA: auto-contrast tone mapping (libcim_lut_alpha.so) -----------
 CIM_EXPORT void* cim_lut_alpha_create(std::size_t width, std::size_t height);
@@ -125,17 +111,12 @@ CIM_EXPORT int cim_lut_alpha_param_info(std::size_t i, cim_param_info* out);
 CIM_EXPORT std::size_t cim_lut_alpha_preset_count(void);
 CIM_EXPORT const char* cim_lut_alpha_preset_name(std::size_t preset);
 CIM_EXPORT std::size_t cim_lut_alpha_preset_default(void);
-CIM_EXPORT int cim_lut_alpha_preset_values(std::size_t preset, double* out, std::size_t n);
+CIM_EXPORT std::size_t cim_lut_alpha_preset_values(std::size_t preset, std::size_t* counts,
+                                                   std::size_t nparams, double* out,
+                                                   std::size_t cap);
 CIM_EXPORT void* cim_lut_alpha_create_with(std::size_t width, std::size_t height,
+                                           const std::size_t* counts, std::size_t nparams,
                                            const double* values, std::size_t n);
-// Optional, version 2 (all or none, with the four shared symbols above).
-CIM_EXPORT int cim_lut_alpha_param_info2(std::size_t i, cim_param_info2* out);
-CIM_EXPORT std::size_t cim_lut_alpha_preset_values2(std::size_t preset, std::size_t* counts,
-                                                    std::size_t nparams, double* out,
-                                                    std::size_t cap);
-CIM_EXPORT void* cim_lut_alpha_create_with2(std::size_t width, std::size_t height,
-                                            const std::size_t* counts, std::size_t nparams,
-                                            const double* values, std::size_t n);
 // Optional, exported by a GPU build (libcim_lut_alpha_gpu.so — same symbols and
 // parameters as the CPU build). Reports the implementation this library is
 // actually using for new instances: 0 = CPU, 1 = GPU. Absent means unknown; a

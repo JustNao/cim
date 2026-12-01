@@ -558,7 +558,7 @@ impl CimApp {
                 let Some(values) = crate::op_params::get(sel.values) else {
                     continue;
                 };
-                if values.len() != schema.n {
+                if !schema.fits(&values) {
                     continue;
                 }
                 let tok = crate::op_params::to_token(&schema, &values);

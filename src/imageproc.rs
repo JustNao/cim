@@ -81,16 +81,28 @@ type DestroyFn = unsafe extern "C" fn(*mut c_void);
 struct CParamInfo {
     key: *const std::os::raw::c_char,
     kind: std::os::raw::c_int,
-    len: usize,
+    shape: std::os::raw::c_int,
+    /// The index of the int scalar driving this one's element count, or -1.
+    count_from: std::os::raw::c_int,
+    width: usize,
+    min_count: usize,
+    /// 0 = unbounded.
+    max_count: usize,
     min: f64,
     max: f64,
+    /// `width` column labels for `CIM_SHAPE_ROWS`, or null.
+    col_names: *const *const std::os::raw::c_char,
 }
 const CIM_PARAM_INT: std::os::raw::c_int = 1;
+const CIM_SHAPE_ROWS: std::os::raw::c_int = 1;
 type CountFn = unsafe extern "C" fn() -> usize;
 type ParamInfoFn = unsafe extern "C" fn(usize, *mut CParamInfo) -> std::os::raw::c_int;
 type PresetNameFn = unsafe extern "C" fn(usize) -> *const std::os::raw::c_char;
-type PresetValuesFn = unsafe extern "C" fn(usize, *mut f64, usize) -> std::os::raw::c_int;
-type CreateWithFn = unsafe extern "C" fn(usize, usize, *const f64, usize) -> *mut c_void;
+/// `preset_values(preset, counts, nparams, out, cap) -> n` (`usize::MAX` on error).
+type PresetValuesFn = unsafe extern "C" fn(usize, *mut usize, usize, *mut f64, usize) -> usize;
+/// `create_with(w, h, counts, nparams, values, n)`.
+type CreateWithFn =
+    unsafe extern "C" fn(usize, usize, *const usize, usize, *const f64, usize) -> *mut c_void;
 /// The optional `<stem>_backend_active()` a GPU build exports: the
 /// implementation it uses for new instances, `0` = CPU, `1` = GPU.
 type BackendActiveFn = unsafe extern "C" fn() -> std::os::raw::c_int;
@@ -383,38 +395,78 @@ unsafe fn load_params(lib: &libloading::Library, stem: &str) -> Option<OperatorP
     let preset_default: CountFn = *lib.get(&sym("preset_default")).ok()?;
     let preset_values: PresetValuesFn = *lib.get(&sym("preset_values")).ok()?;
     let create_with: CreateWithFn = *lib.get(&sym("create_with")).ok()?;
-    let mut params = Vec::new();
-    for i in 0..param_count() {
+    let text = |p: *const std::os::raw::c_char| CStr::from_ptr(p).to_string_lossy().into_owned();
+    let nparams = param_count();
+    let mut params = Vec::with_capacity(nparams);
+    for i in 0..nparams {
         let mut info = CParamInfo {
             key: std::ptr::null(),
             kind: 0,
-            len: 0,
+            shape: 0,
+            count_from: -1,
+            width: 1,
+            min_count: 1,
+            max_count: 1,
             min: f64::NAN,
             max: f64::NAN,
+            col_names: std::ptr::null(),
         };
         if param_info(i, &mut info) != 0 || info.key.is_null() {
             return None;
         }
-        let key = CStr::from_ptr(info.key).to_string_lossy().into_owned();
-        params.push((
-            key,
-            info.kind == CIM_PARAM_INT,
-            info.len,
-            info.min,
-            info.max,
-        ));
+        let col_names = if info.col_names.is_null() {
+            Vec::new()
+        } else {
+            let names = std::slice::from_raw_parts(info.col_names, info.width);
+            if names.iter().any(|n| n.is_null()) {
+                return None;
+            }
+            names.iter().map(|&n| text(n)).collect()
+        };
+        params.push(crate::op_params::ParamInfo {
+            key: text(info.key),
+            int: info.kind == CIM_PARAM_INT,
+            shape: if info.shape == CIM_SHAPE_ROWS {
+                crate::op_params::Shape::Rows
+            } else {
+                crate::op_params::Shape::List
+            },
+            width: info.width,
+            min_count: info.min_count,
+            max_count: (info.max_count != 0).then_some(info.max_count),
+            count_from: usize::try_from(info.count_from).ok(),
+            min: info.min,
+            max: info.max,
+            col_names,
+        });
     }
-    let n: usize = params.iter().map(|p| p.2).sum();
     let mut presets = Vec::new();
     for p in 0..preset_count() {
         let name = preset_name(p);
         let name = if name.is_null() {
             format!("{}", p + 1)
         } else {
-            CStr::from_ptr(name).to_string_lossy().into_owned()
+            text(name)
         };
-        let mut values = vec![0.0; n];
-        if preset_values(p, values.as_mut_ptr(), n) != 0 {
+        // Twice: once for the counts and the size, then for the values.
+        let mut counts = vec![0usize; nparams];
+        let n = preset_values(p, counts.as_mut_ptr(), nparams, std::ptr::null_mut(), 0);
+        if n == usize::MAX || n > 1 << 24 {
+            return None;
+        }
+        let mut flat = vec![0.0; n];
+        if preset_values(p, counts.as_mut_ptr(), nparams, flat.as_mut_ptr(), n) != n {
+            return None;
+        }
+        // Split the flat run back into each parameter's numbers.
+        let mut values = Vec::with_capacity(nparams);
+        let mut at: usize = 0;
+        for (info, &count) in params.iter().zip(&counts) {
+            let len = count.checked_mul(info.width)?;
+            values.push(flat.get(at..at.checked_add(len)?)?.to_vec());
+            at += len;
+        }
+        if at != n {
             return None;
         }
         presets.push(crate::op_params::Preset { name, values });
@@ -537,15 +589,29 @@ fn schema_diff(c: &crate::op_params::Schema, g: &crate::op_params::Schema) -> Op
         );
     }
     for (n, (a, b)) in c.params.iter().zip(&g.params).enumerate() {
-        let shape =
-            |p: &crate::op_params::ParamInfo| (p.key.clone(), p.int, p.len, bits(&[p.min, p.max]));
+        let shape = |p: &crate::op_params::ParamInfo| {
+            (
+                p.key.clone(),
+                p.int,
+                p.shape,
+                p.width,
+                p.min_count,
+                p.max_count,
+                p.count_from,
+                bits(&[p.min, p.max]),
+                p.col_names.clone(),
+            )
+        };
         if shape(a) != shape(b) {
             let text = |p: &crate::op_params::ParamInfo| {
                 format!(
-                    "{} {}×{} [{}, {}]",
+                    "{} {} {:?}×{} count {}..{} [{}, {}]",
                     p.key,
                     if p.int { "int" } else { "float" },
-                    p.len,
+                    p.shape,
+                    p.width,
+                    p.min_count,
+                    p.max_count.map_or("∞".into(), |m| m.to_string()),
                     p.min,
                     p.max
                 )
@@ -562,7 +628,9 @@ fn schema_diff(c: &crate::op_params::Schema, g: &crate::op_params::Schema) -> Op
         );
     }
     for (n, (a, b)) in c.presets.iter().zip(&g.presets).enumerate() {
-        if a.name != b.name || bits(&a.values) != bits(&b.values) {
+        let all =
+            |p: &crate::op_params::Preset| p.values.iter().map(|v| bits(v)).collect::<Vec<_>>();
+        if a.name != b.name || all(a) != all(b) {
             let text = |p: &crate::op_params::Preset| format!("{} {:?}", p.name, p.values);
             return diff(DiffWhat::Preset, n, text(a), text(b));
         }
@@ -1126,11 +1194,22 @@ impl PaneOps {
                 // is freed exactly once in `Instance::drop`.
                 None => unsafe { (operator.create)(w, h) },
                 Some(r) => match (&operator.params, crate::op_params::get(r)) {
-                    // SAFETY: `create_with` per the ABI, with exactly the value
-                    // count its own schema reported.
-                    (Some(p), Some(v)) if v.len() == p.schema.n => unsafe {
-                        (p.create_with)(w, h, v.as_ptr(), v.len())
-                    },
+                    // Only a set the library's own schema accepts crosses.
+                    (Some(p), Some(v)) if p.schema.fits(&v) => {
+                        let (counts, flat) = crate::op_params::flatten(&p.schema, &v);
+                        // SAFETY: `create_with` per the ABI: one count per
+                        // parameter, and exactly the numbers they add up to.
+                        unsafe {
+                            (p.create_with)(
+                                w,
+                                h,
+                                counts.as_ptr(),
+                                counts.len(),
+                                flat.as_ptr(),
+                                flat.len(),
+                            )
+                        }
+                    }
                     _ => std::ptr::null_mut(),
                 },
             };
@@ -1266,6 +1345,7 @@ mod tests {
         pub static PLAIN: AtomicUsize = AtomicUsize::new(0);
         pub static WITH: AtomicUsize = AtomicUsize::new(0);
         pub static LAST_GAMMA: Mutex<f64> = Mutex::new(0.0);
+        pub static LAST_COUNTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
         unsafe extern "C" fn create(_: usize, _: usize) -> *mut c_void {
             PLAIN.fetch_add(1, Ordering::SeqCst);
             Box::into_raw(Box::new(0u8)) as *mut c_void
@@ -1273,10 +1353,13 @@ mod tests {
         unsafe extern "C" fn create_with(
             _: usize,
             _: usize,
+            counts: *const usize,
+            nparams: usize,
             v: *const f64,
             n: usize,
         ) -> *mut c_void {
             WITH.fetch_add(1, Ordering::SeqCst);
+            *LAST_COUNTS.lock().unwrap() = std::slice::from_raw_parts(counts, nparams).to_vec();
             *LAST_GAMMA.lock().unwrap() = std::slice::from_raw_parts(v, n)[0];
             Box::into_raw(Box::new(0u8)) as *mut c_void
         }
@@ -1307,14 +1390,21 @@ mod tests {
         use mock::*;
         let op = RwLock::new(Some(operator()));
         let mut slot = Vec::new();
-        let a = crate::op_params::intern(&[0.5, 0.0, 65535.0]);
-        let b = crate::op_params::intern(&[2.0, 0.0, 65535.0]);
+        let schema = crate::op_params::test_schema();
+        let with_gamma = |g: f64| {
+            let mut v = schema.presets[1].values.clone();
+            v[0] = vec![g];
+            crate::op_params::intern(&v)
+        };
+        let (a, b) = (with_gamma(0.5), with_gamma(2.0));
         let built = || (PLAIN.load(Ordering::SeqCst), WITH.load(Ordering::SeqCst));
         assert!(PaneOps::ensure(&mut slot, &op, false, 4, 4, None).is_some());
         assert_eq!(built(), (1, 0));
         assert!(PaneOps::ensure(&mut slot, &op, false, 4, 4, Some(a)).is_some());
         assert_eq!(built(), (1, 1));
         assert_eq!(*LAST_GAMMA.lock().unwrap(), 0.5);
+        // Each parameter's element count crosses beside the flat numbers.
+        assert_eq!(*LAST_COUNTS.lock().unwrap(), vec![1, 2, 1, 2]);
         assert!(PaneOps::ensure(&mut slot, &op, false, 4, 4, Some(b)).is_some());
         assert_eq!(built(), (1, 2));
         assert_eq!(*LAST_GAMMA.lock().unwrap(), 2.0);
@@ -1322,8 +1412,13 @@ mod tests {
         PaneOps::ensure(&mut slot, &op, false, 4, 4, Some(a));
         PaneOps::ensure(&mut slot, &op, false, 4, 4, None);
         assert_eq!(built(), (1, 2));
-        // Values that don't match the schema's count build nothing.
-        let bad = crate::op_params::intern(&[1.0]);
+        // Values the schema doesn't accept build nothing: too few parameters,
+        // or a driven count that disagrees with its driver.
+        let bad = crate::op_params::intern(&vec![vec![1.0]]);
+        assert!(PaneOps::ensure(&mut slot, &op, false, 4, 4, Some(bad)).is_none());
+        let mut v = schema.presets[1].values.clone();
+        v[2] = vec![3.0];
+        let bad = crate::op_params::intern(&v);
         assert!(PaneOps::ensure(&mut slot, &op, false, 4, 4, Some(bad)).is_none());
         assert_eq!(built(), (1, 2));
     }
@@ -1428,11 +1523,84 @@ mod tests {
         bounded.params[0].max = 10.0;
         let d = differ(Some(bounded)).unwrap();
         assert_eq!((d.what, d.n), (DiffWhat::Param, 0));
-        assert_eq!(d.cpu, "gamma float×1 [0.1, NaN]");
+        assert_eq!(d.cpu, "gamma float List×1 count 1..1 [0.1, NaN]");
         let mut renamed = base.clone();
         renamed.presets[1].name = "Other".into();
         assert_eq!(differ(Some(renamed)).unwrap().what, DiffWhat::Preset);
         assert_eq!(differ(None).unwrap().what, DiffWhat::Abi);
         assert_eq!(schemas_differ(None, &with(None)), None);
+    }
+
+    /// The real placeholder library (`cpp/lut_alpha.cpp`, built into the folder
+    /// `CIM_TEST_OPS_DIR` names; skipped when unset): its parameters load with
+    /// their shapes and links, its presets with per-preset counts, and values
+    /// cim makes valid — a driver changed, the driven rows following — build an
+    /// instance through `create_with`, which the library itself validates.
+    #[test]
+    fn the_placeholder_library_s_parameters_round_trip() {
+        use crate::op_params::{flatten, Shape};
+        let Some(dir) = std::env::var_os("CIM_TEST_OPS_DIR") else {
+            return;
+        };
+        let lib = Path::new(&dir).join("libcim_lut_alpha.so");
+        let op = load_one(&lib, "cim_lut_alpha").expect("the library loads");
+        let schema = op
+            .params
+            .as_ref()
+            .expect("it exports the parameter ABI")
+            .schema
+            .clone();
+        let keys: Vec<_> = schema.params.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["gamma", "output", "window_count", "windows"]);
+        let w = &schema.params[3];
+        assert_eq!((w.shape, w.width, w.count_from), (Shape::Rows, 2, Some(2)));
+        assert_eq!(w.col_names, ["lig", "col"]);
+        assert_eq!((w.min_count, w.max_count), (0, Some(8)));
+        assert!(w.max.is_nan(), "an unbounded bound stays NaN");
+        // Presets of one library differ in their counts.
+        let counts: Vec<_> = schema
+            .presets
+            .iter()
+            .map(|p| p.values[3].len() / 2)
+            .collect();
+        assert_eq!(counts, [1, 2, 0]);
+        assert_eq!(schema.presets[1].values[3], vec![8.0, 8.0, 32.0, 32.0]);
+
+        // Three windows: the driver set, the rows following it.
+        let mut v = schema.presets[1].values.clone();
+        v[2] = vec![3.0];
+        let v = schema.normalize(v);
+        assert_eq!(v[3].len(), 6);
+        let slot = RwLock::new(Some(op));
+        let mut cache = Vec::new();
+        let inst = PaneOps::ensure(
+            &mut cache,
+            &slot,
+            false,
+            8,
+            8,
+            Some(crate::op_params::intern(&v)),
+        );
+        let inst = inst.expect("the library accepts the set");
+        let mut px: Vec<u16> = (0..64).map(|i| i * 1000).collect();
+        run(inst, &mut px);
+        assert_eq!(px[63], 65535, "the stretch ran");
+
+        // The library refuses a set whose driver disagrees with its rows.
+        let op = slot.read().unwrap();
+        let p = op.as_ref().unwrap().params.as_ref().unwrap();
+        let (mut counts, flat) = flatten(&schema, &v);
+        counts[3] = 2;
+        let bad = unsafe {
+            (p.create_with)(
+                8,
+                8,
+                counts.as_ptr(),
+                counts.len(),
+                flat.as_ptr(),
+                flat.len(),
+            )
+        };
+        assert!(bad.is_null());
     }
 }
