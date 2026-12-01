@@ -593,6 +593,12 @@ cli.help: |
           sorted alphabetically, concatenated into one pane. Videos (%{vexts};
           decoded via the ffmpeg CLI, which must be on the PATH) always open as
           one pane each — including those found in a directory.
+          A list file (.txt/.lst, e.g. `cim seq.txt`), or `-` to read one from
+          stdin (`cat seq.txt | cim -`), names one image, sequence or directory
+          per line; they are concatenated into one pane, in the list's order,
+          as a directory is. Relative lines are taken from the list's folder
+          (the working directory for stdin); blank lines and # comments are
+          skipped. Reload re-reads a list file.
           A multi-page TIFF can be opened at a page whose IFD byte offset is
           known (e.g. from a database): FILE,PAGE@OFFSET reads page PAGE
           directly from OFFSET and lands there; FILE@OFFSET makes the page at

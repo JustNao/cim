@@ -2478,7 +2478,18 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   (`dir_inputs`, shared with drops/dialog via `inputs_for_path`), and a numbered
   `%0Xu` token naming videos expands to one pane per file rather than a
   `FileSeq`.
-- `cli::folder_files(token)` re-lists a **folder** token's image files for a reload
+- A positional **list file** (`.txt`/`.lst`, `LIST_EXTS`) — or **`-`**, a list piped on
+  stdin (read once, `stdin_list`) — names one entry per line: a file, a numbered token
+  or a folder (its images, alphabetical). The lines are concatenated **in the list's
+  order** into one pane exactly as a folder is (`list_files` → `group_inputs`, shared
+  with `dir_inputs`; videos split off one pane each), the list's path (or `-`) being the
+  pane's token. Relative lines are taken from the list's folder (the working directory
+  for stdin); blanks, `#` comments and surrounding quotes are skipped; text is decoded
+  with `dai::decode_text` (UTF-16 Windows saves). A line naming nothing is kept, so its
+  frame reports the error. Drops (`inputs_for_path`) and completion handle lists too.
+  The view command writes the token back, so a stdin pane replays with the same pipe.
+- `cli::folder_files(token)` re-lists a **folder** token's image files for a reload — and
+  re-reads a **list file** the same way (stdin can't be re-read, so it keeps its files)
   (§9), sharing `list_dir_files` with `dir_inputs` so the order matches the open's.
 - `--complete <word>` lists loadable completions (collapses numbered runs into the
   token — videos are listed literally, never collapsed); `--completions
