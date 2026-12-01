@@ -279,8 +279,9 @@ static DETAILS: RwLock<Option<Operator>> = RwLock::new(None);
 static LUT_ALPHA_GPU: RwLock<Option<Operator>> = RwLock::new(None);
 
 /// Set when a GPU build loaded but its parameters differ from the CPU build's,
-/// so it was refused: one pane's values must build either backend.
-static GPU_MISMATCH: AtomicBool = AtomicBool::new(false);
+/// so it was refused (one pane's values must build either backend): the first
+/// difference found, for the toggle's hover.
+static GPU_MISMATCH: Mutex<Option<SchemaDiff>> = Mutex::new(None);
 
 /// What the GPU build reported it runs on, once warmed ([`warm_lut_alpha_gpu`]):
 /// `-1` unknown, `0` CPU (its internal fallback), `1` GPU.
@@ -463,14 +464,19 @@ pub fn load_missing(dir: Option<&Path>) -> Libs {
     let op = Op::LutAlpha;
     if let Some(lib) = op.gpu_library() {
         let mut gpu = LUT_ALPHA_GPU.write().unwrap();
-        if gpu.is_none() && !GPU_MISMATCH.load(Ordering::Relaxed) {
+        let mut mismatch = GPU_MISMATCH.lock().unwrap();
+        if gpu.is_none() && mismatch.is_none() {
             if let Ok(loaded) = load_one(&resolve(dir, lib), op.symbol()) {
-                if schemas_agree(LUT_ALPHA.read().unwrap().as_ref(), &loaded) {
-                    *gpu = Some(loaded);
-                } else {
-                    // Kept loaded (never unloaded, as everywhere here) but unused.
-                    GPU_MISMATCH.store(true, Ordering::Relaxed);
-                    std::mem::forget(loaded);
+                match schemas_differ(LUT_ALPHA.read().unwrap().as_ref(), &loaded) {
+                    None => *gpu = Some(loaded),
+                    Some(diff) => {
+                        if crate::debug::enabled() {
+                            crate::debug::log(&format!("LUT_ALPHA GPU build refused: {diff:?}"));
+                        }
+                        *mismatch = Some(diff);
+                        // Kept loaded (never unloaded, as everywhere here) but unused.
+                        std::mem::forget(loaded);
+                    }
                 }
             }
         }
@@ -478,17 +484,123 @@ pub fn load_missing(dir: Option<&Path>) -> Libs {
     loaded()
 }
 
-/// Whether a GPU build can stand in for the CPU one: the same parameter schema
-/// (or no CPU build to disagree with), since a pane's values build either.
-fn schemas_agree(cpu: Option<&Operator>, gpu: &Operator) -> bool {
-    let schema = |o: &Operator| o.params.as_ref().map(|p| p.schema.clone());
-    cpu.is_none_or(|c| schema(c) == schema(gpu))
+/// The first way a GPU build's parameters differ from the CPU build's: which
+/// part (`what`, its index `n`), and the two sides as text.
+#[derive(Clone, Debug, PartialEq)]
+struct SchemaDiff {
+    what: DiffWhat,
+    n: usize,
+    cpu: String,
+    gpu: String,
 }
 
-/// Whether a GPU build of LUT_ALPHA was found but refused because its
-/// parameters differ from the CPU build's (for the toggle's hover).
-pub fn lut_alpha_gpu_mismatch() -> bool {
-    GPU_MISMATCH.load(Ordering::Relaxed)
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DiffWhat {
+    /// One build exports the parameter ABI and the other doesn't.
+    Abi,
+    ParamCount,
+    Param,
+    PresetCount,
+    Preset,
+    Default,
+}
+
+/// Why a GPU build can't stand in for the CPU one, or `None` when it can: the
+/// same parameter schema (or no CPU build to disagree with), since a pane's
+/// values build either.
+fn schemas_differ(cpu: Option<&Operator>, gpu: &Operator) -> Option<SchemaDiff> {
+    let schema = |o: &Operator| o.params.as_ref().map(|p| p.schema.clone());
+    match (schema(cpu?), schema(gpu)) {
+        (None, None) => None,
+        (Some(c), Some(g)) => schema_diff(&c, &g),
+        (c, g) => Some(SchemaDiff {
+            what: DiffWhat::Abi,
+            n: 0,
+            cpu: c.is_some().to_string(),
+            gpu: g.is_some().to_string(),
+        }),
+    }
+}
+
+/// [`schemas_differ`] on two schemas. Floats compare by **bits**, not `==`: an
+/// unbounded `min` / `max` is `NaN` by the ABI, and `NaN != NaN` would refuse
+/// two identical libraries.
+fn schema_diff(c: &crate::op_params::Schema, g: &crate::op_params::Schema) -> Option<SchemaDiff> {
+    let diff = |what, n, cpu: String, gpu: String| Some(SchemaDiff { what, n, cpu, gpu });
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    if c.params.len() != g.params.len() {
+        return diff(
+            DiffWhat::ParamCount,
+            0,
+            c.params.len().to_string(),
+            g.params.len().to_string(),
+        );
+    }
+    for (n, (a, b)) in c.params.iter().zip(&g.params).enumerate() {
+        let shape =
+            |p: &crate::op_params::ParamInfo| (p.key.clone(), p.int, p.len, bits(&[p.min, p.max]));
+        if shape(a) != shape(b) {
+            let text = |p: &crate::op_params::ParamInfo| {
+                format!(
+                    "{} {}×{} [{}, {}]",
+                    p.key,
+                    if p.int { "int" } else { "float" },
+                    p.len,
+                    p.min,
+                    p.max
+                )
+            };
+            return diff(DiffWhat::Param, n, text(a), text(b));
+        }
+    }
+    if c.presets.len() != g.presets.len() {
+        return diff(
+            DiffWhat::PresetCount,
+            0,
+            c.presets.len().to_string(),
+            g.presets.len().to_string(),
+        );
+    }
+    for (n, (a, b)) in c.presets.iter().zip(&g.presets).enumerate() {
+        if a.name != b.name || bits(&a.values) != bits(&b.values) {
+            let text = |p: &crate::op_params::Preset| format!("{} {:?}", p.name, p.values);
+            return diff(DiffWhat::Preset, n, text(a), text(b));
+        }
+    }
+    if c.default != g.default {
+        return diff(
+            DiffWhat::Default,
+            0,
+            c.default.to_string(),
+            g.default.to_string(),
+        );
+    }
+    None
+}
+
+/// Why a GPU build of LUT_ALPHA was found but refused — the first way its
+/// parameters differ from the CPU build's — for the toggle's hover.
+pub fn lut_alpha_gpu_mismatch() -> Option<String> {
+    use rust_i18n::t;
+    let d = GPU_MISMATCH.lock().unwrap().clone()?;
+    let n = d.n + 1;
+    let what = match d.what {
+        DiffWhat::Abi => t!("transform.gpu_diff_abi"),
+        DiffWhat::ParamCount => t!("transform.gpu_diff_param_count"),
+        DiffWhat::Param => t!("transform.gpu_diff_param", n = n),
+        DiffWhat::PresetCount => t!("transform.gpu_diff_preset_count"),
+        DiffWhat::Preset => t!("transform.gpu_diff_preset", n = n),
+        DiffWhat::Default => t!("transform.gpu_diff_default"),
+    };
+    Some(
+        t!(
+            "transform.gpu_mismatch",
+            what = what,
+            cpu = d.cpu,
+            gpu = d.gpu
+        )
+        .into_owned(),
+    )
 }
 
 /// One flag per operator library — which are present in a folder
@@ -1291,7 +1403,8 @@ mod tests {
         assert_eq!(ops(true), ops(false));
     }
 
-    /// A GPU build stands in for the CPU one only with the same parameters.
+    /// A GPU build stands in for the CPU one only with the same parameters, and
+    /// the first difference is named.
     #[test]
     fn a_gpu_build_with_other_parameters_is_refused() {
         let with = |schema: Option<crate::op_params::Schema>| Operator {
@@ -1301,13 +1414,25 @@ mod tests {
             }),
             ..builds::operator(true)
         };
-        let base = crate::op_params::test_schema();
-        let mut other = base.clone();
-        other.presets.pop();
+        let mut base = crate::op_params::test_schema();
+        // An unbounded parameter: `NaN` by the ABI, on both sides. Two identical
+        // libraries must still agree (`NaN != NaN` refused them).
+        base.params[0].max = f64::NAN;
         let cpu = with(Some(base.clone()));
-        assert!(schemas_agree(Some(&cpu), &with(Some(base))));
-        assert!(!schemas_agree(Some(&cpu), &with(Some(other))));
-        assert!(!schemas_agree(Some(&cpu), &with(None)));
-        assert!(schemas_agree(None, &with(None)));
+        let differ = |g: Option<crate::op_params::Schema>| schemas_differ(Some(&cpu), &with(g));
+        assert_eq!(differ(Some(base.clone())), None);
+        let mut fewer = base.clone();
+        fewer.presets.pop();
+        assert_eq!(differ(Some(fewer)).unwrap().what, DiffWhat::PresetCount);
+        let mut bounded = base.clone();
+        bounded.params[0].max = 10.0;
+        let d = differ(Some(bounded)).unwrap();
+        assert_eq!((d.what, d.n), (DiffWhat::Param, 0));
+        assert_eq!(d.cpu, "gamma float×1 [0.1, NaN]");
+        let mut renamed = base.clone();
+        renamed.presets[1].name = "Other".into();
+        assert_eq!(differ(Some(renamed)).unwrap().what, DiffWhat::Preset);
+        assert_eq!(differ(None).unwrap().what, DiffWhat::Abi);
+        assert_eq!(schemas_differ(None, &with(None)), None);
     }
 }
