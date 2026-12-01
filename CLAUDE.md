@@ -1199,6 +1199,11 @@ drag isn't a storm of heavy constructions. `Ops::for_tone` is the one mapping fr
 same instances. User presets are saved by parameter **key** in `op_presets.json` beside the
 config (§12), so a library that reorders parameters still reads them; `--op-params` round-trips
 a pane's values (§11).
+**Version 2 of the parameter ABI is specified but not read yet** (`INTEGRATION_CPP.md`,
+`cpp/imageproc.h`: `cim_param_info2`, `preset_values2`, `create_with2`): each parameter is
+a variable number of elements of fixed `width`, with `CIM_SHAPE_ROWS` drawn as one panel
+row per element (`[l1 c1; l2 c2]`) and a `counts` array crossing beside the flat values.
+Libraries are told to keep exporting version 1 until cim prefers version 2.
 
 **Off-thread live render (`RenderPool`, §5-ish).** For a heavy pane, `stage`
 computes a cheap parameter-only `tone_sig` (contrast/clip%/details/region), and

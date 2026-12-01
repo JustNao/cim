@@ -154,6 +154,99 @@ extern "C" void*       cim_lut_alpha_create_with(size_t w, size_t h,
 - `cpp/lut_alpha.cpp` implements all of this for its placeholder class (a
   `gamma` float and an `output` int list, three presets) as a worked example.
 
+### Version 2: variable-length and nested parameters
+
+> **Status:** this is the contract, ahead of cim. cim does not read the version-2
+> symbols yet; until a cim release says it does, **keep exporting the version-1
+> set above as well** (a library may export both — cim will prefer version 2).
+
+Version 1 fixes every parameter's length (`len`) for good, and every preset must
+have exactly that many values. Version 2 lets the **number of elements** of a
+parameter vary — from preset to preset, and as the user edits — and lets an element
+be a vector itself, such as a list of `[lig col]` points written `[l1 c1; l2 c2]`.
+
+**The shape.** A parameter is a list of *elements*; each element is `width` numbers.
+`width` is fixed by the library; only the element **count** varies, within
+`[min_count, max_count]`. How cim lays it out is the parameter's `shape`:
+
+| Parameter | `shape` | `width` | count bounds | cim shows |
+|---|---|---|---|---|
+| scalar `x` | `CIM_SHAPE_LIST` | 1 | `1 .. 1` | one row, one value |
+| list `[x1 x2 … xn]` | `CIM_SHAPE_LIST` | 1 | e.g. `1 .. 16` | one row of `n` values (+ / − to resize) |
+| fixed pair `[lo hi]` | `CIM_SHAPE_LIST` | 1 | `2 .. 2` | one row of 2 values — version 1's `len = 2` |
+| points `[l1 c1; l2 c2]` | `CIM_SHAPE_ROWS` | 2 | e.g. `0 .. 0` (unbounded) | **one row per element**: `[l1 c1]`, `[l2 c2]` (+ / − rows) |
+
+`CIM_SHAPE_LIST` requires `width == 1`. `CIM_SHAPE_ROWS` may name its columns
+(`col_names`, e.g. `{"lig", "col"}`), shown as a header over the rows.
+
+```cpp
+enum { CIM_SHAPE_LIST = 0, CIM_SHAPE_ROWS = 1 };
+
+typedef struct {
+    const char* key;               // stable name, shown in the UI and saved in user presets
+    int kind;                      // CIM_PARAM_FLOAT or CIM_PARAM_INT (every value)
+    int shape;                     // CIM_SHAPE_LIST or CIM_SHAPE_ROWS
+    size_t width;                  // numbers per element, >= 1 (1 for CIM_SHAPE_LIST)
+    size_t min_count;              // fewest elements allowed
+    size_t max_count;              // most elements allowed; 0 = unbounded
+    double min, max;               // bounds of every value; NaN = unbounded
+    const char* const* col_names;  // CIM_SHAPE_ROWS: `width` column labels, or NULL
+} cim_param_info2;
+
+// Shared with version 1, same meaning:
+extern "C" size_t      cim_lut_alpha_param_count(void);
+extern "C" size_t      cim_lut_alpha_preset_count(void);
+extern "C" const char* cim_lut_alpha_preset_name(size_t preset);
+extern "C" size_t      cim_lut_alpha_preset_default(void);
+// New in version 2:
+extern "C" int    cim_lut_alpha_param_info2(size_t i, cim_param_info2* out);
+extern "C" size_t cim_lut_alpha_preset_values2(size_t preset,
+                                               size_t* counts, size_t nparams,
+                                               double* out, size_t cap);
+extern "C" void*  cim_lut_alpha_create_with2(size_t w, size_t h,
+                                             const size_t* counts, size_t nparams,
+                                             const double* values, size_t n);
+```
+
+**How values cross.** Still **one flat array of doubles**, parameters in index order,
+elements in order within a parameter, an element's `width` numbers in order within it
+(row-major: `[l1 c1; l2 c2]` is `l1, c1, l2, c2`). Beside it travels **`counts`**, one
+entry per parameter (`nparams == param_count()`): how many elements that parameter has
+this time. So `n == Σ counts[i] × width[i]`.
+
+- **`preset_values2`** writes preset `preset`'s element counts into `counts[0 ..
+  nparams)` and **returns the total value count `n`** — always, whatever `cap` — and
+  writes the values into `out` only when `cap >= n`. cim calls it twice: once with
+  `out = NULL, cap = 0` to size the buffer, then to fill it. Return `(size_t)-1` for a
+  bad `preset` or `nparams`. Every count must lie within its parameter's bounds.
+- **`create_with2`** builds the instance from those counts and values. Return `NULL`
+  when `nparams` or `n` doesn't match, or a count is out of its bounds — cim then
+  shows the pane without the operator rather than guessing.
+- **Plain `create`** is unchanged: it still uses the default preset.
+
+**What changes for the shim**, concretely:
+
+1. **Parse** the preset file's nested values yourself — `;` between elements,
+   whitespace between an element's numbers — into a count plus a flat run of values
+   per parameter. cim never sees the `[ … ; … ]` text, in either direction.
+2. **Describe** each parameter with `cim_param_info2`: pick `shape` / `width` and the
+   element-count bounds the class can really take (a `max_count` of 0 promises any
+   length — only say so if `create_with2` copes with it).
+3. **Serve presets** through the two-call `preset_values2`; presets of one library
+   may now differ in their counts.
+4. **Build from counts**: `create_with2` must read the counts, not assume the default
+   preset's lengths, and validate them.
+5. **Keep version 1** exported alongside until cim reads version 2. A parameter whose
+   count can vary can't be described in version 1; describe it there at its default
+   preset's length (`len = count × width`), so an older cim can still edit its values.
+6. **GPU build:** both LUT_ALPHA builds must report identical version-2 info and
+   presets — shapes, bounds, counts and values — as they must for version 1 today.
+
+On cim's side (for reference, not the shim's concern): the ⚙ panel draws a
+`CIM_SHAPE_ROWS` parameter as one line per element with + / − to add or remove one,
+within the bounds; user presets save each parameter's elements as nested lists by key;
+the view command writes them as `key=l1/c1;l2/c2`.
+
 ## Optional: a GPU build of LUT_ALPHA
 
 A second library, **`libcim_lut_alpha_gpu.so`** (or `proprietary.yaml`'s
