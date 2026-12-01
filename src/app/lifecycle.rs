@@ -1059,11 +1059,38 @@ fn quote_path(p: &Path) -> String {
     quote_arg(&p.display().to_string())
 }
 
-/// Double-quote a command-line argument when it contains whitespace.
+/// Double-quote a command-line argument when it would not survive as one bare
+/// word: it holds whitespace, or a quote that `cli::split_command` (and a
+/// shell) would take as grouping. Inside the quotes only `"` needs escaping.
 pub(super) fn quote_arg(s: &str) -> String {
-    if s.chars().any(char::is_whitespace) {
-        format!("\"{s}\"")
+    if s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+    {
+        format!("\"{}\"", s.replace('"', "\\\""))
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_arg;
+
+    /// Whatever a path holds, the quoted argument splits back to exactly it —
+    /// the view / export command's Import settings and shell replay rely on it.
+    #[test]
+    fn quoted_args_split_back_whole() {
+        for arg in [
+            "plain.tif",
+            "with space.tif",
+            "O'Brien/x.tif",
+            "say \"hi\".tif",
+            "mixed 'a' \"b\"",
+            "",
+        ] {
+            let line = format!("cim {}", quote_arg(arg));
+            assert_eq!(crate::cli::split_command(&line), ["cim", arg], "{line}");
+        }
     }
 }
