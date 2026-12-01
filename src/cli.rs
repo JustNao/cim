@@ -848,8 +848,11 @@ fn list_dir_files(dir: &Path) -> Vec<PathBuf> {
     };
     let mut files: Vec<PathBuf> = entries
         .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
         .map(|e| e.path())
+        // `Path::is_file` follows symbolic links (`DirEntry::file_type` does
+        // not), so a folder of links to images opens like one of images; a
+        // dangling link is left out.
+        .filter(|p| p.is_file())
         .filter(|p| {
             p.file_name()
                 .map(|n| is_loadable(&n.to_string_lossy()))
@@ -1130,7 +1133,8 @@ pub fn complete(word: &str) -> Vec<String> {
         if !starts_with_ci(&name, partial) {
             continue;
         }
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        // Following symbolic links, so a linked folder is offered for descent.
+        let is_dir = entry.path().is_dir();
         if is_dir {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
         } else if is_video(&name) {
@@ -1977,6 +1981,39 @@ mod tests {
         let files = list_files("a.png\r\n  b.png\n#c.png\n", Path::new(""));
         assert_eq!(files, vec![PathBuf::from("a.png"), PathBuf::from("b.png")]);
         assert!(is_list("x.TXT") && is_list("y.lst") && !is_list("z.tif"));
+    }
+
+    /// A folder whose images are symbolic links opens as one sequence of them
+    /// (the links' own names, in order); a dangling link is left out.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_symlinks_opens_as_a_sequence() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("cim_links_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (real, links) = (root.join("real"), root.join("links"));
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(&links).unwrap();
+        for f in ["x.tif", "y.tif"] {
+            fs::write(real.join(f), b"").unwrap();
+        }
+        symlink(real.join("y.tif"), links.join("a.tif")).unwrap();
+        symlink(real.join("x.tif"), links.join("b.tif")).unwrap();
+        symlink(real.join("gone.tif"), links.join("c.tif")).unwrap();
+        // A linked folder is followed too.
+        symlink(&real, root.join("linked")).unwrap();
+
+        let mut out = Vec::new();
+        expand_arg(links.to_str().unwrap(), &mut out);
+        assert!(matches!(
+            &out[..],
+            [Input::Sequence { files, .. }] if *files == [links.join("a.tif"), links.join("b.tif")]
+        ));
+        let mut out = Vec::new();
+        expand_arg(root.join("linked").to_str().unwrap(), &mut out);
+        assert!(matches!(&out[..], [Input::Sequence { files, .. }] if files.len() == 2));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
