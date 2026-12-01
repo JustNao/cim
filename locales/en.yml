@@ -137,7 +137,15 @@ transform.rc_hover: Enhancement / sharpening
 transform.gpu: GPU
 transform.gpu_hover: Run this operator on the graphics card — much faster. Its output may differ very slightly from the CPU's.
 transform.gpu_missing: GPU operator library not found
-transform.gpu_mismatch: The GPU operator library's parameters differ from the CPU library's, so it is not used
+transform.gpu_mismatch: |-
+  The GPU operator library's parameters differ from the CPU library's, so it is not used.
+  %{what}: CPU %{cpu} — GPU %{gpu}
+transform.gpu_diff_abi: Exports the parameter functions
+transform.gpu_diff_param_count: Number of parameters
+transform.gpu_diff_param: "Parameter %{n}"
+transform.gpu_diff_preset_count: Number of presets
+transform.gpu_diff_preset: "Preset %{n}"
+transform.gpu_diff_default: Default preset
 transform.gpu_fallback: using CPU
 transform.gpu_fallback_hover: "No usable graphics card: the GPU library runs its CPU code instead"
 transform.gpu_library: "%{op} (GPU)"

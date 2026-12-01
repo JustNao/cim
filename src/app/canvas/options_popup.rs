@@ -579,11 +579,8 @@ fn draw_gpu_row(ui: &mut egui::Ui, tone: &mut ToneOptions) -> bool {
     ui.label(t!("transform.gpu"));
     let mut changed = false;
     ui.horizontal(|ui| {
-        let why = if imageproc::lut_alpha_gpu_mismatch() {
-            t!("transform.gpu_mismatch")
-        } else {
-            t!("transform.gpu_missing")
-        };
+        let why = imageproc::lut_alpha_gpu_mismatch()
+            .unwrap_or_else(|| t!("transform.gpu_missing").into_owned());
         changed = ui
             .add_enabled(
                 available,
