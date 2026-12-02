@@ -387,8 +387,9 @@ impl CimApp {
         let grid = Color32::from_gray(40);
         let axis = Color32::from_gray(150);
         let font = FontId::proportional(10.0);
-        for v in nice_ticks(ymin as f32, ymax as f32, 6) {
-            let y = sy(v as f64);
+        let yticks = nice_ticks(ymin, ymax, 6);
+        for &v in &yticks.values {
+            let y = sy(v);
             if y < plot.top() - 0.5 || y > plot.bottom() + 0.5 {
                 continue;
             }
@@ -399,16 +400,17 @@ impl CimApp {
             painter.text(
                 Pos2::new(plot.left() - 4.0, y),
                 Align2::RIGHT_CENTER,
-                fmt_tick(v),
+                fmt_tick(v, yticks.step),
                 font.clone(),
                 axis,
             );
         }
-        for v in nice_ticks(lo.max(0.0) as f32, hi as f32, 8) {
-            if v.fract() != 0.0 || (v as f64) < lo || (v as f64) > hi {
+        let xticks = nice_ticks(lo.max(0.0), hi, 8);
+        for &v in &xticks.values {
+            if v.fract() != 0.0 || v < lo || v > hi {
                 continue; // frames are whole
             }
-            let x = sx(v as f64);
+            let x = sx(v);
             painter.line_segment(
                 [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
                 (1.0, grid),
@@ -416,7 +418,7 @@ impl CimApp {
             painter.text(
                 Pos2::new(x, plot.bottom() + 3.0),
                 Align2::CENTER_TOP,
-                fmt_tick(v),
+                fmt_tick(v, xticks.step),
                 font.clone(),
                 axis,
             );
