@@ -125,6 +125,7 @@ impl CimApp {
             armed: false, // the form's Compute button arms it
             last_sig: 0,
             filling: false,
+            fill_seen: None,
             status: String::new(),
         });
         self.set_compute_tone_defaults(i);
@@ -153,6 +154,7 @@ impl CimApp {
             armed: true,
             last_sig: 0,
             filling: false,
+            fill_seen: None,
             status: String::new(),
         });
         self.set_compute_tone_defaults(i);
@@ -467,6 +469,11 @@ impl CimApp {
                 continue;
             };
             let len = self.panes[i].media.frame_count();
+            if self.panes[i].compute.as_ref().and_then(|c| c.fill_seen)
+                == Some(self.fill_state(i, a, b))
+            {
+                continue; // nothing in memory moved since a complete pass
+            }
             let start = self.frame_disp(i).min(len - 1);
             let mut out_of_time = false;
             for k in (start..len).chain((0..start).rev()) {
@@ -491,8 +498,11 @@ impl CimApp {
                 }
             }
             busy |= out_of_time;
+            // Taken after the pass: computing frames moved this pane's residency.
+            let seen = self.fill_state(i, a, b);
             let n = self.panes[i].media.resident_count();
             if let Some(c) = self.panes[i].compute.as_mut() {
+                c.fill_seen = (!out_of_time).then_some(seen);
                 c.filling = out_of_time;
                 // Keep a mismatch report up; otherwise say how much is in memory.
                 if c.status != t!("compute.err_shape_mismatch") {
@@ -501,6 +511,16 @@ impl CimApp {
             }
         }
         busy
+    }
+
+    /// What a binary pane's fill depends on (see `Compute::fill_seen`): the
+    /// data generation and residency of both inputs and of the pane, and its
+    /// length. Equal snapshots mean the same frames in memory on every side.
+    fn fill_state(&self, i: usize, a: usize, b: usize) -> [u64; 7] {
+        let part = |p: usize| [self.panes[p].render_gen, self.panes[p].media.residency()];
+        let ([ga, ra], [gb, rb], [gi, ri]) = (part(a), part(b), part(i));
+        let len = self.panes[i].media.frame_count() as u64;
+        [ga, ra, gb, rb, gi, ri, len]
     }
 
     /// Recompute a Compute pane from current memory, replacing its displayed

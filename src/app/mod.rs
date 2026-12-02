@@ -877,6 +877,11 @@ struct Compute {
     /// An add/sub pane's generated sequence still has in-memory frames to fill
     /// (`drive_binary_compute`); a reduction reading it waits until it hasn't.
     filling: bool,
+    /// What the fill last saw, when it finished without running out of time —
+    /// `(render_gen, residency)` of A, B and the pane itself, plus its length.
+    /// While nothing of that moves there is nothing new to compute, so the fill
+    /// (a walk over the whole timeline) is skipped. See `drive_binary_compute`.
+    fill_seen: Option<[u64; 7]>,
     /// Short result / error line shown in the controls.
     status: String,
 }

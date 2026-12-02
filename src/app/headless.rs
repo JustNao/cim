@@ -402,4 +402,44 @@ mod tests {
             Some([32, 16])
         );
     }
+
+    /// A Sub pane's fill computes every frame whose inputs are in memory, and
+    /// keeps doing so as more of them land — the fill skips itself while nothing
+    /// in memory moves, so a frame that arrives after a complete pass must still
+    /// count as a move.
+    #[test]
+    fn a_binary_pane_fills_as_its_inputs_land() {
+        let dir = testutil::fixture_dir("binary_fill");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[16, 8]; 6]);
+        let png = testutil::write_png_run(&dir, 1, 16, 8);
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Single(png[0].clone()),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Sub,
+                a: 0,
+                b: Some(1),
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let before = app.panes[2].media.resident_count();
+        assert!(before < 6, "only what was shown so far: {before}");
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[2].media.resident_count() < 6 {
+            assert!(from.elapsed() < Duration::from_secs(10), "the fill stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.panes[2].media.frame_count(), 6);
+    }
 }
