@@ -481,10 +481,6 @@ impl CimApp {
                                     if count == 0 {
                                         ui.weak(t!("op_params.empty"));
                                     }
-                                    if let Some(d) = p.count_from {
-                                        let driver = &schema.params[d].key;
-                                        ui.weak(t!("op_params.count_from", key = driver));
-                                    }
                                     if more && small(ui, "+", t!("op_params.add_row")) {
                                         resize = Some(count + 1);
                                     }
