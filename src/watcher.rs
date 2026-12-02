@@ -16,8 +16,8 @@
 //! only accepts a result whose generation still matches the pane's request.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::thread;
+
+use crate::worker::KeyedWorker;
 
 /// Identity of a source's on-disk contents for change detection: a hash folding
 /// each file's length, mtime and (for a small source) a bounded sample of its
@@ -37,60 +37,14 @@ const SAMPLE_WINDOWS: u64 = 16;
 /// per-frame files are written normally, so their mtime moves.
 pub const SAMPLE_MAX_FILES: usize = 4;
 
-struct SignJob {
-    id: u64,
-    gen: u64,
-    paths: Vec<PathBuf>,
-}
+/// The signer: a file list in, its signature out. `None` when a file couldn't
+/// be read right now (e.g. mid-rename): the watch then simply waits for the
+/// next poll rather than acting on torn contents.
+pub type FileWatcher = KeyedWorker<Vec<PathBuf>, Option<FileSig>>;
 
-/// A finished signature. `sig` is `None` when a file couldn't be read right now
-/// (e.g. mid-rename): the watch then simply waits for the next poll rather than
-/// acting on torn contents.
-pub struct SignDone {
-    pub id: u64,
-    pub gen: u64,
-    pub sig: Option<FileSig>,
-}
-
-pub struct FileWatcher {
-    job_tx: Sender<SignJob>,
-    done_rx: Receiver<SignDone>,
-}
-
-impl FileWatcher {
-    /// `ctx` is woken when a signature lands so the UI compares it on the next
-    /// update (same pattern as the decode/render pools and the offset scanner).
-    pub fn new(ctx: eframe::egui::Context) -> Self {
-        let (job_tx, job_rx) = channel::<SignJob>();
-        let (done_tx, done_rx) = channel::<SignDone>();
-        thread::spawn(move || {
-            while let Ok(job) = job_rx.recv() {
-                let sig = sign_paths(&job.paths);
-                if done_tx
-                    .send(SignDone {
-                        id: job.id,
-                        gen: job.gen,
-                        sig,
-                    })
-                    .is_err()
-                {
-                    break; // receiver dropped: app is shutting down
-                }
-                ctx.request_repaint();
-            }
-        });
-        Self { job_tx, done_rx }
-    }
-
-    /// Queue a signature of `paths` for pane `id` under generation `gen`.
-    pub fn request(&self, id: u64, gen: u64, paths: Vec<PathBuf>) {
-        let _ = self.job_tx.send(SignJob { id, gen, paths });
-    }
-
-    /// Take every finished signature available right now (non-blocking).
-    pub fn drain(&self) -> Vec<SignDone> {
-        self.done_rx.try_iter().collect()
-    }
+/// Start the signer thread; `ctx` is woken when a signature lands.
+pub fn watcher(ctx: eframe::egui::Context) -> FileWatcher {
+    KeyedWorker::new(ctx, |paths: Vec<PathBuf>| sign_paths(&paths))
 }
 
 /// On-disk signature of a watched source: the total byte length and latest mtime

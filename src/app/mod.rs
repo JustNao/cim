@@ -924,8 +924,6 @@ struct Pane {
     /// beside its files in the background on open and reload. `None` = none
     /// found (or not yet).
     dai: Option<std::sync::Arc<crate::dai::Dai>>,
-    /// Generation of the DAI lookup in flight (`None` = none pending).
-    dai_req: Option<u64>,
     /// A DAI file the user named for this media (`--dai N=PATH`), read instead
     /// of looking for one by name. Kept across reloads.
     dai_file: Option<PathBuf>,
@@ -963,11 +961,6 @@ struct Pane {
     /// itself the moment the pane can be drawn again (zoomed out, operators
     /// switched off), whereas `error` latches until a fresh frame decodes.
     tex_error: Option<String>,
-    /// Generation of the in-flight background offset scan for this pane (`None`
-    /// when none is pending). A returning scan is applied only if it still
-    /// matches — a reload re-requests under a new generation, so a scan started
-    /// against the old contents can't stamp stale counts onto the reloaded media.
-    offset_scan: Option<u64>,
     /// Background bulk-load mode for this pane (frame-bar / export buttons).
     eager: Eager,
     /// Auto-reload file-watch state (the "Auto-reload" header toggle). See [`Watch`].
@@ -1025,11 +1018,6 @@ struct Watch {
     /// `WATCH_DEBOUNCE` quiescence check; reset each time the signature changes
     /// again (i.e. while the file is still being written).
     seen: Option<(FileSig, f64)>,
-    /// Generation of the signature currently being computed on the watcher thread
-    /// (`None` = none in flight). A landing result whose generation no longer
-    /// matches — because a reload or the toggle re-baselined the watch meanwhile —
-    /// is discarded, since it measured contents that are no longer the baseline.
-    inflight: Option<u64>,
     /// When this pane's source was last *requested* to be signed. Per pane, not
     /// global, because the interval scales with the source's file count
     /// (`CimApp::watch_interval`) — a lone TIFF keeps polling at `WATCH_POLL`

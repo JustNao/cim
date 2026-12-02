@@ -128,6 +128,9 @@ src/
                  file→row Binding, and the DaiLoader worker thread.
   watcher.rs     Off-UI-thread source-file signer for the auto-reload watch
                  (sign_paths / FileWatcher, §9) — file I/O off the paint path.
+  worker.rs      KeyedWorker: one thread answering per-pane requests, newest
+                 wins (generation-stamped) — behind the offset scanner, the
+                 watcher and the DAI loader.
   debug.rs       Opt-in pipeline profiler (CIM_DEBUG=1): per-stage timing rings.
   tone.rs        The display-bounds maths shared by the live view and the export
                  (§10's parity rule, made structural): pixel_bounds, frame_bounds,
@@ -499,10 +502,10 @@ len)` grows length by one.
     uses its own file handle (nothing to gain from the pool's persistent
     `SeqReader` cache) and a whole-sequence count vector doesn't fit the pool's
     per-frame `Decoded` result, and this way an open's scan never occupies a
-    worker that should be decoding the first visible frame. A **generation** tags
-    each scan (`Pane.offset_scan` = the in-flight gen, `work.offset_gen` the
-    counter): pane ids are stable across reload, so a scan returning after a reload
-    is recognised as stale and dropped. A layout that isn't fast-scannable just
+    worker that should be decoding the first visible frame. The scanner is a
+    `worker::KeyedWorker`, which answers only a pane's **latest** request: pane ids
+    are stable across reload, so a scan returning after a reload is recognised as
+    stale and dropped. A layout that isn't fast-scannable just
     `Err`s on the worker and is left to lazy discovery — **no** classic
     `Eager::Offsets` probe storm is auto-started;
   - the **frame readout** (typed index) tries `media::fast_jump` first — validate
@@ -1775,13 +1778,12 @@ ms on a network share), and both halves of that used to be wrong: it ran *inline
 zooming signed the source 60–140×/s and hitched the paint). Now `poll_watches`
 (a) **requests** a signature at most once per `WATCH_POLL` (`CimApp.watch_polled_at`),
 one per pane in flight at a time, and (b) hands the work to
-`crate::watcher::FileWatcher` — a single worker thread mirroring
-`offsets::OffsetScanner`: it is given only the **paths** (never the pane's `Media` /
-`Source`), signs them, posts a `SignDone` back and `request_repaint`s; the UI thread
-only compares hashes and runs the debounce. Results are keyed by pane `id` **and a
-generation** (`work.watch_gen`, `Watch.inflight`): ids are stable across reload, so a
-signature in flight when the watch is re-baselined measured contents that are no longer
-the baseline and is dropped. Baselining is likewise asynchronous — `loaded = None`
+`crate::watcher::FileWatcher` — a `worker::KeyedWorker`, like `offsets::OffsetScanner`:
+it is given only the **paths** (never the pane's `Media` / `Source`), signs them and
+`request_repaint`s; the UI thread only compares hashes and runs the debounce. Only the
+answer to a pane's latest request is delivered, and re-baselining `cancel`s the one in
+flight: ids are stable across reload, so a signature in flight when the watch is
+re-baselined measured contents that are no longer the baseline. Baselining is likewise asynchronous — `loaded = None`
 means "adopt the next signature".
 
 **The signing interval scales with the source's file count** (`CimApp::watch_interval`,
@@ -2129,8 +2131,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
   never a decode sweep.
 - **Off the UI thread:** `DaiLoader` (one worker, the `OffsetScanner` pattern) is given the
-  pane's **paths** only; results are keyed by pane id + generation (`Pane.dai_req`,
-  `work.dai_gen`), requested by `add_pane` and `reload` (a re-listed folder may bring new
+  pane's **paths** only; a `worker::KeyedWorker`, so only the answer to a pane's latest
+  request lands (`in_flight` says one is pending), requested by `add_pane` and `reload` (a re-listed folder may bring new
   files). A reload keeps the old DAI until the new one lands, so the rotation doesn't flick.
   Headless export waits for every lookup (`headless_settled`).
   While a lookup runs longer than `DAI_NOTE_DELAY` (0.3 s), the toolbar's top-right shows

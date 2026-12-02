@@ -28,9 +28,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::thread;
+
+use crate::worker::KeyedWorker;
 
 use crate::media::Media;
 
@@ -953,76 +953,35 @@ pub fn load_file(dai: &Path, paths: &[PathBuf]) -> Loaded {
     }
 }
 
-struct LoadJob {
-    id: u64,
-    gen: u64,
-    paths: Vec<PathBuf>,
-    sequence: bool,
+/// A DAI lookup for one pane's files.
+pub struct LoadJob {
+    pub paths: Vec<PathBuf>,
+    pub sequence: bool,
     /// A DAI file named by the user, used instead of the lookup by name.
-    file: Option<PathBuf>,
+    pub file: Option<PathBuf>,
 }
 
-/// A finished DAI lookup for pane `id`, generation `gen`.
+/// A finished DAI lookup.
 pub struct DaiDone {
-    pub id: u64,
-    pub gen: u64,
     pub dai: Option<Arc<Dai>>,
     pub errors: Vec<String>,
 }
 
 /// The single worker thread that finds and parses DAI files.
-pub struct DaiLoader {
-    job_tx: Sender<LoadJob>,
-    done_rx: Receiver<DaiDone>,
-}
+pub type DaiLoader = KeyedWorker<LoadJob, DaiDone>;
 
-impl DaiLoader {
-    /// `ctx` is woken when a lookup finishes, so the UI applies it next update.
-    pub fn new(ctx: eframe::egui::Context) -> Self {
-        let (job_tx, job_rx) = channel::<LoadJob>();
-        let (done_tx, done_rx) = channel::<DaiDone>();
-        thread::spawn(move || {
-            while let Ok(job) = job_rx.recv() {
-                let Loaded { dai, errors } = match &job.file {
-                    Some(f) => load_file(f, &job.paths),
-                    None => load(&job.paths, job.sequence),
-                };
-                let done = DaiDone {
-                    id: job.id,
-                    gen: job.gen,
-                    dai: dai.map(Arc::new),
-                    errors,
-                };
-                if done_tx.send(done).is_err() {
-                    break; // app shutting down
-                }
-                ctx.request_repaint();
-            }
-        });
-        Self { job_tx, done_rx }
-    }
-
-    pub fn request(
-        &self,
-        id: u64,
-        gen: u64,
-        paths: Vec<PathBuf>,
-        sequence: bool,
-        file: Option<PathBuf>,
-    ) {
-        let _ = self.job_tx.send(LoadJob {
-            id,
-            gen,
-            paths,
-            sequence,
-            file,
-        });
-    }
-
-    /// Every finished lookup available right now (non-blocking).
-    pub fn drain(&self) -> Vec<DaiDone> {
-        self.done_rx.try_iter().collect()
-    }
+/// Start the DAI thread; `ctx` is woken when a lookup lands.
+pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
+    KeyedWorker::new(ctx, |job: LoadJob| {
+        let Loaded { dai, errors } = match &job.file {
+            Some(f) => load_file(f, &job.paths),
+            None => load(&job.paths, job.sequence),
+        };
+        DaiDone {
+            dai: dai.map(Arc::new),
+            errors,
+        }
+    })
 }
 
 #[cfg(test)]

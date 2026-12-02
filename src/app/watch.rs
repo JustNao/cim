@@ -46,13 +46,12 @@ impl CimApp {
     /// when the watch is switched on and after a reload, so neither event makes
     /// the watch immediately fire again. The baseline is established
     /// asynchronously: `loaded = None` means "adopt the next signature", and
-    /// bumping the generation rejects the in-flight one.
+    /// cancelling the in-flight one drops what it measured.
     pub(super) fn rebaseline_watch(&mut self, i: usize) {
-        self.work.watch_gen += 1;
+        self.work.watcher.cancel(self.panes[i].id);
         let w = &mut self.panes[i].watch;
         w.loaded = None;
         w.seen = None;
-        w.inflight = None;
     }
 
     /// Apply any signature the watcher has finished, then (at most every
@@ -62,15 +61,11 @@ impl CimApp {
     /// and commits in step with the other panes instead of flashing.
     pub(super) fn poll_watches(&mut self, now: f64) {
         let mut to_reload: Vec<usize> = Vec::new();
-        for done in self.work.watcher.drain() {
-            let Some(i) = self.panes.iter().position(|p| p.id == done.id) else {
+        for (id, sig) in self.work.watcher.drain() {
+            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed while the signature was in flight
             };
-            if self.panes[i].watch.inflight != Some(done.gen) {
-                continue; // superseded by a reload / toggle: measured stale contents
-            }
-            self.panes[i].watch.inflight = None;
-            let Some(sig) = done.sig else {
+            let Some(sig) = sig else {
                 continue; // unreadable this tick (mid-write/rename) — try again later
             };
             // Establish the baseline on the first successful signature.
@@ -106,7 +101,7 @@ impl CimApp {
         }
         self.work.watch_polled_at = now;
         for i in 0..self.panes.len() {
-            if !self.panes[i].watch.on || self.panes[i].watch.inflight.is_some() {
+            if !self.panes[i].watch.on || self.work.watcher.in_flight(self.panes[i].id) {
                 continue;
             }
             let Some(paths) = Self::watch_paths(&self.panes[i].source) else {
@@ -119,10 +114,7 @@ impl CimApp {
                 continue;
             }
             self.panes[i].watch.polled_at = now;
-            self.work.watch_gen += 1;
-            let gen = self.work.watch_gen;
-            self.panes[i].watch.inflight = Some(gen);
-            self.work.watcher.request(self.panes[i].id, gen, paths);
+            self.work.watcher.request(self.panes[i].id, paths);
         }
     }
 }

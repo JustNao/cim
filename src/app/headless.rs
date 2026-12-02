@@ -203,7 +203,7 @@ impl CimApp {
             && !self.work.busy()
             && self.pending_recompute.is_none()
             // The DAI rotation is part of the view being exported.
-            && self.panes.iter().all(|p| p.dai_req.is_none())
+            && self.panes.iter().all(|p| !self.work.dai.in_flight(p.id))
             && (0..self.panes.len()).all(|i| !self.catching_up(i))
             && self
                 .export_participants()
@@ -362,12 +362,13 @@ mod tests {
             out.unwrap()
         };
         assert_eq!(note(&mut app), None, "no lookup in flight");
-        app.panes[0].dai_req = Some(u64::MAX); // a lookup that never lands
+        let id = app.panes[0].id;
+        app.work.dai.hold(id); // a lookup that never lands
         assert_eq!(note(&mut app), None, "not before the delay");
         std::thread::sleep(Duration::from_secs_f64(DAI_NOTE_DELAY + 0.05));
         let shown = note(&mut app).expect("shown once the lookup is slow");
         assert!(shown.contains("seq.tif"), "{shown}");
-        app.panes[0].dai_req = None;
+        app.work.dai.cancel(id);
         assert_eq!(note(&mut app), None, "gone once it lands");
     }
 

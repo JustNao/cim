@@ -198,11 +198,8 @@ impl CimApp {
         let Some(paths) = media::offset_paths(&p.media) else {
             return; // not a lazily-discovered TIFF sequence
         };
-        self.work.offset_gen += 1;
-        let gen = self.work.offset_gen;
-        p.offset_scan = Some(gen);
         let id = p.id;
-        self.work.scanner.request(id, gen, paths);
+        self.work.scanner.request(id, paths);
     }
 
     /// Drain finished background offset scans and apply their page counts to the
@@ -210,15 +207,11 @@ impl CimApp {
     /// was reloaded, or closed) is discarded; an `Err` (layout not fast-scannable)
     /// is ignored, leaving the sequence to discover its length lazily.
     pub(super) fn pump_offset_scans(&mut self) {
-        for done in self.work.scanner.drain() {
-            let Some(i) = self.panes.iter().position(|p| p.id == done.id) else {
+        for (id, result) in self.work.scanner.drain() {
+            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed
             };
-            if self.panes[i].offset_scan != Some(done.gen) {
-                continue; // superseded by a reload / newer scan
-            }
-            self.panes[i].offset_scan = None;
-            if let Ok(counts) = done.result {
+            if let Ok(counts) = result {
                 // Skip if lazy discovery already reached the end meanwhile; else
                 // apply (a ConcatSeq re-verifies against the discovered prefix).
                 if !self.panes[i].media.at_end() {

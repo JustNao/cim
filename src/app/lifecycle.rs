@@ -800,7 +800,6 @@ impl CimApp {
             scale: false,
             rotation: 0.0,
             dai: None,
-            dai_req: None,
             dai_file: None,
             dai_rotate: true,
             overlay_tex: None,
@@ -811,7 +810,6 @@ impl CimApp {
             render_gen: 0,
             error: None,
             tex_error: None,
-            offset_scan: None,
             pan_vel: Default::default(),
             cell: Rect::ZERO,
             region_want: None,
@@ -850,6 +848,7 @@ impl CimApp {
         }
         let removed_id = self.panes[i].id;
         self.forget_pane_work(removed_id);
+        self.work.forget_closed(removed_id);
         self.panes.remove(i);
         // Index-keyed interaction state: its index may now name another media,
         // and a gesture on the removed pane has nothing left to act on.
