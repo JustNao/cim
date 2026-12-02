@@ -851,19 +851,24 @@ impl CimApp {
         let removed_id = self.panes[i].id;
         self.forget_pane_work(removed_id);
         self.panes.remove(i);
-        // Its index may now name another media.
+        // Index-keyed interaction state: its index may now name another media,
+        // and a gesture on the removed pane has nothing left to act on.
         self.pending_current = None;
-        // Drop any overlay (own or shared) that pointed at the removed mask, and
-        // clear cached overlay textures that referenced it.
+        self.cursor_pane = None;
+        self.drag_src = None;
+        self.manager_drag = None;
+        self.rotate_drag = None;
+        self.region_sel = RegionSel::default();
+        self.line_sel = LineSel::default();
+        // Drop the textures tinted from it, then any overlay (own or shared)
+        // that pointed at it.
+        self.drop_overlays_from(removed_id);
         for v in std::iter::once(&mut self.shared_visual)
             .chain(self.panes.iter_mut().map(|p| &mut p.visual))
         {
             if v.overlay.is_some_and(|o| o.src_id == removed_id) {
                 v.overlay = None;
             }
-        }
-        for p in &mut self.panes {
-            p.overlay_tex = None;
         }
         let n = self.panes.len();
         let fix = |v: &mut usize| {

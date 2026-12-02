@@ -104,7 +104,7 @@ impl CimApp {
             // the fresh result re-renders in the same lock-step commit as the
             // others (`recompute_pane` bumps `render_gen` and keeps the last
             // texture, so the pane never draws black).
-            self.pending_recompute = Some(idx);
+            self.pending_recompute = Some(self.panes[idx].id);
         }
     }
 }
