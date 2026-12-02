@@ -667,10 +667,10 @@ impl CimApp {
         let now = ctx.input(|i| i.time);
         let max_side = max_side(ctx);
         let mut all_ready = true;
-        // `(pane, frame, adaptive)` — the commit re-derives each pane's step and
-        // must reach the same answer `stage` did, so it reuses the plan's verdict
-        // rather than re-planning against state that may have moved.
-        let mut staged: Vec<(usize, usize, bool)> = Vec::with_capacity(panes.len());
+        // `(pane, frame, sig, step)` — what each pane was staged toward. The
+        // commit flips a pane only to exactly that, so `stage`, the region and
+        // the commit can't disagree about the texture's identity.
+        let mut staged: Vec<(usize, usize, u64, usize)> = Vec::with_capacity(panes.len());
         for &idx in &panes {
             // A pane discovering toward a far target holds its last committed
             // frame (keeps `tex`) instead of flipping through the pages in
@@ -698,16 +698,23 @@ impl CimApp {
             // recomputing the same geometry three times and staying in step by
             // discipline.
             let plan = self.roi_plan(idx, target, ppp, max_side);
-            if !self.stage(ctx, idx, target, ppp, plan.is_some()) {
+            // The texture's identity besides its frame, likewise derived once:
+            // the tone signature (a hash over the whole tone state) and the
+            // nearest-decimation step (1 for a heavy operator pane, which never
+            // decimates) — part of the identity, so a zoom that changes it
+            // re-renders.
+            let sig = self.tone_sig(idx);
+            let step = self.want_step(idx, target, ppp, max_side, plan.is_some());
+            if !self.stage(ctx, idx, target, sig, step) {
                 all_ready = false;
             }
             // The adaptive viewport region is staged with the base and gates the
             // same commit, so the two layers a pane draws always come from one
             // frame (§7.1). A non-adaptive pane reports ready immediately.
-            if !self.stage_region(ctx, idx, target, plan, now) {
+            if !self.stage_region(ctx, idx, target, sig, plan, now) {
                 all_ready = false;
             }
-            staged.push((idx, target, plan.is_some()));
+            staged.push((idx, target, sig, step));
         }
         if !all_ready {
             return;
@@ -719,9 +726,7 @@ impl CimApp {
         // and making the image flicker between frames. The swap keeps the old
         // texture in `pending` so its handle is reused next frame (no per-frame
         // texture allocation during playback).
-        for &(idx, target, adaptive) in &staged {
-            let sig = self.tone_sig(idx);
-            let step = self.want_step(idx, target, ppp, max_side, adaptive);
+        for &(idx, target, sig, step) in &staged {
             self.panes[idx]
                 .tex
                 .commit(|t| t.shown == target && t.sig == sig && t.step == step);
@@ -885,26 +890,23 @@ impl CimApp {
     /// milliseconds — render on the [`RenderPool`] and land in `pending` via
     /// `pump_render`, so neither a slow operator nor a big frame blocks the UI
     /// thread. An errored pane reports ready so it can't stall a lockstep commit.
+    ///
+    /// `sig` (`tone_sig`) and `step` (`want_step`) are the texture's identity
+    /// besides the frame, derived once by the caller: with `shown` they tell a
+    /// still-current texture from a stale one without recomputing the
+    /// (possibly O(N)) bounds.
     fn stage(
         &mut self,
         ctx: &egui::Context,
         idx: usize,
         target: usize,
-        ppp: f32,
-        adaptive: bool,
+        sig: u64,
+        step: usize,
     ) -> bool {
         if self.panes[idx].error.is_some() {
             return true; // can't produce a frame; keep the last texture
         }
-        // Cheap, parameter-only signature of everything that changes the toned
-        // output (bar the frame itself). With `shown` it tells a still-current
-        // texture from a stale one without recomputing the (possibly O(N)) bounds.
-        let sig = self.tone_sig(idx);
-        // Nearest-decimation factor for this pane's synchronous render (1 for a
-        // heavy proprietary-operator pane, which never decimates). Part of the
-        // texture identity so zooming below the full-resolution band re-renders.
         let max_side = max_side(ctx);
-        let step = self.want_step(idx, target, ppp, max_side, adaptive);
         // Last line of defence before the upload. `want_step` already decimates a
         // large frame into the backend's limit, so this only fires where it
         // *can't*: a heavy proprietary-operator pane, which must render at full
