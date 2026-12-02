@@ -21,6 +21,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::curve::Curve;
+use crate::decoder::Reader;
 use crate::media::{FrameData, SeqReader, VideoReader};
 use crate::settings::ContrastMode;
 use crate::tone::{frame_bounds, synced_index};
@@ -145,7 +146,7 @@ pub struct SourceInput {
     count: usize,
     sync_temporal: bool,
     own_frame: usize,
-    reader: Option<ExportReader>,
+    reader: Option<Reader>,
     cur_file: Option<usize>,
 }
 
@@ -164,18 +165,20 @@ impl SourceInput {
     /// The frame this input *shows* at timeline position `t` — the export mirror
     /// of the live `frame_disp`, which is what a Compute pane reads.
     fn frame_at(&mut self, t: usize) -> Option<Arc<FrameData>> {
-        let idx = synced_index(t, self.count, self.sync_temporal, self.own_frame);
+        let idx = self.index_at(t);
+        self.decode(idx)
+    }
+
+    /// Which of the source's frames shows at timeline position `t`.
+    fn index_at(&self, t: usize) -> usize {
+        synced_index(t, self.count, self.sync_temporal, self.own_frame)
+    }
+
+    /// Decode the source's frame `idx` through the warm reader; `None` = a miss
+    /// (the caller keeps what it had).
+    fn decode(&mut self, idx: usize) -> Option<Arc<FrameData>> {
         decode_source(&mut self.source, idx, &mut self.reader, &mut self.cur_file)
     }
-}
-
-/// Either persistent reader kind an export pane/overlay can hold.
-// As in `decoder::Reader`: one long-lived reader per export pane, so evening out
-// the variants would just add an indirection on every decode.
-#[allow(clippy::large_enum_variant)]
-enum ExportReader {
-    Tiff(SeqReader),
-    Video(VideoReader),
 }
 
 /// One pane, snapshotted for export, plus a small decode/render cache.
@@ -218,18 +221,10 @@ pub struct ExportPane {
     /// camera rotation (`CimApp::dai_rotation_track`), which varies along a
     /// sequence. Empty = none; a frame past its end adds nothing.
     pub dai_rotation: Vec<f32>,
-    pub count: usize,
-    pub sync_temporal: bool,
-    pub own_frame: usize,
-    pub source: ExportSource,
-
-    /// Persistent reader for `Seq`/`Concat`/`Video` sources, opened on first
-    /// use, so a long export doesn't re-walk the IFD chain (or re-seek the
-    /// video stream) for every frame.
-    reader: Option<ExportReader>,
-    /// Which concatenated file `reader` is currently open on (reopened when the
-    /// timeline crosses into the next file).
-    cur_file: Option<usize>,
+    /// What the pane shows and how it maps the timeline, with a persistent
+    /// reader opened on first use, so a long export doesn't re-walk the IFD
+    /// chain (or re-seek the video stream) for every frame.
+    input: SourceInput,
     /// The freshly decoded source frame, stashed between the decode phase and the
     /// render phase (the render needs the crop box, computed from every pane's
     /// size after all have decoded). `raw_idx` = which frame it holds.
@@ -265,24 +260,13 @@ pub struct ExportPane {
 /// A boolean-mask overlay snapshotted for export: its own source + decode cache,
 /// plus the tint. Sampled in the pane's image space and blended over the base.
 struct ExportOverlay {
-    source: ExportSource,
-    count: usize,
-    sync_temporal: bool,
-    own_frame: usize,
+    input: SourceInput,
     color: [u8; 3],
     alpha: u8,
-    reader: Option<ExportReader>,
-    cur_file: Option<usize>,
     cur_idx: Option<usize>,
     /// Rendered overlay RGBA (true → colour at `alpha`, false → transparent).
     cur_mask: Option<Vec<u8>>,
     cur_size: [usize; 2],
-}
-
-impl ExportOverlay {
-    fn src_index(&self, t: usize) -> usize {
-        synced_index(t, self.count, self.sync_temporal, self.own_frame)
-    }
 }
 
 /// Decode frame `idx` from `source`, keeping `reader`/`cur_file` warm for
@@ -293,13 +277,13 @@ impl ExportOverlay {
 fn decode_source(
     source: &mut ExportSource,
     idx: usize,
-    reader: &mut Option<ExportReader>,
+    reader: &mut Option<Reader>,
     cur_file: &mut Option<usize>,
 ) -> Option<Arc<FrameData>> {
     // The warm reader is always the kind its source opened (one source per
     // pane/overlay), so a mismatch can't happen; `None` = decode miss.
-    let tiff_decode = |reader: &mut Option<ExportReader>, page: usize| match reader {
-        Some(ExportReader::Tiff(r)) => match r.decode(page) {
+    let tiff_decode = |reader: &mut Option<Reader>, page: usize| match reader {
+        Some(Reader::Tiff(r)) => match r.decode(page) {
             Ok(Some(f)) => Some(Arc::new(f)),
             _ => None,
         },
@@ -310,7 +294,7 @@ fn decode_source(
         ExportSource::Seq { path, entry } => {
             if reader.is_none() {
                 let pages = Arc::default();
-                *reader = Some(ExportReader::Tiff(
+                *reader = Some(Reader::Tiff(
                     SeqReader::open_entry(path, pages, *entry).ok()?,
                 ));
             }
@@ -322,17 +306,17 @@ fn decode_source(
         ExportSource::Concat { files, map } => {
             let &(file, page) = map.get(idx)?;
             if *cur_file != Some(file) {
-                *reader = Some(ExportReader::Tiff(SeqReader::open(files.get(file)?).ok()?));
+                *reader = Some(Reader::Tiff(SeqReader::open(files.get(file)?).ok()?));
                 *cur_file = Some(file);
             }
             tiff_decode(reader, page)
         }
         ExportSource::Video { path } => {
             if reader.is_none() {
-                *reader = Some(ExportReader::Video(VideoReader::open(path).ok()?));
+                *reader = Some(Reader::Video(VideoReader::open(path).ok()?));
             }
             match reader {
-                Some(ExportReader::Video(r)) => r.decode(idx).ok().flatten(),
+                Some(Reader::Video(r)) => r.decode(idx).ok().flatten(),
                 _ => None,
             }
         }
@@ -354,18 +338,13 @@ fn decode_source(
 /// which re-derives the Control's bounds every frame). Holds its own persistent
 /// decoder plus the tone parameters needed to reproduce `own_tone_bounds`.
 pub(crate) struct ControlBounds {
-    source: ExportSource,
-    count: usize,
-    sync_temporal: bool,
-    own_frame: usize,
+    input: SourceInput,
     /// `Some(pct)` clips that percentile off each tail; `None` maps the full
     /// range (also when the Control is LUT_ALPHA — full range, own contrast).
     clip: Option<f32>,
     /// Region (image space) the Control's bounds are computed over — the export
     /// crop or its stats region — or `None` for the whole frame.
     region: Option<Rect>,
-    reader: Option<ExportReader>,
-    cur_file: Option<usize>,
     /// The last computed `(idx, bounds)` so an unchanged source frame is reused.
     cur_idx: Option<usize>,
     cur_bounds: Option<(f32, f32)>,
@@ -376,11 +355,11 @@ impl ControlBounds {
     /// recomputed only when its source frame changes; `None` if it can't be
     /// decoded (the Share-clip panes then fall back to their own `clip`).
     fn bounds_at(&mut self, t: usize) -> Option<(f32, f32)> {
-        let idx = synced_index(t, self.count, self.sync_temporal, self.own_frame);
+        let idx = self.input.index_at(t);
         if self.cur_idx == Some(idx) {
             return self.cur_bounds;
         }
-        let frame = decode_source(&mut self.source, idx, &mut self.reader, &mut self.cur_file)?;
+        let frame = self.input.decode(idx)?;
         let b = frame_bounds(&frame, self.clip, self.region);
         self.cur_idx = Some(idx);
         self.cur_bounds = Some(b);
@@ -413,12 +392,7 @@ impl ExportPane {
             palette: None,
             rotation: 0.0,
             dai_rotation: Vec::new(),
-            count,
-            sync_temporal,
-            own_frame,
-            source,
-            reader: None,
-            cur_file: None,
+            input: SourceInput::new(source, count, sync_temporal, own_frame),
             raw_frame: None,
             raw_idx: None,
             cur_idx: None,
@@ -448,23 +422,13 @@ impl ExportPane {
         alpha: u8,
     ) {
         self.overlay = Some(ExportOverlay {
-            source,
-            count,
-            sync_temporal,
-            own_frame,
+            input: SourceInput::new(source, count, sync_temporal, own_frame),
             color,
             alpha,
-            reader: None,
-            cur_file: None,
             cur_idx: None,
             cur_mask: None,
             cur_size: [0, 0],
         });
-    }
-
-    /// Which source frame this pane shows at timeline position `t`.
-    fn src_index(&self, t: usize) -> usize {
-        synced_index(t, self.count, self.sync_temporal, self.own_frame)
     }
 
     /// Decode + render the mask overlay for timeline `t` (if any), caching the
@@ -473,11 +437,11 @@ impl ExportPane {
         let Some(ov) = &mut self.overlay else {
             return;
         };
-        let idx = ov.src_index(t);
+        let idx = ov.input.index_at(t);
         if ov.cur_idx == Some(idx) {
             return;
         }
-        if let Some(frame) = decode_source(&mut ov.source, idx, &mut ov.reader, &mut ov.cur_file) {
+        if let Some(frame) = ov.input.decode(idx) {
             ov.cur_size = frame.size;
             let mut buf = ov.cur_mask.take().unwrap_or_default();
             // Match the live view: a boolean mask tints where true, any other
@@ -501,13 +465,11 @@ impl ExportPane {
     /// no-op when the same frame is already decoded; keeps the previous on a miss.
     fn decode(&mut self, t: usize) {
         self.ensure_overlay(t);
-        let idx = self.src_index(t);
+        let idx = self.input.index_at(t);
         if self.raw_idx == Some(idx) {
             return;
         }
-        let Some(frame) =
-            decode_source(&mut self.source, idx, &mut self.reader, &mut self.cur_file)
-        else {
+        let Some(frame) = self.input.decode(idx) else {
             return;
         };
         self.cur_size = frame.size;
@@ -982,14 +944,9 @@ impl ExportPlan {
         region: Option<Rect>,
     ) {
         self.control = Some(ControlBounds {
-            source,
-            count,
-            sync_temporal,
-            own_frame,
+            input: SourceInput::new(source, count, sync_temporal, own_frame),
             clip,
             region,
-            reader: None,
-            cur_file: None,
             cur_idx: None,
             cur_bounds: None,
         });
