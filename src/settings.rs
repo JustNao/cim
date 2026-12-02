@@ -145,7 +145,7 @@ impl Action {
 /// `ctrl` maps to egui's cross-platform `command` (Ctrl on Windows/Linux, ⌘ on
 /// macOS). Serialised as a `Ctrl+Shift+Key` string, so a pre-modifier config
 /// storing a bare key name (e.g. `"Tab"`) still parses as a no-modifier chord.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Chord {
     pub ctrl: bool,
     pub shift: bool,
@@ -230,11 +230,25 @@ impl Chord {
 
 /// Maps action ids -> chord strings (`Ctrl+Shift+Key`). Serialized as a plain
 /// string map, so pre-modifier configs (bare key names) still load.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Keybindings {
     #[serde(flatten)]
     map: BTreeMap<String, String>,
+    /// Every bound action with its parsed chord, built on first use and dropped
+    /// by any edit: the shortcut scan reads it every update, and re-parsing ~40
+    /// chord strings (allocating each action's id) per update added up.
+    #[serde(skip)]
+    parsed: std::sync::OnceLock<Vec<(Action, Chord)>>,
 }
+
+/// Bindings compare by what is bound — the parsed cache is derived from it.
+impl PartialEq for Keybindings {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
+    }
+}
+
+impl Eq for Keybindings {}
 
 impl Default for Keybindings {
     fn default() -> Self {
@@ -287,13 +301,31 @@ impl Default for Keybindings {
             }
             .name(),
         );
-        Self { map }
+        Self {
+            map,
+            parsed: Default::default(),
+        }
     }
 }
 
 impl Keybindings {
+    /// Every bound action and its chord, in `Action::all` order.
+    pub fn bound(&self) -> &[(Action, Chord)] {
+        self.parsed.get_or_init(|| {
+            Action::all()
+                .into_iter()
+                .filter_map(|a| {
+                    let chord = self.map.get(&a.id()).and_then(|s| Chord::from_name(s))?;
+                    Some((a, chord))
+                })
+                .collect()
+        })
+    }
+
     pub fn chord_for(&self, action: Action) -> Option<Chord> {
-        self.map.get(&action.id()).and_then(|s| Chord::from_name(s))
+        self.bound()
+            .iter()
+            .find_map(|&(a, c)| (a == action).then_some(c))
     }
 
     pub fn set(&mut self, action: Action, chord: Chord) {
@@ -302,12 +334,14 @@ impl Keybindings {
         let this = action.id();
         self.map.retain(|k, v| k == &this || v != &name);
         self.map.insert(this, name);
+        self.parsed = Default::default();
     }
 
     /// Unbind `action`. Stored as an empty chord (not removed), so `migrate`
     /// can tell a deliberately cleared action from one the config predates.
     pub fn clear(&mut self, action: Action) {
         self.map.insert(action.id(), String::new());
+        self.parsed = Default::default();
     }
 
     /// Rename legacy action ids in a loaded config so old bindings carry over
@@ -316,6 +350,7 @@ impl Keybindings {
     /// since the config was saved its default chord — unless another action
     /// already holds that chord.
     fn migrate(&mut self) {
+        self.parsed = Default::default();
         if let Some(v) = self.map.remove("toggle_headers") {
             self.map.entry(Action::ToggleChrome.id()).or_insert(v);
         }
@@ -735,6 +770,21 @@ mod tests {
         let partial: Config = serde_json::from_value(v).unwrap();
         assert_eq!(partial.export.crf, 30);
         assert_eq!(partial.export.fps, ExportSettings::default().fps);
+    }
+
+    /// The parsed chords are a cache of the map: every edit is seen by the next
+    /// lookup, including one made after the cache was built.
+    #[test]
+    fn rebinding_is_seen_through_the_parsed_cache() {
+        let mut kb = Keybindings::default();
+        let x = Chord::plain(Key::X);
+        assert_eq!(kb.chord_for(Action::ToggleSettings), Some(x));
+        kb.set(Action::ResetView, x);
+        assert_eq!(kb.chord_for(Action::ResetView), Some(x));
+        assert_eq!(kb.chord_for(Action::ToggleSettings), None, "taken over");
+        kb.clear(Action::ResetView);
+        assert_eq!(kb.chord_for(Action::ResetView), None);
+        assert!(kb.bound().iter().all(|&(a, _)| a != Action::ResetView));
     }
 
     /// The defaults bypass `Keybindings::set` (which keeps chords unique), so a
