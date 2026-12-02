@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::{merge_hist, scan_band, FrameData, Samples, PAR_MIN_SCAN_PX};
+use super::{merge_hist, scan_band, FrameData, Sample, Samples, PAR_MIN_SCAN_PX};
 
 /// Per-channel histogram plus the true value extent, for the Visualise panel.
 pub struct HistData {
@@ -209,49 +209,87 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
     Some(FrameData::new(a.size, a.channels, Samples::F32(out)))
 }
 
+/// Per-channel histograms of the colour samples of `v` (`w` pixels a row,
+/// `channels` per pixel, the first `cc` colour), `bin` placing a sample (`None`
+/// skips it). Past `PAR_MIN_SCAN_PX` each band of rows bins into its own
+/// accumulator and the counts are summed at the end (`merge_hist`) — exact
+/// integer addition, so the result is identical to the serial scan bin for bin.
+fn bin_rows<T: Sample>(
+    v: &[T],
+    w: usize,
+    channels: usize,
+    cc: usize,
+    nbins: usize,
+    bin: impl Fn(T) -> Option<usize> + Sync,
+) -> Vec<Vec<u32>> {
+    let row_len = (w * channels).max(1);
+    let rows = v.len() / row_len;
+    let empty = || vec![vec![0u32; nbins]; cc];
+    let take = |mut bins: Vec<Vec<u32>>, row: &[T]| {
+        if channels == 1 {
+            let chan = &mut bins[0]; // grey: one flat run into one table
+            for &s in row {
+                if let Some(b) = bin(s) {
+                    chan[b] += 1;
+                }
+            }
+        } else {
+            for p in row.chunks_exact(channels) {
+                for (chan, &s) in bins.iter_mut().zip(&p[..cc]) {
+                    if let Some(b) = bin(s) {
+                        chan[b] += 1;
+                    }
+                }
+            }
+        }
+        bins
+    };
+    let merge = |mut a: Vec<Vec<u32>>, b: Vec<Vec<u32>>| {
+        for (ca, cb) in a.iter_mut().zip(&b) {
+            merge_hist(ca, cb);
+        }
+        a
+    };
+    if rows * w >= PAR_MIN_SCAN_PX {
+        v.par_chunks(row_len)
+            .with_min_len(scan_band(rows))
+            .fold(empty, take)
+            .reduce(empty, merge)
+    } else {
+        v.chunks(row_len).fold(empty(), take)
+    }
+}
+
 impl FrameData {
     /// Per-channel histogram binned across the true [min, max] extent.
     pub fn histogram_display(&self, nbins: usize) -> HistData {
         let cc = self.color_channels();
-        let [w, h] = self.size;
-        let px = w * h;
-
+        let w = self.size[0];
         let (min, max) = self.value_extent();
         let span = (max - min).max(f32::MIN_POSITIVE);
         let last = (nbins - 1) as f32;
 
-        // Past `PAR_MIN_SCAN_PX` each band of rows bins into its own accumulator
-        // and the counts are summed at the end (`merge_hist`) — exact integer
-        // addition, so the result is identical to the serial scan bin for bin.
-        let empty = || vec![vec![0u32; nbins]; cc];
-        let take = |mut bins: Vec<Vec<u32>>, row: usize| {
-            for i in row * w..((row + 1) * w).min(px) {
-                let base = i * self.channels;
-                for (c, chan) in bins.iter_mut().enumerate() {
-                    let s = self.sample_f(base + c);
-                    if s.is_nan() {
-                        continue;
-                    }
-                    let bin = (((s - min) / span) * last) as usize;
-                    chan[bin.min(nbins - 1)] += 1;
-                }
+        // A sample's bin. For the integer types every value in `[min, max]` is
+        // binned once, up front, into a table the scan then indexes — the same
+        // expression, so the same bins, without a division per sample.
+        let bin_of = |s: f32| ((((s - min) / span) * last) as usize).min(nbins - 1);
+        let (lo, hi) = (min.max(0.0) as usize, max.max(0.0) as usize);
+        // `u16` entries keep a 16-bit image's table at 128 KiB, in cache.
+        let table = || -> Vec<u16> { (lo..=hi).map(|s| bin_of(s as f32) as u16).collect() };
+        let at = |t: &[u16], s: usize| t.get(s.wrapping_sub(lo)).map(|&b| b as usize);
+        let ch = self.channels;
+        let bins = match &self.samples {
+            Samples::U8(v) if nbins <= 1 << 16 => {
+                let t = table();
+                bin_rows(v, w, ch, cc, nbins, |s| at(&t, s as usize))
             }
-            bins
-        };
-        let merge = |mut a: Vec<Vec<u32>>, b: Vec<Vec<u32>>| {
-            for (ca, cb) in a.iter_mut().zip(&b) {
-                merge_hist(ca, cb);
+            Samples::U16(v) if nbins <= 1 << 16 => {
+                let t = table();
+                bin_rows(v, w, ch, cc, nbins, |s| at(&t, s as usize))
             }
-            a
-        };
-        let bins = if px >= PAR_MIN_SCAN_PX {
-            (0..h)
-                .into_par_iter()
-                .with_min_len(scan_band(h))
-                .fold(empty, take)
-                .reduce(empty, merge)
-        } else {
-            (0..h).fold(empty(), take)
+            Samples::U8(v) => bin_rows(v, w, ch, cc, nbins, |s| Some(bin_of(s as f32))),
+            Samples::U16(v) => bin_rows(v, w, ch, cc, nbins, |s| Some(bin_of(s as f32))),
+            Samples::F32(v) => bin_rows(v, w, ch, cc, nbins, |s| (!s.is_nan()).then(|| bin_of(s))),
         };
         HistData {
             bins,
@@ -404,6 +442,74 @@ impl FrameData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The typed, table-driven histogram bins exactly as the per-sample float
+    /// expression does: every sample type, narrow and full ranges, alpha
+    /// excluded, NaN skipped, on both sides of the parallel split.
+    #[test]
+    fn the_histogram_matches_the_per_sample_formula() {
+        fn naive(f: &FrameData, nbins: usize) -> Vec<Vec<u32>> {
+            let (min, max) = f.value_extent();
+            let span = (max - min).max(f32::MIN_POSITIVE);
+            let last = (nbins - 1) as f32;
+            let (cc, v) = f.color_f32();
+            let mut bins = vec![vec![0u32; nbins]; cc];
+            for (k, s) in v.into_iter().enumerate() {
+                if !s.is_nan() {
+                    let b = ((((s - min) / span) * last) as usize).min(nbins - 1);
+                    bins[k % cc][b] += 1;
+                }
+            }
+            bins
+        }
+        for (w, h) in [(9, 7), (600, 600)] {
+            let n = w * h;
+            for ch in [1usize, 3, 4] {
+                let k = n * ch;
+                let frames = [
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::U8((0..k).map(|i| (i * 37 % 251) as u8).collect()),
+                    ),
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::U16((0..k).map(|i| (i * 7919 % 65536) as u16).collect()),
+                    ),
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::U16((0..k).map(|i| 1000 + (i % 13) as u16).collect()),
+                    ),
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::F32(
+                            (0..k)
+                                .map(|i| {
+                                    if i % 7 == 2 {
+                                        f32::NAN
+                                    } else {
+                                        (i as f32).sin() * 3.0
+                                    }
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ];
+                for f in &frames {
+                    for nbins in [2, 256, 4096] {
+                        assert_eq!(
+                            f.histogram_display(nbins).bins,
+                            naive(f, nbins),
+                            "{w}x{h}x{ch} {nbins}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// Region statistics cover only the selected pixels: mean/std/min/max and
     /// the region-derived tone bounds ignore extremes elsewhere in the image.
