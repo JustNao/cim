@@ -104,33 +104,26 @@ impl CimApp {
         // a thumbnail is not worth building a second set for. It is a different
         // tone from the pane's, which is why it gets its own cache key above and
         // says so under the image (`preview.linear`).
+        let own = |w: ToneWindow| match w {
+            ToneWindow::Fixed(curve) => crate::thumbs::Window::Fixed(curve),
+            ToneWindow::Frame { clip, region } => crate::thumbs::Window::Compute { clip, region },
+        };
         let window = if subst {
             crate::thumbs::Window::Compute {
                 clip: Some(ClipOptions::default().percent),
                 region: None,
             }
-        } else if !self.visual(idx).contrast.full_range() && self.visual(idx).tone.share_clip {
+        } else if self.shares_control_tone(idx) {
             // "Share clip" pins this pane to the Control media's bounds, which
             // are computed from the Control's *shown* frame — already memoized,
-            // so there is nothing to push to the worker.
+            // so there is nothing to push to the worker. Like the live render,
+            // the pane's own window stands in until that frame is resident.
             match self.control_curve() {
                 Some(curve) => crate::thumbs::Window::Fixed(curve),
-                None => crate::thumbs::Window::Compute {
-                    clip: crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone),
-                    region: self.tone_region(idx),
-                },
+                None => own(self.own_window(idx)),
             }
-        } else if let Some(curve) = self.manual_curve(idx) {
-            // A manual curve is fixed: nothing to compute per frame.
-            crate::thumbs::Window::Fixed(curve)
-        } else if let Some((lo, hi)) = self.global_bounds(idx) {
-            // Global statistics: the one window over the frames in memory.
-            crate::thumbs::Window::Fixed(Curve::linear(lo, hi))
         } else {
-            crate::thumbs::Window::Compute {
-                clip: crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone),
-                region: self.tone_region(idx),
-            }
+            own(self.own_window(idx))
         };
         let palette = (!subst && crate::tone::uses_colormap(self.visual(idx).contrast, frame))
             .then(|| self.visual(idx).tone.palette);

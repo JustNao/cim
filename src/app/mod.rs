@@ -886,6 +886,19 @@ struct Compute {
     status: String,
 }
 
+/// How a pane's tone window is found (`CimApp::own_window`): one curve for
+/// every frame, or the frame's own bounds under a clip and region.
+#[derive(Clone, Copy)]
+pub(super) enum ToneWindow {
+    /// A manual curve, or global statistics over the frames in memory.
+    Fixed(Curve),
+    /// `tone::frame_bounds(frame, clip, region)`, frame by frame.
+    Frame {
+        clip: Option<f32>,
+        region: Option<Rect>,
+    },
+}
+
 /// One opened media plus its per-pane view/timeline state.
 struct Pane {
     id: u64,        // stable across reorder/close; matches background-decode results

@@ -419,25 +419,19 @@ impl CimApp {
         // frame (matching the live view). The plan attaches the Control source.
         {
             let t = self.visual(idx).tone;
-            if !self.visual(idx).contrast.full_range() && t.share_clip {
-                // A Control on global statistics has one window for the whole
-                // timeline — the live one, over the frames in memory — so pin it
-                // rather than re-derive per-frame bounds the live view never shows.
-                // A Control on a manual curve likewise has one fixed curve.
-                let c = self.control.min(self.panes.len() - 1);
-                match self.manual_curve(c) {
-                    Some(curve) => pane.window = Some(curve),
-                    None => match self.control_global_bounds() {
-                        Some((lo, hi)) => pane.window = Some(Curve::linear(lo, hi)),
-                        None => pane.share_clip = true,
-                    },
-                }
-            } else if let Some(curve) = self.manual_curve(idx) {
-                // A manual curve: the very curve the live view maps.
-                pane.window = Some(curve);
-            } else if let Some((lo, hi)) = self.global_bounds(idx) {
-                // Global statistics: the same fixed window the live view maps.
-                pane.window = Some(Curve::linear(lo, hi));
+            // A fixed window (a manual curve, global statistics over the frames
+            // in memory) is pinned as the live one; a per-frame one is
+            // recomputed per exported frame — the Control's, under Share clip,
+            // which the plan attaches.
+            let shared = self.shares_control_tone(idx);
+            let from = if shared {
+                self.control.min(self.panes.len() - 1)
+            } else {
+                idx
+            };
+            match self.own_window(from) {
+                ToneWindow::Fixed(curve) => pane.window = Some(curve),
+                ToneWindow::Frame { .. } => pane.share_clip = shared,
             }
             if self.visual(idx).contrast == ContrastMode::Colormap {
                 pane.palette = Some(t.palette);
