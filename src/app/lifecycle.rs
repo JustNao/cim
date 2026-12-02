@@ -406,7 +406,7 @@ impl CimApp {
             };
             parts.push(format!("--mode {mode}"));
         }
-        if exact || self.config.max_columns != Config::default().max_columns {
+        if exact || self.config.max_columns != crate::settings::DEFAULT_MAX_COLUMNS {
             parts.push(format!("--cols {}", self.config.max_columns));
         }
         // Zoom / centre are the point of the command (they capture where you are

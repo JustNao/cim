@@ -523,6 +523,10 @@ impl Default for ToneOptions {
     }
 }
 
+/// Grid columns before wrapping, by default — also what the view command
+/// leaves out (`--cols`) as unchanged.
+pub const DEFAULT_MAX_COLUMNS: usize = 3;
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// UI language: one of the codes in [`LANGUAGES`], naming `locales/<code>.yml`.
@@ -677,7 +681,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: default_language(),
-            max_columns: 3,
+            max_columns: DEFAULT_MAX_COLUMNS,
             header_parents: 0,
             ui_scale: default_ui_scale(),
             cache_budget_mb: default_cache_budget_mb(),
