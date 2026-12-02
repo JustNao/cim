@@ -844,6 +844,20 @@ mod tests {
         assert_eq!(m.resident_extent(), Some((50.0, 900.0)));
         m.evict(2);
         assert_eq!(m.resident_extent(), Some((50.0, 200.0)));
+        // Replacing a resident frame is a change too (the fold is memoized on
+        // the residency, so every way it moves must invalidate it).
+        m.insert(1, frame(7, 8));
+        assert_eq!(m.resident_extent(), Some((7.0, 200.0)));
+        assert_eq!(m.resident_count(), 2);
+        assert_eq!(&*m.resident_runs(), &[(0, 1)]);
+        m.insert(2, frame(1, 2));
+        m.evict(1);
+        assert_eq!(&*m.resident_runs(), &[(0, 0), (2, 2)]);
+        assert_eq!(m.resident_extent(), Some((1.0, 200.0)));
+        // A Scale change drops every frame.
+        m.set_scale_to(Some([4, 2]));
+        assert_eq!((m.resident_extent(), m.resident_count()), (None, 0));
+        assert!(m.resident_runs().is_empty());
     }
 
     /// The extent is memoized on the frame — computed once, as it enters the
