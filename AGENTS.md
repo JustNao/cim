@@ -677,7 +677,7 @@ pool the caller is in, so **install at thread boundaries, not at `par_iter` call
 sites** — the wrapper then covers parallel calls added later, which is what stops the
 cap leaking. Current install points: the render worker's per-job body (`renderer.rs`),
 the export composer (`export_ui::run_export`), and the UI thread's four parallel entry
-points (`ensure_pane_histogram`, the synchronous `stage` render, `own_tone_bounds`,
+points (`ensure_pane_histogram`, the synchronous `stage` render, `own_tone_curve`,
 `ensure_region_stats`). The UI thread can't be wrapped wholesale — `install` runs its
 closure *on a pool thread*, and eframe needs the main thread for GL.
 
@@ -1024,10 +1024,9 @@ display bounds to the **Control** media's own `[lo,hi]` (`control_clip_bounds` �
 Control pane's clip / full-range map on its current frame) instead of computing its own,
 for any non-operator tone (not LUT_ALPHA / Boost), so panes are **locked to identical display bounds** and real
 intensity differences show as brightness rather than being hidden by per-pane
-auto-normalisation. `tone_bounds` splits into `own_tone_bounds` (a pane's own clip / region
-bounds — `tone::clip_pct` + `tone_region` + `tone::frame_bounds`, §2) and the Share-clip path
-(which reads the Control's `own_tone_bounds`, so it can't
-recurse); the effective bounds move with the Control pane's frame/clip, so `tone_sig` folds
+auto-normalisation. `tone_curve` splits into `own_tone_curve` (a pane's own window —
+`own_window`, below, then `tone::frame_bounds`, §2) and the Share-clip path (which reads the
+Control's `own_tone_curve`, so it can't recurse; `shares_control_tone` is the predicate); the effective bounds move with the Control pane's frame/clip, so `tone_sig` folds
 in the Control frame's identity (`control_frame_key` — pane index + frame `Arc` pointer)
 plus its clip/region inputs (cheap — never the computed percentile). Edited in the popup's
 **Share clip** row (greys out the clip when on), and round-tripped via `--share-clip`. For
@@ -1043,8 +1042,8 @@ Plus a per-pane **Global statistics** toggle (`ToneOptions.global`, popup row be
 and Share clip, `--global-stats`): a non-operator tone maps `[min, max]` over **every frame of
 its media in memory** (`Media::resident_extent`) instead of the frame's own bounds — one fixed
 stretch while a sequence plays. It overrides the clip (the clip row greys out) but not a region
-(`tone_region` still wins). `CimApp::global_bounds` is the one predicate, read first in
-`own_tone_bounds` — so a **Share clip** pane whose Control is on global statistics locks to the
+(`tone_region` still wins). `CimApp::global_bounds` is the one predicate, read by
+`own_window` — so a **Share clip** pane whose Control is on global statistics locks to the
 Control's global bounds with no extra path. **Cached, never scanned on the UI thread:** each
 frame's sample extent is memoized on the frame (`FrameData::value_extent`, a `OnceLock`) and
 computed **on the decode worker** as the frame is decoded (and in `SeqCache::insert` for the
@@ -1064,8 +1063,11 @@ a bare `(lo, hi)`. All the bounds machinery above still yields `[lo, hi]`, wrapp
 **manual** curve, `ToneOptions::curve` (`None` = automatic), is edited on the
 Transformations histogram (§9) and **overrides the clip, global statistics and region tone**,
 but not Share clip, which locks to the Control's curve (`tone_curve` → `control_curve` →
-`own_tone_curve`, falling back to `own_tone_bounds`; `manual_curve` is the one predicate,
-ignoring operator tones). `ToneLut`, `imageproc::Display`, `gpu::Tone`, thumbnails
+`own_tone_curve`; `manual_curve` is the one predicate, ignoring operator tones). The
+precedence itself — manual curve → global statistics → the frame's bounds under its clip
+and region — is stated once, in `CimApp::own_window` → `ToneWindow { Fixed(Curve) | Frame
+{ clip, region } }`, which the live render, the hover preview and the export all read
+(the export pins a `Fixed` window and recomputes a `Frame` one per exported frame). `ToneLut`, `imageproc::Display`, `gpu::Tone`, thumbnails
 (`thumbs::Window::Fixed`) and `ExportPane::window` all carry the curve; the 16-bit operator
 input scales its levels by 257. The GPU's **float** kernel only maps `[lo, hi]`
 arithmetically, so `stage` keeps a float frame on a non-linear curve on the CPU (integer
@@ -1359,7 +1361,7 @@ re-tone was never what the user was waiting on.
 
 ### 7.3 Percentile histogram memoization (`media/percentile.rs`)
 
-`stage` calls `tone_bounds` → `own_tone_bounds` **on the UI thread** every update, and
+`stage` calls `tone_curve` → `own_tone_curve` **on the UI thread** every update, and
 `clip_bounds` memoizes only the default 0.01% — "any other percentile is computed fresh".
 Fresh meant re-binning the whole image, so dragging the clip slider scanned ~16.7 M samples
 per update on a 4096² frame: ~12 ms of `update`, in CPU and GPU modes alike.
@@ -2181,7 +2183,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
 > `media::combine_frames`, and everything about *tone bounds and frame choice* is
 > `crate::tone` (§2): `frame_bounds`, `pixel_bounds`, `clip_pct`, `uses_colormap`
 > and `synced_index` each have exactly one definition, called by
-> `own_tone_bounds`/`stage`/`frame_disp`/`stage_target` on the view side and by
+> `own_tone_curve`/`stage`/`frame_disp`/`stage_target` on the view side and by
 > `ExportPane`/`ControlBounds` on the export side. The *region precedence* (export
 > crop → pinned stats region → whole frame) is likewise one method,
 > `CimApp::tone_region`, whose result the export snapshots into `ExportPane.region`

@@ -1185,7 +1185,7 @@ impl CimApp {
             self.stats_gen.hash(&mut h);
         }
         // An export crop (Export panel open) restricts every non-operator pane's
-        // LUT to that region (`own_tone_bounds`), so fold it in to re-render when
+        // LUT to that region (`own_window`), so fold it in to re-render when
         // the crop changes or clears — and, transitively, for Share-clip panes
         // whose Control adopts it.
         if self.export.show && self.export.local && !self.visual(idx).contrast.full_range() {
@@ -1206,12 +1206,9 @@ impl CimApp {
     /// Control media's own curve, so panes lock to an identical tone; otherwise
     /// this pane's own ([`own_tone_curve`](Self::own_tone_curve)).
     pub(super) fn tone_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
-        let contrast = self.visual(idx).contrast;
-        let tone = self.visual(idx).tone;
-        // "Share clip" locks the tone to the Control media's own (but not for an
-        // operator tone, which does its own contrast). Falls through to this
-        // pane's own tone when the Control frame isn't resident yet.
-        if !contrast.full_range() && tone.share_clip {
+        // "Share clip" locks the tone to the Control media's own. Falls through
+        // to this pane's own tone when the Control frame isn't resident yet.
+        if self.shares_control_tone(idx) {
             if let Some(c) = self.control_curve() {
                 return c;
             }
@@ -1220,13 +1217,44 @@ impl CimApp {
     }
 
     /// A pane's *own* tone curve, ignoring "Share clip" (so it can be read for
-    /// the Control media itself without recursing): its manual curve, else the
-    /// linear window over its own display bounds.
+    /// the Control media itself without recursing), on `frame`.
     fn own_tone_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
-        self.manual_curve(idx).unwrap_or_else(|| {
-            let (lo, hi) = self.own_tone_bounds(idx, frame);
-            Curve::linear(lo, hi)
-        })
+        match self.own_window(idx) {
+            ToneWindow::Fixed(curve) => curve,
+            ToneWindow::Frame { clip, region } => {
+                // On the budgeted pool: an unmemoized bound runs a whole-image
+                // percentile scan, which splits across cores, and this is called
+                // from the UI thread (`crate::cpu`). Memoized hits never reach
+                // the scan, so this is cheap.
+                let (lo, hi) =
+                    crate::cpu::install(|| crate::tone::frame_bounds(frame, clip, region));
+                Curve::linear(lo, hi)
+            }
+        }
+    }
+
+    /// **How** pane `idx`'s own tone window is found, ignoring "Share clip" —
+    /// the precedence every consumer (the live render, the hover preview, the
+    /// export) reads, so none restates it: a manual curve, else global
+    /// statistics, else the frame's own bounds under its clip and region.
+    pub(super) fn own_window(&self, idx: usize) -> ToneWindow {
+        if let Some(curve) = self.manual_curve(idx) {
+            return ToneWindow::Fixed(curve);
+        }
+        if let Some((lo, hi)) = self.global_bounds(idx) {
+            return ToneWindow::Fixed(Curve::linear(lo, hi));
+        }
+        ToneWindow::Frame {
+            clip: crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone),
+            region: self.tone_region(idx),
+        }
+    }
+
+    /// Whether pane `idx` takes its tone from the Control media ("Share clip",
+    /// which an operator tone — doing its own contrast — ignores).
+    pub(super) fn shares_control_tone(&self, idx: usize) -> bool {
+        let v = self.visual(idx);
+        !v.contrast.full_range() && v.tone.share_clip
     }
 
     /// Pane `idx`'s manual tone curve, when it has one and its tone uses it (not
@@ -1234,21 +1262,6 @@ impl CimApp {
     pub(super) fn manual_curve(&self, idx: usize) -> Option<Curve> {
         let v = self.visual(idx);
         v.tone.curve.filter(|_| !v.contrast.full_range())
-    }
-
-    /// A pane's *own* display bounds (its clip / full-range map, or its region
-    /// bounds when region-tone is pinned) — ignoring "Share clip", so it can be
-    /// read for the Control media itself without recursing.
-    fn own_tone_bounds(&self, idx: usize, frame: &media::FrameData) -> (f32, f32) {
-        if let Some(b) = self.global_bounds(idx) {
-            return b;
-        }
-        let clip = crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone);
-        let region = self.tone_region(idx);
-        // On the budgeted pool: an unmemoized bound runs a whole-image percentile
-        // scan, which splits across cores, and this is called from the UI thread
-        // (`crate::cpu`). Memoized hits never reach the scan, so this is cheap.
-        crate::cpu::install(|| crate::tone::frame_bounds(frame, clip, region))
     }
 
     /// Pane `idx`'s **global statistics** bounds — `[min, max]` over every frame
