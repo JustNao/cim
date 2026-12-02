@@ -114,30 +114,18 @@ pub struct ViewState {
     pub tones: Option<Vec<Tone>>,
     /// Per-pane Linear clip state (`--clip`), in pane order.
     pub clips: Option<Vec<ClipSpec>>,
-    /// Per-pane "Share clip" toggles (`--share-clip`), in pane order.
-    pub share_clip: Option<Vec<bool>>,
-    /// Per-pane "Global statistics" toggles (`--global-stats`), in pane order.
-    pub global_stats: Option<Vec<bool>>,
+    /// The per-pane on/off flags named in [`PANE_FLAGS`], each a list in pane
+    /// order — what they mean is the app's (`app::lifecycle`'s table).
+    pub pane_flags: Vec<(&'static str, Vec<bool>)>,
     /// Per-pane manual tone curves (`--curve`), in pane order: `None` for an
     /// automatic one.
     pub curves: Option<Vec<Option<Curve>>>,
-    /// Per-pane DETAILS_ENHANCED toggles (`--detail`), in pane order.
-    pub details: Option<Vec<bool>>,
-    /// Per-pane LUT_ALPHA GPU toggles (`--lut-alpha-gpu`), in pane order.
-    pub lut_alpha_gpu: Option<Vec<bool>>,
-    /// Per-pane visibility / show-hide (`--show`), in pane order.
-    pub visible: Option<Vec<bool>>,
-    /// Per-pane Scale-to-Control toggles (`--scale`), in pane order.
-    pub scale: Option<Vec<bool>>,
     /// Per-pane Visualization-sync flags (`--tsync`), in pane order.
     pub tsync: Option<Vec<bool>>,
     /// Per-pane Geometry-sync flags (`--gsync`, rotation), in pane order.
     pub gsync: Option<Vec<bool>>,
     /// Per-pane display rotation in degrees (`--rotate`), in pane order.
     pub rotations: Option<Vec<f32>>,
-    /// Per-pane "add the DAI camera rotation" toggles (`--dai-rotate`), in pane
-    /// order. Default on, so only emitted when a pane turned it off.
-    pub dai_rotate: Option<Vec<bool>>,
     /// The Control media: the shared clip-bounds source, and — when it's a
     /// sequence — the timeline / playback driver (`--control`).
     pub control: Option<usize>,
@@ -164,6 +152,31 @@ pub struct ViewState {
     /// The export panel's settings (`--export-*`, label flags, `--canvas`), and
     /// the output that makes this a windowless export run (`--export`).
     pub export: ExportArgs,
+}
+
+/// The per-pane on/off view flags (`--NAME 1,0,…`), parsed alike into
+/// [`ViewState::pane_flags`]. The app gives each its meaning — what it sets,
+/// whether it belongs to the Visualization sync, when it is worth emitting —
+/// in one table (`app::lifecycle::PANE_FLAGS`), so adding a flag is a name
+/// here and a row there.
+pub const PANE_FLAGS: &[&str] = &[
+    "share-clip",
+    "global-stats",
+    "detail",
+    "lut-alpha-gpu",
+    "show",
+    "scale",
+    "dai-rotate",
+];
+
+impl ViewState {
+    /// The values given for the per-pane flag `name` (one of [`PANE_FLAGS`]).
+    pub fn pane_flag(&self, name: &str) -> Option<&[bool]> {
+        self.pane_flags
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_slice())
+    }
 }
 
 /// The export side of a command line, produced by the export panel's
@@ -307,32 +320,19 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             view.clips = next(*i).and_then(parse_clips);
             *i += 1;
         }
-        "--share-clip" => {
-            view.share_clip = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--global-stats" => {
-            view.global_stats = next(*i).and_then(parse_details);
-            *i += 1;
-        }
         "--curve" => {
             view.curves = next(*i).and_then(parse_curves);
             *i += 1;
         }
-        "--detail" => {
-            view.details = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--lut-alpha-gpu" => {
-            view.lut_alpha_gpu = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--show" => {
-            view.visible = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--scale" => {
-            view.scale = next(*i).and_then(parse_details);
+        f if f
+            .strip_prefix("--")
+            .is_some_and(|n| PANE_FLAGS.contains(&n)) =>
+        {
+            let name = PANE_FLAGS[PANE_FLAGS.iter().position(|n| f[2..] == **n).unwrap()];
+            view.pane_flags.retain(|(n, _)| *n != name); // the last one given wins
+            if let Some(on) = next(*i).and_then(parse_details) {
+                view.pane_flags.push((name, on));
+            }
             *i += 1;
         }
         "--tsync" => {
@@ -345,10 +345,6 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--rotate" => {
             view.rotations = next(*i).and_then(parse_floats);
-            *i += 1;
-        }
-        "--dai-rotate" => {
-            view.dai_rotate = next(*i).and_then(parse_details);
             *i += 1;
         }
         "--control" => {
@@ -707,8 +703,8 @@ fn parse_floats(s: &str) -> Option<Vec<f32>> {
     s.split(',').map(|t| t.trim().parse().ok()).collect()
 }
 
-/// Parse a comma-separated per-pane on/off list (`1`/`0`), shared by `--detail`,
-/// `--share-clip`, `--global-stats`, `--show`, `--scale` and `--tsync`.
+/// Parse a comma-separated per-pane on/off list (`1`/`0`), shared by the
+/// [`PANE_FLAGS`], `--tsync` and `--gsync`.
 fn parse_details(s: &str) -> Option<Vec<bool>> {
     Some(
         s.split(',')
@@ -1405,7 +1401,7 @@ mod tests {
             view.clips.as_deref(),
             Some([ClipSpec::On(p), ClipSpec::Off]) if (p - 0.02).abs() < 1e-6
         ));
-        assert_eq!(view.details, Some(vec![false, true]));
+        assert_eq!(view.pane_flag("detail"), Some(&[false, true][..]));
         assert_eq!(view.loop_range, Some((3, 9)));
         let args = "a.tif b.tif --lut-alpha-gpu 1,0"
             .split(' ')
@@ -1414,7 +1410,7 @@ mod tests {
         let Cli::Run { view, .. } = parse(args) else {
             panic!("expected a run");
         };
-        assert_eq!(view.lut_alpha_gpu, Some(vec![true, false]));
+        assert_eq!(view.pane_flag("lut-alpha-gpu"), Some(&[true, false][..]));
     }
 
     #[test]
@@ -1426,7 +1422,7 @@ mod tests {
         let Cli::Run { view, .. } = parse(args) else {
             panic!("expected Run");
         };
-        assert_eq!(view.share_clip, Some(vec![true, false]));
+        assert_eq!(view.pane_flag("share-clip"), Some(&[true, false][..]));
     }
 
     #[test]
@@ -1438,7 +1434,7 @@ mod tests {
         let Cli::Run { view, .. } = parse(args) else {
             panic!("expected Run");
         };
-        assert_eq!(view.global_stats, Some(vec![false, true]));
+        assert_eq!(view.pane_flag("global-stats"), Some(&[false, true][..]));
     }
 
     #[test]
@@ -1518,9 +1514,9 @@ mod tests {
         let Cli::Run { view, .. } = parse(args) else {
             panic!("expected Run");
         };
-        assert_eq!(view.visible, Some(vec![true, false]));
-        assert_eq!(view.scale, Some(vec![false, true]));
-        assert_eq!(view.dai_rotate, Some(vec![false, true]));
+        assert_eq!(view.pane_flag("show"), Some(&[true, false][..]));
+        assert_eq!(view.pane_flag("scale"), Some(&[false, true][..]));
+        assert_eq!(view.pane_flag("dai-rotate"), Some(&[false, true][..]));
         assert_eq!(view.tsync, Some(vec![false, true]));
         assert_eq!(view.gsync, Some(vec![true, false]));
         assert_eq!(view.control, Some(1));

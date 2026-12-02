@@ -443,4 +443,51 @@ mod tests {
         }
         assert_eq!(app.panes[2].media.frame_count(), 6);
     }
+
+    /// Every table-driven per-pane flag round-trips through the view command:
+    /// set off its default on one pane, emitted, replayed into a fresh app, and
+    /// read back on the same pane — with the tone ones unsyncing it and the
+    /// `--tsync` they force re-syncing the other.
+    #[test]
+    fn pane_flags_round_trip_through_the_view_command() {
+        let dir = testutil::fixture_dir("pane_flags");
+        let a = dir.join("a.tif");
+        let b = dir.join("b.tif");
+        testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 2]);
+        testutil::write_multipage_tiff_u16(&b, &[[16, 8]; 2]);
+        let open = |view| {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let inputs = vec![cli::Input::Single(a.clone()), cli::Input::Single(b.clone())];
+            let mut app =
+                CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app
+        };
+        let mut live = open(cli::ViewState::default());
+        live.panes[1].sync_tone = false;
+        // `--lut-alpha-gpu` is only stated for a pane on LUT_ALPHA.
+        live.panes[1].visual.contrast = ContrastMode::LutAlpha;
+        for flag in super::super::lifecycle::pane_flags() {
+            let on = !(flag.get)(&live, 1);
+            (flag.set)(&mut live.panes[1], on);
+        }
+        let want: Vec<bool> = super::super::lifecycle::pane_flags()
+            .iter()
+            .map(|f| (f.get)(&live, 1))
+            .collect();
+        let cmd = live.view_command();
+        let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+        let cli::Cli::Run { view, .. } = cli::parse(args) else {
+            panic!("the command parses: {cmd}");
+        };
+        let replay = open(view);
+        let got: Vec<bool> = super::super::lifecycle::pane_flags()
+            .iter()
+            .map(|f| (f.get)(&replay, 1))
+            .collect();
+        assert_eq!(got, want, "{cmd}");
+        assert!(!replay.panes[1].sync_tone, "{cmd}");
+        assert!(replay.panes[0].sync_tone, "{cmd}");
+    }
 }

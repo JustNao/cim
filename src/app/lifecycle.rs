@@ -200,37 +200,22 @@ impl CimApp {
                 p.sync_tone = false;
             }
         }
-        // Per-pane "Share clip" (`--share-clip`): lock the bounds to the Control
-        // media's. Per-pane like --tone/--clip, so unsync the panes it sets.
-        if let Some(shares) = &vs.share_clip {
-            for (p, s) in self.panes.iter_mut().zip(shares) {
-                p.visual.tone.share_clip = *s;
-                p.sync_tone = false;
-            }
-        }
-        // Per-pane "Global statistics" (`--global-stats`), likewise per-pane.
-        if let Some(globals) = &vs.global_stats {
-            for (p, g) in self.panes.iter_mut().zip(globals) {
-                p.visual.tone.global = *g;
-                p.sync_tone = false;
+        // The per-pane on/off flags (`PANE_FLAGS`). A Visualization one unsyncs
+        // the panes it sets, like --tone/--clip (the --tsync below re-syncs).
+        for flag in PANE_FLAGS {
+            if let Some(on) = vs.pane_flag(flag.name) {
+                for (p, &v) in self.panes.iter_mut().zip(on) {
+                    (flag.set)(p, v);
+                    if flag.tone {
+                        p.sync_tone = false;
+                    }
+                }
             }
         }
         // Per-pane manual tone curves (`--curve`), likewise per-pane.
         if let Some(curves) = &vs.curves {
             for (p, c) in self.panes.iter_mut().zip(curves) {
                 p.visual.tone.curve = *c;
-                p.sync_tone = false;
-            }
-        }
-        if let Some(details) = &vs.details {
-            for (p, d) in self.panes.iter_mut().zip(details) {
-                p.visual.details = *d;
-                p.sync_tone = false;
-            }
-        }
-        if let Some(gpu) = &vs.lut_alpha_gpu {
-            for (p, g) in self.panes.iter_mut().zip(gpu) {
-                p.visual.tone.lut_alpha_gpu = *g;
                 p.sync_tone = false;
             }
         }
@@ -278,12 +263,6 @@ impl CimApp {
                 p.sync_geometry = false;
             }
         }
-        // Not part of the Geometry sync (the DAI is the media's own), so no unsync.
-        if let Some(on) = &vs.dai_rotate {
-            for (p, &d) in self.panes.iter_mut().zip(on) {
-                p.dai_rotate = d;
-            }
-        }
         // Visualization sync flags (`--tsync`), applied *after* the per-pane
         // tone/detail flags (which unsync the panes they set). Re-seed the shared
         // set from the first synced pane so panes that follow it show the look.
@@ -313,16 +292,6 @@ impl CimApp {
             }
             for (p, &s) in self.panes.iter_mut().zip(sync) {
                 p.sync_geometry = s;
-            }
-        }
-        if let Some(vis) = &vs.visible {
-            for (p, &v) in self.panes.iter_mut().zip(vis) {
-                p.visible = v;
-            }
-        }
-        if let Some(scale) = &vs.scale {
-            for (p, &s) in self.panes.iter_mut().zip(scale) {
-                p.scale = s;
             }
         }
         if let Some(c) = vs.control {
@@ -509,38 +478,25 @@ impl CimApp {
                     .collect::<Vec<_>>()
                     .join(",")
             };
-            if (0..n).any(|i| self.visual(i).tone.share_clip) {
-                parts.push(format!(
-                    "--share-clip {}",
-                    flags(&|i| self.visual(i).tone.share_clip)
-                ));
-                per_pane_transform = true;
-            }
-            if (0..n).any(|i| self.visual(i).tone.global) {
-                parts.push(format!(
-                    "--global-stats {}",
-                    flags(&|i| self.visual(i).tone.global)
-                ));
-                per_pane_transform = true;
+            for flag in PANE_FLAGS {
+                let emit = match flag.emit {
+                    Emit::Unless(default) => (0..n).any(|i| (flag.get)(self, i) != default),
+                    Emit::When(when) => when(self),
+                };
+                if emit {
+                    parts.push(format!(
+                        "--{} {}",
+                        flag.name,
+                        flags(&|i| (flag.get)(self, i))
+                    ));
+                    per_pane_transform |= flag.tone;
+                }
             }
             if (0..n).any(|i| self.visual(i).tone.curve.is_some()) {
                 let curves: Vec<String> = (0..n)
                     .map(|i| cli::curve_arg(self.visual(i).tone.curve.as_ref()))
                     .collect();
                 parts.push(format!("--curve {}", curves.join(",")));
-                per_pane_transform = true;
-            }
-            if (0..n).any(|i| self.visual(i).details) {
-                parts.push(format!("--detail {}", flags(&|i| self.visual(i).details)));
-                per_pane_transform = true;
-            }
-            // The LUT_ALPHA build: its default is the replaying machine's own
-            // last choice, so state it whenever a pane runs LUT_ALPHA.
-            if (0..n).any(|i| self.visual(i).contrast == ContrastMode::LutAlpha) {
-                parts.push(format!(
-                    "--lut-alpha-gpu {}",
-                    flags(&|i| self.visual(i).tone.lut_alpha_gpu)
-                ));
                 per_pane_transform = true;
             }
             // Operator construction parameters: the active operator tone's
@@ -578,20 +534,6 @@ impl CimApp {
                     })
                     .collect();
                 parts.push(format!("--rotate {}", rots.join(",")));
-            }
-            if self.panes.iter().any(|p| !p.visible) {
-                parts.push(format!("--show {}", flags(&|i| self.panes[i].visible)));
-            }
-            // Only a pane that turned it off: on is the default, and DAI is
-            // found afresh by the replay.
-            if self.panes.iter().any(|p| !p.dai_rotate) {
-                parts.push(format!(
-                    "--dai-rotate {}",
-                    flags(&|i| self.panes[i].dai_rotate)
-                ));
-            }
-            if self.panes.iter().any(|p| p.scale) {
-                parts.push(format!("--scale {}", flags(&|i| self.panes[i].scale)));
             }
             // Replaying a per-pane flag unsyncs the panes it sets, so an
             // all-synced session that emitted one needs the sync flags to re-sync.
@@ -1097,9 +1039,105 @@ pub(super) fn quote_arg(s: &str) -> String {
     }
 }
 
+/// When a per-pane flag is worth writing into the view command.
+pub(super) enum Emit {
+    /// When some pane differs from this default.
+    Unless(bool),
+    /// When this says so (whatever the values).
+    When(fn(&CimApp) -> bool),
+}
+
+/// A per-pane on/off view flag (`--NAME 1,0,…`, [`cli::PANE_FLAGS`]): what it
+/// reads and sets, and how it replays. One row per flag drives the parse, the
+/// apply and the view command alike — including the rule that replaying a
+/// Visualization flag unsyncs the panes it sets, so emitting one must also
+/// emit `--tsync` to re-sync them.
+pub(super) struct PaneFlag {
+    pub name: &'static str,
+    /// Part of the Visualization set (the tone sync group).
+    tone: bool,
+    /// The pane's effective value (the shared one when it is synced).
+    pub get: fn(&CimApp, usize) -> bool,
+    /// Replay: set the pane's own value.
+    pub set: fn(&mut Pane, bool),
+    emit: Emit,
+}
+
+/// The table, for tests that walk it.
+#[cfg(test)]
+pub(super) fn pane_flags() -> &'static [PaneFlag] {
+    PANE_FLAGS
+}
+
+const PANE_FLAGS: &[PaneFlag] = &[
+    // Lock the bounds to the Control media's.
+    PaneFlag {
+        name: "share-clip",
+        tone: true,
+        get: |a, i| a.visual(i).tone.share_clip,
+        set: |p, v| p.visual.tone.share_clip = v,
+        emit: Emit::Unless(false),
+    },
+    PaneFlag {
+        name: "global-stats",
+        tone: true,
+        get: |a, i| a.visual(i).tone.global,
+        set: |p, v| p.visual.tone.global = v,
+        emit: Emit::Unless(false),
+    },
+    PaneFlag {
+        name: "detail",
+        tone: true,
+        get: |a, i| a.visual(i).details,
+        set: |p, v| p.visual.details = v,
+        emit: Emit::Unless(false),
+    },
+    // The LUT_ALPHA build: its default is the replaying machine's own last
+    // choice, so it is stated whenever a pane runs LUT_ALPHA.
+    PaneFlag {
+        name: "lut-alpha-gpu",
+        tone: true,
+        get: |a, i| a.visual(i).tone.lut_alpha_gpu,
+        set: |p, v| p.visual.tone.lut_alpha_gpu = v,
+        emit: Emit::When(|a| {
+            (0..a.panes.len()).any(|i| a.visual(i).contrast == ContrastMode::LutAlpha)
+        }),
+    },
+    PaneFlag {
+        name: "show",
+        tone: false,
+        get: |a, i| a.panes[i].visible,
+        set: |p, v| p.visible = v,
+        emit: Emit::Unless(true),
+    },
+    PaneFlag {
+        name: "scale",
+        tone: false,
+        get: |a, i| a.panes[i].scale,
+        set: |p, v| p.scale = v,
+        emit: Emit::Unless(false),
+    },
+    // Not part of the Geometry sync (the DAI is the media's own). On by
+    // default, and the DAI is found afresh by the replay.
+    PaneFlag {
+        name: "dai-rotate",
+        tone: false,
+        get: |a, i| a.panes[i].dai_rotate,
+        set: |p, v| p.dai_rotate = v,
+        emit: Emit::Unless(true),
+    },
+];
+
 #[cfg(test)]
 mod tests {
-    use super::quote_arg;
+    use super::{quote_arg, PANE_FLAGS};
+
+    /// The CLI parses exactly the flags the app gives a meaning to.
+    #[test]
+    fn every_pane_flag_has_a_meaning() {
+        let app: Vec<&str> = PANE_FLAGS.iter().map(|f| f.name).collect();
+        assert_eq!(app, crate::cli::PANE_FLAGS);
+    }
 
     /// Whatever a path holds, the quoted argument splits back to exactly it —
     /// the view / export command's Import settings and shell replay rely on it.
