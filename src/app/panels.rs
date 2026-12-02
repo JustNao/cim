@@ -446,36 +446,29 @@ impl CimApp {
         // Base track = "not loaded".
         painter.rect_filled(rect, 0.0, Color32::from_gray(50));
 
-        // Frames resident in memory, in the accent colour. Merge contiguous
-        // runs so a long cached span is one rect (cheap, and reads as solid).
-        let mut res: Vec<usize> = self
+        // Frames resident in memory, in the accent colour, one rect per run of
+        // contiguous frames — and runs closer than a pixel share a rect, so a
+        // strided load (every `ff`-th frame) doesn't paint one per frame.
+        let runs = self
             .panes
             .get(self.transport())
-            .map(|p| {
-                p.media
-                    .resident_frames()
-                    .into_iter()
-                    .map(|(i, _, _)| i)
-                    .collect()
-            })
-            .unwrap_or_default();
-        res.sort_unstable();
+            .map(|p| p.media.resident_runs())
+            .unwrap_or_else(|| std::sync::Arc::new([]));
         let cell = rect.width() / span; // px per frame
-        let mut runs: Vec<(usize, usize)> = Vec::new();
-        for k in res {
-            match runs.last_mut() {
-                Some(last) if k == last.1 + 1 => last.1 = k,
-                _ => runs.push((k, k)),
-            }
-        }
-        let loaded = ACCENT;
-        for (a, b) in runs {
+        let mut spans: Vec<(f32, f32)> = Vec::new();
+        for &(a, b) in runs.iter() {
             let xa = (x_of(a) - cell / 2.0).max(rect.left());
             let xb = (x_of(b) + cell / 2.0).min(rect.right());
+            match spans.last_mut() {
+                Some(last) if xa <= last.1 + 1.0 => last.1 = xb,
+                _ => spans.push((xa, xb)),
+            }
+        }
+        for (xa, xb) in spans {
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(xa, rect.top()), Pos2::new(xb, rect.bottom())),
                 0.0,
-                loaded,
+                ACCENT,
             );
         }
 

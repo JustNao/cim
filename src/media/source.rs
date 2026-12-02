@@ -2,6 +2,7 @@
 //! run, concatenated TIFF run, video, computed sequence) behind one interface — length discovery,
 //! residency / LRU bookkeeping, and how each frame is decoded (`DecodeReq`).
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,6 +66,12 @@ pub struct Still {
     pub(super) native: Option<Arc<FrameData>>,
 }
 
+/// Sorted, inclusive `(first, last)` runs of resident frames.
+pub type Runs = Arc<[(usize, usize)]>;
+
+/// A sample `[min, max]`, `None` when there is nothing to measure.
+type Extent = Option<(f32, f32)>;
+
 /// Frame residency plus LRU / memory-budget bookkeeping, shared by both
 /// sequence kinds (multi-page TIFF and numbered image files). Slots may be
 /// evicted back to `None` to stay within the cache budget without changing the
@@ -88,6 +95,15 @@ pub(super) struct SeqCache {
     /// normally arrive pre-scaled) and the synchronous fast-scan jumps alike
     /// hold scaled frames. `None` = frames keep their own size.
     fit: Option<[usize; 2]>,
+    /// Bumped whenever the set of resident frames (or one of them) changes —
+    /// the key of the two memos below, which the UI reads every update.
+    residency: u64,
+    /// `(residency, resident_extent)`: the fold over every resident frame's
+    /// extent, recomputed only after the residency changes.
+    extent_memo: Cell<Option<(u64, Extent)>>,
+    /// `(residency, runs)`: the resident frames as sorted inclusive runs, for
+    /// the scrubber's shading.
+    runs_memo: RefCell<Option<(u64, Runs)>>,
 }
 
 impl SeqCache {
@@ -99,6 +115,9 @@ impl SeqCache {
             resident_bytes: 0,
             lru: BTreeSet::new(),
             fit: None,
+            residency: 0,
+            extent_memo: Cell::new(None),
+            runs_memo: RefCell::new(None),
         }
     }
 
@@ -124,6 +143,9 @@ impl SeqCache {
         // ones that reach the cache another way (a synchronous jump, a Computed
         // result, a resample to the Scale target just above).
         frame.value_extent();
+        if idx <= self.cache.len() {
+            self.residency += 1;
+        }
         if idx < self.cache.len() {
             if let Some(old) = &self.cache[idx] {
                 self.resident_bytes -= old.byte_len(); // already in `lru` at its tick
@@ -178,6 +200,7 @@ impl SeqCache {
 
     fn evict(&mut self, idx: usize) {
         if let Some(Some(old)) = self.cache.get_mut(idx).map(|s| s.take()) {
+            self.residency += 1;
             self.resident_bytes -= old.byte_len();
             self.lru.remove(&(self.last_used[idx], idx));
         }
@@ -193,20 +216,46 @@ impl SeqCache {
 
     /// `[min, max]` over every resident frame's memoized sample extent, or
     /// `None` when nothing is resident.
+    ///
+    /// Read every update (global statistics feed `tone_sig`), so it is memoized
+    /// on the residency: the fold — over the resident frames only, not every
+    /// known slot — runs once per change.
     fn resident_extent(&self) -> Option<(f32, f32)> {
-        self.cache
+        if let Some((at, ext)) = self.extent_memo.get() {
+            if at == self.residency {
+                return ext;
+            }
+        }
+        let ext = self
+            .lru
             .iter()
-            .flatten()
+            .filter_map(|&(_, i)| self.cache[i].as_ref())
             .map(|f| f.value_extent())
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        self.extent_memo.set(Some((self.residency, ext)));
+        ext
     }
 
-    fn resident_frames(&self) -> Vec<(usize, u64, usize)> {
-        self.cache
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| s.as_ref().map(|f| (i, self.last_used[i], f.byte_len())))
-            .collect()
+    /// The resident frames as sorted, inclusive `(first, last)` runs —
+    /// memoized on the residency, since the scrubber draws them every frame.
+    fn resident_runs(&self) -> Runs {
+        if let Some((at, runs)) = &*self.runs_memo.borrow() {
+            if *at == self.residency {
+                return runs.clone();
+            }
+        }
+        let mut idx: Vec<usize> = self.lru.iter().map(|&(_, i)| i).collect();
+        idx.sort_unstable();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for k in idx {
+            match runs.last_mut() {
+                Some(last) if k == last.1 + 1 => last.1 = k,
+                _ => runs.push((k, k)),
+            }
+        }
+        let runs: Runs = runs.into();
+        *self.runs_memo.borrow_mut() = Some((self.residency, runs.clone()));
+        runs
     }
 
     /// The least-recently-used **resident** frame that isn't `protect` (the shown
@@ -222,7 +271,7 @@ impl SeqCache {
     }
 
     fn resident_count(&self) -> usize {
-        self.cache.iter().filter(|f| f.is_some()).count()
+        self.lru.len() // exactly the resident frames
     }
 }
 
@@ -715,16 +764,17 @@ impl Media {
         }
     }
 
-    /// Resident frames as `(frame index, last-used tick, byte size)`. Stills
-    /// return empty — their single frame is always needed and never evicted.
-    pub fn resident_frames(&self) -> Vec<(usize, u64, usize)> {
+    /// The resident frames as sorted, inclusive `(first, last)` runs (memoized
+    /// until residency changes). Stills return empty — their single frame is
+    /// always needed and never evicted.
+    pub fn resident_runs(&self) -> Runs {
         match self {
-            Media::Still(_) => Vec::new(),
-            Media::TiffSeq(t) => t.frames.resident_frames(),
-            Media::FileSeq(f) => f.frames.resident_frames(),
-            Media::ConcatSeq(c) => c.frames.resident_frames(),
-            Media::Video(v) => v.frames.resident_frames(),
-            Media::Computed(c) => c.frames.resident_frames(),
+            Media::Still(_) => Arc::new([]),
+            Media::TiffSeq(t) => t.frames.resident_runs(),
+            Media::FileSeq(f) => f.frames.resident_runs(),
+            Media::ConcatSeq(c) => c.frames.resident_runs(),
+            Media::Video(v) => v.frames.resident_runs(),
+            Media::Computed(c) => c.frames.resident_runs(),
         }
     }
 
