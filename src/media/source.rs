@@ -134,10 +134,7 @@ impl SeqCache {
     /// (how a TIFF frontier probe discovers the next page). Out-of-range inserts
     /// are ignored.
     pub(super) fn insert(&mut self, idx: usize, frame: Arc<FrameData>) {
-        let frame = match self.fit {
-            Some(size) if frame.size != size => Arc::new(frame.resample_nearest(size)),
-            _ => frame,
-        };
+        let frame = FrameData::fitted(frame, self.fit);
         // Its sample min/max, for the global statistics (`resident_extent`).
         // Already memoized for a frame from the decode worker; this covers the
         // ones that reach the cache another way (a synchronous jump, a Computed
@@ -471,14 +468,34 @@ impl Media {
         }
     }
 
-    pub fn frame_count(&self) -> usize {
+    /// A sequence's frame cache, or the still that has none. Most of what
+    /// follows is "ask the cache, or answer for the still".
+    fn store(&self) -> Result<&SeqCache, &Still> {
         match self {
-            Media::Still(_) => 1,
-            Media::TiffSeq(t) => t.frames.len(),
-            Media::FileSeq(f) => f.frames.len(),
-            Media::ConcatSeq(c) => c.frames.len(),
-            Media::Video(v) => v.frames.len(),
-            Media::Computed(c) => c.frames.len(),
+            Media::Still(s) => Err(s),
+            Media::TiffSeq(t) => Ok(&t.frames),
+            Media::FileSeq(f) => Ok(&f.frames),
+            Media::ConcatSeq(c) => Ok(&c.frames),
+            Media::Video(v) => Ok(&v.frames),
+            Media::Computed(c) => Ok(&c.frames),
+        }
+    }
+
+    fn store_mut(&mut self) -> Result<&mut SeqCache, &mut Still> {
+        match self {
+            Media::Still(s) => Err(s),
+            Media::TiffSeq(t) => Ok(&mut t.frames),
+            Media::FileSeq(f) => Ok(&mut f.frames),
+            Media::ConcatSeq(c) => Ok(&mut c.frames),
+            Media::Video(v) => Ok(&mut v.frames),
+            Media::Computed(c) => Ok(&mut c.frames),
+        }
+    }
+
+    pub fn frame_count(&self) -> usize {
+        match self.store() {
+            Ok(f) => f.len(),
+            Err(_) => 1,
         }
     }
 
@@ -514,13 +531,9 @@ impl Media {
 
     /// The **Scale** target this media's frames are resampled to, if any.
     pub fn scale_to(&self) -> Option<[usize; 2]> {
-        match self {
-            Media::Still(s) => s.native.as_ref().map(|_| s.frame.size),
-            Media::TiffSeq(t) => t.frames.fit,
-            Media::FileSeq(f) => f.frames.fit,
-            Media::ConcatSeq(c) => c.frames.fit,
-            Media::Video(v) => v.frames.fit,
-            Media::Computed(c) => c.frames.fit,
+        match self.store() {
+            Ok(f) => f.fit,
+            Err(s) => s.native.as_ref().map(|_| s.frame.size),
         }
     }
 
@@ -637,13 +650,9 @@ impl Media {
     }
 
     pub fn resident(&self, idx: usize) -> Option<Arc<FrameData>> {
-        match self {
-            Media::Still(s) => Some(s.frame.clone()),
-            Media::TiffSeq(t) => t.frames.resident(idx),
-            Media::FileSeq(f) => f.frames.resident(idx),
-            Media::ConcatSeq(c) => c.frames.resident(idx),
-            Media::Video(v) => v.frames.resident(idx),
-            Media::Computed(c) => c.frames.resident(idx),
+        match self.store() {
+            Ok(f) => f.resident(idx),
+            Err(s) => Some(s.frame.clone()),
         }
     }
 
@@ -707,46 +716,32 @@ impl Media {
 
     /// Mark frame `idx` as used at `clock`, so the budget evicts it last.
     pub fn touch(&mut self, idx: usize, clock: u64) {
-        match self {
-            Media::Still(_) => {}
-            Media::TiffSeq(t) => t.frames.touch(idx, clock),
-            Media::FileSeq(f) => f.frames.touch(idx, clock),
-            Media::ConcatSeq(c) => c.frames.touch(idx, clock),
-            Media::Video(v) => v.frames.touch(idx, clock),
-            Media::Computed(c) => c.frames.touch(idx, clock),
+        if let Ok(f) = self.store_mut() {
+            f.touch(idx, clock);
         }
     }
 
     /// Drop a resident frame to reclaim memory. The known length is unchanged;
     /// the frame simply re-decodes on demand if shown again.
     pub fn evict(&mut self, idx: usize) {
-        match self {
-            Media::Still(_) => {}
-            Media::TiffSeq(t) => t.frames.evict(idx),
-            Media::FileSeq(f) => f.frames.evict(idx),
-            Media::ConcatSeq(c) => c.frames.evict(idx),
-            Media::Video(v) => v.frames.evict(idx),
-            Media::Computed(c) => c.frames.evict(idx),
+        if let Ok(f) = self.store_mut() {
+            f.evict(idx);
         }
     }
 
     /// Sample bytes currently resident, for the memory budget.
     pub fn resident_bytes(&self) -> usize {
-        match self {
+        match self.store() {
             // A JPEG 2000 still's kept codestream counts too: it is real
             // resident memory, and hiding it from the budget would make the
             // slider's frame count a lie (stills never evict, so this only
             // ever *reports* — it can't be reclaimed).
-            Media::Still(s) => {
+            Ok(f) => f.resident_bytes,
+            Err(s) => {
                 s.frame.byte_len()
                     + s.native.as_ref().map_or(0, |f| f.byte_len())
                     + s.jp2.as_ref().map_or(0, |c| c.bytes.len())
             }
-            Media::TiffSeq(t) => t.frames.resident_bytes,
-            Media::FileSeq(f) => f.frames.resident_bytes,
-            Media::ConcatSeq(c) => c.frames.resident_bytes,
-            Media::Video(v) => v.frames.resident_bytes,
-            Media::Computed(c) => c.frames.resident_bytes,
         }
     }
 
@@ -755,13 +750,9 @@ impl Media {
     /// decode worker, so this never scans pixels for a decoded frame). A still
     /// is its one frame. `None` when nothing is resident.
     pub fn resident_extent(&self) -> Option<(f32, f32)> {
-        match self {
-            Media::Still(s) => Some(s.frame.value_extent()),
-            Media::TiffSeq(t) => t.frames.resident_extent(),
-            Media::FileSeq(f) => f.frames.resident_extent(),
-            Media::ConcatSeq(c) => c.frames.resident_extent(),
-            Media::Video(v) => v.frames.resident_extent(),
-            Media::Computed(c) => c.frames.resident_extent(),
+        match self.store() {
+            Ok(f) => f.resident_extent(),
+            Err(s) => Some(s.frame.value_extent()),
         }
     }
 
@@ -769,13 +760,9 @@ impl Media {
     /// until residency changes). Stills return empty — their single frame is
     /// always needed and never evicted.
     pub fn resident_runs(&self) -> Runs {
-        match self {
-            Media::Still(_) => Arc::new([]),
-            Media::TiffSeq(t) => t.frames.resident_runs(),
-            Media::FileSeq(f) => f.frames.resident_runs(),
-            Media::ConcatSeq(c) => c.frames.resident_runs(),
-            Media::Video(v) => v.frames.resident_runs(),
-            Media::Computed(c) => c.frames.resident_runs(),
+        match self.store() {
+            Ok(f) => f.resident_runs(),
+            Err(_) => Arc::new([]),
         }
     }
 
@@ -784,13 +771,9 @@ impl Media {
     /// the budget doesn't scan every slot. `None` for a still (never evicts) or
     /// when nothing else is resident.
     pub fn lru_evictable(&self, protect: usize) -> Option<(u64, usize, usize)> {
-        match self {
-            Media::Still(_) => None,
-            Media::TiffSeq(t) => t.frames.lru_evictable(protect),
-            Media::FileSeq(f) => f.frames.lru_evictable(protect),
-            Media::ConcatSeq(c) => c.frames.lru_evictable(protect),
-            Media::Video(v) => v.frames.lru_evictable(protect),
-            Media::Computed(c) => c.frames.lru_evictable(protect),
+        match self.store() {
+            Ok(f) => f.lru_evictable(protect),
+            Err(_) => None,
         }
     }
 
@@ -842,24 +825,16 @@ impl Media {
     /// anything in memory changed?" is one comparison. Only comparable within
     /// the same `Media` (a fresh one starts again at 0); a still never changes.
     pub fn residency(&self) -> u64 {
-        match self {
-            Media::Still(_) => 0,
-            Media::TiffSeq(t) => t.frames.residency,
-            Media::FileSeq(f) => f.frames.residency,
-            Media::ConcatSeq(c) => c.frames.residency,
-            Media::Video(v) => v.frames.residency,
-            Media::Computed(c) => c.frames.residency,
+        match self.store() {
+            Ok(f) => f.residency,
+            Err(_) => 0,
         }
     }
 
     pub fn resident_count(&self) -> usize {
-        match self {
-            Media::Still(_) => 1,
-            Media::TiffSeq(t) => t.frames.resident_count(),
-            Media::FileSeq(f) => f.frames.resident_count(),
-            Media::ConcatSeq(c) => c.frames.resident_count(),
-            Media::Video(v) => v.frames.resident_count(),
-            Media::Computed(c) => c.frames.resident_count(),
+        match self.store() {
+            Ok(f) => f.resident_count(),
+            Err(_) => 1,
         }
     }
 

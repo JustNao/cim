@@ -32,7 +32,7 @@ pub use source::{DecodeReq, Media, TiffEntry};
 pub use stats::{combine_frames, reduce_frames, HistData, Reduce, RegionStats};
 pub use video::VideoReader;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
@@ -189,6 +189,16 @@ impl FrameData {
         let mut f = FrameData::new([cw, ch], n, samples);
         f.mask = self.mask;
         f
+    }
+
+    /// `frame` at the Scale target `fit`: itself when there is none or it is
+    /// already that size, else its [`Self::resample_nearest`]. The one rule the
+    /// cache, the decode pool and the export share.
+    pub fn fitted(frame: Arc<FrameData>, fit: Option<[usize; 2]>) -> Arc<FrameData> {
+        match fit {
+            Some(size) if frame.size != size => Arc::new(frame.resample_nearest(size)),
+            _ => frame,
+        }
     }
 
     /// This frame **nearest-neighbour** resampled to `size` (`[width, height]`)
@@ -438,7 +448,6 @@ mod tests {
     use super::*;
     use crate::media::loader::mask_bits;
     use crate::testutil::*;
-    use std::sync::Arc;
 
     /// Nearest resampling copies whole samples: ×2 repeats each one twice per
     /// axis, ÷2 keeps one per 2×2 block, and channels stay interleaved together.

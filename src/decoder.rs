@@ -333,11 +333,9 @@ impl BackgroundDecoder {
                         media::decode_file(path).map(|f| Decoded::Frame(Arc::new(f)))
                     }
                 };
-                let result = match (result, job.scale) {
-                    (Ok(Decoded::Frame(f)), Some(size)) if f.size != size => {
-                        Ok(Decoded::Frame(Arc::new(f.resample_nearest(size))))
-                    }
-                    (r, _) => r,
+                let result = match result {
+                    Ok(Decoded::Frame(f)) => Ok(Decoded::Frame(FrameData::fitted(f, job.scale))),
+                    r => r,
                 };
                 if let Ok(Decoded::Frame(f)) = &result {
                     crate::cpu::install(|| {
