@@ -6,7 +6,7 @@
 
 use rayon::prelude::*;
 
-use super::{merge_hist, scan_band, FrameData, PAR_MIN_SCAN_PX};
+use super::{merge_hist, scan_band, FrameData, Sample, Samples, PAR_MIN_SCAN_PX};
 
 /// Float histogram resolution for the arithmetic (non-integer) percentile scan.
 pub(super) const FLOAT_BINS: usize = 4096;
@@ -142,13 +142,18 @@ impl FrameData {
         let cc = self.color_channels();
         let w = self.size[0];
         let empty = || (vec![0u32; nb], 0u32);
+        let ch = self.channels;
+        // Typed per row (one match a row, not one a sample).
         let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize| {
-            for x in x0..x1 {
-                let base = (y * w + x) * self.channels;
-                for c in 0..cc {
-                    hist[self.sample(base + c) as usize] += 1;
-                    total += 1;
-                }
+            let row = (y * w + x0) * ch..(y * w + x1) * ch;
+            let mut count = |s: u32| {
+                hist[s as usize] += 1;
+                total += 1;
+            };
+            match &self.samples {
+                Samples::U8(v) => each_colour(&v[row], ch, cc, |s| count(s.to_u32())),
+                Samples::U16(v) => each_colour(&v[row], ch, cc, |s| count(s.to_u32())),
+                Samples::F32(v) => each_colour(&v[row], ch, cc, |s| count(s.to_u32())),
             }
             (hist, total)
         };
@@ -188,18 +193,21 @@ impl FrameData {
         let cc = self.color_channels();
         let w = self.size[0];
         let empty = || (vec![0u32; FLOAT_BINS], 0u32);
+        let ch = self.channels;
         let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize| {
-            for x in x0..x1 {
-                let base = (y * w + x) * self.channels;
-                for c in 0..cc {
-                    let s = self.sample_f(base + c);
-                    if s.is_nan() {
-                        continue;
-                    }
-                    let b = (((s - min) / span) * last) as usize;
-                    hist[b.min(FLOAT_BINS - 1)] += 1;
-                    total += 1;
+            let row = (y * w + x0) * ch..(y * w + x1) * ch;
+            let mut count = |s: f32| {
+                if s.is_nan() {
+                    return;
                 }
+                let b = (((s - min) / span) * last) as usize;
+                hist[b.min(FLOAT_BINS - 1)] += 1;
+                total += 1;
+            };
+            match &self.samples {
+                Samples::U8(v) => each_colour(&v[row], ch, cc, |s| count(s.to_f32())),
+                Samples::U16(v) => each_colour(&v[row], ch, cc, |s| count(s.to_f32())),
+                Samples::F32(v) => each_colour(&v[row], ch, cc, count),
             }
             (hist, total)
         };
@@ -283,6 +291,19 @@ impl FrameData {
             (min, max)
         } else {
             (bin_val(lo), bin_val(hi))
+        }
+    }
+}
+
+/// Call `f` on each colour sample of `row` (`channels` per pixel, the first
+/// `cc` colour) — one flat run when there is no alpha to skip.
+#[inline]
+fn each_colour<T: Sample>(row: &[T], channels: usize, cc: usize, mut f: impl FnMut(T)) {
+    if cc == channels {
+        row.iter().for_each(|&s| f(s));
+    } else {
+        for p in row.chunks_exact(channels) {
+            p[..cc].iter().for_each(|&s| f(s));
         }
     }
 }
