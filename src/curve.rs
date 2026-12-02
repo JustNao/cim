@@ -180,14 +180,9 @@ impl Curve {
 /// table caches (as `lo.to_bits()` / `hi.to_bits()` used to).
 impl PartialEq for Curve {
     fn eq(&self, other: &Self) -> bool {
-        let bits = |c: &Self| {
-            c.points()
-                .iter()
-                .flatten()
-                .map(|v| v.to_bits())
-                .collect::<Vec<_>>()
-        };
-        self.len == other.len && bits(self) == bits(other)
+        // Compared without allocating: this runs on every LUT key check.
+        let bits = |c: &Self| c.points().iter().flatten().map(|v| v.to_bits());
+        self.len == other.len && bits(self).eq(bits(other))
     }
 }
 
