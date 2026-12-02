@@ -75,9 +75,16 @@ pub(crate) trait Sample: Copy + PartialOrd + Send + Sync {
     const LOWEST: Self;
     const HIGHEST: Self;
     fn to_f32(self) -> f32;
+    /// The value as an integer histogram index — what `FrameData::sample`
+    /// gives (a float truncates, as it always has there).
+    fn to_u32(self) -> u32;
 }
 
 impl Sample for u8 {
+    #[inline]
+    fn to_u32(self) -> u32 {
+        self as u32
+    }
     const LOWEST: Self = 0;
     const HIGHEST: Self = u8::MAX;
     #[inline]
@@ -87,6 +94,10 @@ impl Sample for u8 {
 }
 
 impl Sample for u16 {
+    #[inline]
+    fn to_u32(self) -> u32 {
+        self as u32
+    }
     const LOWEST: Self = 0;
     const HIGHEST: Self = u16::MAX;
     #[inline]
@@ -96,6 +107,10 @@ impl Sample for u16 {
 }
 
 impl Sample for f32 {
+    #[inline]
+    fn to_u32(self) -> u32 {
+        self as u32
+    }
     const LOWEST: Self = f32::NEG_INFINITY;
     const HIGHEST: Self = f32::INFINITY;
     #[inline]
