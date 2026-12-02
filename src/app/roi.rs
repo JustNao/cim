@@ -640,6 +640,7 @@ impl CimApp {
         ctx: &egui::Context,
         idx: usize,
         target: usize,
+        sig: u64,
         plan: Option<RegionPlan>,
         now: f64,
     ) -> bool {
@@ -662,7 +663,7 @@ impl CimApp {
         let key = RegionKey {
             pane: self.panes[idx].id,
             uid: frame.uid(),
-            sig: self.tone_sig(idx),
+            sig,
             step: plan.step,
             origin,
             dims: plan.dims,
