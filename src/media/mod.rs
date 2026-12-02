@@ -67,6 +67,88 @@ fn scan_band(rows: usize) -> usize {
     rows.div_ceil(rayon::current_num_threads()).max(1)
 }
 
+/// A native sample type, so a per-pixel scan is written once and compiled per
+/// type — matching on [`Samples`] per sample instead cost the scans most of
+/// their speed (the extent ran at under 1 GB/s).
+pub(crate) trait Sample: Copy + PartialOrd + Send + Sync {
+    /// Below / above every value (`±∞` for floats).
+    const LOWEST: Self;
+    const HIGHEST: Self;
+    fn to_f32(self) -> f32;
+}
+
+impl Sample for u8 {
+    const LOWEST: Self = 0;
+    const HIGHEST: Self = u8::MAX;
+    #[inline]
+    fn to_f32(self) -> f32 {
+        self as f32
+    }
+}
+
+impl Sample for u16 {
+    const LOWEST: Self = 0;
+    const HIGHEST: Self = u16::MAX;
+    #[inline]
+    fn to_f32(self) -> f32 {
+        self as f32
+    }
+}
+
+impl Sample for f32 {
+    const LOWEST: Self = f32::NEG_INFINITY;
+    const HIGHEST: Self = f32::INFINITY;
+    #[inline]
+    fn to_f32(self) -> f32 {
+        self
+    }
+}
+
+/// `[min, max]` over the colour samples of interleaved `v` (`channels` per
+/// pixel, the first `cc` of them colour), `(∞, −∞)` when there are none. NaN
+/// fails both comparisons, so it never enters the extent.
+///
+/// Past [`PAR_MIN_SCAN_PX`] it splits across cores: min/max is associative, so
+/// the per-chunk extents merge to exactly the serial answer whatever order the
+/// chunks finish in. Compared in the native type, which for the integers is
+/// the same order as their exact `f32` values.
+fn sample_extent<T: Sample>(v: &[T], channels: usize, cc: usize) -> (f32, f32) {
+    let px = v.len() / channels.max(1);
+    if px == 0 {
+        return (f32::INFINITY, f32::NEG_INFINITY);
+    }
+    // Starting from the type's bounds is exact for a non-empty chunk: an
+    // integer at a bound (an all-255 u8 frame) leaves that bound standing, which
+    // is its value; an all-NaN float chunk keeps `(∞, −∞)`, i.e. "none".
+    let fold = |chunk: &[T]| {
+        let (mut min, mut max) = (T::HIGHEST, T::LOWEST);
+        let mut take = |s: T| {
+            if s < min {
+                min = s;
+            }
+            if s > max {
+                max = s;
+            }
+        };
+        if cc == channels {
+            chunk.iter().for_each(|&s| take(s)); // no alpha: one flat run
+        } else {
+            for p in chunk.chunks_exact(channels) {
+                p[..cc].iter().for_each(|&s| take(s));
+            }
+        }
+        (min.to_f32(), max.to_f32())
+    };
+    let merge = |a: (f32, f32), b: (f32, f32)| (a.0.min(b.0), a.1.max(b.1));
+    if px >= PAR_MIN_SCAN_PX {
+        v.par_chunks(scan_band(px).max(1) * channels)
+            .map(fold)
+            .reduce(|| (f32::INFINITY, f32::NEG_INFINITY), merge)
+    } else {
+        fold(v)
+    }
+}
+
 /// Original interleaved samples, at native bit depth.
 pub enum Samples {
     U8(Vec<u8>),
@@ -342,32 +424,10 @@ impl FrameData {
     /// sample fails both `<` and `>`, so it never enters a local extent, and the
     /// merge below uses `f32::min`/`max`, which return the non-NaN operand.
     fn compute_value_extent(&self) -> (f32, f32) {
-        let cc = self.color_channels();
-        let px = self.size[0] * self.size[1];
-        let none = (f32::INFINITY, f32::NEG_INFINITY);
-        // One pixel's contribution to a running extent — the same closure both
-        // paths fold with, so they cannot drift.
-        let take = |(mut min, mut max): (f32, f32), i: usize| {
-            let base = i * self.channels;
-            for c in 0..cc {
-                let s = self.sample_f(base + c);
-                if s < min {
-                    min = s;
-                }
-                if s > max {
-                    max = s;
-                }
-            }
-            (min, max)
-        };
-        let merge = |a: (f32, f32), b: (f32, f32)| (a.0.min(b.0), a.1.max(b.1));
-        let (min, max) = if px >= PAR_MIN_SCAN_PX {
-            (0..px)
-                .into_par_iter()
-                .fold(|| none, take)
-                .reduce(|| none, merge)
-        } else {
-            (0..px).fold(none, take)
+        let (min, max) = match &self.samples {
+            Samples::U8(v) => sample_extent(v, self.channels, self.color_channels()),
+            Samples::U16(v) => sample_extent(v, self.channels, self.color_channels()),
+            Samples::F32(v) => sample_extent(v, self.channels, self.color_channels()),
         };
         if min > max {
             (0.0, self.max_possible() as f32)
@@ -867,6 +927,75 @@ mod tests {
         m.set_scale_to(Some([4, 2]));
         assert_eq!((m.resident_extent(), m.resident_count()), (None, 0));
         assert!(m.resident_runs().is_empty());
+    }
+
+    /// The typed extent scan is the naive per-sample fold, exactly: every
+    /// sample type, with and without alpha, NaN skipped, at bounds, and on both
+    /// sides of the parallel threshold.
+    #[test]
+    fn the_extent_scan_matches_a_naive_fold() {
+        fn naive(f: &FrameData) -> (f32, f32) {
+            let (_, v) = f.color_f32();
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for s in v {
+                if s < lo {
+                    lo = s;
+                }
+                if s > hi {
+                    hi = s;
+                }
+            }
+            if lo > hi {
+                (0.0, f.max_possible() as f32)
+            } else {
+                (lo, hi)
+            }
+        }
+        let big = 600 * 600; // past PAR_MIN_SCAN_PX
+        for (w, h) in [(7, 5), (600, 600)] {
+            let n = w * h;
+            for ch in [1usize, 3, 4] {
+                let k = n * ch;
+                let frames = [
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::U8((0..k).map(|i| (i * 37 % 251) as u8 + 2).collect()),
+                    ),
+                    FrameData::new([w, h], ch, Samples::U8(vec![255; k])),
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::U16((0..k).map(|i| (i * 7919 % 60000) as u16 + 9).collect()),
+                    ),
+                    FrameData::new([w, h], ch, Samples::U16(vec![0; k])),
+                    FrameData::new(
+                        [w, h],
+                        ch,
+                        Samples::F32(
+                            (0..k)
+                                .map(|i| {
+                                    if i % 11 == 3 {
+                                        f32::NAN
+                                    } else {
+                                        i as f32 * 0.37 - 50.0
+                                    }
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    FrameData::new([w, h], ch, Samples::F32(vec![f32::NAN; k])),
+                ];
+                for f in &frames {
+                    assert_eq!(
+                        f.compute_value_extent(),
+                        naive(f),
+                        "{w}x{h}x{ch} (big: {})",
+                        n >= big
+                    );
+                }
+            }
+        }
     }
 
     /// The extent is memoized on the frame — computed once, as it enters the
