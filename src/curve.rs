@@ -181,7 +181,9 @@ impl Curve {
 impl PartialEq for Curve {
     fn eq(&self, other: &Self) -> bool {
         // Compared without allocating: this runs on every LUT key check.
-        let bits = |c: &Self| c.points().iter().flatten().map(|v| v.to_bits());
+        fn bits(c: &Curve) -> impl Iterator<Item = u32> + '_ {
+            c.points().iter().flatten().map(|v| v.to_bits())
+        }
         self.len == other.len && bits(self).eq(bits(other))
     }
 }
