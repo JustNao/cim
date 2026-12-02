@@ -1132,7 +1132,7 @@ pub struct CimApp {
     /// (its frame data changed but its `(frame, sig)` identity didn't) rather than
     /// nulling `tex`, so the last frame keeps showing until the new one is ready —
     /// no black flash.
-    pending_recompute: Option<usize>,
+    pending_recompute: Option<u64>,
 
     /// Draw the per-region stats panels (histogram + numbers). Off by default;
     /// toggled by the button in the panel's top-left corner, and when off a
@@ -2478,8 +2478,9 @@ impl CimApp {
         // data, so doing it now lets the fresh result re-render and commit in the
         // same lock-step group as the other panes below (`recompute_pane` keeps
         // the last texture via `render_gen`, so the pane is never drawn black).
-        if let Some(i) = self.pending_recompute.take() {
-            if i < self.panes.len() {
+        // By pane id: a pane removed in between must not recompute its successor.
+        if let Some(id) = self.pending_recompute.take() {
+            if let Some(i) = self.panes.iter().position(|p| p.id == id) {
                 self.recompute_pane(i);
             }
         }
