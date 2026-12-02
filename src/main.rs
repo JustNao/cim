@@ -23,6 +23,7 @@ mod thumbs;
 mod tone;
 mod view;
 mod watcher;
+mod worker;
 
 use eframe::egui;
 

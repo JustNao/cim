@@ -19,12 +19,12 @@ impl CimApp {
             Source::Sequence { files, .. } => files.clone(),
             Source::Computed => return,
         };
-        self.work.dai_gen += 1;
-        let gen = self.work.dai_gen;
-        p.dai_req = Some(gen);
-        self.work
-            .dai
-            .request(p.id, gen, paths, p.media.is_sequence(), p.dai_file.clone());
+        let job = crate::dai::LoadJob {
+            paths,
+            sequence: p.media.is_sequence(),
+            file: p.dai_file.clone(),
+        };
+        self.work.dai.request(p.id, job);
     }
 
     /// The toolbar's note while a DAI lookup is in flight — naming the media when
@@ -33,7 +33,7 @@ impl CimApp {
     /// delay itself asks for a repaint so a resting app still shows the note.
     pub(super) fn dai_loading_note(&mut self, ctx: &egui::Context) -> Option<String> {
         let pending: Vec<usize> = (0..self.panes.len())
-            .filter(|&i| self.panes[i].dai_req.is_some())
+            .filter(|&i| self.work.dai.in_flight(self.panes[i].id))
             .collect();
         if pending.is_empty() {
             self.dai_wait_since = None;
@@ -57,14 +57,10 @@ impl CimApp {
     /// found but couldn't be read is worth a status note; a media with no DAI at
     /// all is the ordinary case and says nothing.
     pub(super) fn pump_dai(&mut self) {
-        for done in self.work.dai.drain() {
-            let Some(i) = self.panes.iter().position(|p| p.id == done.id) else {
+        for (id, done) in self.work.dai.drain() {
+            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed
             };
-            if self.panes[i].dai_req != Some(done.gen) {
-                continue; // superseded by a reload
-            }
-            self.panes[i].dai_req = None;
             self.panes[i].dai = done.dai;
             if let Some(err) = done.errors.first() {
                 self.status.set(t!("status.dai_read_failed", err = err));
