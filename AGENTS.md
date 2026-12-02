@@ -2488,6 +2488,12 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; Â
   Only present flags override defaults,
   and `view_command` **omits any flag left at its default** to keep the line short; a
   restored `--zoom`/`--center` clears `needs_fit`. Only the *shared* view is captured.
+  The per-pane **on/off** flags (`--share-clip --global-stats --detail --lut-alpha-gpu
+  --show --scale --dai-rotate`) are one table: `cli::PANE_FLAGS` names them (parsed alike
+  into `ViewState::pane_flags`), and `app::lifecycle::PANE_FLAGS` gives each its getter,
+  setter, sync group and emission rule (`Emit::Unless(default)` / `Emit::When`). Apply and
+  emit both walk it, and a Visualization row forces `--tsync`, so a new flag is a name and a
+  row (`every_pane_flag_has_a_meaning`, `pane_flags_round_trip_through_the_view_command`).
 - Positional args accept a **compact numbered-sequence token**
   `PREFIX%0Xu SUFFIX,START,END` (e.g. `sequences_%05u.tif,4,15`), expanded at
   launch. A bare path â†’ `Single`; a token
