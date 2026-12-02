@@ -141,6 +141,11 @@ src/
   curve.rs       Curve: the piecewise-linear tone curve (value -> 0..=255 level)
                  every render maps through; `Curve::linear(lo, hi)` is the
                  classic window. Fixed capacity (16 points) so it stays `Copy`.
+  histo.rs       The histogram / LUT editor maths (§9): LevelHist (one bin per
+                 value on integer frames, 4096 on floats, NaN/±∞ excluded),
+                 Axis + value_to_x (the one value→pixel map, never divides by an
+                 empty span), plot columns, peak/spike, the 8-bit output
+                 histogram, curve presets, number formatting. Pure, unit-tested.
   settings.rs    Config, keybindings, ContrastMode/ToneOptions; JSON persist.
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
@@ -178,6 +183,7 @@ src/
       options_popup.rs  The global Transformations panel (draw_tone_options — the place
                      to add a tone knob).
       op_params_panel.rs  The operator-parameters panel docked beside it (§7).
+      hist_lut.rs    The panel's Histogram section + the docked LUT editor (§9).
       region_stats.rs   Right-drag stats region + panel.
       line_profile.rs   Shift+right-drag profile line overlay.
       compute_ui.rs     In-pane Compute controls.
@@ -213,9 +219,9 @@ being one level deeper). Many CimApp fields are grouped into sub-structs —
 - `FrameData { size, channels:1|3|4, samples, bounds_full, bounds_clip }`.
   `new()`; `byte_len()` (cache budget); `render_lut` (§7; `render_rgba`/`render_into` are test-only references);
   `display_bounds(clip)` memoized in the two `OnceLock` cells; `pixel_string`,
-  `histogram_display`, `region_stats`.
+  `level_histogram` (→ `histo::LevelHist`, §9), `region_stats`.
 - **Parallel analytic scans.** The whole-image passes — `value_extent`,
-  `histogram_display`, both `percentile_rect_*` (via the shared `scan_rows`), and the
+  `level_histogram`, both `percentile_rect_*` (via the shared `scan_rows`), and the
   Compute ops `reduce_frames` / `combine_frames` — split across cores past
   `media::PAR_MIN_SCAN_PX` (256k px; ~3–3.8× on 4 cores). Each is a map-reduce, so unlike
   the render (`render::PAR_MIN_PX`, disjoint output slices, no merge) it pays a per-job
@@ -1820,23 +1826,88 @@ into two collapsible groups, each with its own **Sync** toggle:
   mode's `ToneOptions` sub-struct, add a row, read it in `stage`/`tone_sig`), the
   Details (**RC**) toggle, and the **Overlay** picker. Its Sync toggle drives
   `set_sync_tone`.
-- **Geometry** (collapsed by default): the **Rotate** control. Its Sync toggle drives
+- **Geometry** (open by default): the **Rotate** control. Its Sync toggle drives
   `set_sync_geometry`.
-Below the groups the pane's **Histogram** (`ensure_pane_histogram` + `draw_histogram`,
-cached per pane) is **always** shown. For a Linear / Colormap, non-mask pane it carries the
-pane's **tone curve** (§7): value across (the frame's extent, widened to the curve's ends —
-or, under **Global statistics** (the pane's own or a shared Control's), the extent of every
-frame in memory, so the axis and the curve's ends stay fixed while a sequence plays),
-level up. Its points are handles — **drag** to move (clamped between neighbours), **left-click**
-empty graph to add a point (and keep dragging it), **right-click** a point to remove it (≥ 2
-stay). The **ends are pinned**: the first point is always level 0 and the last 255 (`Curve`
-re-pins after every edit), so an end only moves sideways and a point added past an end takes
-its level. The handles paint on a **sublayer** of the panel (`set_sublayer`), unclipped, so a
-point on the graph's edge shows whole above the window border and the rows below. The first edit seeds `ToneOptions::curve` from the automatic curve on screen, so
-nothing jumps; the clip row then reads **Manual** with a Reset back to automatic, and the
-Global statistics checkbox greys. Under Share clip the curve is the Control's, read-only. Flipping a group's Sync toggle skips that group's
-edit writeback that frame (`vis_sync_changed`/`geo_sync_changed`) so enabling sync makes
-the pane *adopt* the shared set rather than push its own values into it.
+Below the groups, the collapsible **Histogram** section (`canvas/hist_lut.rs`,
+`draw_hist_section`; maths in `crate::histo`) — always there. `ensure_pane_histogram` caches the
+frame's **`LevelHist`** per pane (`HistCache`, keyed `(pane id, frame)`): the samples of a mono
+frame, the Rec. 709 luminance of a colour one (whose curve still applies to every channel), **one
+bin per value** on an integer frame (u8 / u16 — so pushing it through a curve is exact) and 4096
+bins over the **finite** extent of a float one (NaN / ±∞ excluded from bins, extent and mean; none
+left → the "No data" state). Top to bottom:
+- **Header**: `Lin | Log` (y scale `ln(1 + count)`), **↺** reset to the automatic curve (disabled
+  when automatic / read-only), **↗** LUT-editor toggle (drawn pressed while open). The icons are
+  painted (`icon_button`) — the default fonts lack ↺ / ↗ / 🗑, and the proportional face lacks
+  `→` too (the monospace one has it), so UI text in the proportional font avoids it. The y scale is **view-only and per
+  pane** (`Pane.hist_log`, not synced, not persisted): `None` = automatic, i.e. Log when one bin
+  holds > 50 % of the samples (a nodata 0…), which is also flagged orange; either button
+  overrides it. The editor's Y toggle is the same field.
+- **Plot** (`draw_plot`, 150 px): the histogram as a **filled area** at pixel-column resolution
+  (`histo::columns` spreads each bin over its width, so no comb when bins and columns don't
+  divide — one quad per column in an `epaint::Mesh`, since egui only fills convex polygons) plus
+  a 1 px outline; ≤ 16 non-empty bins (labels / classes) or a constant frame draw **bars at the
+  true values** instead. Values left of the curve's first point / right of its last are
+  **dimmed** (what clips to 0 / 255). The **peak** — the fullest of 256 groups over the extent,
+  reported as the fullest bin inside it, so a whole number on an integer frame — is a dashed
+  amber line with a small triangle. The **curve** (1.6 px accent; ghosted when read-only, absent
+  for operator tones) and its points as hollow handles, the selected / hovered one filled.
+  The value axis is the frame's extent widened to the curve's ends — or, under **Global
+  statistics** (the pane's own or a shared Control's), the extent of every frame in memory, so the
+  axis and the curve's ends hold still while a sequence plays — and goes through `Axis::drawable`
+  (a degenerate axis becomes a small span centred on its value) and `histo::value_to_x`.
+  Editing is unchanged: **drag** a point (clamped between neighbours), **left-click** empty graph
+  to add one (and keep dragging it), **right-click** a point to remove it (≥ 2 stay); the **ends
+  are pinned** to levels 0 and 255 (`Curve` re-pins after every edit), so an end only moves
+  sideways and a point added past an end takes its level. The handles paint on a **sublayer**
+  (`set_sublayer`), unclipped, so a point on the graph's edge shows whole above the window
+  border. The first edit seeds `ToneOptions::curve` from the automatic curve on screen, so
+  nothing jumps; the clip row then reads **Manual** with a Reset, and Global statistics greys.
+- **Output ramp** (10 px): the grey each x maps to, one gradient quad per curve segment (exact).
+- **x labels** (min / middle / max of the axis), a one-line **note** when the curve is read-only
+  or absent (Share clip → the Control's curve; LUT_ALPHA / Boost / Raw; a mask; a constant frame —
+  "1 value", editing off), the **readout** `in v → out level · share % px` (kept from the last
+  hover, blank-but-sized before one), the **Min / Peak / Mean / Max** chips (integers on integer
+  frames, else 4 significant digits — `histo::fmt_value`, digits grouped by plain spaces),
+  four equal chips spanning the panel's width exactly. Reset is disabled while read-only. Rows
+  are spaced 8 px apart; plot, ramp and labels sit flush as one strip. (No Black / White fields:
+  the ends are edited on the plot or in the editor's table.)
+
+**LUT editor** (`draw_lut_editor_window`, 684 px). Docked like the export preview: an `Area`
+from `dock_beside`, top-aligned to the panel's right edge (its left when there's no room), a
+margin-free `Frame::window` with a small header ("LUT editor", a painted ✕), hidden while the
+panel is collapsed. It docks by the width it really had last frame (`area_rect`), so on the
+left it keeps the gap. Its bottom row gives the points table a fixed 290 px and the output
+histogram the rest, so nothing widens the window. When the operator-parameters panel is open too, it docks beside the union of
+both. Opened by the ↗ toggle; the open state is **`Config::lut_editor`** (persisted). It edits the
+pane's effective tone (`visual_mut`, so it rides the Visualization sync) and is drawn after the
+panel's writeback, like the operator panel. Contents:
+- **Presets** `Linear | Gamma | Log | Equalize | Manual` (`histo::preset_curve`): each writes an
+  ordinary manual `Curve` between the current black and white — Gamma (γ 2.2) and Log
+  (`ln(1+100t)`) sampled into 12 points (quadratic spacing, denser where they bend; 4 slots left
+  for hand edits), Equalize at even steps of the histogram's cumulative count inside the window.
+  Which one is lit is derived (`histo::preset_of`): the preset last applied to this pane while the
+  curve still equals its output, else Linear for a two-point curve, else Manual — so any edit
+  "flips to Manual" with no extra state.
+- **X** `Data | Clip` (the panel's axis / the curve's window) and **Y** `Lin | Log` (the pane's
+  `hist_log`). Segments are selectable buttons whose selection stroke matches their fill (no
+  white border); the hovered segment's border is repainted over its neighbours.
+- The **big plot** (`draw_plot` with `big`, 8 px headroom so level 255 isn't cut): the same
+  drawing plus vertical quarter gridlines,
+  level labels 0/64/128/191/255, value labels at quarters, a crosshair at the mapped level and
+  a painted tooltip (`in`, `out`, `% px`).
+- **Output · 8-bit**: the 256-level histogram of the displayed result — every `LevelHist` bin
+  pushed through `curve.map_u8()` (`histo::output_histogram`, exact on integer frames), cached on
+  the `HistCache` keyed on the curve (the cache itself is per frame, which is what `tone_sig`
+  would add); levels 0 / 255 in orange at full height.
+- **Points** table: `+ Add` (midway in the widest gap, at the curve's level there — `histo::add_point`),
+  one row per point: In (`DragValue`, ranged between neighbours), **%** (the share of pixels at or
+  below the value — `histo::Cdf`, the clip percentile's scale, so a Linear curve under a 0.1 %
+  clip reads ≈ 0.1 % / 99.9 %; editable — the inverse writes In, rounded on integer frames,
+  clamped between neighbours; disabled on a constant frame), Out (0–255, disabled for the pinned
+  ends), a painted trash-can remove button (disabled at 2 points). The **selected point** (`LutState::selected`, last
+  clicked / dragged on either plot or row) is highlighted in the table and filled on both plots.
+Both plots and the table edit the same curve live; there is no apply.
+
 A tone edit **does not null the texture**: it only changes the pane's `tone_sig`,
 so `stage` re-renders and the lock-step commit swaps in the fresh frame while the
 pane keeps showing its last committed `tex`. Nulling `tex` would blank a **heavy**
@@ -2986,9 +3057,9 @@ the net that guards the unified `render_display` / `percentile_rect_*` / `tone::
 paths (§7, §10).
 
 The typed scans are held to their per-sample originals: `the_extent_scan_matches_a_naive_fold`
-and `the_histogram_matches_the_per_sample_formula` (every sample type, alpha, NaN, both sides
-of the parallel split — the histogram's integer bin table is the same expression evaluated once
-per value). The app-level ones: `a_scale_change_tears_down_what_the_old_frames_built` (the one
+and `the_level_histogram_matches_the_per_sample_formula` (every sample type, alpha, NaN / ±∞,
+both sides of the parallel split — `level_histogram` folds the typed slice pixel by pixel through
+`fold_pixels`, an integer frame straight into one bin per value). The app-level ones: `a_scale_change_tears_down_what_the_old_frames_built` (the one
 `frames_changed` teardown moves `render_gen`, which rejects renders and decodes in flight),
 `a_binary_pane_fills_as_its_inputs_land` (the Add/Sub fill skips itself while nothing in memory
 moved, and resumes when it does), `pane_flags_round_trip_through_the_view_command`,
@@ -3039,3 +3110,32 @@ of the prefix, each make the relevant test fail.
   (the wavelet's lowpass is an average), which is why it is stated in the media's
   name and switchable off. Opening still runs on the UI thread, so the budget is
   also what keeps an open from freezing it for half a minute.
+
+## 18. UI design
+
+Rules every panel, overlay and painted widget follows, so the app reads as one thing.
+
+- **Square corners everywhere.** No rounded rectangles: windows, menus, popups and every
+  widget state get `Rounding::ZERO` from the global style (`CimApp::new`), and anything
+  painted by hand — `Frame`s, `rect` / `rect_filled` / `rect_stroke`, tooltips, badges,
+  chips, icon buttons — passes a rounding of `0.0` (or leaves a `Frame`'s default, which is
+  square). Don't add `.rounding(…)` with a non-zero value. Circles stay where a circle *is*
+  the mark (curve handles, plot points, the A/B knob, the peak dot): the rule is about
+  boxes, not dots.
+- **One close button.** Every panel that can be closed uses the app's painted cross,
+  framed only while hovered (`canvas::close_button`). An `egui::Window` gets it through
+  `ShowClosable::show_closable(ctx, &mut open, …)` (`app/util.rs`) **instead of**
+  `.open(&mut open).show(ctx, …)`: the window is shown without egui's own button and the
+  cross is drawn and hit-tested afterwards on the window's layer, where egui would put its
+  button — title, collapse and dragging stay egui's. A docked `Area` panel (LUT editor,
+  operator parameters) puts `close_button` at the right end of its header row.
+- **Only symbols the UI fonts can draw.** The fonts are egui's defaults plus the
+  small `assets/cimicons.ttf` fallback (`app::app_fonts`) — far from all of Unicode. A
+  missing glyph renders as a box or garbage, and it has bitten more than once: `→` (missing
+  from the proportional face, present in the monospace one), `✕`, `↺`, `↗`, `🗑`, `●`
+  (proportional). Before writing a symbol into a label, button, tooltip or locale string,
+  check it — two tests fail on a missing one: `locale_text_has_glyphs` (every character of
+  `locales/*.yml` in the proportional face) and `source_literals_have_glyphs` (every
+  non-ASCII character in a source string literal, in either face). When the glyph isn't
+  there, reword (`to`, `:`), or **paint the icon** (`canvas::hist_lut::icon_button`,
+  `close_button`) rather than adding a font.

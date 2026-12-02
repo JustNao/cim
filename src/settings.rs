@@ -622,6 +622,10 @@ pub struct Config {
     /// The export panel's output settings, kept across runs.
     #[serde(default)]
     pub export: ExportSettings,
+    /// Whether the LUT editor (docked beside the Transformations panel) is
+    /// open — kept across runs.
+    #[serde(default)]
+    pub lut_editor: bool,
     pub keybindings: Keybindings,
 }
 
@@ -696,6 +700,7 @@ impl Default for Config {
             lut_alpha_gpu: true,
             hardware_accel: false,
             export: ExportSettings::default(),
+            lut_editor: false,
             keybindings: Keybindings::default(),
         }
     }

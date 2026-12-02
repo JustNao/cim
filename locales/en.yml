@@ -30,7 +30,7 @@ toolbar.zoom_hover: "Zoom factor (x2 = 2 screen pixels per image pixel, x0.25 = 
 toolbar.dai: DAI
 toolbar.dai_hover: Browse the auxiliary information (DAI) of the selected media
 toolbar.debug: Debug
-toolbar.debug_hover: Per-stage timing (read → display)
+toolbar.debug_hover: Per-stage timing (from read to display)
 
 # ---- bottom frame bar ------------------------------------------------------
 frame_bar.play: Play
@@ -168,8 +168,8 @@ transform.manual: Manual
 transform.manual_hover: The tone curve was edited on the histogram
 transform.manual_reset_hover: Back to the automatic curve (clip percentile)
 transform.curve_hover: >-
-  Tone curve (value → display level). Drag a point to move it, click to add one,
-  right-click a point to remove it.
+  Tone curve (across: value, up: display level). Drag a point to move it,
+  click to add one, right-click a point to remove it.
 transform.global_stats: Global statistics
 transform.global_stats_hover: >-
   Stretch from the min/max over every frame of this media in memory, instead of
@@ -236,7 +236,39 @@ op_params.add_row: Add a row
 op_params.remove_row: Remove this row
 transform.reset: Reset
 transform.histogram: Histogram
-transform.frame_not_loaded: frame not loaded
+window.close: Close
+lut.title: LUT editor
+lut.close: Close
+lut.open_hover: Open the LUT editor beside this panel (presets, output histogram, points table)
+lut.reset_hover: Back to the automatic curve (clip percentile)
+lut.lin: Lin
+lut.log: Log
+lut.min: Min
+lut.peak: Peak
+lut.mean: Mean
+lut.max: Max
+lut.no_data: No data
+lut.one_value: "1 value: nothing to map"
+lut.ro_shared: "Share clip: the Control's curve, read-only"
+lut.ro_operator: "%{tone} maps the values itself: no curve"
+lut.ro_mask: A mask has no tone curve
+lut.linear: Linear
+lut.gamma: Gamma
+lut.log_curve: Log
+lut.equalize: Equalize
+lut.manual: Manual
+lut.x_data: Data
+lut.x_clip: Clip
+lut.output: Output · 8-bit
+lut.output_note: "Gaps = output levels never used (steep segment). Orange = clipped."
+lut.points: Points
+lut.add: + Add
+lut.add_hover: Add a point midway in the widest gap
+lut.remove_hover: Remove this point
+lut.pct_hover: Share of the image's pixels at or below the point's value (the clip percentile's scale)
+lut.in: In
+lut.out: Out
+lut.table_hint: Click the plot to add · right-click a point to remove
 
 # ---- tone modes & palettes -------------------------------------------------
 tone.linear: Linear
@@ -304,7 +336,7 @@ export.frames_from: from
 export.frames_to: to
 export.use_loop: Use loop range
 export.use_loop_hover: >-
-  Set the frame range to the playback loop window (end exclusive: [20, 40] →
+  Set the frame range to the playback loop window (end exclusive: [20, 40] gives
   frames 20–39)
 export.out_height: Output height
 export.out_height_view: = view
@@ -638,7 +670,7 @@ cli.help: |
 
   VIEW STATE:
       These reproduce a saved viewpoint and are normally generated for you by the
-      in-app "View cmd" panel (⧉ Copy). All indices are 0-based.
+      in-app "View cmd" panel (Copy). All indices are 0-based.
 
           --mode <grid|single|ab>  Initial layout
           --cols <N>               Grid columns

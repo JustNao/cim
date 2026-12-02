@@ -215,15 +215,17 @@ impl CimApp {
 
     /// Draw the panel docked beside the Transformations panel (`panel`) for
     /// pane `idx`, when it is open and the pane's tone has parameters.
-    pub(crate) fn draw_op_params_window(&mut self, ctx: &egui::Context, panel: Rect, idx: usize) {
-        let Some(op) = tunable_op(self.visual(idx).contrast) else {
-            return;
-        };
-        let Some(schema) = crate::imageproc::schema(op) else {
-            return;
-        };
+    /// Returns the panel's rect when it was drawn.
+    pub(crate) fn draw_op_params_window(
+        &mut self,
+        ctx: &egui::Context,
+        panel: Rect,
+        idx: usize,
+    ) -> Option<Rect> {
+        let op = tunable_op(self.visual(idx).contrast)?;
+        let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
-        egui::Area::new(Id::new("op_params_panel"))
+        let r = egui::Area::new(Id::new("op_params_panel"))
             .fixed_pos(dock_beside(ctx, panel, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
@@ -231,6 +233,7 @@ impl CimApp {
                     self.draw_op_params(ui, idx, op, &schema);
                 });
             });
+        Some(r.response.rect)
     }
 
     fn draw_op_params(&mut self, ui: &mut egui::Ui, idx: usize, op: Op, schema: &Schema) {
@@ -258,8 +261,7 @@ impl CimApp {
         ui.horizontal(|ui| {
             ui.strong(t!("op_params.title", op = op.name()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("×")
+                if super::hist_lut::close_button(ui)
                     .on_hover_text(t!("op_params.close"))
                     .clicked()
                 {

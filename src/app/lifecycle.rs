@@ -748,6 +748,7 @@ impl CimApp {
             region_tone: false,
             stats: None,
             hist: None,
+            hist_log: None,
             compute: None,
             render_gen: 0,
             error: None,

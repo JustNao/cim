@@ -1583,11 +1583,10 @@ impl CimApp {
         let total = end - start + 1;
 
         let shown = egui::Window::new(t!("export.title"))
-            .open(&mut open)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(240.0)
-            .show(ctx, |ui| {
+            .show_closable(ctx, &mut open, |ui| {
                 if ui
                     .add_enabled(!running, egui::Button::new(t!("export.import")))
                     .on_hover_text(t!("export.import_hover"))

@@ -60,12 +60,11 @@ impl CimApp {
         // line, which is what closes this window in the first place.
         let mut open = true;
         egui::Window::new(format!("📈 {}", t!("profile.title")))
-            .open(&mut open)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(560.0)
             .default_height(420.0)
-            .show(ctx, |ui| {
+            .show_closable(ctx, &mut open, |ui| {
                 // Sample every media along the line (shared x axis = the line's
                 // image-space length in pixels).
                 let length = (lp.b - lp.a).length();
@@ -351,7 +350,7 @@ pub(super) fn label_box(
 ) {
     let galley = painter.layout_no_wrap(text, font, color);
     let rect = align.anchor_size(pos, galley.size());
-    painter.rect_filled(rect.expand(2.0), 2.0, Color32::from_black_alpha(220));
+    painter.rect_filled(rect.expand(2.0), 0.0, Color32::from_black_alpha(220));
     painter.galley(rect.min, galley, color);
 }
 

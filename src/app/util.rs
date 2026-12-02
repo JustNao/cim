@@ -4,6 +4,66 @@
 
 use super::*;
 
+/// A panel window with the app's own close button: the painted cross that is
+/// framed only while hovered (`canvas::close_button`, as on the LUT editor),
+/// in place of egui's. Everything else — title, collapse, dragging — stays
+/// egui's: the window is shown **without** egui's close button, and the cross
+/// is drawn and hit-tested afterwards on the window's own layer, exactly where
+/// egui puts its button, so it sits on top of the title bar and nothing else.
+pub(super) trait ShowClosable {
+    /// `Window::open(open).show(ctx, add)`, with the app's close button.
+    fn show_closable<R>(
+        self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>>;
+}
+
+impl ShowClosable for egui::Window<'_> {
+    fn show_closable<R>(
+        self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        if !*open {
+            return None;
+        }
+        let shown = self.show(ctx, add)?;
+        let win = &shown.response;
+        // egui's title bar: one row inside the window margin, as tall as the
+        // (Heading) title or an interactive widget; its close button sits at
+        // the row's right end, inset so the icon is on the diagonal.
+        let style = ctx.style();
+        let margin = style.spacing.window_margin;
+        let font = egui::TextStyle::Heading.resolve(&style);
+        let row_h = ctx
+            .fonts(|f| f.row_height(&font))
+            .max(style.spacing.interact_size.y);
+        let icon = style.spacing.icon_width;
+        let pad = (row_h - icon) / 2.0;
+        let center = Pos2::new(
+            win.rect.right() - margin.right - pad - icon / 2.0,
+            win.rect.top() + margin.top + row_h / 2.0,
+        );
+        let rect = Rect::from_center_size(center, Vec2::splat(20.0));
+        let mut ui = egui::Ui::new(
+            ctx.clone(),
+            win.layer_id,
+            win.id.with("cim_close"),
+            egui::UiBuilder::new().max_rect(rect),
+        );
+        if canvas::close_button(&mut ui)
+            .on_hover_text(t!("window.close"))
+            .clicked()
+        {
+            *open = false;
+        }
+        Some(shown)
+    }
+}
+
 /// Update an index after `panes.swap(src, dst)`.
 pub(super) fn remap(v: &mut usize, src: usize, dst: usize) {
     if *v == src {

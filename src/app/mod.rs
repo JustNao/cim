@@ -456,10 +456,14 @@ pub(super) struct Visual {
     overlay: Option<OverlaySpec>,
 }
 
-/// Cached histogram for the media shown in the Visualise panel.
+/// Cached level histogram of a pane's current frame (Transformations panel
+/// and LUT editor). `data` is `None` when the frame has no finite sample.
 struct HistCache {
     key: (u64, usize), // (pane id, frame) this was computed for
-    data: HistData,
+    data: Option<std::sync::Arc<crate::histo::LevelHist>>,
+    /// The 8-bit output histogram through the last curve asked for (the LUT
+    /// editor's), keyed on that curve.
+    output: std::cell::Cell<Option<(Curve, [u64; 256])>>,
 }
 
 /// Cached statistics for a pane's current view of the shared stats region.
@@ -974,6 +978,10 @@ struct Pane {
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
+    /// The histogram's y scale: `Some(true)` log, `Some(false)` linear, `None`
+    /// automatic (log when one bin holds most of the samples). View-only — it
+    /// changes no pixel, so it neither syncs nor persists.
+    hist_log: Option<bool>,
     /// Present iff this is a Compute pane (its media is a generated still).
     compute: Option<Compute>,
     /// Bumped whenever this pane's frame *data* is replaced in place without its
@@ -1192,6 +1200,9 @@ pub struct CimApp {
     /// The operator-parameters panel docked beside the Transformations panel
     /// (the ⚙ next to an operator tone) and its edit state.
     op_panel: canvas::OpPanel,
+    /// The LUT editor docked beside the Transformations panel and the state its
+    /// plots share with the panel's histogram (selected point, last readout).
+    lut: canvas::LutState,
     /// The user's own operator presets (`op_presets.json` beside the config).
     op_presets: crate::op_params::UserPresets,
 
@@ -1406,23 +1417,7 @@ impl CimApp {
         style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
         ctx.set_style(style);
 
-        // Embed a small font (a subset of DejaVu Sans covering the Braille block)
-        // so glyphs the bundled fonts lack — notably the ⠿ drag-handle grip —
-        // render instead of showing tofu. Appended as a *fallback*, so the
-        // default proportional/monospace faces are still preferred.
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "cimicons".to_owned(),
-            egui::FontData::from_static(include_bytes!("../../assets/cimicons.ttf")),
-        );
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .push("cimicons".to_owned());
-        }
-        ctx.set_fonts(fonts);
+        ctx.set_fonts(app_fonts());
 
         // `main` already applied the CPU and JPEG 2000 budgets, before the
         // startup files began loading.
@@ -1483,6 +1478,7 @@ impl CimApp {
             rotation_edit: String::new(),
             rotation_edit_pane: None,
             op_panel: Default::default(),
+            lut: Default::default(),
             op_presets: crate::op_params::UserPresets::load(),
 
             export: Export::default(),
@@ -2883,6 +2879,29 @@ fn set_window_cloak(hwnd: isize, cloak: bool) {
     }
 }
 
+/// The fonts the UI draws with: egui's defaults plus a small embedded font (a
+/// subset of DejaVu Sans covering the Braille block) so glyphs the bundled
+/// fonts lack — notably the ⠿ drag-handle grip — render instead of showing
+/// tofu. Appended as a *fallback*, so the default proportional/monospace faces
+/// are still preferred. **Not every symbol is covered** (no `→` in the
+/// proportional face, no `✕`, `↺`, `↗`, `🗑`): check before using one (§18,
+/// `locale_text_has_glyphs`), or paint the icon.
+pub(crate) fn app_fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cimicons".to_owned(),
+        egui::FontData::from_static(include_bytes!("../../assets/cimicons.ttf")),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("cimicons".to_owned());
+    }
+    fonts
+}
+
 /// How close (in points) the pointer must be to a tone-curve handle on the
 /// Transformations histogram to grab or remove it.
 const CURVE_HANDLE_HIT: f32 = 7.0;
@@ -2894,8 +2913,8 @@ fn default_cpp_lib_dir() -> Option<PathBuf> {
 }
 /// Draw a histogram's per-channel curves into `rect` over a dark base: one grey
 /// curve when mono, else R/G/B, each sqrt-scaled so the tails stay legible.
-/// Shared by the pane Transformations histogram (`draw_histogram`) and the
-/// region-stats mini histogram (`draw_stats_panel`).
+/// Used by the region-stats mini histogram (`draw_stats_panel`); the
+/// Transformations histogram has its own plot (`canvas::hist_lut`).
 ///
 /// For a mono histogram it also draws a full-height tick at the most-frequent
 /// value (the peak / mode) and returns that value, so the caller can label it
@@ -2972,6 +2991,7 @@ fn region_view(reg: Rect) -> ViewTransform {
 #[cfg(test)]
 mod tests {
     use super::{limit_by_frontiers, ShownRate};
+    use eframe::egui;
 
     /// The Hz readout counts playback steps, not commits: 60 commits a second
     /// that each skip to keep 150 fps read as ~150 Hz, and a re-render of the
@@ -2992,6 +3012,94 @@ mod tests {
             plain.note(k, 1, k as f64 / 30.0);
         }
         assert!((plain.hz(29.0 / 30.0) - 30.0).abs() < 0.5);
+    }
+
+    /// Every character of the UI text must exist in the app's proportional
+    /// face (the one labels and tooltips draw with) — otherwise it shows as a
+    /// box or garbage, as `→` once did in the curve tooltip. Fix a failure by
+    /// rewording, or by painting the symbol instead.
+    #[test]
+    fn locale_text_has_glyphs() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::app_fonts());
+        let font = egui::FontId::proportional(14.0);
+        let mut missing = Vec::new();
+        let _ = ctx.run(Default::default(), |ctx| {
+            for (lang, text) in [
+                ("en", include_str!("../../locales/en.yml")),
+                ("fr", include_str!("../../locales/fr.yml")),
+            ] {
+                for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                    for ch in line.chars().filter(|c| !c.is_ascii()) {
+                        if !ctx.fonts(|f| f.has_glyph(&font, ch)) {
+                            missing.push(format!("{lang}: {ch:?} in {line:?}"));
+                        }
+                    }
+                }
+            }
+        });
+        assert!(
+            missing.is_empty(),
+            "glyphs the UI font lacks:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    /// The same for symbols written straight into the source (`"✕"` on a
+    /// button, `"⚙"`, `"·"` in a label…): each must exist in the app's fonts —
+    /// the proportional face, or the monospace one for text drawn in it. A
+    /// literal only ever printed to the terminal may list its symbol in
+    /// `TERMINAL_ONLY`.
+    #[test]
+    fn source_literals_have_glyphs() {
+        const TERMINAL_ONLY: &[char] = &[];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::app_fonts());
+        let (prop, mono) = (
+            egui::FontId::proportional(14.0),
+            egui::FontId::monospace(14.0),
+        );
+        let mut files = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        let mut sources = Vec::new();
+        while let Some(p) = files.pop() {
+            for e in std::fs::read_dir(&p).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    files.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    sources.push((path.clone(), std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        let mut missing = Vec::new();
+        let _ = ctx.run(Default::default(), |ctx| {
+            for (path, text) in &sources {
+                for (n, line) in text.lines().enumerate() {
+                    if line.trim_start().starts_with("//") {
+                        continue;
+                    }
+                    // The text between each pair of quotes (good enough for
+                    // this tree: no raw strings with symbols in them).
+                    for lit in line.split('"').skip(1).step_by(2) {
+                        for ch in lit.chars().filter(|c| !c.is_ascii()) {
+                            let has =
+                                ctx.fonts(|f| f.has_glyph(&prop, ch) || f.has_glyph(&mono, ch));
+                            if !has && !TERMINAL_ONLY.contains(&ch) {
+                                missing.push(format!("{}:{}: {ch:?}", path.display(), n + 1));
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        assert!(
+            missing.is_empty(),
+            "glyphs the UI fonts lack:\n{}",
+            missing.join("\n")
+        );
     }
 
     /// A short, fully-discovered Control beside longer sequences still

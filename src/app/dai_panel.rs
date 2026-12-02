@@ -73,7 +73,6 @@ impl CimApp {
         };
         egui::Window::new(title)
             .id(egui::Id::new("dai_panel"))
-            .open(&mut open)
             .resizable(true)
             // Opened from the top like the other tool windows, and no taller
             // than the screen leaves room for: centred, it overflowed the bottom.
@@ -82,7 +81,7 @@ impl CimApp {
                 900.0,
                 (ctx.screen_rect().height() * 0.6).min(480.0),
             ))
-            .show(ctx, |ui| {
+            .show_closable(ctx, &mut open, |ui| {
                 let Some(i) = idx else {
                     ui.label(t!("dai.none"));
                     return;

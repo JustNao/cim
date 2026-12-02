@@ -29,7 +29,7 @@ toolbar.zoom_hover: "Facteur de zoom (x2 = 2 pixels écran par pixel image, x0.2
 toolbar.dai: DAI
 toolbar.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
 toolbar.debug: Debug
-toolbar.debug_hover: Temps par étape (lecture → affichage)
+toolbar.debug_hover: Temps par étape (de la lecture à l'affichage)
 
 # ---- barre de lecture (bas) ------------------------------------------------
 frame_bar.play: Lire
@@ -177,7 +177,7 @@ transform.manual: Manuel
 transform.manual_hover: La courbe de tons a été modifiée sur l'histogramme
 transform.manual_reset_hover: Revenir à la courbe automatique (percentile d'écrêtage)
 transform.curve_hover: >-
-  Courbe de tons (valeur → niveau affiché). Glissez un point pour le déplacer,
+  Courbe de tons (horizontal : valeur, vertical : niveau affiché). Glissez un point pour le déplacer,
   cliquez pour en ajouter un, clic droit sur un point pour le supprimer.
 transform.global_stats: Statistiques globales
 transform.global_stats_hover: >-
@@ -246,7 +246,39 @@ op_params.add_row: Ajouter une ligne
 op_params.remove_row: Retirer cette ligne
 transform.reset: Réinit.
 transform.histogram: Histogramme
-transform.frame_not_loaded: image non chargée
+window.close: Fermer
+lut.title: Éditeur de LUT
+lut.close: Fermer
+lut.open_hover: Ouvrir l'éditeur de LUT à côté de ce panneau (préréglages, histogramme de sortie, table des points)
+lut.reset_hover: Revenir à la courbe automatique (percentile d'écrêtage)
+lut.lin: Lin
+lut.log: Log
+lut.min: Min
+lut.peak: Pic
+lut.mean: Moy.
+lut.max: Max
+lut.no_data: Aucune donnée
+lut.one_value: "1 valeur : rien à étirer"
+lut.ro_shared: "Écrêtage partagé : courbe du Contrôle, en lecture seule"
+lut.ro_operator: "%{tone} transforme les valeurs lui-même : pas de courbe"
+lut.ro_mask: Un masque n'a pas de courbe de tons
+lut.linear: Linéaire
+lut.gamma: Gamma
+lut.log_curve: Log
+lut.equalize: Égaliser
+lut.manual: Manuel
+lut.x_data: Données
+lut.x_clip: Écrêt.
+lut.output: Sortie · 8 bits
+lut.output_note: "Trous = niveaux de sortie jamais utilisés (segment raide). Orange = écrêté."
+lut.points: Points
+lut.add: + Ajouter
+lut.add_hover: Ajouter un point au milieu du plus grand intervalle
+lut.remove_hover: Supprimer ce point
+lut.pct_hover: "Part des pixels de l'image à ou sous la valeur du point (l'échelle du percentile d'écrêtage)"
+lut.in: Entrée
+lut.out: Sortie
+lut.table_hint: Cliquer sur le graphe pour ajouter · clic droit sur un point pour le supprimer
 
 # ---- modes de rendu & palettes ---------------------------------------------
 tone.linear: Linéaire
@@ -315,8 +347,8 @@ export.frames_from: de
 export.frames_to: à
 export.use_loop: Utiliser la boucle
 export.use_loop_hover: >-
-  Caler la plage d'images sur la fenêtre de boucle (fin exclue : [20, 40] →
-  images 20–39)
+  Caler la plage d'images sur la fenêtre de boucle (fin exclue : [20, 40] donne
+  les images 20–39)
 export.out_height: Hauteur de sortie
 export.out_height_view: = vue
 export.compression: Compression
@@ -666,7 +698,7 @@ cli.help: |
 
   ÉTAT DE LA VUE :
       Ces options reproduisent une vue enregistrée et sont normalement générées
-      par le panneau « Cmd vue » de l'application (⧉ Copier). Tous les indices
+      par le panneau « Cmd vue » de l'application (Copier). Tous les indices
       commencent à 0.
 
           --mode <grid|single|ab>  Disposition initiale
