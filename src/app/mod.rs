@@ -899,6 +899,22 @@ pub(super) enum ToneWindow {
     },
 }
 
+/// A centred modal note titled `⚠ title` with an OK button; true on the frame
+/// it is dismissed.
+fn notice(ctx: &egui::Context, title: &str, msg: &str) -> bool {
+    let mut dismiss = false;
+    egui::Window::new(format!("⚠ {title}"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(msg);
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| dismiss = ui.button("OK").clicked());
+        });
+    dismiss
+}
+
 /// One opened media plus its per-pane view/timeline state.
 struct Pane {
     id: u64,        // stable across reorder/close; matches background-decode results
@@ -2518,47 +2534,16 @@ impl CimApp {
     /// resource confirmation (the media wait in `pending_open`; confirming
     /// adds them, declining quits).
     fn draw_modals(&mut self, ctx: &egui::Context) {
-        if self.error_popup.is_some() {
-            let msg = self.error_popup.clone().unwrap();
-            let mut dismiss = false;
-            egui::Window::new(format!("⚠ {}", t!("modal.error")))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(msg);
-                    ui.add_space(8.0);
-                    ui.vertical_centered(|ui| {
-                        if ui.button("OK").clicked() {
-                            dismiss = true;
-                        }
-                    });
-                });
-            if dismiss {
+        if let Some(msg) = &self.error_popup {
+            if notice(ctx, &t!("modal.error"), msg) {
                 self.error_popup = None;
                 if self.quit_on_dismiss && self.panes.is_empty() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
         }
-
-        if self.warn_popup.is_some() {
-            let msg = self.warn_popup.clone().unwrap();
-            let mut dismiss = false;
-            egui::Window::new(format!("⚠ {}", t!("modal.warning")))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(msg);
-                    ui.add_space(8.0);
-                    ui.vertical_centered(|ui| {
-                        if ui.button("OK").clicked() {
-                            dismiss = true;
-                        }
-                    });
-                });
-            if dismiss {
+        if let Some(msg) = &self.warn_popup {
+            if notice(ctx, &t!("modal.warning"), msg) {
                 self.warn_popup = None;
             }
         }
