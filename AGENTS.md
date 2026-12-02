@@ -706,7 +706,10 @@ Frames are held at native bit depth and never freed by decode alone. Guard:
   recency-ordered `BTreeSet` (maintained in O(log n) by `insert`/`touch`/`evict`), and
   the budget merges per-pane `lru_evictable` peeks to pop the globally oldest — so it
   never scans/sorts the thousands of known-but-non-resident slots each over-budget tick
-  (the steady-state during multi-sequence playback at the cache ceiling).
+  (the steady-state during multi-sequence playback at the cache ceiling). The per-update
+  residency queries are O(resident) or better too: `resident_count` is the LRU set's size, and
+  `resident_extent` (global statistics) and `resident_runs` (the scrubber's shading) are
+  memoized on a `residency` counter that insert / evict bump.
 - **Bulk loads (`Pane.eager: Eager` = `Off | Full | Offsets`), driven by
   `drive_eager`:**
   - **"Load all"** (`Eager::Full`) decodes every known frame and drives the frontier
