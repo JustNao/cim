@@ -600,7 +600,8 @@ impl Media {
             Media::FileSeq(f) if page == 0 => f.paths.iter().position(|p| p == path),
             Media::ConcatSeq(c) => {
                 let file = c.files.iter().position(|p| p == path)?;
-                c.map.iter().position(|&(f, p)| f == file && p == page)
+                // The map runs file-major, page-minor: sorted, so a binary search.
+                c.map.binary_search(&(file, page)).ok()
             }
             _ => None,
         }

@@ -519,6 +519,10 @@ pub struct Dai {
     pub tables: Vec<Table>,
     /// Every column of every table, in first-seen order.
     pub columns: Vec<Column>,
+    /// `paths` indexed by path: a frame's lookup (`row_of`) runs per frame over
+    /// whole sequences (the graph's series, the export's rotation track), so a
+    /// linear search there made those passes quadratic in the file count.
+    file_of: HashMap<PathBuf, usize>,
 }
 
 impl Dai {
@@ -547,19 +551,24 @@ impl Dai {
                     .fold(col.ty, |ty, v| ty.widen(v.col_type()));
             }
         }
+        let file_of = paths
+            .iter()
+            .enumerate()
+            .map(|(k, p)| (p.clone(), k))
+            .collect();
         Dai {
             paths,
             files,
             tables,
             columns,
+            file_of,
         }
     }
 
     /// Cell of merged column `col` for global frame `frame` of `media`.
     pub fn value(&self, media: &Media, frame: usize, col: usize) -> Option<&Value> {
-        let (table, row) = self.row_of(media, frame)?;
-        let t = self.tables.iter().position(|t| std::ptr::eq(t, table))?;
-        table.get(row, self.columns.get(col)?.in_table[t]?)
+        let (t, row) = self.locate(media, frame)?;
+        self.tables[t].get(row, self.columns.get(col)?.in_table[t]?)
     }
 
     /// How many frames the DAI panel spans: the media's known length — or, for a
@@ -579,8 +588,14 @@ impl Dai {
     /// The table and row describing global frame `frame` of `media` (the media
     /// these DAI were loaded for), or `None` when that frame has none.
     pub fn row_of(&self, media: &Media, frame: usize) -> Option<(&Table, usize)> {
+        let (t, row) = self.locate(media, frame)?;
+        Some((&self.tables[t], row))
+    }
+
+    /// [`Self::row_of`] as `(table index, row)`.
+    fn locate(&self, media: &Media, frame: usize) -> Option<(usize, usize)> {
         let (file, page) = match media.local_file(frame) {
-            Some((path, page)) => (self.paths.iter().position(|p| p == path)?, page),
+            Some((path, page)) => (*self.file_of.get(path)?, page),
             // A single file: the frame is its page. A media of several files
             // that can't place the frame (a concatenation not yet discovered
             // that far) has no DAI for it — not the first file's.
@@ -589,14 +604,14 @@ impl Dai {
         };
         match *self.files.get(file)? {
             Binding::None => None,
-            Binding::Record(t) => Some((&self.tables[t], 0)),
+            Binding::Record(t) => Some((t, 0)),
             Binding::Rows { table, first_file } => {
                 let row = if first_file == file {
                     page
                 } else {
                     frame.checked_sub(media.locate_file(&self.paths[first_file], 0)?)?
                 };
-                Some((&self.tables[table], row))
+                Some((table, row))
             }
         }
     }
@@ -627,7 +642,7 @@ pub struct Loaded {
 /// media is multi-frame, which makes a csv the preferred match over a yaml of
 /// equal name affinity (and the reverse for a still).
 pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
-    let mut listings: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    let mut listings: HashMap<PathBuf, Listing> = HashMap::new();
     let mut tables: Vec<Table> = Vec::new();
     let mut by_path: HashMap<PathBuf, Option<usize>> = HashMap::new();
     let mut errors = Vec::new();
@@ -637,7 +652,7 @@ pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
         let dir = dai_dir(path);
         let candidates = listings
             .entry(dir.clone())
-            .or_insert_with(|| list_dai(&dir));
+            .or_insert_with(|| Listing::new(list_dai(&dir)));
         let Some(found) = best_match(path, candidates, sequence) else {
             files.push(Binding::None);
             continue;
@@ -752,14 +767,7 @@ fn components(stem: &str) -> Vec<String> {
 /// `seq.raw.csv` (or `seq.raw_dai.csv`), the last dotted part of the media's
 /// name replaced by `raw`.
 fn affinity(media: &str, dai: &str) -> Option<(u8, isize)> {
-    let (core, tagged) = match dai
-        .len()
-        .checked_sub(4)
-        .filter(|&at| dai.is_char_boundary(at))
-    {
-        Some(at) if at > 0 && dai[at..].eq_ignore_ascii_case("_dai") => (&dai[..at], true),
-        _ => (dai, false),
-    };
+    let (core, tagged) = dai_core(dai);
     let (a, b) = (components(media), components(core));
     if a.is_empty() || b.is_empty() {
         return None;
@@ -787,12 +795,60 @@ fn affinity(media: &str, dai: &str) -> Option<(u8, isize)> {
     }
 }
 
+/// A DAI file name with its `_dai` tag set aside, and whether it had one.
+fn dai_core(dai: &str) -> (&str, bool) {
+    match dai
+        .len()
+        .checked_sub(4)
+        .filter(|&at| dai.is_char_boundary(at))
+    {
+        Some(at) if at > 0 && dai[at..].eq_ignore_ascii_case("_dai") => (&dai[..at], true),
+        _ => (dai, false),
+    }
+}
+
+/// The first name component of a stem (see `components`), or `None` for one
+/// with none.
+fn first_component(stem: &str) -> Option<String> {
+    components(stem).into_iter().next()
+}
+
+/// A directory's DAI files (sorted), bucketed by the first name component of
+/// each (tag set aside). Every rule `affinity` accepts needs the two names'
+/// first components to agree — equal names, a component prefix either way,
+/// or the same base before `.raw` — so a media file is only ever compared with
+/// its own bucket. Comparing it with every file instead made a folder of
+/// per-image yamls quadratic: 10k images against 10k yamls, each pair splitting
+/// both names into fresh strings.
+struct Listing {
+    files: Vec<PathBuf>,
+    by_first: HashMap<String, Vec<usize>>,
+}
+
+impl Listing {
+    fn new(files: Vec<PathBuf>) -> Listing {
+        let mut by_first: HashMap<String, Vec<usize>> = HashMap::new();
+        for (k, f) in files.iter().enumerate() {
+            let first = f
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| first_component(dai_core(s).0));
+            if let Some(first) = first {
+                by_first.entry(first).or_default().push(k); // stays sorted
+            }
+        }
+        Listing { files, by_first }
+    }
+}
+
 /// The best DAI file for the media file `path` among `candidates`.
-fn best_match(path: &Path, candidates: &[PathBuf], sequence: bool) -> Option<PathBuf> {
+fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_str()?;
+    let bucket = candidates.by_first.get(&first_component(stem)?)?;
     let preferred = if sequence { Kind::Csv } else { Kind::Yaml };
-    candidates
+    bucket
         .iter()
+        .map(|&k| &candidates.files[k])
         .filter(|c| c.as_path() != path)
         .filter_map(|c| {
             let score = affinity(stem, c.file_stem()?.to_str()?)?;
@@ -1175,15 +1231,15 @@ after: 7
             .map(PathBuf::from)
             .collect();
         assert_eq!(
-            best_match(Path::new("d/seqA.tif"), &tagged, true).unwrap(),
+            best_match(Path::new("d/seqA.tif"), &Listing::new(tagged.clone()), true).unwrap(),
             Path::new("d/seqA_dai.csv")
         );
         assert_eq!(
-            best_match(Path::new("d/img.png"), &tagged, false).unwrap(),
+            best_match(Path::new("d/img.png"), &Listing::new(tagged.clone()), false).unwrap(),
             Path::new("d/img.dai")
         );
         assert_eq!(
-            best_match(Path::new("d/pic.png"), &tagged, false).unwrap(),
+            best_match(Path::new("d/pic.png"), &Listing::new(tagged.clone()), false).unwrap(),
             Path::new("d/pic.dai2")
         );
         assert_eq!(affinity("seq.versionA", "other.raw"), None);
@@ -1194,7 +1250,12 @@ after: 7
             .map(PathBuf::from)
             .collect();
         assert_eq!(
-            best_match(Path::new("d/seq.versionA.tif"), &raw, true).unwrap(),
+            best_match(
+                Path::new("d/seq.versionA.tif"),
+                &Listing::new(raw.clone()),
+                true
+            )
+            .unwrap(),
             Path::new("d/seq.raw.csv")
         );
         let c: Vec<PathBuf> = [
@@ -1206,7 +1267,7 @@ after: 7
         .iter()
         .map(PathBuf::from)
         .collect();
-        let pick = |p: &str, seq| best_match(Path::new(p), &c, seq).unwrap();
+        let pick = |p: &str, seq| best_match(Path::new(p), &Listing::new(c.clone()), seq).unwrap();
         assert_eq!(
             pick("d/seqA_variation.tif", true),
             Path::new("d/seqA_variation.csv")
@@ -1214,7 +1275,7 @@ after: 7
         assert_eq!(pick("d/seqA.tif", true), Path::new("d/seqA.csv"));
         assert_eq!(pick("d/seqA.tif", false), Path::new("d/seqA.yaml"));
         assert_eq!(pick("d/seqA_other.tif", true), Path::new("d/seqA.csv"));
-        assert!(best_match(Path::new("d/seqC.tif"), &c, true).is_none());
+        assert!(best_match(Path::new("d/seqC.tif"), &Listing::new(c.clone()), true).is_none());
     }
 
     /// One csv beside a multi-page TIFF gives each page its own row.
@@ -1366,5 +1427,65 @@ after: 7
         write_multipage_tiff_u16(&other, &[[4, 4]]);
         let loaded = load(std::slice::from_ref(&other), true);
         assert!(loaded.dai.is_none() && loaded.errors.is_empty());
+    }
+
+    /// Bucketing the candidates by first component changes no pick: against an
+    /// exhaustive search over every candidate, for names that exercise each
+    /// rule (case, tags, separators, digits, `.raw`, prefixes both ways).
+    #[test]
+    fn bucketed_matching_picks_what_an_exhaustive_search_does() {
+        let names = [
+            "seqA.csv",
+            "SEQA.yaml",
+            "seqA_dai.csv",
+            "seq_a.csv",
+            "seqA_1.csv",
+            "seqA00012.yaml",
+            "seq.raw.csv",
+            "Seq.raw_dai.csv",
+            "seq.csv",
+            "x.dai",
+            "_x.dai2",
+            "img-01.yaml",
+            "img 01.csv",
+            "other.csv",
+            "a.b.c.csv",
+        ];
+        let files: Vec<PathBuf> = names
+            .iter()
+            .map(|n| PathBuf::from(format!("d/{n}")))
+            .collect();
+        let mut sorted = files.clone();
+        sorted.sort();
+        let listing = Listing::new(sorted.clone());
+        let media = [
+            "seqA.tif",
+            "SeqA_variation.tif",
+            "seq.versionA.tif",
+            "seq_a_b.tif",
+            "x.png",
+            "img-01.png",
+            "img01.png",
+            "a.b.tif",
+            "nothing.tif",
+            "seqA00012.tif",
+        ];
+        for m in media {
+            let path = PathBuf::from(format!("d/{m}"));
+            for seq in [true, false] {
+                let stem = path.file_stem().unwrap().to_str().unwrap();
+                let preferred = if seq { Kind::Csv } else { Kind::Yaml };
+                let brute = sorted
+                    .iter()
+                    .filter_map(|c| {
+                        let score = affinity(stem, c.file_stem()?.to_str()?)?;
+                        Some(((score, Kind::of(c)? == preferred), c))
+                    })
+                    .rev()
+                    .max_by_key(|(key, _)| *key)
+                    .map(|(_, c)| c.clone());
+                assert_eq!(best_match(&path, &listing, seq), brute, "{m} seq={seq}");
+            }
+        }
     }
 }
