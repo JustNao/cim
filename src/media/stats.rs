@@ -209,94 +209,146 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
     Some(FrameData::new(a.size, a.channels, Samples::F32(out)))
 }
 
-/// Per-channel histograms of the colour samples of `v` (`w` pixels a row,
-/// `channels` per pixel, the first `cc` colour), `bin` placing a sample (`None`
-/// skips it). Past `PAR_MIN_SCAN_PX` each band of rows bins into its own
-/// accumulator and the counts are summed at the end (`merge_hist`) — exact
-/// integer addition, so the result is identical to the serial scan bin for bin.
-fn bin_rows<T: Sample>(
+/// Fold every pixel of the typed sample slice `v` (`w` pixels a row,
+/// `channels` samples a pixel) into an accumulator: `px` takes one pixel's
+/// samples. Past `PAR_MIN_SCAN_PX` each band of rows folds into its own
+/// accumulator and `merge` combines them — exact for integer counts, so the
+/// result is the serial scan's bin for bin.
+fn fold_pixels<T: Sample, A: Send>(
     v: &[T],
     w: usize,
     channels: usize,
-    cc: usize,
-    nbins: usize,
-    bin: impl Fn(T) -> Option<usize> + Sync,
-) -> Vec<Vec<u32>> {
+    empty: impl Fn() -> A + Sync + Send,
+    px: impl Fn(&mut A, &[T]) + Sync + Send,
+    merge: impl Fn(A, A) -> A + Sync + Send,
+) -> A {
+    let channels = channels.max(1);
     let row_len = (w * channels).max(1);
     let rows = v.len() / row_len;
-    let empty = || vec![vec![0u32; nbins]; cc];
-    let take = |mut bins: Vec<Vec<u32>>, row: &[T]| {
-        if channels == 1 {
-            let chan = &mut bins[0]; // grey: one flat run into one table
-            for &s in row {
-                if let Some(b) = bin(s) {
-                    chan[b] += 1;
-                }
-            }
-        } else {
-            for p in row.chunks_exact(channels) {
-                for (chan, &s) in bins.iter_mut().zip(&p[..cc]) {
-                    if let Some(b) = bin(s) {
-                        chan[b] += 1;
-                    }
-                }
-            }
+    let take = |mut acc: A, row: &[T]| {
+        for p in row.chunks_exact(channels) {
+            px(&mut acc, p);
         }
-        bins
-    };
-    let merge = |mut a: Vec<Vec<u32>>, b: Vec<Vec<u32>>| {
-        for (ca, cb) in a.iter_mut().zip(&b) {
-            merge_hist(ca, cb);
-        }
-        a
+        acc
     };
     if rows * w >= PAR_MIN_SCAN_PX {
         v.par_chunks(row_len)
             .with_min_len(scan_band(rows))
-            .fold(empty, take)
-            .reduce(empty, merge)
+            .fold(&empty, take)
+            .reduce(&empty, &merge)
     } else {
         v.chunks(row_len).fold(empty(), take)
     }
 }
 
-impl FrameData {
-    /// Per-channel histogram binned across the true [min, max] extent.
-    pub fn histogram_display(&self, nbins: usize) -> HistData {
-        let cc = self.color_channels();
-        let w = self.size[0];
-        let (min, max) = self.value_extent();
-        let span = (max - min).max(f32::MIN_POSITIVE);
-        let last = (nbins - 1) as f32;
+/// The Rec. 709 luminance of an RGB(A) pixel.
+#[inline]
+fn luminance<T: Sample>(p: &[T]) -> f32 {
+    0.2126 * p[0].to_f32() + 0.7152 * p[1].to_f32() + 0.0722 * p[2].to_f32()
+}
 
-        // A sample's bin. For the integer types every value in `[min, max]` is
-        // binned once, up front, into a table the scan then indexes — the same
-        // expression, so the same bins, without a division per sample.
-        let bin_of = |s: f32| ((((s - min) / span) * last) as usize).min(nbins - 1);
-        let (lo, hi) = (min.max(0.0) as usize, max.max(0.0) as usize);
-        // `u16` entries keep a 16-bit image's table at 128 KiB, in cache.
-        let table = || -> Vec<u16> { (lo..=hi).map(|s| bin_of(s as f32) as u16).collect() };
-        let at = |t: &[u16], s: usize| t.get(s.wrapping_sub(lo)).map(|&b| b as usize);
-        let ch = self.channels;
-        let bins = match &self.samples {
-            Samples::U8(v) if nbins <= 1 << 16 => {
-                let t = table();
-                bin_rows(v, w, ch, cc, nbins, |s| at(&t, s as usize))
-            }
-            Samples::U16(v) if nbins <= 1 << 16 => {
-                let t = table();
-                bin_rows(v, w, ch, cc, nbins, |s| at(&t, s as usize))
-            }
-            Samples::U8(v) => bin_rows(v, w, ch, cc, nbins, |s| Some(bin_of(s as f32))),
-            Samples::U16(v) => bin_rows(v, w, ch, cc, nbins, |s| Some(bin_of(s as f32))),
-            Samples::F32(v) => bin_rows(v, w, ch, cc, nbins, |s| (!s.is_nan()).then(|| bin_of(s))),
+fn merge_counts(mut a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
+    merge_hist(&mut a, &b);
+    a
+}
+
+impl FrameData {
+    /// The display-level histogram behind the Transformations histogram and the
+    /// LUT editor (`crate::histo::LevelHist`): the samples of a single-channel
+    /// frame, the Rec. 709 luminance of a colour one. An integer frame gets one
+    /// bin per value (exact through any curve); a float frame
+    /// [`FLOAT_BINS`](crate::histo::FLOAT_BINS) over its **finite** extent, NaN
+    /// and ±∞ left out. `None` when no finite sample remains.
+    ///
+    /// A typed scan of the native slice (no per-sample `match`), held to the
+    /// per-sample formula by `the_level_histogram_matches_the_per_sample_formula`.
+    pub fn level_histogram(&self) -> Option<crate::histo::LevelHist> {
+        match &self.samples {
+            Samples::U8(v) => self.level_histogram_int(v),
+            Samples::U16(v) => self.level_histogram_int(v),
+            Samples::F32(v) => self.level_histogram_float(v),
+        }
+    }
+
+    /// [`level_histogram`](Self::level_histogram) of an integer frame: one bin
+    /// per value of the type, trimmed to the values present.
+    fn level_histogram_int<T: Sample>(&self, v: &[T]) -> Option<crate::histo::LevelHist> {
+        let n = self.max_possible() as usize + 1;
+        let (w, ch) = (self.size[0], self.channels);
+        let empty = || vec![0u32; n];
+        let counts = if self.color_channels() == 1 {
+            fold_pixels(
+                v,
+                w,
+                ch,
+                empty,
+                |b, p| b[p[0].to_u32() as usize] += 1,
+                merge_counts,
+            )
+        } else {
+            fold_pixels(
+                v,
+                w,
+                ch,
+                empty,
+                |b, p| b[(luminance(p).round() as usize).min(n - 1)] += 1,
+                merge_counts,
+            )
         };
-        HistData {
-            bins,
+        let counts: Vec<u64> = counts.into_iter().map(u64::from).collect();
+        crate::histo::LevelHist::from_integer_counts(&counts, self.max_possible() as f32)
+    }
+
+    /// [`level_histogram`](Self::level_histogram) of a float frame: the finite
+    /// extent first, then [`FLOAT_BINS`](crate::histo::FLOAT_BINS) over it.
+    fn level_histogram_float(&self, v: &[f32]) -> Option<crate::histo::LevelHist> {
+        use crate::histo::{LevelHist, FLOAT_BINS};
+        let (w, ch) = (self.size[0], self.channels);
+        let mono = self.color_channels() == 1;
+        let level = |p: &[f32]| if mono { p[0] } else { luminance(p) };
+        let (min, max) = fold_pixels(
+            v,
+            w,
+            ch,
+            || (f32::INFINITY, f32::NEG_INFINITY),
+            |e, p| {
+                let l = level(p);
+                if l.is_finite() {
+                    *e = (e.0.min(l), e.1.max(l));
+                }
+            },
+            |a, b| (a.0.min(b.0), a.1.max(b.1)),
+        );
+        if min > max {
+            return None;
+        }
+        let n = if max > min { FLOAT_BINS } else { 1 };
+        let (bins, sum) = fold_pixels(
+            v,
+            w,
+            ch,
+            || (vec![0u32; n], 0f64),
+            |(b, sum), p| {
+                let l = level(p);
+                if l.is_finite() {
+                    b[LevelHist::float_bin(l, min, max, n)] += 1;
+                    *sum += l as f64;
+                }
+            },
+            |(a, sa), (b, sb)| (merge_counts(a, b), sa + sb),
+        );
+        let bins: Vec<u64> = bins.into_iter().map(u64::from).collect();
+        let total: u64 = bins.iter().sum();
+        Some(LevelHist {
             min,
             max,
-            mono: cc == 1,
-        }
+            step: LevelHist::float_step(min, max, n),
+            bins,
+            integer: false,
+            total,
+            mean: sum / total as f64,
+            dtype_max: None,
+        })
     }
 
     /// Min/max of the colour samples within the pixel rectangle
@@ -443,24 +495,53 @@ impl FrameData {
 mod tests {
     use super::*;
 
-    /// The typed, table-driven histogram bins exactly as the per-sample float
-    /// expression does: every sample type, narrow and full ranges, alpha
-    /// excluded, NaN skipped, on both sides of the parallel split.
+    /// The typed level histogram counts exactly what the per-sample formula
+    /// does: every sample type, narrow and full ranges, alpha excluded, NaN
+    /// and ±∞ skipped, on both sides of the parallel split.
     #[test]
-    fn the_histogram_matches_the_per_sample_formula() {
-        fn naive(f: &FrameData, nbins: usize) -> Vec<Vec<u32>> {
-            let (min, max) = f.value_extent();
-            let span = (max - min).max(f32::MIN_POSITIVE);
-            let last = (nbins - 1) as f32;
+    fn the_level_histogram_matches_the_per_sample_formula() {
+        use crate::histo::{LevelHist, FLOAT_BINS};
+        fn naive(f: &FrameData) -> Option<LevelHist> {
             let (cc, v) = f.color_f32();
-            let mut bins = vec![vec![0u32; nbins]; cc];
-            for (k, s) in v.into_iter().enumerate() {
-                if !s.is_nan() {
-                    let b = ((((s - min) / span) * last) as usize).min(nbins - 1);
-                    bins[k % cc][b] += 1;
+            let levels: Vec<f32> = v
+                .chunks_exact(cc)
+                .map(|p| {
+                    if cc == 1 {
+                        p[0]
+                    } else {
+                        0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+                    }
+                })
+                .collect();
+            if !f.is_float() {
+                let mut counts = vec![0u64; f.max_possible() as usize + 1];
+                for l in levels {
+                    counts[l.round() as usize] += 1;
                 }
+                return LevelHist::from_integer_counts(&counts, f.max_possible() as f32);
             }
-            bins
+            let fin: Vec<f32> = levels.into_iter().filter(|l| l.is_finite()).collect();
+            let min = fin.iter().copied().fold(f32::INFINITY, f32::min);
+            let max = fin.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            if min > max {
+                return None;
+            }
+            let n = if max > min { FLOAT_BINS } else { 1 };
+            let mut bins = vec![0u64; n];
+            for &l in &fin {
+                bins[LevelHist::float_bin(l, min, max, n)] += 1;
+            }
+            let sum: f64 = fin.iter().map(|&l| l as f64).sum();
+            Some(LevelHist {
+                min,
+                max,
+                step: LevelHist::float_step(min, max, n),
+                total: fin.len() as u64,
+                mean: sum / fin.len() as f64,
+                bins,
+                integer: false,
+                dtype_max: None,
+            })
         }
         for (w, h) in [(9, 7), (600, 600)] {
             let n = w * h;
@@ -487,28 +568,78 @@ mod tests {
                         ch,
                         Samples::F32(
                             (0..k)
-                                .map(|i| {
-                                    if i % 7 == 2 {
-                                        f32::NAN
-                                    } else {
-                                        (i as f32).sin() * 3.0
-                                    }
+                                .map(|i| match i % 7 {
+                                    2 => f32::NAN,
+                                    5 => f32::INFINITY,
+                                    _ => (i as f32).sin() * 3.0,
                                 })
                                 .collect(),
                         ),
                     ),
                 ];
                 for f in &frames {
-                    for nbins in [2, 256, 4096] {
-                        assert_eq!(
-                            f.histogram_display(nbins).bins,
-                            naive(f, nbins),
-                            "{w}x{h}x{ch} {nbins}"
-                        );
+                    let (got, want) = (f.level_histogram(), naive(f));
+                    match (&got, &want) {
+                        (Some(g), Some(n)) => {
+                            assert_eq!(
+                                (&g.bins, g.min, g.max, g.total, g.step),
+                                (&n.bins, n.min, n.max, n.total, n.step),
+                                "{w}x{h}x{ch}"
+                            );
+                            assert!((g.mean - n.mean).abs() <= 1e-6 * n.mean.abs().max(1.0));
+                        }
+                        _ => assert_eq!(got.is_none(), want.is_none(), "{w}x{h}x{ch}"),
                     }
                 }
             }
         }
+    }
+
+    /// The level histogram: one bin per value on an integer frame, NaN / ±∞
+    /// left out of a float one, nothing at all when no finite sample remains,
+    /// and the parallel scan bin-for-bin equal to the serial one.
+    #[test]
+    fn level_histogram_edge_cases() {
+        let f = FrameData::new([4, 1], 1, Samples::U16(vec![500, 502, 502, 65535]));
+        let h = f.level_histogram().unwrap();
+        assert_eq!((h.min, h.max, h.step, h.total), (500.0, 65535.0, 1.0, 4));
+        assert_eq!((h.bins[0], h.bins[2]), (1, 2));
+        assert_eq!(h.dtype_max, Some(65535.0));
+
+        let nan = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        let f = FrameData::new([5, 1], 1, Samples::F32([&nan[..], &[0.25, 0.75]].concat()));
+        let h = f.level_histogram().unwrap();
+        assert_eq!((h.min, h.max, h.total, h.mean), (0.25, 0.75, 2, 0.5));
+        assert!(!h.integer && h.dtype_max.is_none());
+        assert!(FrameData::new([3, 1], 1, Samples::F32(nan.to_vec()))
+            .level_histogram()
+            .is_none());
+        // A constant float frame: one bin.
+        let h = FrameData::new([2, 1], 1, Samples::F32(vec![3.0, 3.0]))
+            .level_histogram()
+            .unwrap();
+        assert_eq!((h.bins.len(), h.step, h.is_constant()), (1, 0.0, true));
+
+        // Colour: luminance, rounded on an integer frame.
+        let f = FrameData::new([1, 1], 3, Samples::U8(vec![255, 255, 255]));
+        assert_eq!(f.level_histogram().unwrap().min, 255.0);
+
+        // Big enough to take the parallel path: equal to the serial count.
+        let side = 600; // 360 000 px > PAR_MIN_SCAN_PX
+        let v: Vec<u16> = (0..side * side)
+            .map(|i| ((i * 7919) % 4000) as u16)
+            .collect();
+        let h = FrameData::new([side, side], 1, Samples::U16(v.clone()))
+            .level_histogram()
+            .unwrap();
+        let mut want = vec![0u64; 65536];
+        for s in v {
+            want[s as usize] += 1;
+        }
+        assert_eq!(
+            h,
+            crate::histo::LevelHist::from_integer_counts(&want, 65535.0).unwrap()
+        );
     }
 
     /// Region statistics cover only the selected pixels: mean/std/min/max and
@@ -653,24 +784,34 @@ mod tests {
         FrameData::new([DIM, DIM], 3, Samples::U16(v))
     }
 
-    /// The whole-image histogram — and the value extent it is binned across —
-    /// must come out identical however many ways rayon splits the scan. One
-    /// thread is the serial fold; wider splits merge per-band accumulators, and
-    /// integer counts make that merge exact.
+    /// The level histogram — and the extent it is binned across — must come out
+    /// identical however many ways rayon splits the scan. One thread is the
+    /// serial fold; wider splits merge per-band accumulators, and integer counts
+    /// make that merge exact (the float path's extent merge is min/max, its mean
+    /// is compared loosely).
     #[test]
     fn histogram_is_independent_of_the_split() {
         let f = rgb_frame();
-        let at = |t| {
-            let h = with_threads(t, || f.histogram_display(256));
-            (h.bins, h.min, h.max)
-        };
+        let at = |t| with_threads(t, || f.level_histogram()).unwrap();
         let serial = at(1);
-        // Every sample counted exactly once, per channel.
-        for chan in &serial.0 {
-            assert_eq!(chan.iter().sum::<u32>(), (DIM * DIM) as u32);
-        }
+        // Every pixel counted exactly once.
+        assert_eq!(serial.total, (DIM * DIM) as u64);
         for threads in [2, 3, 4, 8] {
             assert_eq!(at(threads), serial, "{threads} threads");
+        }
+        let v: Vec<f32> = (0..DIM * DIM)
+            .map(|i| ((i * 7919) % 1000) as f32 * 0.37)
+            .collect();
+        let g = FrameData::new([DIM, DIM], 1, Samples::F32(v));
+        let at = |t| with_threads(t, || g.level_histogram()).unwrap();
+        let serial = at(1);
+        for threads in [2, 4, 8] {
+            let h = at(threads);
+            assert_eq!(
+                (&h.bins, h.min, h.max),
+                (&serial.bins, serial.min, serial.max)
+            );
+            assert!((h.mean - serial.mean).abs() < 1e-9 * serial.mean.abs().max(1.0));
         }
     }
 

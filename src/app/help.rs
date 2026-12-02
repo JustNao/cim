@@ -54,12 +54,11 @@ impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
         egui::Window::new(format!("❓ {}", t!("help.title")))
-            .open(&mut open)
             .default_pos(window_pos(ctx, 620.0))
             .resizable(true)
             .default_width(620.0)
             .default_height(560.0)
-            .show(ctx, |ui| {
+            .show_closable(ctx, &mut open, |ui| {
                 ui.horizontal(|ui| {
                     if ui
                         .button(t!("help.reload"))

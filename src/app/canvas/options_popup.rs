@@ -2,7 +2,8 @@
 //! window whose contents track the currently selected pane (`current`), split
 //! into a **Visualization** group (LUT + options, RC/details, Overlay) and a
 //! **Geometry** group (rotation), each collapsible and each with its own "Sync"
-//! toggle, plus the pane histogram always shown at the bottom.
+//! toggle, plus the pane histogram always shown at the bottom (`hist_lut`,
+//! with the LUT editor docked beside the panel).
 //! `draw_tone_options` is THE place to add a tone knob (grow the mode's
 //! `ToneOptions` sub-struct, add a row, read it in `stage`/`tone_sig`).
 
@@ -22,10 +23,9 @@ impl CimApp {
         // toolbar toggle has a visible effect.
         if self.panes.is_empty() {
             egui::Window::new(t!("transform.title"))
-                .open(&mut open)
                 .default_pos(window_pos(ctx, 290.0))
                 .resizable(false)
-                .show(ctx, |ui| {
+                .show_closable(ctx, &mut open, |ui| {
                     ui.label(t!("transform.no_media"));
                 });
             self.show_transform = open;
@@ -98,8 +98,6 @@ impl CimApp {
 
         // Histogram of this pane's current frame.
         self.ensure_pane_histogram(idx);
-        let f = self.frame_disp(idx);
-        let have_hist = self.panes[idx].hist.as_ref().map(|h| h.key) == Some((pane_id, f));
 
         // Whether a group's Sync toggle was flipped this frame — if so, skip that
         // group's edit writeback so enabling sync makes the pane *adopt* the shared
@@ -109,7 +107,6 @@ impl CimApp {
         let mut geo_sync_changed = false;
 
         let shown = egui::Window::new(t!("transform.title"))
-            .open(&mut open)
             // Centered on first appearance each run (position then sticks for the
             // session; not persisted across runs — see `persist_egui_memory`).
             .default_pos(window_pos(ctx, 290.0))
@@ -119,7 +116,7 @@ impl CimApp {
             .scroll(false)
             .resizable([true, false])
             .default_width(290.0)
-            .show(ctx, |ui| {
+            .show_closable(ctx, &mut open, |ui| {
                 // The current media's name, so it's clear which pane the panel
                 // is acting on (it follows the selection).
                 ui.label(
@@ -306,14 +303,14 @@ impl CimApp {
                     }
                 });
 
-                // ---- Geometry group (collapsed by default) -------------------
+                // ---- Geometry group (open by default) ------------------------
                 let geo_id = ui.make_persistent_id("cim_transform_geometry");
                 let mut geo_title_clicked = false;
                 let mut geo_header =
                     egui::collapsing_header::CollapsingState::load_with_default_open(
                         ui.ctx(),
                         geo_id,
-                        false,
+                        true,
                     )
                     .show_header(ui, |ui| {
                         // Clicking the group *name* (not just the triangle) toggles it.
@@ -427,16 +424,7 @@ impl CimApp {
 
                 // ---- Histogram (always visible, at the bottom) ---------------
                 ui.separator();
-                ui.strong(t!("transform.histogram"));
-                if have_hist {
-                    self.draw_histogram(ui, idx, contrast, &mut tone);
-                } else {
-                    ui.label(
-                        egui::RichText::new(t!("transform.frame_not_loaded"))
-                            .weak()
-                            .small(),
-                    );
-                }
+                self.draw_hist_section(ui, idx, contrast, &mut tone);
             });
         self.show_transform = open;
 
@@ -518,9 +506,19 @@ impl CimApp {
         // The operator-parameters panel docks beside this one — drawn after the
         // writeback above, so its own edits aren't overwritten by it. Not while
         // the panel is collapsed or closed.
-        if self.op_panel.show && self.show_transform {
+        // The LUT editor docks beside both (to the right of the operator panel
+        // when that one is open too).
+        if self.show_transform {
             if let Some(r) = shown.filter(|r| r.inner.is_some()) {
-                self.draw_op_params_window(ctx, r.response.rect, idx);
+                let mut anchor = r.response.rect;
+                if self.op_panel.show {
+                    if let Some(op) = self.draw_op_params_window(ctx, anchor, idx) {
+                        anchor = anchor.union(op);
+                    }
+                }
+                if self.config.lut_editor {
+                    self.draw_lut_editor_window(ctx, anchor, idx);
+                }
             }
         }
     }

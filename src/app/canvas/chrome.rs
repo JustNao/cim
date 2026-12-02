@@ -440,7 +440,7 @@ impl CimApp {
             Pos2::new(text_rect.min.x - 4.0, header.min.y + 3.0),
             Pos2::new(text_rect.max.x, header.max.y - 3.0),
         );
-        ui.painter().rect_filled(bg, 2.0, Color32::WHITE);
+        ui.painter().rect_filled(bg, 0.0, Color32::WHITE);
         let resp = ui
             .scope(|ui| {
                 // The caret is drawn in the theme's (light) cursor colour, which

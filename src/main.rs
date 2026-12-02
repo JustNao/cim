@@ -9,6 +9,7 @@ mod debug;
 mod decoder;
 mod export;
 mod gpu;
+mod histo;
 mod imageproc;
 mod media;
 mod offsets;

@@ -4,6 +4,8 @@
 mod ab;
 mod chrome;
 mod compute_ui;
+mod hist_lut;
+pub(crate) use hist_lut::{close_button, LutState};
 mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::{tunable_op, OpPanel};
@@ -138,7 +140,7 @@ impl CimApp {
             );
             let pos = Pos2::new(area.center().x - galley.size().x / 2.0, area.top() + 12.0);
             let bg = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(10.0, 6.0));
-            painter.rect_filled(bg, 4.0, Color32::from_black_alpha(200));
+            painter.rect_filled(bg, 0.0, Color32::from_black_alpha(200));
             painter.galley(pos, galley, TEXT_DEFAULT);
             return;
         }
