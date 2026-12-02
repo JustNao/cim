@@ -280,14 +280,22 @@ impl CimApp {
         // Tab handling below), so `wants_keyboard_input` is true only for genuine
         // text editors.
         if !ctx.wants_keyboard_input() {
-            for action in Action::all() {
-                if let Some(chord) = self.config.keybindings.chord_for(action) {
-                    // Exact modifier match, so `R` and `Ctrl+R` stay distinct.
-                    // Once per press, so presses queued behind a slow frame
-                    // aren't merged into one.
-                    for _ in 0..ctx.input(|i| chord.presses(i)) {
-                        self.apply_action(action, ctx);
-                    }
+            // Exact modifier match, so `R` and `Ctrl+R` stay distinct. Once
+            // per press, so presses queued behind a slow frame aren't merged
+            // into one. Collected first (one input lock, nothing allocated on a
+            // frame with no shortcut), then applied.
+            let fired: Vec<(Action, usize)> = ctx.input(|i| {
+                self.config
+                    .keybindings
+                    .bound()
+                    .iter()
+                    .map(|&(a, c)| (a, c.presses(i)))
+                    .filter(|&(_, n)| n > 0)
+                    .collect()
+            });
+            for (action, n) in fired {
+                for _ in 0..n {
+                    self.apply_action(action, ctx);
                 }
             }
         }
