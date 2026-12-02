@@ -94,10 +94,12 @@ pub fn level_for(native: [usize; 2], budget: usize) -> u32 {
 /// The decode target for `native` under `budget` — `None` when it already fits
 /// (decode whole), else the reduced level's size.
 fn target_for(native: [usize; 2], budget: usize) -> Option<[usize; 2]> {
-    match level_for(native, budget) {
-        0 => None,
-        l => Some(level_size(native, l)),
-    }
+    target_at(native, level_for(native, budget))
+}
+
+/// The decode target for `native` at `level`: whole at 0.
+fn target_at(native: [usize; 2], level: u32) -> Option<[usize; 2]> {
+    (level > 0).then(|| level_size(native, level))
 }
 
 /// Never reduce past this, however small the budget — beyond it the image is a
@@ -231,7 +233,7 @@ pub(super) fn open_jp2(path: &Path, name: String) -> Result<(FrameData, Jp2Cache
     let data = read_file(path)?;
     let native = probe_native(&data, path)?;
     let level = level_for(native, budget_px());
-    let frame = decode_jp2_bytes(&data, path, target_for(native, budget_px()))?;
+    let frame = decode_jp2_bytes(&data, path, target_at(native, level))?;
     Ok((
         frame,
         Jp2Cache {
@@ -254,7 +256,7 @@ pub(super) fn relevel(cache: &mut Jp2Cache, budget: usize) -> Result<Option<Fram
     let frame = decode_jp2_bytes(
         &cache.bytes,
         Path::new(&cache.base_name),
-        target_for(cache.native, budget),
+        target_at(cache.native, level),
     )?;
     cache.level = level;
     Ok(Some(frame))

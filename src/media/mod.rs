@@ -5,7 +5,8 @@
 //! 8-bit RGBA needed for display is derived on demand (see `render.rs`).
 //!
 //! Decoding runs on the background pool (see `decoder.rs`), so the pieces that
-//! pool needs are exposed here: a stateless [`decode_tiff_page`] plus cache
+//! pool needs are exposed here: the decode requests ([`Media::decode_job`]),
+//! the persistent readers ([`SeqReader`], [`VideoReader`]) and the cache
 //! accessors ([`Media::resident`] / [`Media::insert`]).
 
 mod fastscan;

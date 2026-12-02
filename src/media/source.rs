@@ -372,8 +372,6 @@ pub struct ConcatSeq {
 }
 
 impl Media {
-    /// Wrap an in-memory frame as an always-resident still (e.g. a computed
-    /// image). Not backed by a file.
     /// An empty generated sequence of `len` frames at `size` (see
     /// [`ComputedSeq`]); frames arrive through [`Self::insert`].
     pub fn computed(name: String, size: [usize; 2], len: usize) -> Media {
@@ -407,6 +405,8 @@ impl Media {
         }
     }
 
+    /// Wrap an in-memory frame as an always-resident still (e.g. a computed
+    /// image). Not backed by a file.
     pub fn still(name: String, frame: FrameData) -> Media {
         let hi_depth = frame.hi_depth();
         Media::Still(Still {
