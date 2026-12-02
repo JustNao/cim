@@ -837,6 +837,20 @@ impl Media {
         }
     }
 
+    /// A counter that moves whenever a frame is inserted or evicted — so "has
+    /// anything in memory changed?" is one comparison. Only comparable within
+    /// the same `Media` (a fresh one starts again at 0); a still never changes.
+    pub fn residency(&self) -> u64 {
+        match self {
+            Media::Still(_) => 0,
+            Media::TiffSeq(t) => t.frames.residency,
+            Media::FileSeq(f) => f.frames.residency,
+            Media::ConcatSeq(c) => c.frames.residency,
+            Media::Video(v) => v.frames.residency,
+            Media::Computed(c) => c.frames.residency,
+        }
+    }
+
     pub fn resident_count(&self) -> usize {
         match self {
             Media::Still(_) => 1,
