@@ -623,14 +623,15 @@ impl ExportPane {
     /// Borrow the read-only slice of this pane the compositor samples through.
     /// Cheap (a few copies plus two slice borrows), so it can be taken per call.
     fn sampler(&self) -> PaneSampler<'_> {
+        let rotation = self.rotation
+            + self
+                .raw_idx
+                .and_then(|i| self.dai_rotation.get(i))
+                .copied()
+                .unwrap_or(0.0);
         PaneSampler {
             view: self.view,
-            rotation: self.rotation
-                + self
-                    .raw_idx
-                    .and_then(|i| self.dai_rotation.get(i))
-                    .copied()
-                    .unwrap_or(0.0),
+            unrotation: (rotation != 0.0).then(|| (-rotation).sin_cos()),
             cur_display: self.cur_display.as_deref(),
             cur_wide: self.cur_wide.as_deref(),
             cur_origin: self.cur_origin,
@@ -657,7 +658,9 @@ impl ExportPane {
 /// plain-data fields is what lets the pixels split.
 struct PaneSampler<'a> {
     view: ViewTransform,
-    rotation: f32,
+    /// `sin_cos` of the inverse display rotation, `None` when unrotated —
+    /// taken once here rather than for every output pixel.
+    unrotation: Option<(f32, f32)>,
     cur_display: Option<&'a [u8]>,
     cur_wide: Option<&'a [u16]>,
     cur_origin: [usize; 2],
@@ -678,13 +681,12 @@ impl PaneSampler<'_> {
     /// rotating it by `-rotation` about the image centre. Mirrors the live view's
     /// `rot_screen_to_img`.
     fn unrotate(&self, ip: Vec2) -> Vec2 {
-        if self.rotation == 0.0 {
+        let Some((s, c)) = self.unrotation else {
             return ip;
-        }
+        };
         let [w, h] = self.cur_size;
         let center = Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
         let d = ip - center;
-        let (s, c) = (-self.rotation).sin_cos();
         center + Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c)
     }
 
