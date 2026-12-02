@@ -2982,6 +2982,17 @@ media / pinning an unsynced one / not dividing by zero. The parity/equivalence t
 the net that guards the unified `render_display` / `percentile_rect_*` / `tone::*`
 paths (§7, §10).
 
+The typed scans are held to their per-sample originals: `the_extent_scan_matches_a_naive_fold`
+and `the_histogram_matches_the_per_sample_formula` (every sample type, alpha, NaN, both sides
+of the parallel split — the histogram's integer bin table is the same expression evaluated once
+per value). The app-level ones: `a_scale_change_tears_down_what_the_old_frames_built` (the one
+`frames_changed` teardown moves `render_gen`, which rejects renders and decodes in flight),
+`a_binary_pane_fills_as_its_inputs_land` (the Add/Sub fill skips itself while nothing in memory
+moved, and resumes when it does), `pane_flags_round_trip_through_the_view_command`,
+`quoted_args_split_back_whole`, `default_bindings_are_unique`,
+`bucketed_matching_picks_what_an_exhaustive_search_does` (DAI), and
+`a_full_layout_shorter_than_discovery_is_refused`.
+
 The network-mount read path (§15) is guarded the same way — by equivalence, since every
 change there is meant to alter *only* the shape of the I/O: **strip-run coalescing**
 assembles the same bytes however a page's strips split into runs (contiguous, disjoint,
