@@ -488,6 +488,16 @@ impl FastScan {
         })
     }
 
+    /// Pin page `idx` of this file: `last` when it is for that page and still
+    /// validates against the file as it is now (two header reads — the in-place
+    /// overwrite case), else a fresh walk of the chain to it.
+    fn anchor(&mut self, idx: usize, last: Option<&PageAnchor>) -> Result<PageAnchor, String> {
+        match last.filter(|a| a.pins(&self.path, idx)) {
+            Some(a) if self.still_anchored(a) => Ok(a.clone()),
+            _ => self.walk_to(idx),
+        }
+    }
+
     /// Whether `a` still describes the same page of this (re-opened, possibly
     /// rewritten) file — see [`PageAnchor`] for what that guarantee rests on.
     fn still_anchored(&mut self, a: &PageAnchor) -> bool {
@@ -1103,10 +1113,7 @@ pub fn fast_jump_to_file(
         Ok(Some(frame)) => Some(frame),
         _ => {
             let mut scan = FastScan::open_header(&files[at])?;
-            let a = match last.filter(|a| a.pins(&files[at], page) && scan.still_anchored(a)) {
-                Some(a) => a.clone(),
-                None => scan.walk_to(page)?,
-            };
+            let a = scan.anchor(page, last)?;
             let frame = scan.decode_ifd(&a.ifd);
             anchor = Some(a);
             frame
@@ -1154,10 +1161,7 @@ pub fn offset_jump(
         return Err("offset jump only applies to a single multi-page TIFF".into());
     };
     let mut scan = FastScan::open_header_from(&t.path, t.entry.origin)?;
-    let anchor = match last.filter(|a| a.pins(&t.path, target) && scan.still_anchored(a)) {
-        Some(a) => a.clone(),
-        None => scan.walk_to(target)?,
-    };
+    let anchor = scan.anchor(target, last)?;
     t.frames.note_len_to(target + 1);
     if let Some(frame) = scan.decode_ifd(&anchor.ifd) {
         t.frames.insert(target, Arc::new(frame));
