@@ -344,11 +344,7 @@ fn decode_source(
         }
         ExportSource::Scaled { inner, size } => {
             let f = decode_source(inner, idx, reader, cur_file)?;
-            Some(if f.size == *size {
-                f
-            } else {
-                Arc::new(f.resample_nearest(*size))
-            })
+            Some(FrameData::fitted(f, Some(*size)))
         }
     }
 }
