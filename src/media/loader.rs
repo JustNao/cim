@@ -14,7 +14,7 @@ use anyhow::{anyhow, Context, Result};
 use tiff::decoder::{Decoder, DecodingResult};
 use tiff::ColorType;
 
-use super::source::{ConcatSeq, FileSeq, Media, SeqCache, Still, TiffEntry, TiffSeq};
+use super::source::{ConcatSeq, FileSeq, Media, SeqCache, TiffEntry, TiffSeq};
 use super::{Format, FrameData, Samples};
 
 /// Open any supported file as a `Media`. A TIFF reads only its first header
@@ -72,15 +72,7 @@ fn warm_bounds(media: &Media, idx: usize) {
 }
 
 fn open_still(path: &Path, name: String) -> Result<Media> {
-    let frame = decode_still_frame(path)?;
-    let hi_depth = frame.hi_depth();
-    Ok(Media::Still(Still {
-        name,
-        frame: Arc::new(frame),
-        hi_depth,
-        jp2: None,
-        native: None,
-    }))
+    Ok(Media::still(name, decode_still_frame(path)?))
 }
 
 /// A JPEG 2000 still: decoded at the level the detail budget allows, holding on

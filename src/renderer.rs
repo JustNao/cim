@@ -224,8 +224,9 @@ impl Worker {
     /// The heavy part, run on a pane's worker thread: build the display RGBA (LUT
     /// render) and, for a single-channel 16-bit frame with the proprietary library
     /// loaded, apply the tone operators on a 16-bit render before downscaling to 8
-    /// bits. Mirrors the live path in `app::decode::prepare` and the export path in
-    /// `export::ensure_frame` so all three match pixel-for-pixel.
+    /// bits — through `PaneOps::render_display`, the one render tail the live
+    /// synchronous path and the export also call, so all three match
+    /// pixel-for-pixel.
     fn render(&mut self, job: RenderJob) -> RenderDone {
         let native = job.data.size;
         let mut pixels = Vec::new();
