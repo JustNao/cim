@@ -545,19 +545,10 @@ fn vram_budget(gpu: &GpuContext) -> u64 {
 mod tests {
     use super::*;
     use crate::media::ToneLut;
-    use std::sync::Arc;
 
-    /// A device for the GPU tests, or `None` where there is no adapter at all —
-    /// a headless CI box, or this project's own sandbox. Every test below opens
-    /// with a skip on `None` rather than failing, because "no GPU here" is a
-    /// supported state of the product, not a broken test run.
-    ///
-    /// Software adapters (lavapipe) are accepted: they execute the real kernels,
-    /// which is what these tests are checking, and are the only way this file
-    /// gets covered on a machine without a card.
-    fn gpu() -> Option<Arc<GpuContext>> {
-        GpuContext::new_standalone(true)
-    }
+    /// Every test below opens with a skip when there is no adapter rather than
+    /// failing: "no GPU here" is a supported state of the product.
+    use crate::gpu::test_gpu as gpu;
 
     macro_rules! gpu_or_skip {
         () => {
@@ -604,13 +595,16 @@ mod tests {
         }
     }
 
-    /// The integer paths must be **bit-identical** to the CPU render, not close:
+    /// The lookup paths must be **bit-identical** to the CPU render, not close:
     /// they index the very table the CPU built, so any difference is a bug in
     /// the fetch/pack arithmetic. Covers both sample widths, mono and RGB, an
     /// odd width (so the 16×16 tile bounds check and the padded row stride are
-    /// both exercised), a single row, and the degenerate `lo >= hi` windows.
+    /// both exercised), a single row, and the degenerate `lo >= hi` windows —
+    /// then the Colormap tone (the CPU's own per-value RGB table), and masks,
+    /// which render pure black/white at any window (folded into the table for
+    /// integers, applied before the linear map for floats).
     #[test]
-    fn integer_tone_map_matches_cpu_exactly() {
+    fn lookup_tone_maps_match_cpu_exactly() {
         let gpu = gpu_or_skip!();
         // 8-bit mono at an odd width, 16-bit mono, 16-bit RGB, a 1-row frame,
         // and a 4-channel frame (whose alpha the render ignores).
@@ -653,54 +647,36 @@ mod tests {
                 "case {i}"
             );
         }
-    }
 
-    /// A boolean mask renders pure black/white on the GPU too — for integer
-    /// samples because the rule is folded into the uploaded table, and for
-    /// floats because the shader applies it before the linear map. Checked at a
-    /// tone window that would otherwise map the values to something else.
-    #[test]
-    fn mask_tone_map_matches_cpu_exactly() {
-        let gpu = gpu_or_skip!();
-        let bits: Vec<u8> = (0..24 * 8).map(|i| u8::from(i % 3 == 0)).collect();
-        let u8_mask = FrameData::new_mask([24, 8], 1, Samples::U8(bits.clone()));
-        let u16_mask = FrameData::new_mask(
-            [24, 8],
-            1,
-            Samples::U16(bits.iter().map(|&b| b as u16).collect()),
-        );
-        let f32_mask = FrameData::new_mask(
-            [24, 8],
-            1,
-            Samples::F32(bits.iter().map(|&b| b as f32).collect()),
-        );
-        for frame in [&u8_mask, &u16_mask, &f32_mask] {
-            let tone = plain(1000.0, 2000.0);
-            assert_eq!(gpu_render(&gpu, frame, tone), cpu_render(frame, tone));
+        let colormap = Tone {
+            curve: crate::curve::Curve::linear(10.0, 40000.0),
+            palette: Some(crate::palette::Palette::Viridis),
+        };
+        for frame in [&mono8, &mono16] {
+            assert_eq!(
+                gpu_render(&gpu, frame, colormap),
+                cpu_render(frame, colormap),
+                "colormap {:?}",
+                frame.size
+            );
         }
-    }
 
-    /// The Colormap tone: an integer source indexes the CPU's own per-value RGB
-    /// table, so it too must match exactly.
-    #[test]
-    fn colormap_tone_map_matches_cpu_exactly() {
-        let gpu = gpu_or_skip!();
-        let pal = crate::palette::Palette::Viridis;
-        let u8f = FrameData::new(
-            [31, 5],
-            1,
-            Samples::U8((0..31 * 5).map(|i| i as u8).collect()),
-        );
-        let u16f = FrameData::new(
-            [31, 5],
-            1,
-            Samples::U16((0..31 * 5).map(|i| (i * 397) as u16).collect()),
-        );
-        for frame in [&u8f, &u16f] {
-            let tone = Tone {
-                curve: crate::curve::Curve::linear(10.0, 40000.0),
-                palette: Some(pal),
-            };
+        let bits: Vec<u8> = (0..24 * 8).map(|i| u8::from(i % 3 == 0)).collect();
+        let masks = [
+            FrameData::new_mask([24, 8], 1, Samples::U8(bits.clone())),
+            FrameData::new_mask(
+                [24, 8],
+                1,
+                Samples::U16(bits.iter().map(|&b| b as u16).collect()),
+            ),
+            FrameData::new_mask(
+                [24, 8],
+                1,
+                Samples::F32(bits.iter().map(|&b| b as f32).collect()),
+            ),
+        ];
+        for frame in &masks {
+            let tone = plain(1000.0, 2000.0);
             assert_eq!(gpu_render(&gpu, frame, tone), cpu_render(frame, tone));
         }
     }

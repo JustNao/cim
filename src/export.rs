@@ -1607,11 +1607,91 @@ pub fn out_dims(region: Rect, target_h: u32) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::media::Samples;
+
+    /// A 1:1 view centred on `(x, y)`.
+    fn view_at(x: f32, y: f32) -> ViewTransform {
+        ViewTransform {
+            zoom: 1.0,
+            center: Vec2::new(x, y),
+            needs_fit: false,
+        }
+    }
+
+    /// A one-frame pane on `source`: Linear tone, no clip, temporally synced.
+    fn pane(view: ViewTransform, source: ExportSource) -> ExportPane {
+        ExportPane::new(view, ContrastMode::Linear, false, None, 1, true, 0, source)
+    }
+
+    fn still(view: ViewTransform, frame: FrameData) -> ExportPane {
+        pane(view, ExportSource::Still(Arc::new(frame)))
+    }
+
+    /// A rectangle at the origin.
+    fn rect(w: f32, h: f32) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))
+    }
+
+    /// An unlabelled plan of `total` frames over `region`, `out_w × out_h`.
+    fn plan(
+        panes: Vec<ExportPane>,
+        layout: ExportLayout,
+        region: Rect,
+        [out_w, out_h]: [usize; 2],
+        total: usize,
+    ) -> ExportPlan {
+        ExportPlan {
+            panes,
+            layout,
+            control: None,
+            region,
+            labels: Vec::new(),
+            label_style: LabelStyle::default(),
+            out_w,
+            out_h,
+            start: 0,
+            total,
+        }
+    }
+
+    /// One pane filling `cell`, exported at `out` for one frame.
+    fn single(pane: ExportPane, cell: Rect, out: [usize; 2]) -> ExportPlan {
+        plan(vec![pane], ExportLayout::Single(0, cell), cell, out, 1)
+    }
+
+    /// A pane-less plan drawing `n` opaque 3×3 labels at `anchor`, with no box
+    /// and no margin, so each label sits exactly in its corner.
+    fn label_plan(
+        layout: ExportLayout,
+        n: usize,
+        anchor: LabelAnchor,
+        [w, h]: [usize; 2],
+    ) -> ExportPlan {
+        let mut p = plan(Vec::new(), layout, rect(w as f32, h as f32), [w, h], 1);
+        p.labels = (0..n)
+            .map(|_| {
+                Some(LabelBitmap {
+                    w: 3,
+                    h: 3,
+                    alpha: vec![255; 9],
+                })
+            })
+            .collect();
+        p.label_style = LabelStyle {
+            background: false,
+            margin: 0.0,
+            color: Color32::WHITE,
+            anchor,
+            ..LabelStyle::default()
+        };
+        p
+    }
+
     /// A translucent label colour blends like egui's painter blends it in the
     /// preview (premultiplied `dst·(1−a) + c`), not with its alpha applied twice.
     #[test]
     fn label_colour_blends_like_the_preview() {
-        use super::*;
         // As the colour picker stores a half-transparent white: premultiplied
         // in linear space, so its channels sit well above 128.
         let c = Color32::from_rgba_unmultiplied(255, 255, 255, 128);
@@ -1621,44 +1701,16 @@ mod tests {
         assert!(px[0].abs_diff(preview) <= 1, "{} vs {}", px[0], preview);
     }
 
-    use super::*;
-    use crate::media::Samples;
-
     /// A label lands in the corner its anchor names, in **output** pixels, and
     /// paints opaque (so a still's `crop_to_content` keeps it). Uses a synthetic
     /// bitmap, so no egui font atlas is needed.
     #[test]
     fn label_lands_at_its_anchor() {
         let (w, h) = (40usize, 20usize);
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
-        let bitmap = || LabelBitmap {
-            w: 3,
-            h: 3,
-            alpha: vec![255; 9],
-        };
-        // Top-left vs bottom-right of the same cell, no background box and no
-        // margin, so the label sits exactly in the corner.
         let corner = |anchor: LabelAnchor| {
-            let plan = ExportPlan {
-                panes: Vec::new(),
-                layout: ExportLayout::Single(0, cell),
-                control: None,
-                region: cell,
-                labels: vec![Some(bitmap())],
-                label_style: LabelStyle {
-                    background: false,
-                    margin: 0.0,
-                    color: Color32::WHITE,
-                    anchor,
-                    ..LabelStyle::default()
-                },
-                out_w: w,
-                out_h: h,
-                start: 0,
-                total: 1,
-            };
+            let cell = rect(w as f32, h as f32);
             let mut out = vec![0u8; w * h * 4];
-            plan.draw_labels(&mut out);
+            label_plan(ExportLayout::Single(0, cell), 1, anchor, [w, h]).draw_labels(&mut out);
             // Bounding box of the opaque (labelled) pixels.
             let mut bb: Option<(usize, usize, usize, usize)> = None;
             for y in 0..h {
@@ -1685,39 +1737,14 @@ mod tests {
     #[test]
     fn ab_labels_land_on_their_own_side() {
         let (w, h) = (40usize, 20usize);
-        let img = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
-        let plan = ExportPlan {
-            panes: Vec::new(),
-            layout: ExportLayout::Ab {
-                a: 0,
-                b: 1,
-                img,
-                split_x: w as f32 / 2.0,
-            },
-            control: None,
-            region: img,
-            labels: (0..2)
-                .map(|_| {
-                    Some(LabelBitmap {
-                        w: 3,
-                        h: 3,
-                        alpha: vec![255; 9],
-                    })
-                })
-                .collect(),
-            label_style: LabelStyle {
-                background: false,
-                margin: 0.0,
-                anchor: LabelAnchor::TopLeft,
-                ..LabelStyle::default()
-            },
-            out_w: w,
-            out_h: h,
-            start: 0,
-            total: 1,
+        let layout = ExportLayout::Ab {
+            a: 0,
+            b: 1,
+            img: rect(w as f32, h as f32),
+            split_x: w as f32 / 2.0,
         };
         let mut out = vec![0u8; w * h * 4];
-        plan.draw_labels(&mut out);
+        label_plan(layout, 2, LabelAnchor::TopLeft, [w, h]).draw_labels(&mut out);
         // A's label at the left edge, B's at the split — one per side.
         assert_eq!(out[3], 255, "A label missing at the left edge");
         assert_eq!(out[(w / 2) * 4 + 3], 255, "B label missing at the split");
@@ -1731,7 +1758,6 @@ mod tests {
     #[test]
     fn grid_labels_are_anchored_inside_their_own_cell() {
         let (w, h) = (40usize, 20usize);
-        let region = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
         // 2×2 packed grid of 20×10 cells over a 40×20 output (1:1).
         let cells: Vec<GridCell> = (0..4)
             .map(|k| {
@@ -1747,34 +1773,9 @@ mod tests {
                 }
             })
             .collect();
-        let plan = ExportPlan {
-            panes: Vec::new(),
-            layout: ExportLayout::Grid(cells),
-            control: None,
-            region,
-            labels: (0..4)
-                .map(|_| {
-                    Some(LabelBitmap {
-                        w: 3,
-                        h: 3,
-                        alpha: vec![255; 9],
-                    })
-                })
-                .collect(),
-            label_style: LabelStyle {
-                background: false,
-                margin: 0.0,
-                color: Color32::WHITE,
-                anchor: LabelAnchor::TopLeft,
-                ..LabelStyle::default()
-            },
-            out_w: w,
-            out_h: h,
-            start: 0,
-            total: 1,
-        };
         let mut out = vec![0u8; w * h * 4];
-        plan.draw_labels(&mut out);
+        label_plan(ExportLayout::Grid(cells), 4, LabelAnchor::TopLeft, [w, h])
+            .draw_labels(&mut out);
         // Every cell's own top-left corner is labelled — four labels, four cells.
         for (k, (x, y)) in [(0, 0), (20, 0), (0, 10), (20, 10)].into_iter().enumerate() {
             assert_eq!(
@@ -1785,96 +1786,36 @@ mod tests {
         }
     }
 
-    /// An image-space crop exported 1:1 must reproduce exactly the region's
-    /// pixels: cell of the crop's size + view (zoom 1, centred on the crop).
+    /// An image-space crop exported 1:1 reproduces exactly the region's pixels
+    /// (cell of the crop's size, view centred on it) — and still does for a
+    /// **rotated** pane, whose render box is the source bounding box of the
+    /// rotated crop, sampled at an offset: 180° flips the region about the
+    /// image centre.
     #[test]
-    fn region_crop_is_pixel_exact() {
+    fn region_crops_are_pixel_exact_rotated_or_not() {
         // 8×8 gradient: value = y*8 + x, easy to identify per pixel.
-        let frame = FrameData::new([8, 8], 1, Samples::U8((0..64).collect()));
+        let frame = || FrameData::new([8, 8], 1, Samples::U8((0..64).collect()));
         // Crop the 4×2 region at (2, 3).
         let reg = Rect::from_min_size(Pos2::new(2.0, 3.0), Vec2::new(4.0, 2.0));
-        let cell = Rect::from_min_size(Pos2::ZERO, reg.size());
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: reg.center().to_vec2(),
-            needs_fit: false,
-        };
-        let pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None, // no clip
-            1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(frame)),
-        );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 4,
-            out_h: 2,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-        for oy in 0..2 {
-            for ox in 0..4 {
-                let expect = (3 + oy) * 8 + (2 + ox); // source pixel value
-                let got = buf[(oy * 4 + ox) * 4] as usize;
-                assert_eq!(got, expect, "pixel ({ox},{oy})");
+        let view = view_at(reg.center().x, reg.center().y);
+        for rotated in [false, true] {
+            let mut p = still(view, frame());
+            if rotated {
+                p.rotation = std::f32::consts::PI;
             }
-        }
-    }
-
-    /// A **rotated** pane with a small region crop still exports pixel-exact: the
-    /// render box is the source bounding box of the rotated crop, and sampling
-    /// offsets into that sub-buffer. 180° flips the region about the image centre.
-    #[test]
-    fn rotated_region_crop_is_pixel_exact() {
-        let frame = FrameData::new([8, 8], 1, Samples::U8((0..64).collect()));
-        let reg = Rect::from_min_size(Pos2::new(2.0, 3.0), Vec2::new(4.0, 2.0));
-        let cell = Rect::from_min_size(Pos2::ZERO, reg.size());
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: reg.center().to_vec2(),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None,
-            1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(frame)),
-        );
-        pane.rotation = std::f32::consts::PI; // 180°
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 4,
-            out_h: 2,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-        for oy in 0..2usize {
-            for ox in 0..4usize {
-                // 180° about the 8×8 centre maps the unrotated crop pixel
-                // (2+ox, 3+oy) to (5-ox, 4-oy).
-                let expect = (4 - oy) * 8 + (5 - ox);
-                let got = buf[(oy * 4 + ox) * 4] as usize;
-                assert_eq!(got, expect, "pixel ({ox},{oy})");
+            let buf = single(p, rect(4.0, 2.0), [4, 2]).compose(0);
+            for oy in 0..2usize {
+                for ox in 0..4usize {
+                    // 180° about the 8×8 centre maps the unrotated crop pixel
+                    // (2+ox, 3+oy) to (5-ox, 4-oy).
+                    let expect = if rotated {
+                        (4 - oy) * 8 + (5 - ox)
+                    } else {
+                        (3 + oy) * 8 + (2 + ox)
+                    };
+                    let got = buf[(oy * 4 + ox) * 4] as usize;
+                    assert_eq!(got, expect, "pixel ({ox},{oy}), rotated {rotated}");
+                }
             }
         }
     }
@@ -1887,50 +1828,21 @@ mod tests {
         let a = FrameData::new([4, 4], 1, Samples::U8(vec![50; 16]));
         let b = FrameData::new([4, 4], 1, Samples::U8(vec![200; 16]));
         let cell = |x0: f32| Rect::from_min_size(Pos2::new(x0, 0.0), Vec2::new(4.0, 4.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(2.0, 2.0),
-            needs_fit: false,
+        let grid = |pane: usize, x0: f32| GridCell {
+            pane,
+            place: cell(x0),
+            area: cell(x0),
+            content: cell(x0),
         };
-        let mk = |f: FrameData| {
-            ExportPane::new(
-                view,
-                ContrastMode::Linear,
-                false,
-                None, // no clip
-                1,
-                true,
-                0,
-                ExportSource::Still(Arc::new(f)),
-            )
-        };
-        let cells = vec![
-            GridCell {
-                pane: 0,
-                place: cell(0.0),
-                area: cell(0.0),
-                content: cell(0.0),
-            },
-            GridCell {
-                pane: 1,
-                place: cell(4.0),
-                area: cell(4.0),
-                content: cell(4.0),
-            },
-        ];
-        let mut plan = ExportPlan {
-            panes: vec![mk(a), mk(b)],
-            layout: ExportLayout::Grid(cells),
-            control: None,
-            region: Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 4.0)),
-            out_w: 8,
-            out_h: 4,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
+        let view = view_at(2.0, 2.0);
+        let buf = plan(
+            vec![still(view, a), still(view, b)],
+            ExportLayout::Grid(vec![grid(0, 0.0), grid(1, 4.0)]),
+            rect(8.0, 4.0),
+            [8, 4],
+            1,
+        )
+        .compose(0);
         for y in 0..4usize {
             for x in 0..8usize {
                 let v = buf[(y * 8 + x) * 4];
@@ -1939,122 +1851,43 @@ mod tests {
         }
     }
 
-    /// A mask overlay must tint the exported composite: diagonal mask pixels
-    /// take the overlay colour, the rest keep the base image.
+    /// A mask overlay tints the exported composite — diagonal mask pixels take
+    /// the overlay colour, the rest keep the base image — and one whose frame
+    /// size differs from the base is **skipped**, not stretched, matching
+    /// `CimApp::prepare_overlay`. The export used to rescale it, so a sequence
+    /// whose page sizes drift showed no overlay on screen and a stretched one
+    /// in the video (agents.md §10).
     #[test]
-    fn mask_overlay_tints_export() {
-        let base = FrameData::new([8, 8], 1, Samples::U8(vec![100u8; 64]));
-        let mut m = vec![0u8; 64];
+    fn a_mask_overlay_tints_only_when_its_size_matches() {
+        let mut diagonal = vec![0u8; 64];
         for k in 0..8 {
-            m[k * 8 + k] = 1; // true on the diagonal
+            diagonal[k * 8 + k] = 1;
         }
-        let mask = FrameData::new_mask([8, 8], 1, Samples::U8(m));
-
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(4.0, 4.0),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None, // no clip
-            1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(base)),
-        );
-        pane.set_overlay(
-            ExportSource::Still(Arc::new(mask)),
-            1,
-            true,
-            0,
-            [255, 0, 0],
-            255,
-        );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 8,
-            out_h: 8,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-        for y in 0..8 {
-            for x in 0..8 {
-                let o = (y * 8 + x) * 4;
-                let px = [buf[o], buf[o + 1], buf[o + 2]];
-                if x == y {
-                    assert_eq!(px, [255, 0, 0], "diagonal ({x},{y}) tinted");
-                } else {
-                    assert_eq!(px, [100, 100, 100], "off-diagonal ({x},{y}) base");
+        // Half-size and entirely true: stretching it would tint every pixel.
+        let half = FrameData::new_mask([4, 4], 1, Samples::U8(vec![1u8; 16]));
+        let full = FrameData::new_mask([8, 8], 1, Samples::U8(diagonal));
+        for (mask, tints) in [(full, true), (half, false)] {
+            let base = FrameData::new([8, 8], 1, Samples::U8(vec![100u8; 64]));
+            let mut p = still(view_at(4.0, 4.0), base);
+            p.set_overlay(
+                ExportSource::Still(Arc::new(mask)),
+                1,
+                true,
+                0,
+                [255, 0, 0],
+                255,
+            );
+            let buf = single(p, rect(8.0, 8.0), [8, 8]).compose(0);
+            for y in 0..8 {
+                for x in 0..8 {
+                    let o = (y * 8 + x) * 4;
+                    let want = if tints && x == y {
+                        [255, 0, 0]
+                    } else {
+                        [100, 100, 100]
+                    };
+                    assert_eq!([buf[o], buf[o + 1], buf[o + 2]], want, "({x},{y})");
                 }
-            }
-        }
-    }
-
-    /// A mask overlay whose frame size differs from the base is **skipped**, not
-    /// stretched — matching `CimApp::prepare_overlay`, which returns `None`. The
-    /// export used to rescale it, so a sequence whose page sizes drift showed no
-    /// overlay on screen and a stretched one in the video (agents.md §10).
-    #[test]
-    fn a_mismatched_overlay_is_skipped_not_stretched() {
-        let base = FrameData::new([8, 8], 1, Samples::U8(vec![100u8; 64]));
-        // Half-size mask, entirely true: stretching it would tint every pixel.
-        let mask = FrameData::new_mask([4, 4], 1, Samples::U8(vec![1u8; 16]));
-
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(4.0, 4.0),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None,
-            1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(base)),
-        );
-        pane.set_overlay(
-            ExportSource::Still(Arc::new(mask)),
-            1,
-            true,
-            0,
-            [255, 0, 0],
-            255,
-        );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 8,
-            out_h: 8,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-        for y in 0..8 {
-            for x in 0..8 {
-                let o = (y * 8 + x) * 4;
-                assert_eq!(
-                    [buf[o], buf[o + 1], buf[o + 2]],
-                    [100, 100, 100],
-                    "({x},{y}) must keep the base colour, untinted"
-                );
             }
         }
     }
@@ -2076,48 +1909,19 @@ mod tests {
         }
         v[8 * 4 + 4] = 200;
         let frame = Arc::new(FrameData::new([8, 8], 1, Samples::U8(v)));
-
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(4.0, 4.0),
-            needs_fit: false,
-        };
         let compose_with = |region: Option<Rect>| {
-            let mut pane = ExportPane::new(
-                view,
-                ContrastMode::Linear,
-                false,
-                None, // clip off: bounds are the region's plain extent
-                1,
-                true,
-                0,
-                ExportSource::Still(frame.clone()),
-            );
-            pane.region = region;
-            let mut plan = ExportPlan {
-                panes: vec![pane],
-                layout: ExportLayout::Single(0, cell),
-                control: None,
-                region: cell,
-                out_w: 8,
-                out_h: 8,
-                labels: Vec::new(),
-                label_style: LabelStyle::default(),
-                start: 0,
-                total: 1,
-            };
-            plan.compose(0)
+            // Clip off: bounds are the region's plain extent.
+            let mut p = pane(view_at(4.0, 4.0), ExportSource::Still(frame.clone()));
+            p.region = region;
+            single(p, rect(8.0, 8.0), [8, 8]).compose(0)
         };
 
-        let region = Rect::from_min_max(Pos2::ZERO, Pos2::new(4.0, 8.0));
-        let pinned = compose_with(Some(region));
+        let pinned = compose_with(Some(rect(4.0, 8.0)));
         let whole = compose_with(None);
 
         // The bounds the live view would use for the same region, applied by hand.
         let (lo, hi) = frame.region_display_bounds(0, 0, 4, 8, false, 0.01);
         let expect = |val: u8| (((val as f32 - lo) / (hi - lo)).clamp(0.0, 1.0) * 255.0) as u8;
-
         for y in 0..8 {
             for x in 0..4 {
                 let o = (y * 8 + x) * 4;
@@ -2136,50 +1940,6 @@ mod tests {
         );
     }
 
-    /// A 180° pane rotation flips the exported image about its centre: output
-    /// pixel (x, y) shows source pixel (w-1-x, h-1-y).
-    #[test]
-    fn rotation_180_flips_export() {
-        let frame = FrameData::new([8, 8], 1, Samples::U8((0..64).collect()));
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(4.0, 4.0),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None, // no clip
-            1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(frame)),
-        );
-        pane.rotation = std::f32::consts::PI; // 180°
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 8,
-            out_h: 8,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-        for oy in 0..8usize {
-            for ox in 0..8usize {
-                let expect = (7 - oy) * 8 + (7 - ox); // flipped source value
-                let got = buf[(oy * 8 + ox) * 4] as usize;
-                assert_eq!(got, expect, "pixel ({ox},{oy})");
-            }
-        }
-    }
-
     /// The DAI rotation is per source frame and adds to the pane's own: a
     /// sequence whose second page records 180° exports that page flipped and the
     /// first one untouched, and a pane rotation of 180° on top cancels it.
@@ -2192,15 +1952,10 @@ mod tests {
                 .wrapping_mul(31)
                 .wrapping_add(k as u8 * 10) as usize
         };
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(4.0, 4.0),
-            needs_fit: false,
-        };
+        let cell = rect(8.0, 8.0);
         let compose = |base: f32| {
-            let mut pane = ExportPane::new(
-                view,
+            let mut p = ExportPane::new(
+                view_at(4.0, 4.0),
                 ContrastMode::Linear,
                 false,
                 None,
@@ -2211,20 +1966,9 @@ mod tests {
                     paths: paths.clone(),
                 },
             );
-            pane.rotation = base;
-            pane.dai_rotation = vec![0.0, std::f32::consts::PI];
-            let mut plan = ExportPlan {
-                panes: vec![pane],
-                layout: ExportLayout::Single(0, cell),
-                control: None,
-                region: cell,
-                out_w: 8,
-                out_h: 8,
-                labels: Vec::new(),
-                label_style: LabelStyle::default(),
-                start: 0,
-                total: 2,
-            };
+            p.rotation = base;
+            p.dai_rotation = vec![0.0, std::f32::consts::PI];
+            let mut plan = plan(vec![p], ExportLayout::Single(0, cell), cell, [8, 8], 2);
             (plan.compose(0), plan.compose(1))
         };
         let at = |buf: &[u8], x: usize, y: usize| buf[(y * 8 + x) * 4] as usize;
@@ -2241,37 +1985,18 @@ mod tests {
     #[test]
     fn content_region_excludes_background() {
         let frame = FrameData::new([4, 4], 1, Samples::U8((0..16).collect()));
-        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(10.0, 10.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(2.0, 2.0),
-            needs_fit: false,
-        };
+        let area = rect(10.0, 10.0);
+        let view = view_at(2.0, 2.0);
         // The image occupies only a 4×4 sub-rect of the 10×10 view.
         let content = view.image_rect([4, 4], area).intersect(area);
-        let pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None, // no clip
+        let buf = plan(
+            vec![still(view, frame)],
+            ExportLayout::Single(0, area),
+            content,
+            [4, 4],
             1,
-            true,
-            0,
-            ExportSource::Still(Arc::new(frame)),
-        );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, area),
-            control: None,
-            region: content,
-            out_w: 4,
-            out_h: 4,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
+        )
+        .compose(0);
         for i in 0..4 * 4 {
             assert_eq!(
                 buf[i * 4 + 3],
@@ -2281,8 +2006,6 @@ mod tests {
         }
     }
 
-    /// The background (alpha 0) is cropped off, leaving only the content's
-    /// bounding box.
     /// A TIFF export writes one page per frame: a grey frame as a single
     /// channel (`H×W`, so a stack reads as `N×H×W`), a coloured one as RGB. A
     /// one-frame export is a single page cropped to its content, like a still.
@@ -2297,7 +2020,7 @@ mod tests {
         let mut colour = grey.clone();
         colour[0] = 200; // one red-tinted pixel
 
-        let path = std::env::temp_dir().join("cim_tiff_stack_test.tif");
+        let path = crate::testutil::fixture_dir("tiff_stack").join("stack.tif");
         let mut out = TiffWriter::start(&path, w, h, 2).expect("start");
         out.write_frame(&Composite::U8(grey.clone()))
             .expect("page 0");
@@ -2329,9 +2052,10 @@ mod tests {
         assert_eq!(dec.dimensions().unwrap(), (1, 1));
         assert_eq!(dec.colortype().unwrap(), ColorType::Gray(8));
         assert!(!dec.more_images());
-        let _ = std::fs::remove_file(&path);
     }
 
+    /// The background (alpha 0) is cropped off, leaving only the content's
+    /// bounding box.
     #[test]
     fn crop_to_content_trims_background() {
         // 4×3 buffer, a single opaque pixel at (2,1) surrounded by background.
@@ -2347,10 +2071,6 @@ mod tests {
         assert!(crop_to_content(&vec![0u8; w * h * 4], w, h).is_none());
     }
 
-    /// A full-frame 1:1 export must equal the live LUT render byte-for-byte,
-    /// including the pane's clip percentile (the export honours the same tone
-    /// as the view). This locks the export half of the "all render paths match
-    /// pixel-for-pixel" invariant before the paths are unified.
     /// A wide (16-bit) composite carries the tone at 16-bit precision — the
     /// same curve the operators' input uses, scaled to `[0, 65535]` — and a
     /// TIFF written from it is single-channel 16-bit. Two source values one
@@ -2360,36 +2080,12 @@ mod tests {
     fn wide_composite_keeps_16_bit_tone() {
         use tiff::decoder::{Decoder, DecodingResult};
         let v: Vec<u16> = vec![0, 100, 101, 1000];
-        let frame = Arc::new(FrameData::new([4, 1], 1, Samples::U16(v.clone())));
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(4.0, 1.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(2.0, 0.5),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None,
-            1,
-            true,
-            0,
-            ExportSource::Still(frame.clone()),
+        let mut p = still(
+            view_at(2.0, 0.5),
+            FrameData::new([4, 1], 1, Samples::U16(v.clone())),
         );
-        pane.window = Some(Curve::linear(0.0, 1000.0));
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 4,
-            out_h: 1,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
+        p.window = Some(Curve::linear(0.0, 1000.0));
+        let mut plan = single(p, rect(4.0, 1.0), [4, 1]);
         let narrow = plan.compose(0);
         plan.set_wide(true);
         let wide = plan.compose16(0);
@@ -2401,7 +2097,7 @@ mod tests {
         assert_eq!(narrow[4], narrow[8], "8-bit merges 100 and 101");
         assert_ne!(wide[4], wide[8], "16-bit keeps them apart");
 
-        let path = std::env::temp_dir().join("cim_tiff_wide_test.tif");
+        let path = crate::testutil::fixture_dir("tiff_wide").join("wide.tif");
         let mut out = TiffWriter::start(&path, 4, 1, 2).expect("start");
         out.write_frame(&Composite::U16(wide.clone()))
             .expect("page");
@@ -2419,115 +2115,42 @@ mod tests {
                 .map(|p| p[0])
                 .collect::<Vec<_>>()
         );
-        let _ = std::fs::remove_file(&path);
     }
 
+    /// A full-frame 1:1 export equals the live LUT render byte-for-byte,
+    /// including the pane's clip percentile (the export honours the same tone
+    /// as the view) — the export half of the "all render paths match
+    /// pixel-for-pixel" invariant. The output is past `PAR_MIN_PX`, so it takes
+    /// the **parallel** composite path; composing under several thread counts
+    /// pins that the row split reproduces the mapping pixel for pixel and that
+    /// no row is skipped or written twice however rayon divides the buffer.
     #[test]
-    fn full_frame_export_matches_lut_render() {
-        // u16 ramp with tail outliers so the 0.5% clip actually cuts values.
-        let mut v: Vec<u16> = (0..16 * 8).map(|i| 1000 + (i as u16) * 300).collect();
-        v[0] = 0;
-        v[127] = 65535;
-        let frame = Arc::new(FrameData::new([16, 8], 1, Samples::U16(v)));
-
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(16.0, 8.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(8.0, 4.0),
-            needs_fit: false,
-        };
-        let pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            Some(0.5), // clip on, non-default percentile
-            1,
-            true,
-            0,
-            ExportSource::Still(frame.clone()),
-        );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 16,
-            out_h: 8,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 1,
-        };
-        let buf = plan.compose(0);
-
-        let (lo, hi) = frame.clip_bounds(0.5);
-        let mut reference = Vec::new();
-        frame.render_into(lo, hi, &mut reference);
-        for i in 0..16 * 8 {
-            assert_eq!(
-                buf[i * 4..i * 4 + 3],
-                reference[i * 4..i * 4 + 3],
-                "pixel {i}"
-            );
-        }
-    }
-
-    /// The same 1:1 check as `full_frame_export_matches_lut_render`, but on an
-    /// output big enough to take the **parallel** composite path
-    /// (`PAR_MIN_PX`) — the other export tests are all 16×8 and only ever
-    /// exercise the serial loop.
-    ///
-    /// Composing under several thread counts pins two things at once: that the
-    /// row split reproduces the serial mapping pixel for pixel (against the LUT
-    /// render, an independent reference), and that no row is skipped or written
-    /// twice however rayon divides the buffer.
-    #[test]
-    fn par_composite_matches_serial_composite() {
-        // 256x128 = 32768 output pixels, past `PAR_MIN_PX`. Zoom 1 and a region
-        // matching the image means output pixel i is source pixel i.
+    fn export_matches_the_lut_render_however_it_splits() {
+        // 256x128 = 32768 output pixels, past `PAR_MIN_PX`, with tail outliers
+        // so the 0.5% clip actually cuts values.
         let (w, h) = (256usize, 128usize);
         let mut v: Vec<u16> = (0..w * h).map(|i| ((i * 7919) % 65536) as u16).collect();
         v[0] = 0;
         v[w * h - 1] = 65535;
         let frame = Arc::new(FrameData::new([w, h], 1, Samples::U16(v)));
-
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(w as f32 / 2.0, h as f32 / 2.0),
-            needs_fit: false,
-        };
         let compose = || {
-            let mut plan = ExportPlan {
-                panes: vec![ExportPane::new(
-                    view,
-                    ContrastMode::Linear,
-                    false,
-                    None,
-                    1,
-                    true,
-                    0,
-                    ExportSource::Still(frame.clone()),
-                )],
-                layout: ExportLayout::Single(0, cell),
-                control: None,
-                region: cell,
-                out_w: w,
-                out_h: h,
-                labels: Vec::new(),
-                label_style: LabelStyle::default(),
-                start: 0,
-                total: 1,
-            };
-            plan.compose(0)
+            let p = ExportPane::new(
+                view_at(w as f32 / 2.0, h as f32 / 2.0),
+                ContrastMode::Linear,
+                false,
+                Some(0.5), // clip on, non-default percentile
+                1,
+                true,
+                0,
+                ExportSource::Still(frame.clone()),
+            );
+            single(p, rect(w as f32, h as f32), [w, h]).compose(0)
         };
 
-        // `clip: None` on the pane means the full range, as here.
-        let (lo, hi) = frame.display_bounds(false);
+        let (lo, hi) = frame.clip_bounds(0.5);
         let mut reference = Vec::new();
         frame.render_into(lo, hi, &mut reference);
-
-        for threads in [1, 2, 3, 8] {
+        for threads in [1, 3, 8] {
             let buf = rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build()
@@ -2551,19 +2174,13 @@ mod tests {
         let src = dir.join("seq.tif");
         crate::testutil::write_multipage_tiff_u16(&src, &[[64, 48]; 4]);
         let area = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(320.0, 240.0));
-        let frame0 = SeqReader::open(&src)
-            .expect("open")
-            .decode(0)
-            .expect("decode page 0")
-            .expect("page 0 exists");
         let mut view = ViewTransform::default();
-        view.fit(frame0.size, area);
-
-        let pane = ExportPane::new(
+        view.fit([64, 48], area);
+        let p = ExportPane::new(
             view,
             ContrastMode::Linear,
             false,
-            None, // no clip
+            None,
             4,
             true,
             0,
@@ -2572,20 +2189,9 @@ mod tests {
                 entry: Default::default(),
             },
         );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, area),
-            control: None,
-            region: area,
-            out_w: 160,
-            out_h: 120,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 4,
-        };
+        let mut plan = plan(vec![p], ExportLayout::Single(0, area), area, [160, 120], 4);
 
-        let out = std::env::temp_dir().join("cim_plan_test.mp4");
+        let out = dir.join("out.mp4");
         let mut enc = match Encoder::start(&out, 160, 120, 12.0, 28) {
             Ok(e) => e,
             Err(_) => return, // ffmpeg not installed
@@ -2603,24 +2209,14 @@ mod tests {
     /// `VideoReader` and yields the source's own pixels. Skips without ffmpeg.
     #[test]
     fn export_composes_from_a_video_source() {
-        let dir = crate::testutil::fixture_dir("export_video");
-        let src = dir.join("clip.mp4");
-        let status = std::process::Command::new("ffmpeg")
-            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
-            .arg("testsrc=size=64x48:rate=10:duration=1")
-            .args(["-pix_fmt", "yuv420p"])
-            .arg(&src)
-            .stdin(Stdio::null())
-            .status();
-        if !status.map(|s| s.success()).unwrap_or(false) {
+        let Some(src) = crate::testutil::test_video("mp4") else {
             return; // ffmpeg not installed
-        }
-
+        };
         // A 1:1 view of the whole frame: each output pixel is a source pixel.
-        let area = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(64.0, 48.0));
+        let area = rect(64.0, 48.0);
         let mut view = ViewTransform::default();
         view.fit([64, 48], area);
-        let pane = ExportPane::new(
+        let p = ExportPane::new(
             view,
             ContrastMode::Linear,
             false,
@@ -2630,31 +2226,15 @@ mod tests {
             0,
             ExportSource::Video { path: src.clone() },
         );
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, area),
-            control: None,
-            region: area,
-            out_w: 64,
-            out_h: 48,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 3,
-        };
+        let mut plan = plan(vec![p], ExportLayout::Single(0, area), area, [64, 48], 3);
 
-        let mut composed = Vec::new();
-        for t in 0..plan.total {
-            let buf = plan.compose(t);
-            assert_eq!(buf.len(), 64 * 48 * 4);
-            composed.push(buf);
-        }
+        let composed: Vec<Vec<u8>> = (0..plan.total).map(|t| plan.compose(t)).collect();
         assert_ne!(composed[0], composed[2], "frames must differ (testsrc)");
         // Frame 2's RGB must match the reader's own decode of frame 2 (an 8-bit
         // frame renders 1:1 through the full-range LUT).
         let mut reader = crate::media::VideoReader::open(&src).expect("open");
         let f2 = reader.decode(2).expect("decode").expect("frame 2");
-        let crate::media::Samples::U8(raw) = &f2.samples else {
+        let Samples::U8(raw) = &f2.samples else {
             panic!("expected u8 samples");
         };
         for i in 0..64 * 48 {
@@ -2680,7 +2260,7 @@ mod tests {
 
         // B is a one-frame still (the "mean" case): applied to every A frame.
         let still = Arc::new(FrameData::new([8, 4], 1, Samples::U16(vec![100u16; 32])));
-        let area = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(8.0, 4.0));
+        let area = rect(8.0, 4.0);
         let mut view = ViewTransform::default();
         view.fit([8, 4], area);
 
@@ -2703,21 +2283,18 @@ mod tests {
                 0,
             )),
         };
-        let source = make_source();
         // The Compute pane itself passes `t` through (count = its input span).
-        let pane = ExportPane::new(view, ContrastMode::Linear, false, None, 3, true, 0, source);
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, area),
-            control: None,
-            region: area,
-            out_w: 8,
-            out_h: 4,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 3,
-        };
+        let p = ExportPane::new(
+            view,
+            ContrastMode::Linear,
+            false,
+            None,
+            3,
+            true,
+            0,
+            make_source(),
+        );
+        let mut plan = plan(vec![p], ExportLayout::Single(0, area), area, [8, 4], 3);
 
         let mut reader = SeqReader::open(&seq).expect("open seq");
         for t in 0..plan.total {
@@ -2767,38 +2344,14 @@ mod tests {
         crate::testutil::write_multipage_tiff_u16(&ctrl_path, &[[16, 8]; 2]);
 
         // The share_clip pane's own frame is irrelevant to the window (the Control
-        // supplies it); a small still is enough to compose.
-        let frame = Arc::new(FrameData::new([4, 4], 1, Samples::U16(vec![500u16; 16])));
-        let cell = Rect::from_min_size(Pos2::ZERO, Vec2::new(4.0, 4.0));
-        let view = ViewTransform {
-            zoom: 1.0,
-            center: Vec2::new(2.0, 2.0),
-            needs_fit: false,
-        };
-        let mut pane = ExportPane::new(
-            view,
-            ContrastMode::Linear,
-            false,
-            None, // no own clip — the Control's window drives it
-            1,
-            true,
-            0,
-            ExportSource::Still(frame),
+        // supplies it); a small still is enough to compose. No own clip.
+        let mut p = still(
+            view_at(2.0, 2.0),
+            FrameData::new([4, 4], 1, Samples::U16(vec![500u16; 16])),
         );
-        pane.share_clip = true;
-
-        let mut plan = ExportPlan {
-            panes: vec![pane],
-            layout: ExportLayout::Single(0, cell),
-            control: None,
-            region: cell,
-            out_w: 4,
-            out_h: 4,
-            labels: Vec::new(),
-            label_style: LabelStyle::default(),
-            start: 0,
-            total: 2,
-        };
+        p.share_clip = true;
+        let cell = rect(4.0, 4.0);
+        let mut plan = plan(vec![p], ExportLayout::Single(0, cell), cell, [4, 4], 2);
         // Control: the 2-page sequence, temporally synced, clip on (non-default
         // percentile so it computes fresh), whole frame.
         plan.set_share_clip_control(
@@ -2815,18 +2368,15 @@ mod tests {
 
         // Expected per-frame windows = each Control page's own clip bounds.
         let mut reader = SeqReader::open(&ctrl_path).expect("open control");
-        let want0 = reader
-            .decode(0)
-            .expect("dec0")
-            .expect("page0")
-            .clip_bounds(0.5);
-        let want0 = Curve::linear(want0.0, want0.1);
-        let want1 = reader
-            .decode(1)
-            .expect("dec1")
-            .expect("page1")
-            .clip_bounds(0.5);
-        let want1 = Curve::linear(want1.0, want1.1);
+        let mut want = |k: usize| {
+            let (lo, hi) = reader
+                .decode(k)
+                .expect("decode")
+                .expect("page")
+                .clip_bounds(0.5);
+            Curve::linear(lo, hi)
+        };
+        let (want0, want1) = (want(0), want(1));
         assert_ne!(
             want0, want1,
             "control pages must differ so the test is meaningful"

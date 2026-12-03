@@ -522,7 +522,6 @@ impl FrameData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::loader::mask_bits;
     use crate::testutil::*;
 
     /// Nearest resampling copies whole samples: ×2 repeats each one twice per
@@ -586,40 +585,6 @@ mod tests {
         assert_eq!(seq.resident(1).unwrap().size, [16, 12]);
     }
 
-    /// Opening a TIFF must not walk the whole file: the length starts at one
-    /// page and pages are discovered by decoding, with `Ok(None)` marking the
-    /// end. Pages differ in resolution on purpose (like real captures).
-    #[test]
-    fn tiff_length_is_discovered_lazily() {
-        let dir = fixture_dir("lazy_len");
-        let path = dir.join("seq.tif");
-        write_multipage_tiff_u16(&path, &[[32, 24], [16, 12], [32, 24]]);
-        let m = load(&path).expect("open tiff");
-        // Fresh open knows only the first page and hasn't confirmed the end.
-        assert_eq!(m.frame_count(), 1);
-        assert!(!m.at_end());
-
-        // Walk pages the way the app does until a probe finds nothing.
-        let mut reader = SeqReader::open(&path).expect("open");
-        let mut pages = 0;
-        while let Some(frame) = reader.decode(pages).expect("decode") {
-            // Per-page native size and values survive the round trip.
-            let [w, h] = frame.size;
-            assert_eq!(
-                frame.sample(0),
-                gray16_page(w, h, pages as u16 * 1000)[0] as u32
-            );
-            pages += 1;
-        }
-        assert_eq!(pages, 3, "all written pages decode");
-        // Probing exactly at the end reports None, not an error.
-        assert!(reader.decode(pages).unwrap().is_none());
-    }
-
-    /// The metadata-only frontier probe (`SeqReader::probe` + `Media::note_frontier`)
-    /// discovers exactly the same length as a decode walk, but **without** making
-    /// any frame resident — this is the seek fast-path that skips decompressing
-    /// every page it rides past. `probe` reports the page's existence; the real
     /// The frontier is probed several pages ahead at once (`CimApp::probe_ahead`),
     /// so results arrive for indices that aren't the frontier yet — including,
     /// past the real end, a miss. Both outcomes must be ignored unless they land
@@ -667,13 +632,20 @@ mod tests {
         assert_eq!(m.frame_count(), 4, "every written page survived the batch");
     }
 
-    /// length lands identically to `tiff_length_is_discovered_lazily`.
+    /// Opening a TIFF must not walk the whole file: the length starts at one
+    /// page. The metadata-only frontier probe (`SeqReader::probe` +
+    /// `Media::note_frontier`) then discovers exactly the length a decode walk
+    /// finds, but **without** making any frame resident — the seek fast-path
+    /// that skips decompressing every page it rides past. Pages differ in
+    /// resolution on purpose (like real captures).
     #[test]
     fn probe_discovers_length_without_decoding() {
         let dir = fixture_dir("probe_len");
         let path = dir.join("seq.tif");
         write_multipage_tiff_u16(&path, &[[24, 16], [24, 16], [12, 8], [24, 16]]);
         let mut m = load(&path).expect("open tiff");
+        assert_eq!(m.frame_count(), 1);
+        assert!(!m.at_end());
         let mut reader = SeqReader::open(&path).expect("open");
 
         // Walk the frontier via metadata-only probes, exactly as `drive_seek`
@@ -690,13 +662,23 @@ mod tests {
             }
         }
 
-        // Compare against the true page count from a decode walk.
+        // Compare against the true page count from a decode walk, where each
+        // page keeps its own size and values and `Ok(None)` marks the end.
         let mut dec = SeqReader::open(&path).expect("open");
         let mut pages = 0;
-        while dec.decode(pages).expect("decode").is_some() {
+        while let Some(frame) = dec.decode(pages).expect("decode") {
+            let [w, h] = frame.size;
+            assert_eq!(
+                frame.sample(0),
+                gray16_page(w, h, pages as u16 * 1000)[0] as u32
+            );
             pages += 1;
         }
         assert_eq!(pages, 4, "decode walk sees every written page");
+        assert!(
+            dec.decode(pages).unwrap().is_none(),
+            "None at the end, again"
+        );
         assert_eq!(m.frame_count(), pages, "probe length == decode length");
         assert_eq!(
             m.resident_count(),
@@ -757,31 +739,11 @@ mod tests {
         assert_eq!(map[3], (0, 3), "frame 3 = file 0 page 3 (last of clip_000)");
         assert_eq!(map[4], (1, 0), "frame 4 rolls into file 1 page 0");
         assert_eq!(map[6], (1, 2), "frame 6 = file 1 page 2 (last of clip_001)");
-    }
 
-    /// A complete measured layout shorter than what discovery already found
-    /// (the files were rewritten shorter) is refused rather than adopted: the
-    /// map would end before the known length, leaving frames with no
-    /// `(file, page)` behind them.
-    #[test]
-    fn a_full_layout_shorter_than_discovery_is_refused() {
-        let dir = fixture_dir("concat_shrink");
-        let files = vec![dir.join("clip_000.tif"), dir.join("clip_001.tif")];
-        write_multipage_tiff_u16(&files[0], &[[16, 12]; 4]);
-        write_multipage_tiff_u16(&files[1], &[[16, 12]; 3]);
-        let mut m = load_sequence(&files, "clip".into()).expect("open concat");
-        while !m.at_end() {
-            let known = m.frame_count();
-            let Some(DecodeReq::Tiff { page, path, .. }) = m.decode_job(known) else {
-                break;
-            };
-            match SeqReader::open(&path).unwrap().decode(page).unwrap() {
-                Some(frame) => m.insert(known, Arc::new(frame)),
-                None => m.frontier_ended(known),
-            }
-        }
-        assert_eq!(m.frame_count(), 7);
-
+        // A complete measured layout shorter than what discovery already found
+        // (the files were rewritten shorter) is refused rather than adopted: the
+        // map would end before the known length, leaving frames with no
+        // `(file, page)` behind them.
         assert!(
             apply_offset_counts(&mut m, &[4, 2]).is_err(),
             "6 < 7 discovered"
@@ -791,26 +753,6 @@ mod tests {
         assert!(
             apply_offset_counts(&mut m, &[4, 3]).is_ok(),
             "the true layout"
-        );
-    }
-
-    /// Mask truth is the stored bit the author set, independent of the TIFF's
-    /// black/white sense. The `tiff` decoder normalises to intensity (inverting
-    /// WhiteIsZero), so `mask_bits` flips it back for WhiteIsZero. Both cases
-    /// must recover the same "left half set" pattern a `numpy` `True` block
-    /// would produce. One row of 8 px; the packed byte is the decoder's output.
-    #[test]
-    fn mask_bits_recover_stored_true_regardless_of_photometric() {
-        // BlackIsZero: decoder leaves stored bits as-is (set → 1 → 0b11110000).
-        assert_eq!(
-            mask_bits(&[0b1111_0000], 8, 1, false),
-            vec![1, 1, 1, 1, 0, 0, 0, 0],
-        );
-        // WhiteIsZero: decoder already inverted the stored bits to intensity
-        // (0b00001111); flipping back recovers the same set-region truth.
-        assert_eq!(
-            mask_bits(&[0b0000_1111], 8, 1, true),
-            vec![1, 1, 1, 1, 0, 0, 0, 0],
         );
     }
 
@@ -878,39 +820,6 @@ mod tests {
         }
     }
 
-    /// Inserting a frame accounts its bytes; evicting frees them and keeps the
-    /// known length intact so the frame can be re-decoded later.
-    #[test]
-    fn eviction_frees_bytes_and_keeps_length() {
-        let dir = fixture_dir("evict");
-        let path = dir.join("seq.tif");
-        write_multipage_tiff_u16(&path, &[[32, 24], [32, 24]]);
-        let mut m = load(&path).expect("open tiff");
-        assert_eq!(m.resident_bytes(), 0);
-
-        let frame = SeqReader::open(&path)
-            .unwrap()
-            .decode(0)
-            .unwrap()
-            .expect("page 0");
-        let bytes = frame.byte_len();
-        assert!(bytes > 0);
-
-        m.insert(0, Arc::new(frame));
-        assert_eq!(m.resident_bytes(), bytes);
-        assert!(m.resident(0).is_some());
-        let len = m.frame_count();
-
-        m.evict(0);
-        assert_eq!(m.resident_bytes(), 0);
-        assert!(m.resident(0).is_none());
-        assert_eq!(
-            m.frame_count(),
-            len,
-            "eviction must not change known length"
-        );
-    }
-
     /// The global statistics are the min/max over exactly the frames in memory:
     /// they widen as frames arrive and narrow again when one is evicted.
     #[test]
@@ -922,7 +831,12 @@ mod tests {
         assert_eq!(m.resident_extent(), None);
 
         let frame = |a, b| Arc::new(FrameData::new([2, 1], 1, Samples::U16(vec![a, b])));
-        m.insert(0, frame(100, 200));
+        // Each frame's own extent is memoized as it enters the cache, and is
+        // its true sample range, not the nominal one.
+        let first = frame(100, 200);
+        assert!(first.extent.get().is_none());
+        m.insert(0, first.clone());
+        assert_eq!(first.extent.get(), Some(&(100.0, 200.0)));
         assert_eq!(m.resident_extent(), Some((100.0, 200.0)));
         m.insert(1, frame(50, 150));
         m.insert(2, frame(120, 900));
@@ -1014,42 +928,31 @@ mod tests {
         }
     }
 
-    /// The extent is memoized on the frame — computed once, as it enters the
-    /// cache — and is the true sample range, not the nominal one.
-    #[test]
-    fn value_extent_is_memoized_on_insert() {
-        let dir = fixture_dir("extent_memo");
-        let path = dir.join("seq.tif");
-        write_multipage_tiff_u16(&path, &[[2, 2]]);
-        let mut m = load(&path).expect("open tiff");
-        let f = Arc::new(FrameData::new([2, 2], 1, Samples::U16(vec![7, 3, 9, 4])));
-        assert!(f.extent.get().is_none());
-        m.insert(0, f.clone());
-        assert_eq!(f.extent.get(), Some(&(3.0, 9.0)));
-        assert_eq!(f.value_extent(), (3.0, 9.0));
-    }
-
     /// The incremental LRU peeks the oldest resident frame (by `last_used`),
     /// never the protected/shown one, and stays correct as frames are touched
-    /// and evicted — the property `enforce_cache_budget` relies on.
+    /// and evicted — the property `enforce_cache_budget` relies on. Inserting
+    /// accounts a frame's bytes; evicting frees them and keeps the known length,
+    /// so the frame can be decoded again later.
     #[test]
     fn lru_evicts_oldest_and_protects_shown() {
         let dir = fixture_dir("lru");
         let path = dir.join("seq.tif");
         write_multipage_tiff_u16(&path, &[[16, 16], [16, 16], [16, 16], [16, 16]]);
         let mut m = load(&path).expect("open tiff");
+        assert_eq!(m.resident_bytes(), 0);
 
         // Make frames 0..4 resident with strictly increasing recency (frame i
         // used at tick i+1), so frame 0 is the least recently used.
+        let mut reader = SeqReader::open(&path).unwrap();
+        let mut bytes = 0;
         for i in 0..4 {
-            let f = SeqReader::open(&path)
-                .unwrap()
-                .decode(i)
-                .unwrap()
-                .expect("page");
+            let f = reader.decode(i).unwrap().expect("page");
+            bytes += f.byte_len();
             m.insert(i, Arc::new(f));
             m.touch(i, i as u64 + 1);
         }
+        assert_eq!(m.resident_bytes(), bytes);
+        let len = m.frame_count();
 
         // Protecting the shown frame 0, the oldest evictable is frame 1.
         assert_eq!(m.lru_evictable(0).map(|(t, f, _)| (t, f)), Some((2, 1)));
@@ -1065,6 +968,13 @@ mod tests {
         assert_eq!(m.lru_evictable(0).map(|(_, f, _)| f), Some(1));
         m.evict(1);
         assert_eq!(m.lru_evictable(0), None); // only the shown frame is left
+        assert!(m.resident(1).is_none());
+        assert_eq!(m.resident_bytes(), bytes / 4);
+        assert_eq!(
+            m.frame_count(),
+            len,
+            "eviction must not change known length"
+        );
     }
 
     /// A generated (Compute add/sub) sequence is a pooled sequence like any

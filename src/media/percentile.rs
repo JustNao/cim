@@ -366,7 +366,10 @@ mod tests {
 
     /// The parallel scan bins a **region** the same way too — the rows of a
     /// rectangle are a sub-range of the image, so the per-band offsets have to
-    /// account for the crop rather than the full width.
+    /// account for the crop rather than the full width. And the whole-image
+    /// histogram cache never answers for a region: a region bins its own
+    /// pixels, which is the bug a "just memoize the histogram" version of the
+    /// cache would have.
     #[test]
     fn percentile_scan_of_a_region_ignores_pixels_outside_it() {
         // Left half all 0, right half all 1000: a scan of the right half only
@@ -375,6 +378,10 @@ mod tests {
             .map(|i| if i % DIM < DIM / 2 { 0 } else { 1000 })
             .collect();
         let f = FrameData::new([DIM, DIM], 1, Samples::U16(v));
+        // Warm the whole-image path first, so a leak would have something to
+        // leak: the whole image spans both values and does not collapse.
+        let whole = f.percentile_rect_int(0, 0, DIM, DIM, 1.0, (7.0, 7.0));
+        assert_ne!(whole, (7.0, 7.0));
         for threads in [1, 2, 4, 8] {
             let got = with_threads(threads, || {
                 f.percentile_rect_int(DIM / 2, 0, DIM, DIM, 1.0, (7.0, 7.0))
@@ -423,26 +430,6 @@ mod tests {
                 "p={p}"
             );
         }
-    }
-
-    /// The cache is for the **whole image** only. A region percentile bins its
-    /// own pixels, so pinning one must not leak into the other in either
-    /// direction — which is the bug a "just memoize the histogram" version of
-    /// this would have: the region's answer served from the frame's table.
-    #[test]
-    fn a_region_percentile_ignores_the_whole_image_cache() {
-        // Left half 0, right half 1000, as in the region test above.
-        let v: Vec<u16> = (0..DIM * DIM)
-            .map(|i| if i % DIM < DIM / 2 { 0 } else { 1000 })
-            .collect();
-        let f = FrameData::new([DIM, DIM], 1, Samples::U16(v));
-        // Warm the whole-image path first, so a leak would have something to leak.
-        let whole = f.percentile_rect_int(0, 0, DIM, DIM, 1.0, (7.0, 7.0));
-        let right = f.percentile_rect_int(DIM / 2, 0, DIM, DIM, 1.0, (7.0, 7.0));
-        // The right half is all 1000 -> collapses to the fallback; the whole
-        // image spans both values and does not.
-        assert_eq!(right, (7.0, 7.0));
-        assert_ne!(whole, right);
     }
 
     /// A frame small enough that the table would be a real share of its

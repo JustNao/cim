@@ -1333,19 +1333,67 @@ const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -Comma
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::fixture_dir;
 
+    /// Parse a command line split on single spaces (so no argument may hold
+    /// one), expecting a run.
+    fn run(args: &str) -> (Vec<Input>, ViewState) {
+        match parse(args.split(' ').map(String::from).collect()) {
+            Cli::Run { inputs, view } => (inputs, view),
+            _ => panic!("expected Run: {args}"),
+        }
+    }
+
+    /// Parse arguments given one by one, expecting a run.
+    fn run_args(args: &[&str]) -> (Vec<Input>, ViewState) {
+        match parse(args.iter().map(|s| s.to_string()).collect()) {
+            Cli::Run { inputs, view } => (inputs, view),
+            _ => panic!("expected Run: {args:?}"),
+        }
+    }
+
+    /// Create empty files named `names` in `dir`.
+    fn touch(dir: &Path, names: &[&str]) {
+        for n in names {
+            std::fs::write(dir.join(n), b"").unwrap();
+        }
+    }
+
+    /// A `NAME_%0Nu.EXT,FIRST,LAST` token names its run (and a plain path is
+    /// not a token); each token on the command line opens as one sequence, so
+    /// a video split into parts opens as one pane per part.
     #[test]
-    fn expands_padded_range() {
+    fn sequence_tokens_expand_into_one_input_each() {
         let files = expand_sequence_token("frame_%05u.tif,0,12").unwrap();
         assert_eq!(files.len(), 13);
         assert_eq!(files[0], PathBuf::from("frame_00000.tif"));
         assert_eq!(files[12], PathBuf::from("frame_00012.tif"));
-    }
-
-    #[test]
-    fn non_tokens_pass_through() {
         assert!(expand_sequence_token("plain.png").is_none());
         assert!(expand_sequence_token("C:\\imgs\\a.tif").is_none());
+        assert_eq!(
+            split_index("frame_00012.tif"),
+            Some(("frame_".into(), 12, 5, ".tif".into()))
+        );
+
+        let (inputs, _) = run("partA_%03u.png,0,49 partB_%03u.png,0,99 solo.png");
+        assert_eq!(inputs.len(), 3);
+        match (&inputs[0], &inputs[1]) {
+            (
+                Input::Sequence {
+                    token: t0,
+                    files: f0,
+                },
+                Input::Sequence {
+                    token: t1,
+                    files: f1,
+                },
+            ) => {
+                assert_eq!((t0.as_str(), f0.len()), ("partA_%03u.png,0,49", 50));
+                assert_eq!((t1.as_str(), f1.len()), ("partB_%03u.png,0,99", 100));
+            }
+            _ => panic!("both tokens should be sequences"),
+        }
+        assert!(matches!(inputs[2], Input::Single(_)));
     }
 
     #[test]
@@ -1366,14 +1414,8 @@ mod tests {
 
     #[test]
     fn parses_view_flags() {
-        let args = "a.tif b.tif --mode ab --cols 3 --zoom 2.5 --center 10,20 \
-                    --frame 4 --pane 1 --ab 0,1,0.25"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { inputs, view } = parse(args) else {
-            panic!("expected Run");
-        };
+        let (inputs, view) = run("a.tif b.tif --mode ab --cols 3 --zoom 2.5 --center 10,20 \
+             --frame 4 --pane 1 --ab 0,1,0.25 --rotate -90,45.5");
         assert_eq!(inputs.len(), 2);
         assert!(matches!(view.mode, Some(ViewMode::Ab)));
         assert_eq!(view.cols, Some(3));
@@ -1382,17 +1424,20 @@ mod tests {
         assert_eq!(view.frame, Some(4));
         assert_eq!(view.pane, Some(1));
         assert_eq!(view.ab, Some((0, 1, 0.25)));
+        assert_eq!(view.rotations, Some(vec![-90.0, 45.5]));
+        // Flags left out stay unset.
+        let (inputs, view) = run("a.tif");
+        assert_eq!(inputs.len(), 1);
+        assert!(view.mode.is_none() && view.zoom.is_none() && view.ab.is_none());
     }
 
+    /// Tone, clip and loop flags. (The per-pane boolean flags — `--detail`,
+    /// `--share-clip`, `--show` and the rest — are round-tripped as a table by
+    /// `pane_flags_round_trip_through_the_view_command`.)
     #[test]
-    fn parses_tone_detail_loop() {
-        let args = "a.tif b.tif --tone linear,lutalpha --clip 0.02,off --detail 0,1 --loop 3,9"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
+    fn parses_tone_clip_loop() {
+        use crate::palette::Palette;
+        let (_, view) = run("a.tif b.tif --tone linear,lutalpha --clip 0.02,off --loop 3,9");
         assert!(matches!(
             view.tones.as_deref(),
             Some([Tone::Linear, Tone::LutAlpha])
@@ -1401,51 +1446,36 @@ mod tests {
             view.clips.as_deref(),
             Some([ClipSpec::On(p), ClipSpec::Off]) if (p - 0.02).abs() < 1e-6
         ));
-        assert_eq!(view.pane_flag("detail"), Some(&[false, true][..]));
         assert_eq!(view.loop_range, Some((3, 9)));
-        let args = "a.tif b.tif --lut-alpha-gpu 1,0"
-            .split(' ')
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected a run");
-        };
-        assert_eq!(view.pane_flag("lut-alpha-gpu"), Some(&[true, false][..]));
-    }
 
-    #[test]
-    fn parses_share_clip() {
-        let args = "a.tif b.tif --share-clip 1,0"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert_eq!(view.pane_flag("share-clip"), Some(&[true, false][..]));
-    }
-
-    #[test]
-    fn parses_global_stats() {
-        let args = "a.tif b.tif --global-stats 0,1"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert_eq!(view.pane_flag("global-stats"), Some(&[false, true][..]));
+        let (_, view) = run(
+            "a.tif b.tif c.tif d.tif e.tif --tone colormap,colormap:viridis,lutalpha,boost,raw",
+        );
+        assert_eq!(
+            view.tones.as_deref(),
+            Some(
+                [
+                    Tone::Colormap(Palette::Turbo), // bare = default palette
+                    Tone::Colormap(Palette::Viridis),
+                    Tone::LutAlpha,
+                    Tone::Boost,
+                    Tone::Raw,
+                ]
+                .as_slice()
+            )
+        );
+        // An unknown palette drops the whole flag.
+        assert!(run("a.tif --tone colormap:bogus").1.tones.is_none());
+        // The deprecated `linearclip` reads as Linear.
+        assert!(matches!(
+            run("a.tif --tone linearclip").1.tones.as_deref(),
+            Some([Tone::Linear])
+        ));
     }
 
     #[test]
     fn parses_curves_and_round_trips_them() {
-        let args = "a.tif b.tif --curve auto,100:0/900:180.5/4000:255"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
+        let (_, view) = run("a.tif b.tif --curve auto,100:0/900:180.5/4000:255");
         let want = Curve::from_points(&[[100.0, 0.0], [900.0, 180.5], [4000.0, 255.0]]);
         assert_eq!(view.curves, Some(vec![None, Some(want)]));
         assert_eq!(curve_arg(Some(&want)), "100:0/900:180.5/4000:255");
@@ -1462,7 +1492,6 @@ mod tests {
     /// values, a removal) — comes back unchanged through `--curve`.
     #[test]
     fn lut_editor_curves_round_trip() {
-        use crate::curve::Curve;
         use crate::histo::add_point;
         let mut c = Curve::linear(620.0, 9800.0);
         for _ in 0..4 {
@@ -1484,81 +1513,19 @@ mod tests {
     }
 
     #[test]
-    fn parses_colormap_tone() {
-        use crate::palette::Palette;
-        let args =
-            "a.tif b.tif c.tif d.tif e.tif --tone colormap,colormap:viridis,lutalpha,boost,raw"
-                .split(' ')
-                .map(String::from)
-                .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert_eq!(
-            view.tones.as_deref(),
-            Some(
-                [
-                    Tone::Colormap(Palette::Turbo), // bare = default palette
-                    Tone::Colormap(Palette::Viridis),
-                    Tone::LutAlpha,
-                    Tone::Boost,
-                    Tone::Raw,
-                ]
-                .as_slice()
-            )
-        );
-        // An unknown palette drops the whole flag.
-        let bad = "a.tif --tone colormap:bogus"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(bad) else {
-            panic!("expected Run");
-        };
-        assert!(view.tones.is_none());
-    }
-
-    #[test]
-    fn deprecated_linearclip_maps_to_linear() {
-        let args = "a.tif --tone linearclip"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert!(matches!(view.tones.as_deref(), Some([Tone::Linear])));
-    }
-
-    #[test]
-    fn parses_show_tsync_control() {
-        let args = "a.tif b.tif --show 1,0 --scale 0,1 --tsync 0,1 --gsync 1,0 --control 1 --dai-rotate 0,1"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert_eq!(view.pane_flag("show"), Some(&[true, false][..]));
-        assert_eq!(view.pane_flag("scale"), Some(&[false, true][..]));
-        assert_eq!(view.pane_flag("dai-rotate"), Some(&[false, true][..]));
+    fn parses_sync_control_and_dai() {
+        let (_, view) = run("a.tif b.tif --tsync 0,1 --gsync 1,0 --control 1");
         assert_eq!(view.tsync, Some(vec![false, true]));
         assert_eq!(view.gsync, Some(vec![true, false]));
         assert_eq!(view.control, Some(1));
-        let Cli::Run { view, .. } = parse(
-            [
-                "a.tif",
-                "b.tif",
-                "--dai",
-                "1=raw/a.csv",
-                "--dai",
-                "0=c:\\x=y.dai2",
-            ]
-            .map(String::from)
-            .to_vec(),
-        ) else {
-            panic!("expected Run");
-        };
+        let (_, view) = run_args(&[
+            "a.tif",
+            "b.tif",
+            "--dai",
+            "1=raw/a.csv",
+            "--dai",
+            "0=c:\\x=y.dai2",
+        ]);
         assert_eq!(
             view.dai_files,
             [
@@ -1567,13 +1534,7 @@ mod tests {
             ]
         );
         assert_eq!(view.dai_all, None);
-        let Cli::Run { view, .. } = parse(
-            ["a.tif", "--dai", "shared/run=2.csv"]
-                .map(String::from)
-                .to_vec(),
-        ) else {
-            panic!("expected Run");
-        };
+        let (_, view) = run("a.tif --dai shared/run=2.csv");
         assert_eq!(view.dai_all, Some(PathBuf::from("shared/run=2.csv")));
         assert!(view.dai_files.is_empty());
     }
@@ -1581,16 +1542,8 @@ mod tests {
     #[test]
     fn parses_compute_tokens() {
         use crate::media::Reduce;
-        let Cli::Run { inputs, .. } = parse(vec![
-            "a.tif".into(),
-            "b.tif".into(),
-            // The legacy `diff` kind and its `:auto` suffix still replay.
-            "compute:diff:0,1:auto".into(),
-            "compute:mean:0".into(),
-            "compute:add:1,0".into(),
-        ]) else {
-            panic!("expected Run");
-        };
+        // The legacy `diff` kind and its `:auto` suffix still replay.
+        let (inputs, _) = run("a.tif b.tif compute:diff:0,1:auto compute:mean:0 compute:add:1,0");
         assert_eq!(inputs.len(), 5);
         assert!(matches!(
             inputs[2],
@@ -1618,58 +1571,36 @@ mod tests {
         ));
         // A malformed token isn't silently turned into a phantom pane — it just
         // falls through to a (non-existent) path Single, like any other arg.
-        let Cli::Run { inputs, .. } = parse(vec!["compute:bogus:0".into()]) else {
-            panic!("expected Run");
-        };
-        assert!(matches!(inputs[0], Input::Single(_)));
+        assert!(matches!(run("compute:bogus:0").0[0], Input::Single(_)));
     }
 
+    /// `--op-params` and `--name` take one `N=…` value each, may repeat, and
+    /// drop a malformed one without dropping the rest.
     #[test]
-    fn parses_rotate() {
-        let args = "a.tif b.tif --rotate -90,45.5"
-            .split(' ')
-            .map(String::from)
-            .collect();
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
-        assert_eq!(view.rotations, Some(vec![-90.0, 45.5]));
-    }
-
-    #[test]
-    fn parses_op_params() {
-        let args = vec![
-            "a.tif".into(),
-            "--op-params".into(),
-            "0=lut_alpha:gamma=0.6,output=12/65535".into(),
-            "--op-params".into(),
-            "bogus".into(),
-        ];
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
+    fn parses_op_params_and_names() {
+        let (_, view) = run_args(&[
+            "a.tif",
+            "--op-params",
+            "0=lut_alpha:gamma=0.6,output=12/65535",
+            "--op-params",
+            "bogus",
+        ]);
         assert_eq!(view.op_params.len(), 1);
         let (n, op, vals) = &view.op_params[0];
         assert_eq!((*n, op.as_str()), (0, "lut_alpha"));
         assert_eq!(vals["gamma"], vec![0.6]);
         assert_eq!(vals["output"], vec![12.0, 65535.0]);
-    }
 
-    #[test]
-    fn parses_names() {
-        let args = vec![
-            "a.tif".into(),
-            "b.tif".into(),
-            "--name".into(),
-            "1=left, cam = 2".into(),
-            "--name".into(),
-            "bogus".into(),
-            "--name".into(),
-            "0=ref".into(),
-        ];
-        let Cli::Run { view, .. } = parse(args) else {
-            panic!("expected Run");
-        };
+        let (_, view) = run_args(&[
+            "a.tif",
+            "b.tif",
+            "--name",
+            "1=left, cam = 2",
+            "--name",
+            "bogus",
+            "--name",
+            "0=ref",
+        ]);
         assert_eq!(
             view.names,
             vec![(1, "left, cam = 2".to_string()), (0, "ref".to_string())]
@@ -1678,7 +1609,7 @@ mod tests {
 
     #[test]
     fn parses_export_flags() {
-        let args: Vec<String> = [
+        let (inputs, view) = run_args(&[
             "--export-layout",
             "ab",
             "--export-region",
@@ -1717,13 +1648,7 @@ mod tests {
             "1",
             "--export",
             r"C:\out dir\clip.mp4",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let Cli::Run { inputs, view } = parse(args) else {
-            panic!("expected Run");
-        };
+        ]);
         assert!(inputs.is_empty());
         let e = &view.export;
         assert!(e.mode == Some(ViewMode::Ab));
@@ -1746,14 +1671,7 @@ mod tests {
         assert_eq!(view.stats_region, Some([1.0, 2.0, 3.0, 4.0]));
         assert_eq!(view.region_tone, Some(true));
         // The "whole" spellings.
-        let Cli::Run { view, .. } = parse(
-            ["--export-region", "full", "--export-frames", "all"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-        ) else {
-            panic!("expected Run");
-        };
+        let (_, view) = run("--export-region full --export-frames all");
         assert_eq!(view.export.region, Some(None));
         assert_eq!(view.export.range, Some(None));
         assert!(!view.export.open);
@@ -1761,14 +1679,7 @@ mod tests {
 
     #[test]
     fn open_takes_no_value_and_keeps_the_export_settings() {
-        let Cli::Run { inputs, view } = parse(
-            ["a.png", "--open", "--export", "out.mp4", "--fps", "12"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-        ) else {
-            panic!("expected Run");
-        };
+        let (inputs, view) = run("a.png --open --export out.mp4 --fps 12");
         // `--open` consumed nothing: `a.png` is still the one input.
         assert_eq!(inputs.len(), 1);
         assert!(view.export.open);
@@ -1824,109 +1735,51 @@ mod tests {
         assert!(parse_command("hello world").is_none());
     }
 
+    /// A folder opens by what it holds: its images as one sequence, sorted by
+    /// name, with other files ignored and each video a pane of its own; a lone
+    /// image as a single; and nothing loadable is reported as such, not
+    /// decoded as an image.
     #[test]
-    fn view_flags_absent_stay_none() {
-        let Cli::Run { inputs, view } = parse(vec!["a.tif".into()]) else {
-            panic!("expected Run");
+    fn a_folder_opens_by_what_it_holds() {
+        let expand = |dir: &Path| {
+            let mut out = Vec::new();
+            expand_arg(dir.to_str().unwrap(), &mut out);
+            out
         };
-        assert_eq!(inputs.len(), 1);
-        assert!(view.mode.is_none() && view.zoom.is_none() && view.ab.is_none());
-    }
 
-    #[test]
-    fn token_becomes_one_sequence_input() {
-        let Cli::Run { inputs, .. } = parse(vec!["frame_%03u.png,0,11".into(), "solo.png".into()])
-        else {
-            panic!("expected Run");
-        };
-        assert_eq!(inputs.len(), 2);
-        match &inputs[0] {
-            Input::Sequence { token, files } => {
-                assert_eq!(token, "frame_%03u.png,0,11");
-                assert_eq!(files.len(), 12);
-            }
-            _ => panic!("first input should be a sequence"),
-        }
-        assert!(matches!(inputs[1], Input::Single(_)));
-    }
-
-    #[test]
-    fn multiple_tokens_each_become_a_sequence() {
-        // A big video split into parts: two independent numbered runs, each its
-        // own token, must open as two separate sequences (two panes).
-        let Cli::Run { inputs, .. } = parse(vec![
-            "partA_%03u.png,0,49".into(),
-            "partB_%03u.png,0,99".into(),
-        ]) else {
-            panic!("expected Run");
-        };
-        assert_eq!(inputs.len(), 2);
-        match (&inputs[0], &inputs[1]) {
-            (
-                Input::Sequence {
-                    token: t0,
-                    files: f0,
-                },
-                Input::Sequence {
-                    token: t1,
-                    files: f1,
-                },
-            ) => {
-                assert_eq!(t0, "partA_%03u.png,0,49");
-                assert_eq!(f0.len(), 50);
-                assert_eq!(t1, "partB_%03u.png,0,99");
-                assert_eq!(f1.len(), 100);
-            }
-            _ => panic!("both inputs should be sequences"),
-        }
-    }
-
-    #[test]
-    fn directory_becomes_one_concat_sequence() {
-        use std::fs;
-        // A unique temp dir with a mix of loadable files and a non-image file.
-        let dir = std::env::temp_dir().join(format!("cim_dir_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("b_002.tif"), b"").unwrap();
-        fs::write(dir.join("a_001.tif"), b"").unwrap();
-        fs::write(dir.join("c.png"), b"").unwrap();
-        fs::write(dir.join("notes.txt"), b"").unwrap(); // must be ignored
-
-        let mut out = Vec::new();
-        expand_arg(dir.to_str().unwrap(), &mut out);
-        assert_eq!(out.len(), 1);
+        let mixed = fixture_dir("folder_mixed");
+        touch(
+            &mixed,
+            &[
+                "b_002.tif",
+                "a_001.tif",
+                "c.png",
+                "notes.txt",
+                "clip.mp4",
+                "other.avi",
+            ],
+        );
+        let out = expand(&mixed);
+        assert_eq!(out.len(), 3);
         match &out[0] {
             Input::Sequence { token, files } => {
-                assert_eq!(token, dir.to_str().unwrap());
-                // .txt excluded; the rest sorted alphabetically by name.
-                assert_eq!(files.len(), 3);
-                assert!(files[0].ends_with("a_001.tif"));
-                assert!(files[1].ends_with("b_002.tif"));
-                assert!(files[2].ends_with("c.png"));
+                assert_eq!(token, mixed.to_str().unwrap());
+                let names: Vec<_> = files.iter().map(|f| f.file_name().unwrap()).collect();
+                assert_eq!(names, ["a_001.tif", "b_002.tif", "c.png"]);
             }
-            _ => panic!("a directory should open as one sequence"),
+            _ => panic!("the images should open as one sequence"),
         }
-        fs::remove_dir_all(&dir).unwrap();
-    }
+        assert!(matches!(&out[1], Input::Single(p) if p.ends_with("clip.mp4")));
+        assert!(matches!(&out[2], Input::Single(p) if p.ends_with("other.avi")));
 
-    #[test]
-    fn single_file_directory_becomes_a_single() {
-        use std::fs;
-        let dir = std::env::temp_dir().join(format!("cim_dir_solo_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("only.tif"), b"").unwrap();
-        fs::write(dir.join("readme.md"), b"").unwrap(); // ignored
+        let solo = fixture_dir("folder_solo");
+        touch(&solo, &["only.tif", "readme.md"]);
+        assert!(matches!(&expand(&solo)[..], [Input::Single(p)] if p.ends_with("only.tif")));
 
-        let mut out = Vec::new();
-        expand_arg(dir.to_str().unwrap(), &mut out);
-        assert_eq!(out.len(), 1);
-        match &out[0] {
-            Input::Single(p) => assert!(p.ends_with("only.tif")),
-            _ => panic!("a one-file directory should open as a single image"),
-        }
-        fs::remove_dir_all(&dir).unwrap();
+        let empty = fixture_dir("folder_empty");
+        touch(&empty, &["notes.md"]);
+        assert!(matches!(&expand(&empty)[..], [Input::Single(p)] if names_nothing(p)));
+        assert!(!names_nothing(&empty.join("notes.md")));
     }
 
     /// A reload re-lists the folder a pane was opened from, so files that
@@ -1935,20 +1788,15 @@ mod tests {
     /// panes of their own).
     #[test]
     fn folder_files_relists_a_directory_but_not_a_token() {
-        use std::fs;
-        let dir = std::env::temp_dir().join(format!("cim_relist_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("b.tif"), b"").unwrap();
-        fs::write(dir.join("c.tif"), b"").unwrap();
-        fs::write(dir.join("clip.mp4"), b"").unwrap();
+        let dir = fixture_dir("relist");
+        touch(&dir, &["b.tif", "c.tif", "clip.mp4"]);
         let token = dir.to_str().unwrap();
 
         let listed = folder_files(token).expect("a folder re-lists");
         assert_eq!(listed, vec![dir.join("b.tif"), dir.join("c.tif")]);
 
         // A file added ahead of them joins the run, in order.
-        fs::write(dir.join("a.tif"), b"").unwrap();
+        touch(&dir, &["a.tif"]);
         assert_eq!(
             folder_files(token).unwrap(),
             vec![dir.join("a.tif"), dir.join("b.tif"), dir.join("c.tif")]
@@ -1956,13 +1804,12 @@ mod tests {
 
         // Down to one image: no longer a sequence, so the caller keeps the list
         // it has rather than breaking the pane.
-        fs::remove_file(dir.join("a.tif")).unwrap();
-        fs::remove_file(dir.join("b.tif")).unwrap();
+        std::fs::remove_file(dir.join("a.tif")).unwrap();
+        std::fs::remove_file(dir.join("b.tif")).unwrap();
         assert_eq!(folder_files(token), None);
 
         // A numbered token names its own range and is never re-listed.
         assert_eq!(folder_files("frame_%05u.tif,0,12"), None);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A list file opens every line as one concatenated pane, in the list's
@@ -1971,23 +1818,22 @@ mod tests {
     /// re-reads it.
     #[test]
     fn a_list_file_concatenates_its_lines() {
-        use std::fs;
-        let dir = std::env::temp_dir().join(format!("cim_list_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("sub")).unwrap();
-        for f in [
-            "z.tif",
-            "f_001.tif",
-            "f_002.tif",
-            "sub/b.tif",
-            "sub/a.tif",
-            "clip.mp4",
-        ] {
-            fs::write(dir.join(f), b"").unwrap();
-        }
+        let dir = fixture_dir("list");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        touch(
+            &dir,
+            &[
+                "z.tif",
+                "f_001.tif",
+                "f_002.tif",
+                "sub/b.tif",
+                "sub/a.tif",
+                "clip.mp4",
+            ],
+        );
         let list = dir.join("seq.txt");
         let abs = dir.join("z.tif");
-        fs::write(
+        std::fs::write(
             &list,
             format!(
                 "# a comment\n\nf_%03u.tif,1,2\n  \"{}\"  \nsub\nclip.mp4\n",
@@ -2017,7 +1863,7 @@ mod tests {
 
         // A drop goes the same way, and a reload re-reads the edited list.
         assert_eq!(inputs_for_path(list.clone()).len(), 2);
-        fs::write(&list, "sub\nz.tif\nmissing.tif\n").unwrap();
+        std::fs::write(&list, "sub\nz.tif\nmissing.tif\n").unwrap();
         assert_eq!(
             folder_files(token).unwrap(),
             vec![
@@ -2030,7 +1876,6 @@ mod tests {
         );
         // Stdin can't be read twice: it keeps its files.
         assert_eq!(folder_files("-"), None);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The lines of a piped list are relative to the working directory.
@@ -2046,16 +1891,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_of_symlinks_opens_as_a_sequence() {
-        use std::fs;
         use std::os::unix::fs::symlink;
-        let root = std::env::temp_dir().join(format!("cim_links_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = fixture_dir("links");
         let (real, links) = (root.join("real"), root.join("links"));
-        fs::create_dir_all(&real).unwrap();
-        fs::create_dir_all(&links).unwrap();
-        for f in ["x.tif", "y.tif"] {
-            fs::write(real.join(f), b"").unwrap();
-        }
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&links).unwrap();
+        touch(&real, &["x.tif", "y.tif"]);
         symlink(real.join("y.tif"), links.join("a.tif")).unwrap();
         symlink(real.join("x.tif"), links.join("b.tif")).unwrap();
         symlink(real.join("gone.tif"), links.join("c.tif")).unwrap();
@@ -2071,7 +1912,6 @@ mod tests {
         let mut out = Vec::new();
         expand_arg(root.join("linked").to_str().unwrap(), &mut out);
         assert!(matches!(&out[..], [Input::Sequence { files, .. }] if files.len() == 2));
-        fs::remove_dir_all(&root).unwrap();
     }
 
     /// A leading `~` is the home folder, as a shell would expand it — for the
@@ -2097,52 +1937,10 @@ mod tests {
         assert!(complete("~/").iter().all(|c| c.starts_with("~/")));
     }
 
-    /// A folder or list holding nothing loadable is reported as such, not
-    /// decoded as an image.
+    /// Videos are never a sequence: a numbered video token opens one pane per
+    /// file, and completion offers each video file literally, never as a token.
     #[test]
-    fn an_empty_folder_names_nothing() {
-        let dir = std::env::temp_dir().join(format!("cim_empty_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("notes.md"), b"").unwrap();
-        let mut out = Vec::new();
-        expand_arg(dir.to_str().unwrap(), &mut out);
-        assert!(matches!(&out[..], [Input::Single(p)] if names_nothing(p)));
-        assert!(!names_nothing(&dir.join("notes.md")));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn directory_videos_open_one_pane_each() {
-        use std::fs;
-        let dir = std::env::temp_dir().join(format!("cim_dir_video_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("a_001.tif"), b"").unwrap();
-        fs::write(dir.join("b_002.tif"), b"").unwrap();
-        fs::write(dir.join("clip.mp4"), b"").unwrap();
-        fs::write(dir.join("other.avi"), b"").unwrap();
-
-        let mut out = Vec::new();
-        expand_arg(dir.to_str().unwrap(), &mut out);
-        // The images concatenate into one sequence; each video is its own pane.
-        assert_eq!(out.len(), 3);
-        match &out[0] {
-            Input::Sequence { files, .. } => assert_eq!(files.len(), 2),
-            _ => panic!("images should open as one sequence"),
-        }
-        match (&out[1], &out[2]) {
-            (Input::Single(a), Input::Single(b)) => {
-                assert!(a.ends_with("clip.mp4"));
-                assert!(b.ends_with("other.avi"));
-            }
-            _ => panic!("videos should each open as a single"),
-        }
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn video_run_token_opens_one_pane_per_file() {
+    fn videos_are_panes_and_complete_literally() {
         let mut out = Vec::new();
         expand_arg("clip_%02u.mp4,0,2", &mut out);
         assert_eq!(out.len(), 3);
@@ -2152,45 +1950,23 @@ mod tests {
                 _ => panic!("a video run must never become a sequence"),
             }
         }
-    }
 
-    #[test]
-    fn videos_complete_literally_never_as_tokens() {
-        use std::fs;
-        let dir = std::env::temp_dir().join(format!("cim_complete_video_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("clip_001.mp4"), b"").unwrap();
-        fs::write(dir.join("clip_002.mp4"), b"").unwrap();
-
+        let dir = fixture_dir("complete_video");
+        touch(&dir, &["clip_001.mp4", "clip_002.mp4"]);
         let word = format!("{}{}cl", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
         let out = complete(&word);
         assert_eq!(out.len(), 2, "{out:?}");
         assert!(out.iter().any(|c| c.ends_with("clip_001.mp4")));
         assert!(out.iter().any(|c| c.ends_with("clip_002.mp4")));
         assert!(out.iter().all(|c| !c.contains("%0")), "{out:?}");
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn splits_last_digit_run() {
-        assert_eq!(
-            split_index("frame_00012.tif"),
-            Some(("frame_".into(), 12, 5, ".tif".into()))
-        );
     }
 
     #[test]
     fn offset_tokens_parse_and_round_trip() {
         use crate::media::TiffEntry;
-        let Cli::Run { inputs, .. } = parse(vec![
-            r"C:\data\run.tif,40000@734521088".into(),
-            r"C:\data\run.tif@0x2BC7A000".into(),
-            "plain.tif".into(),
-            "bad.tif,x@12".into(),
-        ]) else {
-            panic!("expected Run");
-        };
+        let (inputs, _) = run(
+            r"C:\data\run.tif,40000@734521088 C:\data\run.tif@0x2BC7A000 plain.tif bad.tif,x@12",
+        );
         let entry = |i: usize| match &inputs[i] {
             Input::Entry { path, entry } => (path.clone(), *entry),
             _ => panic!("input {i} isn't an offset token"),
@@ -2213,9 +1989,7 @@ mod tests {
 
         for (p, e) in [(path.clone(), known), (path, origin)] {
             let tok = offset_token(&p, e);
-            let Cli::Run { inputs, .. } = parse(vec![tok.clone()]) else {
-                panic!("expected Run");
-            };
+            let (inputs, _) = run_args(&[&tok]);
             assert!(
                 matches!(&inputs[0], Input::Entry { path, entry } if *path == p && *entry == e),
                 "{tok} round-trips"
@@ -2226,13 +2000,9 @@ mod tests {
     /// A file whose real name looks like a token opens as that file.
     #[test]
     fn an_existing_file_named_like_a_token_wins() {
-        let dir = crate::testutil::fixture_dir("token_name");
-        let path = dir.join("odd.tif,3@5");
+        let path = fixture_dir("token_name").join("odd.tif,3@5");
         std::fs::write(&path, b"x").unwrap();
-        let arg = path.display().to_string();
-        let Cli::Run { inputs, .. } = parse(vec![arg]) else {
-            panic!("expected Run");
-        };
+        let (inputs, _) = run_args(&[&path.display().to_string()]);
         assert!(matches!(&inputs[0], Input::Single(p) if *p == path));
     }
 }

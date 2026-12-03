@@ -974,58 +974,6 @@ mod tests {
         assert_eq!([third[0], third[4]], [0, 30]);
     }
 
-    /// A reused `ToneLut` renders bit-identically to a throwaway one, reuses the
-    /// table across frames at a fixed `(lo,hi)`, and rebuilds when it changes.
-    #[test]
-    fn tone_lut_caches_and_matches_plain_render() {
-        use crate::media::ToneLut;
-        // Two "frames" at a fixed tone: bytes must match the uncached render, and
-        // the shared table must be reused (same key) across both. Sized past the
-        // 64 Ki-texel shortcut, since a smaller output deliberately skips the
-        // table and maps arithmetically instead (`render_lut`).
-        let px: Vec<u16> = (0..256 * 256).map(|i| (i * 7 % 65536) as u16).collect();
-        let a = FrameData::new([256, 256], 1, Samples::U16(px.clone()));
-        let b = FrameData::new(
-            [256, 256],
-            1,
-            Samples::U16(px.iter().rev().copied().collect()),
-        );
-        let (lo, hi) = (1000.0, 60000.0);
-
-        let mut lut = ToneLut::default();
-        for f in [&a, &b] {
-            let mut plain = Vec::new();
-            f.render_into(lo, hi, &mut plain);
-            let mut cached = Vec::<u8>::new();
-            f.render_lut(
-                Curve::linear(lo, hi),
-                Region::whole(f.size, 1),
-                &mut lut,
-                &mut cached,
-            );
-            assert_eq!(cached, plain, "cached render must equal the plain render");
-        }
-        // The table was built once and reused (key unchanged across both frames).
-        assert_eq!(lut.tab8.len(), 1 << 16);
-        assert_eq!(lut.key8, Some((Curve::linear(lo, hi), false, 1 << 16)));
-
-        // Changing the window rebuilds the table (new key).
-        let mut cached = Vec::<u8>::new();
-        a.render_lut(
-            Curve::linear(500.0, 40000.0),
-            Region::whole(a.size, 1),
-            &mut lut,
-            &mut cached,
-        );
-        assert_eq!(
-            lut.key8,
-            Some((Curve::linear(500.0, 40000.0), false, 1 << 16))
-        );
-        let mut plain = Vec::new();
-        a.render_into(500.0, 40000.0, &mut plain);
-        assert_eq!(cached, plain);
-    }
-
     /// A manual (bent) curve renders every sample through the curve — through
     /// the 64 Ki table, the small-output arithmetic map, the float path and the
     /// 16-bit operator input alike — and a new curve rebuilds the cached table.
@@ -1062,38 +1010,6 @@ mod tests {
         // The last point is pinned to 255 (asked 120), so past it is white.
         assert_eq!(gray[11000], u16::MAX);
         assert_eq!(gray[0], 0);
-    }
-
-    /// The small-output micro-win (arithmetic map instead of a 64 Ki table) is
-    /// bit-identical to the tabulated mapping. Bit-identity is what lets the
-    /// shortcut key off the *output* size alone — a region and the whole-image
-    /// render it must match can land on opposite sides of the threshold.
-    #[test]
-    fn small_output_matches_table() {
-        use crate::media::ToneLut;
-        // 8x8 u16 ramp; a large step yields a tiny output (< 65536 px) that takes
-        // the arithmetic path, which must still equal the table-based mapping.
-        let data: Vec<u16> = (0..64).map(|i| (i * 1000) as u16).collect();
-        let f = FrameData::new([8, 8], 1, Samples::U16(data));
-        let (lo, hi) = (0.0, 63000.0);
-
-        let mut lut = ToneLut::default();
-        let mut scaled = Vec::<u8>::new();
-        let r = Region::whole([8, 8], 4);
-        assert_eq!(r.out, [2, 2]); // 4 px < 65536 → arithmetic path
-        f.render_lut(Curve::linear(lo, hi), r, &mut lut, &mut scaled);
-
-        // Reference: same decimation, but forced through the table via render_into.
-        let mut reference = ToneLut::default();
-        let full_tab = reference
-            .map8(Curve::linear(lo, hi), false, 1 << 16)
-            .to_vec();
-        // Output texels sample source pixels (0,0),(4,0),(0,4),(4,4).
-        for (ox, oy, x, y) in [(0, 0, 0, 0), (1, 0, 4, 0), (0, 1, 0, 4), (1, 1, 4, 4)] {
-            let value = ((y * 8 + x) * 1000) as usize;
-            let o = (oy * 2 + ox) * 4;
-            assert_eq!(scaled[o], full_tab[value]);
-        }
     }
 
     /// A region render is byte-identical to the matching sub-rect of the full

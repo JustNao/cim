@@ -596,8 +596,9 @@ mod tests {
     }
 
     /// The level histogram: one bin per value on an integer frame, NaN / ±∞
-    /// left out of a float one, nothing at all when no finite sample remains,
-    /// and the parallel scan bin-for-bin equal to the serial one.
+    /// left out of a float one, nothing at all when no finite sample remains.
+    /// (The parallel scan is held to the formula and to the serial count by
+    /// the two tests around this one.)
     #[test]
     fn level_histogram_edge_cases() {
         let f = FrameData::new([4, 1], 1, Samples::U16(vec![500, 502, 502, 65535]));
@@ -623,23 +624,6 @@ mod tests {
         // Colour: luminance, rounded on an integer frame.
         let f = FrameData::new([1, 1], 3, Samples::U8(vec![255, 255, 255]));
         assert_eq!(f.level_histogram().unwrap().min, 255.0);
-
-        // Big enough to take the parallel path: equal to the serial count.
-        let side = 600; // 360 000 px > PAR_MIN_SCAN_PX
-        let v: Vec<u16> = (0..side * side)
-            .map(|i| ((i * 7919) % 4000) as u16)
-            .collect();
-        let h = FrameData::new([side, side], 1, Samples::U16(v.clone()))
-            .level_histogram()
-            .unwrap();
-        let mut want = vec![0u64; 65536];
-        for s in v {
-            want[s as usize] += 1;
-        }
-        assert_eq!(
-            h,
-            crate::histo::LevelHist::from_integer_counts(&want, 65535.0).unwrap()
-        );
     }
 
     /// Region statistics cover only the selected pixels: mean/std/min/max and

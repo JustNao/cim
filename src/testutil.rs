@@ -10,20 +10,69 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use tiff::encoder::{colortype, TiffEncoder};
 
-/// A fresh, unique directory under the system temp dir for one test's
-/// fixtures. Unique per call (pid + counter) so parallel tests never share.
+/// This run's fixture root, `<temp>/cim_fixtures/<pid>`. A test process can't
+/// clean up after itself (there is no hook after the last test), so the first
+/// call of each run removes what earlier runs left — any other run's folder
+/// untouched for an hour, so a suite running alongside keeps its own.
+fn run_root() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let base = std::env::temp_dir().join("cim_fixtures");
+        let stale = |e: &std::fs::DirEntry| {
+            e.metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3600))
+        };
+        for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+            if stale(&e) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let root = base.join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root); // a recycled pid's leftovers
+        root
+    })
+}
+
+/// A fresh, unique directory for one test's fixtures, under this run's root.
+/// Unique per call (a counter) so parallel tests never share.
 pub fn fixture_dir(tag: &str) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "cim_fixtures_{tag}_{}_{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = run_root().join(format!("{tag}_{}", N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).expect("create fixture dir");
     dir
+}
+
+/// The 10-frame 64×48 `testsrc` clip (`ext` picks the container), made once
+/// per run and shared by every test that reads it — or `None` without the
+/// ffmpeg CLI, where those tests skip.
+pub fn test_video(ext: &'static str) -> Option<PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static MADE: Mutex<Option<HashMap<&'static str, Option<PathBuf>>>> = Mutex::new(None);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    made.get_or_insert_with(HashMap::new)
+        .entry(ext)
+        .or_insert_with(|| {
+            let path = fixture_dir("video").join(format!("clip.{ext}"));
+            std::process::Command::new("ffmpeg")
+                .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+                .arg("testsrc=size=64x48:rate=10:duration=1")
+                .args(["-pix_fmt", "yuv420p"])
+                .arg(&path)
+                .stdin(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+                .then_some(path)
+        })
+        .clone()
 }
 
 /// Deterministic 16-bit grayscale page: a value ramp offset by `seed` so every

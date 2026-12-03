@@ -791,20 +791,17 @@ mod tests {
         assert_eq!(u16s(&back), u16s(&plain.decode(3).unwrap().unwrap()));
     }
 
+    /// Shared offsets round-trip on a compressed file and on a BigTIFF, whose
+    /// re-base patches a 64-bit header.
     #[test]
     fn decode_reader_reuses_offsets_a_prober_found() {
-        let dir = fixture_dir("shared_pages_lzw");
-        let path = dir.join("lzw.tif");
-        write_multipage_tiff_u16_lzw(&path, &[[8, 6]; 40]);
-        shared_offsets_round_trip(&path, 40);
-    }
-
-    #[test]
-    fn rebase_patches_a_bigtiff_header() {
-        let dir = fixture_dir("shared_pages_big");
-        let path = dir.join("big.tif");
-        write_multipage_bigtiff_u16(&path, &[[9, 7]; 40]);
-        shared_offsets_round_trip(&path, 40);
+        let dir = fixture_dir("shared_pages");
+        let lzw = dir.join("lzw.tif");
+        write_multipage_tiff_u16_lzw(&lzw, &[[8, 6]; 40]);
+        shared_offsets_round_trip(&lzw, 40);
+        let big = dir.join("big.tif");
+        write_multipage_bigtiff_u16(&big, &[[9, 7]; 40]);
+        shared_offsets_round_trip(&big, 40);
     }
 
     /// Without a shared offset, a page behind a re-based decoder is still

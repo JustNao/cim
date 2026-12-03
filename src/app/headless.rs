@@ -365,7 +365,8 @@ mod tests {
         let id = app.panes[0].id;
         app.work.dai.hold(id); // a lookup that never lands
         assert_eq!(note(&mut app), None, "not before the delay");
-        std::thread::sleep(Duration::from_secs_f64(DAI_NOTE_DELAY + 0.05));
+        // Wind the wait's start back past the delay, rather than sleeping it out.
+        app.dai_wait_since = app.dai_wait_since.map(|t| t - DAI_NOTE_DELAY - 0.05);
         let shown = note(&mut app).expect("shown once the lookup is slow");
         assert!(shown.contains("seq.tif"), "{shown}");
         app.work.dai.cancel(id);
