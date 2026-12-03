@@ -374,7 +374,7 @@ pub fn fmt_value(v: f32, integer: bool) -> String {
         return group_digits(v.round() as i64);
     }
     let a = v.abs();
-    if a >= 1e5 || a < 1e-3 {
+    if !(1e-3..1e5).contains(&a) {
         return format!("{v:.3e}");
     }
     let decimals = (3 - a.log10().floor() as i32).clamp(0, 6) as usize;
