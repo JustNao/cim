@@ -391,44 +391,60 @@ duration=4.000000
 nb_frames=100
 ";
 
+    /// ffprobe's key=value output: a full record, `N/A` counts, an NTSC rate
+    /// and a grey format, the `r_frame_rate` fallback, and what is refused.
     #[test]
-    fn parses_full_mp4_output() {
+    fn parses_ffprobe_output() {
         let m = parse_ffprobe_output(MP4_PROBE).unwrap();
         assert_eq!(m.size, [1920, 1080]);
         assert_eq!(m.fps, 25.0);
         assert!(!m.gray);
         assert_eq!(m.nb_frames, Some(100));
         assert_eq!(m.duration, Some(4.0));
-    }
 
-    #[test]
-    fn missing_nb_frames_falls_back() {
-        let text = "width=64\nheight=48\npix_fmt=yuv420p\navg_frame_rate=10/1\n\
-                    r_frame_rate=10/1\nnb_frames=N/A\nduration=N/A\n";
+        let text = "width=64
+height=48
+pix_fmt=yuv420p
+avg_frame_rate=10/1
+                    r_frame_rate=10/1
+nb_frames=N/A
+duration=N/A
+";
         let m = parse_ffprobe_output(text).unwrap();
-        assert_eq!(m.nb_frames, None);
-        assert_eq!(m.duration, None);
-    }
+        assert_eq!((m.nb_frames, m.duration), (None, None));
 
-    #[test]
-    fn parses_ntsc_rate_and_gray() {
-        let text = "width=720\nheight=480\npix_fmt=gray\navg_frame_rate=30000/1001\nduration=1\n";
+        let text = "width=720
+height=480
+pix_fmt=gray
+avg_frame_rate=30000/1001
+duration=1
+";
         let m = parse_ffprobe_output(text).unwrap();
         assert!((m.fps - 29.97).abs() < 0.01);
         assert!(m.gray);
-    }
 
-    #[test]
-    fn falls_back_to_r_frame_rate() {
-        let text = "width=8\nheight=8\navg_frame_rate=0/0\nr_frame_rate=24/1\n";
+        let text = "width=8
+height=8
+avg_frame_rate=0/0
+r_frame_rate=24/1
+";
         assert_eq!(parse_ffprobe_output(text).unwrap().fps, 24.0);
-    }
 
-    #[test]
-    fn rejects_garbage() {
         assert!(parse_ffprobe_output("no video stream here").is_err());
-        assert!(parse_ffprobe_output("width=0\nheight=8\navg_frame_rate=25/1\n").is_err());
-        assert!(parse_ffprobe_output("width=8\nheight=8\navg_frame_rate=0/0\n").is_err());
+        assert!(parse_ffprobe_output(
+            "width=0
+height=8
+avg_frame_rate=25/1
+"
+        )
+        .is_err());
+        assert!(parse_ffprobe_output(
+            "width=8
+height=8
+avg_frame_rate=0/0
+"
+        )
+        .is_err());
     }
 
     #[test]
@@ -445,21 +461,7 @@ nb_frames=100
 
     // ---- integration tests (need the ffmpeg CLI; skip gracefully) --------
 
-    /// Generate a 10-frame 64×48 test video with ffmpeg's `testsrc` pattern,
-    /// or `None` when ffmpeg isn't installed (the ffmpeg-dependent tests then
-    /// skip, like the export encode test).
-    fn fixture_video(ext: &str) -> Option<PathBuf> {
-        let path = crate::testutil::fixture_dir("video").join(format!("clip.{ext}"));
-        let status = Command::new("ffmpeg")
-            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
-            .arg("testsrc=size=64x48:rate=10:duration=1")
-            .args(["-pix_fmt", "yuv420p"])
-            .arg(&path)
-            .stdin(Stdio::null())
-            .status()
-            .ok()?;
-        status.success().then_some(path)
-    }
+    use crate::testutil::test_video as fixture_video;
 
     fn frame_bytes(f: &FrameData) -> &[u8] {
         match &f.samples {

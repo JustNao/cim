@@ -24,8 +24,11 @@
   Fixtures are **generated synthetically** at test time by `src/testutil.rs`
   (multi-page u16 TIFFs, PNG runs, a hand-written 1-bit bilevel-mask TIFF), so the
   suite runs anywhere; the ffmpeg-dependent tests (MP4 encode, video decode — the
-  latter generate a tiny `testsrc` clip with ffmpeg itself) skip gracefully when
-  `ffmpeg` is absent. The **JPEG 2000** fixtures (`src/testdata/*.jp2`, a few
+  latter share one tiny `testsrc` clip per run, `testutil::test_video`) skip
+  gracefully when `ffmpeg` is absent. Each run writes under
+  `<temp>/cim_fixtures/<pid>`, and the next run removes folders left there over an
+  hour ago. The GPU tests share one device per run (`gpu::test_gpu`, ~80 ms to
+  open) and skip without an adapter. The **JPEG 2000** fixtures (`src/testdata/*.jp2`, a few
   hundred bytes) are the one exception to "generated": the tree has a decoder
   only, so there is nothing to write them with — see `src/testdata/README.md`.
 - **Proprietary names:** put a `proprietary.yaml` at the crate root (or point
@@ -2370,7 +2373,7 @@ reads the right pixels. Any still is additionally `crop_to_content`-trimmed, and
   design, plus its reader), so the loop borrows a `PaneSampler` per pane instead: just the
   rendered buffer plus the geometry sampling needs. `PaneSampler` owns `unrotate` /
   `sample` / `sample_base` / `blend_overlay`, and `pane_boxes` maps corners through it too,
-  so there is a single sampling implementation. `par_composite_matches_serial_composite`
+  so there is a single sampling implementation. `export_matches_the_lut_render_however_it_splits`
   pins the split against the LUT render at several thread counts.
 - **Region crop** is chosen in image space ("Select…" forces Single and **hides the Export
   window** until the selection ends — `draw_export` returns early while `selecting`, so the
@@ -2984,8 +2987,9 @@ clamp, garbage erroring instead of panicking, and every extension in `EXTS`
 being present in `LOADABLE_EXTS`. Coverage: `cli` token expansion/grouping (incl. **video dir/token/completion
 exclusion**); `media` lazy length / probe
 discovery / eviction (incl. **LRU peek order + shown-frame protection**), **LUT render
-matches the float reference** bit-for-bit, **`ToneLut` reuse == uncached render** (and
-the decimated small-output arithmetic path), **Colormap maps through the palette**,
+matches the float reference** bit-for-bit, a manual curve renders through its points on
+the table, small-output arithmetic, float and 16-bit paths alike, **Colormap maps through
+the palette**,
 mask/intensity renders, region stats + save round-trip; **offset-anchored jump** (lands
 on a mixed-shape page bit-exact with the chain walk, nothing before it discovered; an
 anchor survives an in-place rewrite and is refused by a reshaped file, which then walks);
@@ -3062,7 +3066,8 @@ both sides of the parallel split — `level_histogram` folds the typed slice pix
 moved, and resumes when it does), `pane_flags_round_trip_through_the_view_command`,
 `quoted_args_split_back_whole`, `default_bindings_are_unique`,
 `bucketed_matching_picks_what_an_exhaustive_search_does` (DAI), and
-`a_full_layout_shorter_than_discovery_is_refused`.
+`concat_sequence_concatenates_pages` (which also refuses a full layout shorter than
+discovery).
 
 The network-mount read path (§15) is guarded the same way — by equivalence, since every
 change there is meant to alter *only* the shape of the I/O: **strip-run coalescing**

@@ -458,6 +458,19 @@ pub fn adapter_summary() -> Option<String> {
     (info.device_type != wgpu::DeviceType::Cpu).then(|| describe(&info))
 }
 
+/// One device for the whole test run, or `None` where there is no adapter at
+/// all — a headless CI box, or this project's own sandbox. Opening a device
+/// costs ~80 ms, and the tests only ever need *a* device, so they share it.
+///
+/// Software adapters (lavapipe) are accepted: they execute the real kernels,
+/// which is what the tests check, and are the only way the GPU code gets
+/// covered on a machine without a card.
+#[cfg(test)]
+pub(crate) fn test_gpu() -> Option<Arc<GpuContext>> {
+    static GPU: std::sync::OnceLock<Option<Arc<GpuContext>>> = std::sync::OnceLock::new();
+    GPU.get_or_init(|| GpuContext::new_standalone(true)).clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,10 +514,10 @@ mod tests {
     /// The toggle must never pick a software rasteriser: llvmpipe is slower than
     /// the CPU path it would be replacing, so silently "finding a GPU" there
     /// would make enabling acceleration a pessimisation. The tests reach one
-    /// through `new_standalone(true)` directly — that is how they run at all.
+    /// through `test_gpu` (`new_standalone(true)`) — that is how they run at all.
     #[test]
     fn hardware_accel_refuses_a_software_adapter() {
-        let Some(gpu) = GpuContext::new_standalone(true) else {
+        let Some(gpu) = test_gpu() else {
             eprintln!("skipped: no wgpu adapter on this machine");
             return;
         };

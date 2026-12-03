@@ -254,22 +254,16 @@ mod tests {
         assert_eq!(got.pixels, want);
     }
 
-    /// The hover preview reserves its box from `thumb_size` before the thumbnail
-    /// exists, so it must be *exactly* what the render then produces — otherwise
-    /// the box resizes on landing, which is the flicker it exists to avoid.
-    #[test]
-    fn thumb_size_is_what_the_render_produces() {
-        for size in [[1, 1], [240, 100], [241, 100], [4096, 4096], [25000, 3]] {
-            let region = Region::whole(size, step_for(size));
-            assert_eq!(thumb_size(size), region.out, "{size:?}");
-        }
-    }
-
+    /// The step brings every size under the thumbnail target, and the hover
+    /// preview's box — reserved from `thumb_size` before the thumbnail exists —
+    /// is *exactly* what the render then produces, or the box would resize on
+    /// landing (the flicker it exists to avoid).
     #[test]
     fn step_brings_every_size_under_the_thumbnail_target() {
         for size in [[1, 1], [240, 100], [241, 100], [4096, 4096], [25000, 3]] {
             let s = step_for(size);
             let out = Region::whole(size, s).out;
+            assert_eq!(thumb_size(size), out, "{size:?}");
             assert!(
                 out[0].max(out[1]) <= THUMB_PX,
                 "{size:?} at step {s} -> {out:?}"

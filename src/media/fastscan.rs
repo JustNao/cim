@@ -1242,27 +1242,6 @@ mod tests {
     }
 
     #[test]
-    fn far_jumps_hold_on_a_long_sequence() {
-        let dir = fixture_dir("fastscan_long");
-        let path = dir.join("long.tif");
-        write_multipage_tiff_u16(&path, &[[4, 3]; 300]);
-
-        let mut scan = FastScan::open(&path).unwrap();
-        assert_eq!(scan.page_count().unwrap(), 300);
-
-        let mut media = load(&path).unwrap();
-        fast_jump(&mut media, 271).expect("far jump");
-        assert_eq!(media.frame_count(), 272);
-        let jumped = media.resident(271).unwrap();
-        let slow = SeqReader::open(&path)
-            .unwrap()
-            .decode(271)
-            .unwrap()
-            .unwrap();
-        assert_eq!(u16s(&jumped), u16s(&slow));
-    }
-
-    #[test]
     fn measure_rejects_unpredictable_layouts() {
         let dir = fixture_dir("fastscan_rej");
 
@@ -1282,11 +1261,15 @@ mod tests {
         assert!(FastScan::open(&mask).is_err());
     }
 
+    /// A stride-predicted jump grows the known length through its target with
+    /// no discovery walk — and holds up far into a long sequence, where a
+    /// stride error would have compounded.
     #[test]
     fn fast_jump_grows_a_tiff_seq_without_discovery() {
         let dir = fixture_dir("fastjump");
         let path = dir.join("run.tif");
-        write_multipage_tiff_u16(&path, &[[9, 7]; 6]);
+        write_multipage_tiff_u16(&path, &[[4, 3]; 300]);
+        let mut slow = SeqReader::open(&path).unwrap();
 
         let mut media = load(&path).unwrap();
         assert_eq!(media.frame_count(), 1); // only page 0 known
@@ -1295,12 +1278,16 @@ mod tests {
         assert_eq!(media.frame_count(), 5); // known through the target
         assert!(!media.at_end()); // nothing said page 5 doesn't exist
         let jumped = media.resident(4).expect("target decoded by the jump");
-        let slow = SeqReader::open(&path).unwrap().decode(4).unwrap().unwrap();
-        assert_eq!(u16s(&jumped), u16s(&slow));
+        assert_eq!(u16s(&jumped), u16s(&slow.decode(4).unwrap().unwrap()));
+
+        fast_jump(&mut media, 271).expect("far jump");
+        assert_eq!(media.frame_count(), 272);
+        let jumped = media.resident(271).unwrap();
+        assert_eq!(u16s(&jumped), u16s(&slow.decode(271).unwrap().unwrap()));
 
         // Past the real end: the jump cancels and nothing changes.
-        assert!(fast_jump(&mut media, 10).is_err());
-        assert_eq!(media.frame_count(), 5);
+        assert!(fast_jump(&mut media, 300).is_err());
+        assert_eq!(media.frame_count(), 272);
     }
 
     /// The offset-anchored jump covers what stride prediction can't: a run of
@@ -1387,32 +1374,6 @@ mod tests {
         assert_eq!(u16s(&reshaped.resident(3).unwrap()), u16s(&slow));
     }
 
-    #[test]
-    fn scan_and_apply_offsets_split_matches_and_rejects_irregular() {
-        let dir = fixture_dir("scan_split");
-
-        // A regular run: measurement (off-thread half) returns the per-file
-        // counts, and applying them (UI-thread half) completes the length.
-        let path = dir.join("run.tif");
-        write_multipage_tiff_u16(&path, &[[6, 5]; 7]);
-        let mut media = load(&path).unwrap();
-        let paths = offset_paths(&media).expect("a TIFF seq exposes its file");
-        let counts = scan_offset_counts(&paths).expect("regular layout measures");
-        assert_eq!(counts, vec![7]);
-        assert_eq!(media.frame_count(), 1); // nothing applied yet
-        apply_offset_counts(&mut media, &counts).expect("apply");
-        assert_eq!(media.frame_count(), 7);
-        assert!(media.at_end());
-
-        // An irregular (mixed-size) run isn't fast-scannable: the measurement
-        // Errs, so the auto-scan leaves the sequence to discover lazily.
-        let mixed = dir.join("mixed.tif");
-        write_multipage_tiff_u16(&mixed, &[[9, 7], [5, 4], [9, 7]]);
-        let mixed_media = load(&mixed).unwrap();
-        let mixed_paths = offset_paths(&mixed_media).unwrap();
-        assert!(scan_offset_counts(&mixed_paths).is_err());
-    }
-
     /// One unscannable file in a concatenation (here a PNG after two regular
     /// TIFFs) costs lazy discovery only from that file on: the files before it
     /// are measured and applied, and the frontier carries on from it.
@@ -1440,21 +1401,35 @@ mod tests {
         assert_eq!(media.frame_count(), 7);
     }
 
+    /// The offset scan completes a sequence's length in one step, split the way
+    /// the app runs it: `scan_offset_counts` measures off-thread, and
+    /// `apply_offset_counts` applies on the UI thread.
     #[test]
     fn fast_load_offsets_completes_length_in_one_step() {
         let dir = fixture_dir("fastoffsets");
 
-        // Lone TIFF: the whole length is discovered and the end is marked, with
-        // no frame decoded (offsets only).
+        // Lone TIFF: the measurement returns the file's count without touching
+        // the media; applying it discovers the whole length and marks the end,
+        // with no frame decoded (offsets only).
         let path = dir.join("run.tif");
         write_multipage_tiff_u16(&path, &[[6, 5]; 9]);
         let mut media = load(&path).unwrap();
+        let paths = offset_paths(&media).expect("a TIFF seq exposes its file");
+        let counts = scan_offset_counts(&paths).expect("regular layout measures");
+        assert_eq!(counts, vec![9]);
         assert_eq!(media.frame_count(), 1);
         assert!(!media.at_end());
-        load_offsets(&mut media).expect("regular layout");
+        apply_offset_counts(&mut media, &counts).expect("apply");
         assert_eq!(media.frame_count(), 9);
         assert!(media.at_end());
         assert_eq!(media.resident_count(), 0); // offsets only — no page decoded
+
+        // An irregular (mixed-size) run isn't fast-scannable: the measurement
+        // errs, so the auto-scan leaves the sequence to discover lazily.
+        let mixed = dir.join("mixed.tif");
+        write_multipage_tiff_u16(&mixed, &[[9, 7], [5, 4], [9, 7]]);
+        let mixed_paths = offset_paths(&load(&mixed).unwrap()).unwrap();
+        assert!(scan_offset_counts(&mixed_paths).is_err());
 
         // Concatenation: every file counted, one seamless map, end marked.
         let a = dir.join("c_000.tif");
