@@ -868,11 +868,12 @@ pub struct Ops {
     pub boost: bool,
     /// Run the detail enhancement.
     pub details: bool,
-    /// LUT_ALPHA's / Boost's construction parameters (`None` = the library's
+    /// Each operator's construction parameters (`None` = the library's
     /// default preset, plain `create`). Part of the instance key: other values
     /// build another instance through `create_with`.
     pub lut_alpha_params: Option<crate::op_params::ParamsRef>,
     pub boost_params: Option<crate::op_params::ParamsRef>,
+    pub details_params: Option<crate::op_params::ParamsRef>,
     /// Run LUT_ALPHA's **GPU** build. The build that will actually run, not the
     /// pane's wish ([`Ops::for_tone`] resolves it against what is loaded), so a
     /// toggle with no GPU build changes nothing downstream. Part of the
@@ -893,13 +894,15 @@ impl Ops {
         use crate::settings::ContrastMode;
         let lut_alpha = contrast == ContrastMode::LutAlpha;
         let boost = contrast == ContrastMode::Boost;
+        // Raw shows the samples untouched, so not even Details runs.
+        let details = details && contrast != ContrastMode::Raw;
         Ops {
             lut_alpha,
             boost,
-            // Raw shows the samples untouched, so not even Details runs.
-            details: details && contrast != ContrastMode::Raw,
+            details,
             lut_alpha_params: params.lut_alpha.filter(|_| lut_alpha).map(|s| s.values),
             boost_params: params.boost.filter(|_| boost).map(|s| s.values),
+            details_params: params.details.filter(|_| details).map(|s| s.values),
             lut_alpha_gpu: lut_alpha
                 && use_gpu(
                     gpu,
@@ -1030,9 +1033,14 @@ impl PaneOps {
             }
         }
         if ops.details {
-            if let Some(inst) =
-                Self::ensure(&mut self.details, &DETAILS, false, width, height, None)
-            {
+            if let Some(inst) = Self::ensure(
+                &mut self.details,
+                &DETAILS,
+                false,
+                width,
+                height,
+                ops.details_params,
+            ) {
                 // The 8-bit companion is the current view LUT output: `gray`
                 // (post LUT_ALPHA / Boost if used, else the linear/clip map) downscaled
                 // to 8 bits.
@@ -1476,6 +1484,33 @@ mod tests {
 
     /// The GPU build runs when a pane asks for it and it is loaded, or when it
     /// is the only build; otherwise the CPU build does.
+    /// A pane's Details selection reaches the render only while Details runs,
+    /// beside the tone operator's own — the two are independent selections.
+    #[test]
+    fn details_parameters_follow_the_details_toggle() {
+        use crate::op_params::{intern, OpParamSel, Origin, Sel};
+        use crate::settings::ContrastMode;
+        let sel = |x: f64| Sel {
+            values: intern(&vec![vec![x]]),
+            origin: Origin::Library(1),
+        };
+        let params = OpParamSel {
+            boost: Some(sel(1.0)),
+            details: Some(sel(2.0)),
+            ..Default::default()
+        };
+        let ops = Ops::for_tone(ContrastMode::Boost, true, params, false);
+        assert_eq!(ops.details_params, Some(sel(2.0).values));
+        assert_eq!(ops.boost_params, Some(sel(1.0).values));
+        let off = Ops::for_tone(ContrastMode::Linear, false, params, false);
+        assert_eq!((off.details_params, off.boost_params), (None, None));
+        // Raw runs no operator, Details included.
+        let raw = Ops::for_tone(ContrastMode::Raw, true, params, false);
+        assert_eq!(raw.details_params, None);
+        let linear = Ops::for_tone(ContrastMode::Linear, true, params, false);
+        assert_eq!(linear.details_params, Some(sel(2.0).values));
+    }
+
     #[test]
     fn the_gpu_build_runs_only_when_wanted_and_loaded() {
         for (want, cpu, gpu, runs_gpu) in [
@@ -1604,5 +1639,55 @@ mod tests {
             )
         };
         assert!(bad.is_null());
+    }
+
+    /// The placeholder DETAILS_ENHANCED library (`cpp/details_enhanced.cpp`,
+    /// built into `CIM_TEST_OPS_DIR`; skipped when unset) exports the same
+    /// parameter ABI as LUT_ALPHA: its schema loads, its default preset keeps the
+    /// identity plain `create` gives, and another preset built through
+    /// `create_with` drives the two-buffer `apply` — the instance a pane's
+    /// Details selection builds ([`Ops::details_params`]).
+    #[test]
+    fn the_placeholder_details_library_takes_parameters() {
+        let Some(dir) = std::env::var_os("CIM_TEST_OPS_DIR") else {
+            return;
+        };
+        let lib = Path::new(&dir).join("libcim_details_enhanced.so");
+        let op = load_one(&lib, "cim_details_enhanced").expect("the library loads");
+        let schema = op
+            .params
+            .as_ref()
+            .expect("it exports the parameter ABI")
+            .schema
+            .clone();
+        let keys: Vec<_> = schema.params.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["strength", "radius"]);
+        let names: Vec<_> = schema.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Off", "Fine", "Strong"]);
+        assert_eq!(schema.default, 0);
+
+        // A ramp with a step: the unsharp mask overshoots at the edge.
+        let src: Vec<u16> = (0..64)
+            .map(|i| if i % 8 < 4 { 10_000 } else { 30_000 })
+            .collect();
+        let companion: Vec<u8> = src.iter().map(|&s| (s >> 8) as u8).collect();
+        let slot = RwLock::new(Some(op));
+        let mut cache = Vec::new();
+        let mut render = |params| {
+            let inst = PaneOps::ensure(&mut cache, &slot, false, 8, 8, params)
+                .expect("the library builds the instance");
+            let mut px = src.clone();
+            run_details(inst, &mut px, &companion);
+            px
+        };
+        assert_eq!(render(None), src, "plain `create` is the identity");
+        let default = crate::op_params::intern(schema.default_values());
+        assert_eq!(render(Some(default)), src, "so is the default preset");
+        let strong = crate::op_params::intern(&schema.presets[2].values);
+        let out = render(Some(strong));
+        assert_ne!(out, src, "another preset changes the output");
+        assert!(out[4] > 30_000 && out[3] < 10_000, "it sharpens the edge");
+        // The instances are keyed on their values: three built, three kept.
+        assert_eq!(cache.len(), 3);
     }
 }

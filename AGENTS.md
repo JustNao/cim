@@ -1198,13 +1198,18 @@ disables only its own feature (`lut_alpha_available` / `boost_available` /
 
 **Operator parameters and presets (`op_params.rs`, `canvas/op_params_panel.rs`).** A
 library may also export the optional parameter ABI (`cim_<op>_param_*` / `_preset_*` /
-`_create_with`, all seven or none): its parameters and its presets, copied once at load into an `op_params::Schema`
+`_create_with`, all seven or none — any of the three operators, under its own prefix): its
+parameters and its presets, copied once at load into an `op_params::Schema`
 (`imageproc::schema(op)`). An operator tone then gets a **Preset** row under LUT in the
-Transformations panel (`draw_op_preset_row` — library then user presets, so switching is one
-click), and the **⚙** right of it opens a panel docked to its right (`util::dock_beside`, shared with the export
+Transformations panel, and DETAILS_ENHANCED one under the Details toggle while it is on
+(`draw_op_preset_row` — library then user presets, so switching is one
+click), and the **⚙** right of it opens a panel docked to its right (one panel, open for
+the tone operator or for Details — `OpPanel.open: Option<PanelFor>`; `PanelFor::Tone`
+follows a LUT_ALPHA ↔ Boost switch) (`util::dock_beside`, shared with the export
 preview): a preset dropdown — the library's, then the user's own with ✏ rename / 🗑 delete,
 plus Save as / Reset — and every parameter below it. The pane's choice is
-`ToneOptions::op_params` (`OpParamSel`, so it rides the Visualization sync); `None` per
+`ToneOptions::op_params` (`OpParamSel`, one selection per operator — a pane runs a tone
+operator and Details together — so it rides the Visualization sync); `None` per
 operator is the library default and builds through plain `create`, exactly as before. Values
 are **interned** (`op_params::intern` → `ParamsRef`, a hash of the values) so the tone,
 `Ops` and `Display` stay `Copy` and `tone_sig` folds the reference in. **Every parameter is a
@@ -1229,7 +1234,8 @@ copy of the last) — and `Schema::fits` is what `ensure` checks before anything
 parameter list `Schema::new` rejects loads the operator without parameters. Keys stay flat in
 `op_presets.json` and the view command (`windows=8/8/32/32`). The placeholder
 `cpp/lut_alpha.cpp` exercises every shape, and `the_placeholder_library_s_parameters_round_trip`
-loads it built (`CIM_TEST_OPS_DIR`, skipped when unset).
+loads it built (`CIM_TEST_OPS_DIR`, skipped when unset); `cpp/details_enhanced.cpp` exports
+two scalars and three presets, loaded by `the_placeholder_details_library_takes_parameters`.
 
 **Off-thread live render (`RenderPool`, §5-ish).** For a heavy pane, `stage`
 computes a cheap parameter-only `tone_sig` (contrast/clip%/details/region), and

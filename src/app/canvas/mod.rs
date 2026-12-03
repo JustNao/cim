@@ -8,7 +8,7 @@ mod hist_lut;
 pub(crate) use hist_lut::{close_button, LutState};
 mod line_profile;
 mod op_params_panel;
-pub(crate) use op_params_panel::{tunable_op, OpPanel};
+pub(crate) use op_params_panel::OpPanel;
 mod options_popup;
 mod region_edit;
 mod region_stats;

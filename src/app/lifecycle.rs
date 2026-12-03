@@ -499,28 +499,35 @@ impl CimApp {
                 parts.push(format!("--curve {}", curves.join(",")));
                 per_pane_transform = true;
             }
-            // Operator construction parameters: the active operator tone's
-            // values that differ from the library default, per pane.
+            // Operator construction parameters: the values of each operator the
+            // pane runs (its operator tone, Details) that differ from the
+            // library default, per pane.
             for i in 0..n {
-                let Some(op) = crate::app::canvas::tunable_op(self.visual(i).contrast) else {
-                    continue;
-                };
-                let (Some(schema), Some(sel)) = (
-                    crate::imageproc::schema(op),
-                    self.visual(i).tone.op_params.get(op),
-                ) else {
-                    continue;
-                };
-                let Some(values) = crate::op_params::get(sel.values) else {
-                    continue;
-                };
-                if !schema.fits(&values) {
-                    continue;
-                }
-                let tok = crate::op_params::to_token(&schema, &values);
-                if !tok.is_empty() {
-                    parts.push(format!("--op-params {i}={}:{tok}", op.id()));
-                    per_pane_transform = true;
+                use crate::imageproc::Op;
+                let ops = self.ops_of(i);
+                let running = [
+                    (Op::LutAlpha, ops.lut_alpha),
+                    (Op::Boost, ops.boost),
+                    (Op::Details, ops.details),
+                ];
+                for op in running.into_iter().filter_map(|(op, on)| on.then_some(op)) {
+                    let (Some(schema), Some(sel)) = (
+                        crate::imageproc::schema(op),
+                        self.visual(i).tone.op_params.get(op),
+                    ) else {
+                        continue;
+                    };
+                    let Some(values) = crate::op_params::get(sel.values) else {
+                        continue;
+                    };
+                    if !schema.fits(&values) {
+                        continue;
+                    }
+                    let tok = crate::op_params::to_token(&schema, &values);
+                    if !tok.is_empty() {
+                        parts.push(format!("--op-params {i}={}:{tok}", op.id()));
+                        per_pane_transform = true;
+                    }
                 }
             }
             // Rotation rides the *Geometry* sync, so it forces `--gsync`, not

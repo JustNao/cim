@@ -301,24 +301,25 @@ pub struct Sel {
 pub struct OpParamSel {
     pub lut_alpha: Option<Sel>,
     pub boost: Option<Sel>,
+    pub details: Option<Sel>,
 }
 
 impl OpParamSel {
-    /// The selection for `op` (`None` for an operator without parameters).
+    /// The selection for `op`.
     pub fn get(&self, op: crate::imageproc::Op) -> Option<Sel> {
         match op {
             crate::imageproc::Op::LutAlpha => self.lut_alpha,
             crate::imageproc::Op::Boost => self.boost,
-            crate::imageproc::Op::Details => None,
+            crate::imageproc::Op::Details => self.details,
         }
     }
 
-    /// Set the selection for `op` (ignored for an operator without parameters).
+    /// Set the selection for `op`.
     pub fn set(&mut self, op: crate::imageproc::Op, sel: Option<Sel>) {
         match op {
             crate::imageproc::Op::LutAlpha => self.lut_alpha = sel,
             crate::imageproc::Op::Boost => self.boost = sel,
-            crate::imageproc::Op::Details => {}
+            crate::imageproc::Op::Details => self.details = sel,
         }
     }
 }
@@ -398,7 +399,7 @@ pub struct UserPreset {
     pub params: BTreeMap<String, Vec<f64>>,
 }
 
-/// The user's presets, per operator id (`lut_alpha`, `boost` — stable ids, never
+/// The user's presets, per operator id (`lut_alpha`, `boost`, `details` — stable ids, never
 /// the proprietary names). Saved as `op_presets.json` beside the config.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UserPresets {

@@ -1,7 +1,8 @@
-//! The operator-parameters panel: opened by the ⚙ right of an operator tone's
-//! **Preset** row in the Transformations panel (LUT_ALPHA, or Boost when its
-//! library exports parameters — `draw_op_preset_row`, which also switches
-//! presets without opening the panel) and docked to the
+//! The operator-parameters panel: opened by the ⚙ right of an operator's
+//! **Preset** row in the Transformations panel — under an operator tone
+//! (LUT_ALPHA / Boost) or under the Details toggle, for any operator whose
+//! library exports parameters (`draw_op_preset_row`, which also switches
+//! presets without opening the panel) — and docked to the
 //! Transformations panel's right edge, like the export preview to the Export
 //! panel. A preset dropdown — the library's presets, then the user's own (✏
 //! rename, 🗑 delete) — picks a starting point, and every parameter is listed
@@ -27,8 +28,10 @@ const COL_W: f32 = 64.0;
 /// The panel's state on [`CimApp`].
 #[derive(Default)]
 pub(crate) struct OpPanel {
-    /// Whether the panel is open (the ⚙ toggles it).
-    pub show: bool,
+    /// Which operator the panel is open for (each ⚙ toggles its own), `None`
+    /// when closed. A tone operator stands for "the pane's operator tone", so
+    /// the panel follows a switch between LUT_ALPHA and Boost ([`PanelFor`]).
+    open: Option<PanelFor>,
     /// Values being dragged / typed, not yet committed: `(pane id, op, values)`.
     draft: Option<(u64, Op, Values)>,
     /// The user preset being renamed and its edit buffer (the field under the
@@ -41,6 +44,24 @@ pub(crate) struct OpPanel {
     /// The width the parameter list measured last frame, which the panel grows
     /// to (never below `PANEL_W`) so a long list parameter fits on its row.
     list_w: f32,
+}
+
+/// What the parameters panel is open for: the pane's operator tone, or its
+/// Details stage. Two at most, since a pane runs one tone operator and Details.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PanelFor {
+    Tone,
+    Details,
+}
+
+impl PanelFor {
+    /// The ⚙ of `op` is for this.
+    pub(crate) fn of(op: Op) -> Self {
+        match op {
+            Op::Details => PanelFor::Details,
+            Op::LutAlpha | Op::Boost => PanelFor::Tone,
+        }
+    }
 }
 
 /// The operator a tone runs, when it is one with tunable parameters.
@@ -179,13 +200,14 @@ impl CimApp {
             if ui
                 .add_enabled(
                     schema.is_some(),
-                    egui::Button::new("⚙").selected(self.op_panel.show),
+                    egui::Button::new("⚙").selected(self.op_panel.open == Some(PanelFor::of(op))),
                 )
                 .on_hover_text(t!("op_params.open_hover", op = op.name()))
                 .on_disabled_hover_text(t!("op_params.unavailable", op = op.name()))
                 .clicked()
             {
-                self.op_panel.show = !self.op_panel.show;
+                let want = PanelFor::of(op);
+                self.op_panel.open = (self.op_panel.open != Some(want)).then_some(want);
             }
         });
         ui.end_row();
@@ -213,8 +235,21 @@ impl CimApp {
         }
     }
 
+    /// The operator the open panel edits on pane `idx`: the pane's operator
+    /// tone, or Details while the pane runs it. `None` when closed, or when
+    /// what it was opened for no longer runs (it reappears if it does again).
+    fn panel_op(&self, idx: usize) -> Option<Op> {
+        let v = self.visual(idx);
+        match self.op_panel.open? {
+            PanelFor::Tone => tunable_op(v.contrast),
+            PanelFor::Details => {
+                (v.details && v.contrast != ContrastMode::Raw).then_some(Op::Details)
+            }
+        }
+    }
+
     /// Draw the panel docked beside the Transformations panel (`panel`) for
-    /// pane `idx`, when it is open and the pane's tone has parameters.
+    /// pane `idx`, when it is open and the operator it is for has parameters.
     /// Returns the panel's rect when it was drawn.
     pub(crate) fn draw_op_params_window(
         &mut self,
@@ -222,7 +257,7 @@ impl CimApp {
         panel: Rect,
         idx: usize,
     ) -> Option<Rect> {
-        let op = tunable_op(self.visual(idx).contrast)?;
+        let op = self.panel_op(idx)?;
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
         let r = egui::Area::new(Id::new("op_params_panel"))
@@ -265,7 +300,7 @@ impl CimApp {
                     .on_hover_text(t!("op_params.close"))
                     .clicked()
                 {
-                    self.op_panel.show = false;
+                    self.op_panel.open = None;
                 }
             });
         });

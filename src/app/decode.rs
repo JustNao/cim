@@ -1172,10 +1172,10 @@ impl CimApp {
         // The Colormap palette changes the rendered colour.
         tone.palette.id().hash(&mut h);
         self.visual(idx).details.hash(&mut h);
-        // An operator tone's construction parameters (only the active tone's —
-        // the mapping `ops_of` hands the render).
+        // The operators' construction parameters (only those of the operators
+        // that run — the mapping `ops_of` hands the render).
         let ops = self.ops_of(idx);
-        (ops.lut_alpha_params, ops.boost_params).hash(&mut h);
+        (ops.lut_alpha_params, ops.boost_params, ops.details_params).hash(&mut h);
         // Which build of LUT_ALPHA runs: the two differ slightly in output.
         ops.lut_alpha_gpu.hash(&mut h);
         let region = self.panes[idx].region_tone;
