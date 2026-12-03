@@ -42,9 +42,11 @@
 // ---------- Optional: tunable construction parameters + presets ---------------
 // An operator whose construction takes parameters (read from a preset file next
 // to the library, say) may ALSO export the seven `cim_<op>_param_*` /
-// `cim_<op>_preset_*` / `cim_<op>_create_with` symbols below. cim then offers the
-// library's presets as starting points and every parameter for editing (the ⚙
-// button beside the tone, in the Transformations panel). All seven or none: a
+// `cim_<op>_preset_*` / `cim_<op>_create_with` symbols below — any of the three
+// operators, under its own prefix. cim then offers the library's presets as
+// starting points and every parameter for editing (a Preset row and its ⚙ button
+// in the Transformations panel: under the tone for LUT_ALPHA / Boost, under the
+// Details toggle for DETAILS_ENHANCED). All seven or none: a
 // library missing any of them loads with no parameter UI (plain `create` only).
 // See INTEGRATION_CPP.md, "Optional: tunable parameters and presets".
 //
@@ -137,5 +139,22 @@ CIM_EXPORT void* cim_details_enhanced_create(std::size_t width, std::size_t heig
 CIM_EXPORT void cim_details_enhanced_apply(void* handle, std::uint16_t* data,
                                            const std::uint8_t* lut8, std::size_t len);
 CIM_EXPORT void cim_details_enhanced_destroy(void* handle);
+// Optional (all or none) — DETAILS_ENHANCED's tunable parameters and presets,
+// the same contract as LUT_ALPHA's above. cim then shows a Preset row and the ⚙
+// parameters panel under the Details toggle. `create_with` builds the instance
+// `apply` above then drives, exactly like one from `create`.
+CIM_EXPORT std::size_t cim_details_enhanced_param_count(void);
+CIM_EXPORT int cim_details_enhanced_param_info(std::size_t i, cim_param_info* out);
+CIM_EXPORT std::size_t cim_details_enhanced_preset_count(void);
+CIM_EXPORT const char* cim_details_enhanced_preset_name(std::size_t preset);
+CIM_EXPORT std::size_t cim_details_enhanced_preset_default(void);
+CIM_EXPORT std::size_t cim_details_enhanced_preset_values(std::size_t preset,
+                                                          std::size_t* counts,
+                                                          std::size_t nparams, double* out,
+                                                          std::size_t cap);
+CIM_EXPORT void* cim_details_enhanced_create_with(std::size_t width, std::size_t height,
+                                                  const std::size_t* counts,
+                                                  std::size_t nparams, const double* values,
+                                                  std::size_t n);
 
 } // extern "C"

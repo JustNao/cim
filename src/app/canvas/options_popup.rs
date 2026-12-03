@@ -232,6 +232,11 @@ impl CimApp {
                                 .on_hover_text(t!("transform.rc_hover"))
                                 .on_disabled_hover_text(details_hint.clone());
                             ui.end_row();
+                            // Its preset, right under the toggle while it runs,
+                            // like an operator tone's under LUT.
+                            if details && details_ok {
+                                self.draw_op_preset_row(ui, pane_id, op, &mut tone);
+                            }
                         });
 
                     // Overlay picker + colour/alpha. Shown for any non-mask pane
@@ -511,10 +516,8 @@ impl CimApp {
         if self.show_transform {
             if let Some(r) = shown.filter(|r| r.inner.is_some()) {
                 let mut anchor = r.response.rect;
-                if self.op_panel.show {
-                    if let Some(op) = self.draw_op_params_window(ctx, anchor, idx) {
-                        anchor = anchor.union(op);
-                    }
+                if let Some(op) = self.draw_op_params_window(ctx, anchor, idx) {
+                    anchor = anchor.union(op);
                 }
                 if self.config.lut_editor {
                     self.draw_lut_editor_window(ctx, anchor, idx);

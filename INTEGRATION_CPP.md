@@ -111,11 +111,16 @@ handling stays entirely inside the shim.
 
 An operator whose construction takes parameters — typically read from a preset
 file next to the library, of which one preset is used — can expose them to cim.
-cim then shows a **⚙** button beside the LUT_ALPHA tone in the Transformations
-panel, opening a panel docked to its right: a dropdown of the library's presets
-(plus the user's own, saved by cim) as starting points, and every parameter below
-it to edit. The chosen values reach the operator through `create_with`, in the
-live view and in the export alike.
+**Any of the three operators** may: the symbols below take the operator's own prefix
+(`cim_lut_alpha_`, `cim_boost_`, `cim_details_enhanced_`), and each library is read
+independently. cim then shows a **Preset** row in the Transformations panel — under
+the LUT for LUT_ALPHA / Boost, under the Details toggle for DETAILS_ENHANCED (while
+it is on) — with the presets one click away and a **⚙** button opening a panel
+docked to its right: a dropdown of the library's presets (plus the user's own, saved
+by cim per operator) as starting points, and every parameter below it to edit. The
+chosen values reach the operator through `create_with`, in the live view and in the
+export alike. A pane runs a tone operator and Details at once, so it holds a
+selection for each.
 
 ### The shape of a parameter
 
@@ -174,10 +179,15 @@ extern "C" size_t      cim_lut_alpha_preset_values(size_t preset,
 extern "C" void*       cim_lut_alpha_create_with(size_t w, size_t h,
                                                  const size_t* counts, size_t nparams,
                                                  const double* values, size_t n);
+// …and the same seven as cim_boost_* / cim_details_enhanced_*.
 ```
 
 - **All seven or none.** A library missing any of them loads with no ⚙ panel
-  (plain `create` only). Boost may export the same set under `cim_boost_`.
+  (plain `create` only). Each operator is judged on its own: Boost may export the
+  same set under `cim_boost_`, DETAILS_ENHANCED under `cim_details_enhanced_`.
+- **DETAILS_ENHANCED's `create_with`** returns the handle its usual two-buffer
+  `apply` (`data` + `lut8`) then drives — parameters change only construction,
+  never the `apply` signature.
 - **How values cross.** One flat array of doubles — parameters in index order,
   elements in order within a parameter, an element's `width` numbers in order within
   it (row-major: `[l1 c1; l2 c2]` is `l1, c1, l2, c2`) — and beside it **`counts`**,
@@ -211,12 +221,15 @@ extern "C" void*       cim_lut_alpha_create_with(size_t w, size_t h,
   only stay valid while the library is loaded. `param_info` returns 0 on success and
   non-zero on a bad index.
 - On cim's side, for reference: user presets (`op_presets.json`) and the view command
-  (`--op-params 0=lut_alpha:windows=8/8/32/32`) store each parameter's numbers **flat**,
+  (`--op-params 0=lut_alpha:windows=8/8/32/32`, `--op-params 0=details:strength=1.5`)
+  store each parameter's numbers **flat**,
   by key; the count is their number over `width`, and a driven one follows its driver.
 - `cpp/lut_alpha.cpp` implements all of this for its placeholder class as a worked
   example: `gamma` (float scalar), `output` (two ints), `window_count` (int scalar)
   and `windows` (`[lig col]` rows, `count_from = window_count`), with three presets of
-  different window counts.
+  different window counts. `cpp/details_enhanced.cpp` does the same for DETAILS_ENHANCED
+  with two scalars (`strength`, `radius` of a placeholder unsharp mask) and three
+  presets, its default (`strength = 0`) keeping plain `create`'s identity.
 
 ## Optional: a GPU build of LUT_ALPHA
 
