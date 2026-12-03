@@ -253,9 +253,6 @@ lut.ro_shared: "Share clip: the Control's curve, read-only"
 lut.ro_operator: "%{tone} maps the values itself: no curve"
 lut.ro_mask: A mask has no tone curve
 lut.linear: Linear
-lut.gamma: Gamma
-lut.log_curve: Log
-lut.equalize: Equalize
 lut.manual: Manual
 lut.x_data: Data
 lut.x_clip: Clip

@@ -2,27 +2,20 @@
 //! the pane's **level histogram** ([`LevelHist`], fine enough to push through
 //! a tone curve exactly), the one value↔pixel axis map ([`value_to_x`]), the
 //! plot's columns, its statistics, the **8-bit output histogram** a curve
-//! produces, and the editor's curve **presets**. Pure — no egui, no app state —
+//! produces, and which editor preset a curve is. Pure — no egui, no app state —
 //! so every edge case (empty, constant, NaN, inverted axes) is unit-tested here.
 
 // `!(a > b)` is used on purpose throughout: unlike `a <= b` it is also true
 // when either side is NaN, which is exactly the "no usable span / count" case.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::curve::{Curve, LEVEL_MAX, MAX_POINTS};
+use crate::curve::Curve;
 
 /// Bins of a float frame's histogram (integer frames get one bin per value).
 pub const FLOAT_BINS: usize = 4096;
 /// At most this many non-empty bins and the plot draws one bar per value
 /// (labels / classes) instead of a filled area.
 pub const FEW_VALUES: usize = 16;
-/// Gamma of the Gamma preset: `level = 255 · t^(1/γ)`.
-pub const GAMMA: f32 = 2.2;
-/// Strength of the Log preset: `level = 255 · ln(1 + k·t) / ln(1 + k)`.
-pub const LOG_K: f32 = 100.0;
-/// Points a shaped preset is sampled into — short of [`MAX_POINTS`], so a few
-/// can still be added by hand.
-pub const PRESET_POINTS: usize = MAX_POINTS - 4;
 
 /// A frame's histogram of display **levels** (its samples for a single-channel
 /// frame, the Rec. 709 luminance for a colour one), over its finite extent.
@@ -331,137 +324,24 @@ pub fn output_histogram(h: &LevelHist, curve: &Curve) -> [u64; 256] {
     out
 }
 
-/// The LUT editor's preset curves. All are ordinary piecewise-linear
-/// [`Curve`]s: picking one writes a manual curve like any edit.
+/// The LUT editor's curve presets. Linear is the plain black…white window;
+/// Manual is any other curve (picking it changes nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Linear,
-    Gamma,
-    Log,
-    Equalize,
     Manual,
 }
 
 impl Preset {
-    pub const ORDER: [Preset; 5] = [
-        Preset::Linear,
-        Preset::Gamma,
-        Preset::Log,
-        Preset::Equalize,
-        Preset::Manual,
-    ];
+    pub const ORDER: [Preset; 2] = [Preset::Linear, Preset::Manual];
 }
 
-/// The curve preset `p` gives between black `lo` and white `hi` (`None` for
-/// Manual, which is not a shape). Gamma and Log are sampled into
-/// [`PRESET_POINTS`] points, denser where they bend; Equalize puts its points at
-/// even steps of the histogram's cumulative count inside `[lo, hi]`. An empty
-/// window, or Equalize with no samples in it, falls back to Linear.
-pub fn preset_curve(p: Preset, lo: f32, hi: f32, hist: Option<&LevelHist>) -> Option<Curve> {
-    let integer = hist.is_some_and(|h| h.integer);
-    if p == Preset::Manual {
-        return None;
-    }
-    if !(hi > lo) || !lo.is_finite() || !hi.is_finite() || p == Preset::Linear {
-        return Some(Curve::linear(lo, hi));
-    }
-    let n = PRESET_POINTS;
-    let shaped = |f: &dyn Fn(f32) -> f32| -> Vec<[f32; 2]> {
-        (0..n)
-            .map(|i| {
-                // Quadratic spacing: both shapes are steepest near black.
-                let t = (i as f32 / (n - 1) as f32).powi(2);
-                [lo + t * (hi - lo), f(t) * LEVEL_MAX]
-            })
-            .collect()
-    };
-    let pts = match p {
-        Preset::Gamma => shaped(&|t| t.powf(1.0 / GAMMA)),
-        Preset::Log => shaped(&|t| (LOG_K * t).ln_1p() / LOG_K.ln_1p()),
-        Preset::Equalize => match hist.and_then(|h| equalize_points(h, lo, hi, n)) {
-            Some(p) => p,
-            None => return Some(Curve::linear(lo, hi)),
-        },
-        Preset::Linear | Preset::Manual => unreachable!(),
-    };
-    Some(tidy(pts, lo, hi, integer))
-}
-
-/// Equalize: `n` points at even quantiles of the samples inside `[lo, hi]`,
-/// each at the level of its quantile.
-fn equalize_points(h: &LevelHist, lo: f32, hi: f32, n: usize) -> Option<Vec<[f32; 2]>> {
-    let mut cum = Vec::with_capacity(h.bins.len() + 1);
-    let mut acc = 0u64;
-    cum.push(0);
-    for &c in &h.bins {
-        acc += c;
-        cum.push(acc);
-    }
-    let (m0, m1) = (h.mass_below(&cum, lo), h.mass_below(&cum, hi));
-    let mass = m1 - m0;
-    if !(mass > 0.0) {
-        return None;
-    }
-    // The inverse of the cumulative curve, by bisection (it is monotonic).
-    let inverse = |target: f64| -> f32 {
-        let (mut a, mut b) = (lo, hi);
-        for _ in 0..48 {
-            let mid = 0.5 * (a + b);
-            if h.mass_below(&cum, mid) < target {
-                a = mid;
-            } else {
-                b = mid;
-            }
-        }
-        0.5 * (a + b)
-    };
-    Some(
-        (0..n)
-            .map(|i| {
-                let q = i as f64 / (n - 1) as f64;
-                let v = match i {
-                    0 => lo,
-                    _ if i == n - 1 => hi,
-                    _ => inverse(m0 + q * mass),
-                };
-                [v, q as f32 * LEVEL_MAX]
-            })
-            .collect(),
-    )
-}
-
-/// Points into a clean curve: whole values on an integer frame, levels to a
-/// tenth, ends at exactly `lo` / `hi`, and one point per value (the first).
-fn tidy(pts: Vec<[f32; 2]>, lo: f32, hi: f32, integer: bool) -> Curve {
-    let mut out: Vec<[f32; 2]> = Vec::with_capacity(pts.len());
-    let last = pts.len() - 1;
-    for (i, [v, l]) in pts.into_iter().enumerate() {
-        let v = match i {
-            0 => lo,
-            _ if i == last => hi,
-            _ if integer => v.round().clamp(lo, hi),
-            _ => v.clamp(lo, hi),
-        };
-        let l = (l * 10.0).round() / 10.0;
-        let len = out.len();
-        match out.last_mut() {
-            // The end must win its value, so it replaces an interior point
-            // rounded onto it.
-            Some(p) if p[0] == v && i == last && len > 1 => *p = [v, l],
-            Some(p) if p[0] >= v => {}
-            _ => out.push([v, l]),
-        }
-    }
-    Curve::from_points(&out)
-}
-
-/// Which preset `curve` is: the one that produced it (`last`, when the curve is
-/// still exactly that), else Linear for a plain two-point window, else Manual.
-pub fn preset_of(curve: &Curve, last: Option<(Preset, Curve)>) -> Preset {
-    match last {
-        Some((p, c)) if c == *curve => p,
-        _ if curve.is_linear() => Preset::Linear,
-        _ => Preset::Manual,
+/// Which preset `curve` is: Linear for a plain two-point window, else Manual.
+pub fn preset_of(curve: &Curve) -> Preset {
+    if curve.is_linear() {
+        Preset::Linear
+    } else {
+        Preset::Manual
     }
 }
 
@@ -613,43 +493,12 @@ mod tests {
         assert_eq!(out.iter().sum::<u64>(), 256);
     }
 
-    fn assert_monotonic_pinned(c: &Curve, lo: f32, hi: f32) {
-        let p = c.points();
-        assert_eq!(p[0], [lo, 0.0]);
-        assert_eq!(*p.last().unwrap(), [hi, 255.0]);
-        for w in p.windows(2) {
-            assert!(w[1][0] >= w[0][0] && w[1][1] >= w[0][1], "{p:?}");
-        }
-    }
-
     #[test]
-    fn presets_are_monotonic_with_pinned_ends() {
-        let vals: Vec<u16> = (0..20000u32)
-            .map(|i| (300 + (i * i) % 9000) as u16)
-            .collect();
-        let mut counts = vec![0u64; 65536];
-        for &v in &vals {
-            counts[v as usize] += 1;
-        }
-        let h = LevelHist::from_integer_counts(&counts, 65535.0).unwrap();
-        for p in [Preset::Linear, Preset::Gamma, Preset::Log, Preset::Equalize] {
-            for (lo, hi) in [(620.0, 9800.0), (300.0, 305.0), (5000.0, 5000.0)] {
-                let c = preset_curve(p, lo, hi, Some(&h)).unwrap();
-                assert_monotonic_pinned(&c, lo, hi);
-                assert_eq!(preset_of(&c, Some((p, c))), p);
-            }
-        }
-        // Gamma brightens: the midpoint lands above the linear 127.5.
-        let g = preset_curve(Preset::Gamma, 0.0, 1000.0, Some(&h)).unwrap();
-        assert!(g.level(500.0) > 140.0);
-        // Equalize with nothing inside the window falls back to Linear.
-        let e = preset_curve(Preset::Equalize, 20000.0, 30000.0, Some(&h)).unwrap();
-        assert!(e.is_linear());
-        assert_eq!(preset_curve(Preset::Manual, 0.0, 1.0, None), None);
-        // Float presets keep fractional values.
-        let f = preset_curve(Preset::Log, 0.0, 1.0, None).unwrap();
-        assert_monotonic_pinned(&f, 0.0, 1.0);
-        assert!(f.points()[1][0] > 0.0 && f.points()[1][0] < 0.01);
+    fn a_curve_is_linear_until_it_bends() {
+        let c = Curve::linear(620.0, 9800.0);
+        assert_eq!(preset_of(&c), Preset::Linear);
+        let bent = Curve::from_points(&[[620.0, 0.0], [1000.0, 200.0], [9800.0, 255.0]]);
+        assert_eq!(preset_of(&bent), Preset::Manual);
     }
 
     #[test]

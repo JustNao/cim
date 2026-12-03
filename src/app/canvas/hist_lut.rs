@@ -71,12 +71,10 @@ pub(crate) struct LutState {
     /// The selected curve point (last clicked / dragged on either plot or the
     /// table): `(pane id, index)`.
     selected: Option<(u64, usize)>,
-    /// The last hovered readout: `(pane id, value, level, share of pixels)`.
-    readout: Option<(u64, f32, Option<u8>, f64)>,
+    /// The last hovered readout: `(pane id, value, level)`.
+    readout: Option<(u64, f32, Option<u8>)>,
     /// The editor's x range.
     x_range: XRange,
-    /// The preset that produced a pane's curve, while the curve is unchanged.
-    last_preset: Option<(u64, Preset, Curve)>,
 }
 
 /// One pane's histogram and curve, snapshotted for drawing.
@@ -306,17 +304,9 @@ impl CimApp {
                 ui.horizontal(|ui| {
                     let mono = |s: String| egui::RichText::new(s).monospace().size(11.0);
                     match readout {
-                        Some((_, val, level, share)) => {
+                        Some((_, val, level)) => {
                             let out = level.map_or("—".into(), |l| l.to_string());
                             ui.label(mono(format!("in {} → out {out}", v.fmt(val))));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        mono(format!("{:.1} % px", share * 100.0)).color(MUTED),
-                                    );
-                                },
-                            );
                         }
                         None => {
                             ui.label(mono(" ".into()));
@@ -387,12 +377,7 @@ impl CimApp {
                 let mut curve = v.curve;
 
                 // ---- Toolbar: presets | X range, Y scale -------------------
-                let last = self
-                    .lut
-                    .last_preset
-                    .filter(|p| p.0 == v.pane_id)
-                    .map(|p| (p.1, p.2));
-                let mut preset = curve.map(|c| histo::preset_of(&c, last));
+                let mut preset = curve.map(|c| histo::preset_of(&c));
                 let mut log = v.log;
                 let mut x_range = self.lut.x_range;
                 ui.horizontal(|ui| {
@@ -421,18 +406,13 @@ impl CimApp {
                     self.panes[idx].hist_log = Some(log);
                 }
                 self.lut.x_range = x_range;
-                // A preset writes its curve between the current black and white.
-                if preset == Some(Preset::Manual) {
-                    // Manual is not a shape: picking it only forgets the preset.
-                    self.lut.last_preset = None;
-                } else if let (Some(p), Some(c)) = (preset, curve) {
-                    if Some(p) != curve.map(|c| histo::preset_of(&c, last)) {
-                        if let Some(new) = histo::preset_curve(p, c.lo(), c.hi(), v.hist.as_deref())
-                        {
-                            curve = Some(new);
-                            tone.curve = Some(new);
-                            self.lut.last_preset = Some((v.pane_id, p, new));
-                        }
+                // Linear straightens the curve between its current black and
+                // white; Manual is not a shape, so picking it changes nothing.
+                if let (Some(Preset::Linear), Some(c)) = (preset, curve) {
+                    if histo::preset_of(&c) != Preset::Linear {
+                        let new = Curve::linear(c.lo(), c.hi());
+                        curve = Some(new);
+                        tone.curve = Some(new);
                     }
                 }
 
@@ -914,13 +894,7 @@ fn draw_plot(
         let val = x_to_value(pos.x, axis, rect.left(), rect.width());
         let val = if integer { val.round() } else { val };
         let level = curve.as_ref().map(|c| c.map_u8()(val));
-        let col = (((pos.x - rect.left()) / col_w) as usize).min(ncols - 1);
-        let share = if h.total > 0 {
-            cols[col] / h.total as f64
-        } else {
-            0.0
-        };
-        lut.readout = Some((v.pane_id, val, level, share));
+        lut.readout = Some((v.pane_id, val, level));
         painter.vline(pos.x, rect.y_range(), Stroke::new(1.0_f32, CURSOR));
         if big {
             if let Some(l) = level {
@@ -985,12 +959,11 @@ fn draw_plot(
             );
         }
         // Tooltip beside the pointer.
-        if let (Some(pos), Some((_, val, level, share))) = (hover, lut.readout) {
+        if let (Some(pos), Some((_, val, level))) = (hover, lut.readout) {
             let text = format!(
-                "in  {}\nout {}\n{:.1} % px",
+                "in  {}\nout {}",
                 v.fmt(val),
                 level.map_or("—".into(), |l| l.to_string()),
-                share * 100.0
             );
             let galley = ui
                 .painter()
@@ -1200,9 +1173,6 @@ fn value_speed(axis: Axis) -> f64 {
 fn preset_label(p: Preset) -> String {
     match p {
         Preset::Linear => t!("lut.linear"),
-        Preset::Gamma => t!("lut.gamma"),
-        Preset::Log => t!("lut.log_curve"),
-        Preset::Equalize => t!("lut.equalize"),
         Preset::Manual => t!("lut.manual"),
     }
     .into_owned()
