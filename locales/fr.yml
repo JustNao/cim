@@ -263,9 +263,6 @@ lut.ro_shared: "Écrêtage partagé : courbe du Contrôle, en lecture seule"
 lut.ro_operator: "%{tone} transforme les valeurs lui-même : pas de courbe"
 lut.ro_mask: Un masque n'a pas de courbe de tons
 lut.linear: Linéaire
-lut.gamma: Gamma
-lut.log_curve: Log
-lut.equalize: Égaliser
 lut.manual: Manuel
 lut.x_data: Données
 lut.x_clip: Écrêt.

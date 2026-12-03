@@ -1458,17 +1458,22 @@ mod tests {
         assert_eq!(parse_curves("5:1"), None);
     }
 
-    /// What the LUT editor writes — a preset, then table edits (`+ Add`, typed
-    /// In / Out values, a removal) — comes back unchanged through `--curve`.
+    /// What the LUT editor writes — table edits (`+ Add`, typed In / Out
+    /// values, a removal) — comes back unchanged through `--curve`.
     #[test]
     fn lut_editor_curves_round_trip() {
-        use crate::histo::{add_point, preset_curve, Preset};
-        let mut c = preset_curve(Preset::Gamma, 620.0, 9800.0, None).unwrap();
+        use crate::curve::Curve;
+        use crate::histo::add_point;
+        let mut c = Curve::linear(620.0, 9800.0);
+        for _ in 0..4 {
+            c.insert(add_point(&c, true).unwrap()).unwrap();
+        }
         assert!(c.remove(3));
         let i = c.insert(add_point(&c, true).unwrap()).unwrap();
         c.set(i, [c.points()[i][0], 201.3]);
         c.set(0, [700.0, 0.0]);
-        for curve in [c, preset_curve(Preset::Log, 0.0, 1.0, None).unwrap()] {
+        let f = Curve::from_points(&[[0.0, 0.0], [0.004, 60.7], [0.3, 190.1], [1.0, 255.0]]);
+        for curve in [c, f] {
             assert_eq!(
                 parse_curves(&curve_arg(Some(&curve))),
                 Some(vec![Some(curve)]),

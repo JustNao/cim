@@ -1865,7 +1865,7 @@ left → the "No data" state). Top to bottom:
 - **Output ramp** (10 px): the grey each x maps to, one gradient quad per curve segment (exact).
 - **x labels** (min / middle / max of the axis), a one-line **note** when the curve is read-only
   or absent (Share clip → the Control's curve; LUT_ALPHA / Boost / Raw; a mask; a constant frame —
-  "1 value", editing off), the **readout** `in v → out level · share % px` (kept from the last
+  "1 value", editing off), the **readout** `in v → out level` (kept from the last
   hover, blank-but-sized before one), the **Min / Peak / Mean / Max** chips (integers on integer
   frames, else 4 significant digits — `histo::fmt_value`, digits grouped by plain spaces),
   four equal chips spanning the panel's width exactly. Reset is disabled while read-only. Rows
@@ -1881,20 +1881,17 @@ histogram the rest, so nothing widens the window. When the operator-parameters p
 both. Opened by the ↗ toggle; the open state is **`Config::lut_editor`** (persisted). It edits the
 pane's effective tone (`visual_mut`, so it rides the Visualization sync) and is drawn after the
 panel's writeback, like the operator panel. Contents:
-- **Presets** `Linear | Gamma | Log | Equalize | Manual` (`histo::preset_curve`): each writes an
-  ordinary manual `Curve` between the current black and white — Gamma (γ 2.2) and Log
-  (`ln(1+100t)`) sampled into 12 points (quadratic spacing, denser where they bend; 4 slots left
-  for hand edits), Equalize at even steps of the histogram's cumulative count inside the window.
-  Which one is lit is derived (`histo::preset_of`): the preset last applied to this pane while the
-  curve still equals its output, else Linear for a two-point curve, else Manual — so any edit
-  "flips to Manual" with no extra state.
+- **Presets** `Linear | Manual`: Linear writes `Curve::linear` between the current black and
+  white; Manual is not a shape (picking it changes nothing). Which one is lit is derived
+  (`histo::preset_of`): Linear for a two-point curve, else Manual — so any edit "flips to
+  Manual" with no extra state.
 - **X** `Data | Clip` (the panel's axis / the curve's window) and **Y** `Lin | Log` (the pane's
   `hist_log`). Segments are selectable buttons whose selection stroke matches their fill (no
   white border); the hovered segment's border is repainted over its neighbours.
 - The **big plot** (`draw_plot` with `big`, 8 px headroom so level 255 isn't cut): the same
   drawing plus vertical quarter gridlines,
   level labels 0/64/128/191/255, value labels at quarters, a crosshair at the mapped level and
-  a painted tooltip (`in`, `out`, `% px`).
+  a painted tooltip (`in`, `out`).
 - **Output · 8-bit**: the 256-level histogram of the displayed result — every `LevelHist` bin
   pushed through `curve.map_u8()` (`histo::output_histogram`, exact on integer frames), cached on
   the `HistCache` keyed on the curve (the cache itself is per frame, which is what `tone_sig`
