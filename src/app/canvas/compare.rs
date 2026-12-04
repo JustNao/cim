@@ -5,7 +5,9 @@
 //! values along a position axis. The plot theme itself (background, grid,
 //! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
 
-use super::hist_lut::{caption, paint_series_tip, BG, CURSOR, GRID, MUTED, PRESSED_FILL};
+use super::hist_lut::{
+    caption, fade, paint_series_tip, BG, CURSOR, FOCUS_PX, GRID, MUTED, PRESSED_FILL,
+};
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
 use crate::histo::{self, fmt_value};
@@ -164,6 +166,7 @@ pub(in crate::app) fn draw_line_plot(
     ui: &mut egui::Ui,
     size: Vec2,
     series: &[(Color32, &[f32])],
+    selected: Option<usize>,
     x_max: f32,
 ) -> Option<f32> {
     let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -267,9 +270,31 @@ pub(in crate::app) fn draw_line_plot(
     }
 
     let x_of = |k: usize, n: usize| sx(k as f32 / (n - 1).max(1) as f32 * x_max);
-    for (col, vals) in series {
+
+    // The hover first: the sample under the cursor, the line it reports, and
+    // — when the cursor is on that line — the one the others fade behind.
+    let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+    let hover = resp.hover_pos().filter(|p| plot.contains(*p)).map(|pos| {
+        if n < 2 {
+            return (pos, None);
+        }
+        let k = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
+            .round()
+            .clamp(0.0, (n - 1) as f32) as usize;
+        let ys: Vec<Option<f32>> = series
+            .iter()
+            .map(|(_, v)| v.get(k).filter(|v| v.is_finite()).map(|&v| sy(v)))
+            .collect();
+        (pos, Some((k, histo::closest_series(&ys, pos.y))))
+    });
+    let focus = hover.and_then(|(pos, h)| {
+        let (k, s) = h?;
+        s.filter(|&s| (sy(series[s].1[k]) - pos.y).abs() <= FOCUS_PX)
+    });
+    for s in histo::paint_order(series.len(), selected, focus) {
+        let (col, vals) = series[s];
         let mut run: Vec<Pos2> = Vec::new();
-        let stroke = Stroke::new(1.4_f32, *col);
+        let stroke = Stroke::new(1.4_f32, fade(col, s, focus));
         for (k, &v) in vals.iter().enumerate() {
             if v.is_finite() {
                 run.push(Pos2::new(x_of(k, vals.len()), sy(v)));
@@ -282,22 +307,14 @@ pub(in crate::app) fn draw_line_plot(
         }
     }
 
-    let pos = resp.hover_pos().filter(|p| plot.contains(*p))?;
-    let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
-    if n < 2 {
+    let (pos, h) = hover?;
+    let Some((k, s)) = h else {
         return Some((pos.x - plot.left()) / plot.width() * x_max);
-    }
-    let k = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
-        .round()
-        .clamp(0.0, (n - 1) as f32) as usize;
+    };
     let xv = k as f32 / (n - 1) as f32 * x_max;
     let x = sx(xv);
     painter.vline(x, plot.y_range(), Stroke::new(1.0_f32, CURSOR));
-    let ys: Vec<Option<f32>> = series
-        .iter()
-        .map(|(_, v)| v.get(k).filter(|v| v.is_finite()).map(|&v| sy(v)))
-        .collect();
-    if let Some(s) = histo::closest_series(&ys, pos.y) {
+    if let Some(s) = s {
         let (col, vals) = series[s];
         let v = vals[k];
         let dot = Pos2::new(x, sy(v));

@@ -472,6 +472,19 @@ pub fn closest_series(ys: &[Option<f32>], y: f32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The order a comparison plot paints its `n` lines in, last on top: the
+/// others by index, then the `selected` media's, then the `hovered` one's.
+pub fn paint_order(n: usize, selected: Option<usize>, hovered: Option<usize>) -> Vec<usize> {
+    let late = |i: usize| Some(i) == hovered || Some(i) == selected;
+    let mut order: Vec<usize> = (0..n).filter(|&i| !late(i)).collect();
+    for i in [selected, hovered].into_iter().flatten() {
+        if i < n && !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    order
+}
+
 fn group_digits(n: i64) -> String {
     let s = n.unsigned_abs().to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3 + 1);
@@ -666,6 +679,17 @@ mod tests {
         );
         assert_eq!(closest_series(&[None, Some(f32::NAN)], 0.0), None);
         assert_eq!(closest_series(&[], 0.0), None);
+    }
+
+    /// The selected media's line is painted over the others, the hovered
+    /// one over everything.
+    #[test]
+    fn lines_paint_selected_then_hovered_last() {
+        assert_eq!(paint_order(3, None, None), vec![0, 1, 2]);
+        assert_eq!(paint_order(3, Some(0), None), vec![1, 2, 0]);
+        assert_eq!(paint_order(3, Some(0), Some(1)), vec![2, 0, 1]);
+        assert_eq!(paint_order(3, Some(1), Some(1)), vec![0, 2, 1]);
+        assert_eq!(paint_order(2, Some(5), None), vec![0, 1]);
     }
 
     #[test]
