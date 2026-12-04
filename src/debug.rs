@@ -3,8 +3,9 @@
 //! When enabled, each stage a frame passes through on its way to the screen —
 //! background **file read** and **CPU decode** (split at the I/O shim under the
 //! TIFF reader), the **LUT / tone render**, the proprietary **operators**
-//! (LUT_ALPHA / details), the **texture upload**, and the whole **update**
-//! (CPU frame) — records its duration into a small ring buffer. The
+//! (LUT_ALPHA / details), the **texture upload** (queued), the whole **update**
+//! (CPU frame) and the **paint** after it (where the upload really happens) —
+//! records its duration into a small ring buffer. The
 //! debug window (`app::panels::draw_debug`, reachable from the toolbar's
 //! **Debug** button) reports last / average / min / max per stage so bottlenecks
 //! are easy to spot. When the variable is unset the recording sites are no-ops
@@ -48,10 +49,16 @@ impl Stage {
 
     /// Record one occurrence of this stage.
     pub fn record(&mut self, d: Duration) {
+        self.record_value(d.as_secs_f64() * 1e3);
+    }
+
+    /// Record one sample in the stage's own unit (milliseconds for a timing;
+    /// [`Metrics::uploaded`] counts MiB).
+    pub fn record_value(&mut self, v: f64) {
         if self.samples.len() == Self::CAP {
             self.samples.pop_front();
         }
-        self.samples.push_back(d.as_secs_f64() * 1e3);
+        self.samples.push_back(v);
         self.count = self.count.wrapping_add(1);
     }
 
@@ -101,8 +108,16 @@ pub struct Metrics {
     /// Expanding the operators' 16-bit output back to the display RGBA (the
     /// last pass of the operator render tail, after `operators`).
     pub expand: Stage,
-    /// Building the `ColorImage` and uploading it as a GPU texture.
+    /// Handing a finished image to egui as a texture. Only queues the change:
+    /// the copy itself happens when the frame is painted (`paint`).
     pub upload: Stage,
+    /// eframe's work after the update, for the previous frame: tessellation,
+    /// the texture uploads queued by `upload`, and the draw — on the main
+    /// thread, before the swap that waits for the display. The real cost of
+    /// getting pixels to the screen, which `upload` can't see.
+    pub paint: Stage,
+    /// Texture data handed to egui per update, in MiB — what `paint` copies.
+    pub uploaded: Stage,
     /// The whole `update` call: input, decode/render bookkeeping, and building
     /// the egui UI (CPU-side frame cost; excludes the GPU paint eframe does after).
     pub frame: Stage,

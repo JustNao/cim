@@ -129,6 +129,9 @@ const DECODE_POLL: std::time::Duration = std::time::Duration::from_millis(33);
 /// whenever playback steps while the user is interacting. Below this, the
 /// synchronous render is cheaper than the worker round-trip. ~1 MP.
 const ASYNC_RENDER_PIXELS: usize = 1 << 20;
+/// The texture data uploaded per update before frames rendered ahead of
+/// playback wait for a later update (see `CimApp::upload_budget`).
+const UPLOAD_FLOOR: usize = 32 << 20;
 
 /// How long a transient status notification (top toolbar, far right) stays up
 /// before it auto-clears.
@@ -1399,6 +1402,18 @@ pub struct CimApp {
     /// rendering ahead keeps up.
     steps_committed: u64,
     steps_waited: u64,
+    /// Texture bytes handed to egui so far this update, and in the last one —
+    /// what the paint after it copies to the display side (always counted,
+    /// for the upload budget; the debug window shows it).
+    uploaded_now: usize,
+    uploaded_last: usize,
+    /// The bytes of textures one playback commit shows, all panes together —
+    /// what the upload budget has to let through every update.
+    step_bytes: usize,
+    /// The least texture data uploaded per update before frames rendered
+    /// ahead wait for a later one ([`UPLOAD_FLOOR`]; a field so a test can
+    /// lower it).
+    upload_floor: usize,
     /// True while a "Load all" / "Load offsets" batch is still running, so the
     /// status line can be cleared once every queued frame/probe has landed.
     decoding_all: bool,
@@ -1619,6 +1634,10 @@ impl CimApp {
             render_ema_secs: 0.0,
             steps_committed: 0,
             steps_waited: 0,
+            uploaded_now: 0,
+            uploaded_last: 0,
+            step_bytes: 0,
+            upload_floor: UPLOAD_FLOOR,
             show_debug: false,
             decoding_all: false,
             load_cache_exhausted: false,
@@ -2715,7 +2734,17 @@ impl eframe::App for CimApp {
         false
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The previous frame's eframe CPU time covers its update *and* the
+        // paint after it (tessellation, texture uploads, draw — not the swap
+        // that waits for the display), so the difference is the paint.
+        if crate::debug::enabled() {
+            if let (Some(total), Some(update)) = (frame.info().cpu_usage, self.metrics.frame.last())
+            {
+                let paint = f64::from(total) * 1e3 - update;
+                self.metrics.paint.record_value(paint.max(0.0));
+            }
+        }
         self.frame(ctx);
     }
 }
@@ -2849,8 +2878,12 @@ impl CimApp {
             self.export_tick();
         }
 
+        self.uploaded_last = std::mem::take(&mut self.uploaded_now);
         if let Some(t) = frame_start {
             self.metrics.frame.record(t.elapsed());
+            self.metrics
+                .uploaded
+                .record_value(self.uploaded_last as f64 / (1 << 20) as f64);
             // A debug window with live timings should refresh even when idle.
             if self.show_debug {
                 ctx.request_repaint_after(DECODE_POLL);

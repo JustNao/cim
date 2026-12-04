@@ -1454,6 +1454,21 @@ the update it is due:
   newly wanted frame can queue behind up to `2 × depth` jobs rendered ahead for the old
   position (tens of ms at typical render times) before the queue refills from the new one.
 
+**Uploads are spread out, and done before the frame is due.** egui copies every texture
+handed to it during an update in the paint right after, on the main thread (glow can't upload
+from another thread). A frame rendered ahead is therefore uploaded while earlier frames are
+still on screen — but a burst of them (the queue refilling after a seek or at the start)
+would all land in one paint and stall it. So a frame rendered ahead lands in
+`Workers::uploads` as a CPU image, and `drain_uploads` (end of `pump_render`) uploads them
+nearest first within `upload_budget` — twice the texture bytes one playback commit shows
+(`step_bytes`, measured at each commit), never under `UPLOAD_FLOOR` (32 MiB) — and at least
+one per update whatever its size. One nothing wants any more is dropped instead of uploaded.
+A frame needed **now** never waits its turn: `stage` / `stage_region` take it out of the queue
+(`take_queued`), `render_ahead` doesn't render a queued one again, and `step_ready` counts it
+as ready. Uploaded bytes are counted on every path (`uploaded_now` / `uploaded_last`).
+`uploads_of_frames_rendered_ahead_are_rationed` pins both the cap and the queue-jumping, with
+two panes competing for a one-frame budget.
+
 The debug window shows the result: how many playback steps had to wait for a frame after
 they were due (`steps_waited` of `steps_committed`), and each shown pane's frames ready
 ahead against the current depth — an empty queue means rendering is the limit, a full one
@@ -3040,9 +3055,14 @@ decompression, so the I/O layer is the only place the two can be told apart; car
 per job on `Done.elapsed`/`Done.io`; an OS-page-cache hit reads as near-zero I/O, and a
 standalone still can't split so it records wholly as Decode) —, **LUT / tone render** and **Operators**
 (LUT_ALPHA/details, split and timed on the render worker via `RenderDone.lut_time/ops_time`,
-plus the synchronous cheap-pane LUT timed in `stage`), **Texture upload** (`ColorImage` build
-+ GPU upload), and **Update** (the whole `update` CPU frame, excluding the GPU paint eframe
-does after). The `⏱ Debug` window (`draw_debug`) tabulates them so the bottleneck stands out.
+plus the synchronous cheap-pane LUT timed in `stage`), **Texture upload** (handing the
+image to egui — which only *queues* the copy), **Update** (the whole `update` CPU frame) and
+**Paint** — the real cost of getting pixels to the screen: the previous frame's eframe CPU
+time (`Frame::info().cpu_usage`, which stops before the swap that waits for the display)
+minus its update, i.e. tessellation, the **texture uploads** and the draw, on the main thread.
+Below the table, the texture data handed to egui per update (`Metrics::uploaded`, MiB) and
+the frames waiting in the upload queue (§7.4). The `⏱ Debug` window (`draw_debug`)
+tabulates them so the bottleneck stands out.
 
 ---
 

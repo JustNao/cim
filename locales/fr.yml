@@ -434,7 +434,9 @@ debug.stage_operators: Opérateurs externes
 debug.stage_expand: Sortie des opérateurs en RGBA
 debug.stage_upload: Envoi de la texture
 debug.stage_update: Mise à jour globale
+debug.stage_paint: Dessin (envoi des textures compris)
 debug.regions: "Régions adaptatives : %{mb} Mio de textures en cache"
+debug.uploaded: "Données de texture par mise à jour : %{last} Mio dernière, %{avg} moy., %{max} max · %{queued} images rendues en attente d'envoi"
 debug.steps_waited: "Pas de lecture ayant attendu une image : %{waited} sur %{steps}"
 debug.ahead: "Images rendues d'avance (jusqu'à %{depth}) : %{panes}"
 help.title: Aide
