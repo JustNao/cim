@@ -1460,14 +1460,18 @@ from another thread). A frame rendered ahead is therefore uploaded while earlier
 still on screen — but a burst of them (the queue refilling after a seek or at the start)
 would all land in one paint and stall it. So a frame rendered ahead lands in
 `Workers::uploads` as a CPU image, and `drain_uploads` (end of `pump_render`) uploads them
-nearest first within `upload_budget` — twice the texture bytes one playback commit shows
-(`step_bytes`, measured at each commit), never under `UPLOAD_FLOOR` (32 MiB) — and at least
-one per update whatever its size. One nothing wants any more is dropped instead of uploaded.
+nearest first within `upload_budget`, and at least one per update whatever its size. While
+playing the budget is **one step's worth** — the texture bytes one commit shows (`step_bytes`,
+measured at each commit) — so every update uploads about the same amount: the paint copies
+whatever was uploaded, and a looser budget (it was once `max(32 MiB, 2 × step)`) let the
+render queue's bursts through, so the paint swung between ~3 and ~20 ms and the frame rate
+with it. Paused, or before a step is measured, it is `UPLOAD_FLOOR` (32 MiB), which spreads
+only a real burst. One nothing wants any more is dropped instead of uploaded.
 A frame needed **now** never waits its turn: `stage` / `stage_region` take it out of the queue
 (`take_queued`), `render_ahead` doesn't render a queued one again, and `step_ready` counts it
 as ready. Uploaded bytes are counted on every path (`uploaded_now` / `uploaded_last`).
-`uploads_of_frames_rendered_ahead_are_rationed` pins both the cap and the queue-jumping, with
-two panes competing for a one-frame budget.
+`uploads_of_frames_rendered_ahead_are_rationed` pins the cap, the queue-jumping (two panes
+competing for a one-frame budget) and the one-step pacing through a refill burst.
 
 The debug window shows the result: how many playback steps had to wait for a frame after
 they were due (`steps_waited` of `steps_committed`), and each shown pane's frames ready
@@ -3059,7 +3063,12 @@ plus the synchronous cheap-pane LUT timed in `stage`), **Texture upload** (handi
 image to egui — which only *queues* the copy), **Update** (the whole `update` CPU frame) and
 **Paint** — the real cost of getting pixels to the screen: the previous frame's eframe CPU
 time (`Frame::info().cpu_usage`, which stops before the swap that waits for the display)
-minus its update, i.e. tessellation, the **texture uploads** and the draw, on the main thread.
+minus its update, i.e. tessellation, the **texture uploads** and the draw, on the main thread
+(egui_glow re-specifies the whole texture with a synchronous `glTexImage2D` from client
+memory on every `set`). Paint is also split by whether its update uploaded anything
+(`paint_upload` / `paint_idle`): if only the first swings, the uploads are the cost; if
+both do, it is the draw or the driver — some drivers take the vsync wait inside a draw call
+once their queue of pending frames is full, which then reads as paint, not as the swap.
 Below the table, the texture data handed to egui per update (`Metrics::uploaded`, MiB) and
 the frames waiting in the upload queue (§7.4). The `⏱ Debug` window (`draw_debug`)
 tabulates them so the bottleneck stands out.

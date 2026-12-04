@@ -692,6 +692,8 @@ impl CimApp {
                         row(ui, t!("debug.stage_expand"), &m.expand);
                         row(ui, t!("debug.stage_upload"), &m.upload);
                         row(ui, t!("debug.stage_paint"), &m.paint);
+                        row(ui, t!("debug.stage_paint_upload"), &m.paint_upload);
+                        row(ui, t!("debug.stage_paint_idle"), &m.paint_idle);
                         row(ui, t!("debug.stage_update"), &m.frame);
                     });
 

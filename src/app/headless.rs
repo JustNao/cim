@@ -650,5 +650,24 @@ mod tests {
             app.steps_waited, waited,
             "a due step waited on the rationing"
         );
+
+        // With the real budget, while playing every update uploads about one
+        // step's textures — never the burst a refill lands in (here forced by
+        // a tone change, which makes every frame rendered ahead stale).
+        app.upload_floor = UPLOAD_FLOOR;
+        app.visual_mut(0).tone.clip.percent = 2.5;
+        for k in 0..14 {
+            app.render_ema_secs = 0.5;
+            screen.pass(&mut app, |_, _| {});
+            if k >= 2 {
+                assert!(
+                    app.uploaded_last <= 2 * app.step_bytes.max(frame),
+                    "{} MiB in one update, against a {} MiB step",
+                    app.uploaded_last >> 20,
+                    app.step_bytes >> 20
+                );
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
     }
 }
