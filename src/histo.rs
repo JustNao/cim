@@ -381,6 +381,97 @@ pub fn fmt_value(v: f32, integer: bool) -> String {
     format!("{v:.decimals$}")
 }
 
+/// A whole count for the UI, grouped like [`fmt_value`] (`10 029`).
+pub fn fmt_count(n: u64) -> String {
+    group_digits(n.min(i64::MAX as u64) as i64)
+}
+
+/// A signed difference for the zone table (`+137`, `−82`, `0`): whole on an
+/// integer frame, else like [`fmt_value`]. The minus is a true minus sign.
+pub fn fmt_delta(d: f64, integer: bool) -> String {
+    let v = if integer { d.round() } else { d };
+    if !v.is_finite() {
+        return "—".into();
+    }
+    if v == 0.0 {
+        return "0".into();
+    }
+    let sign = if v > 0.0 { "+" } else { "−" };
+    format!("{sign}{}", fmt_value(v.abs() as f32, integer))
+}
+
+/// Bins of the zone plot's shared axis (fewer on a narrow integer span).
+pub const ZONE_BINS: usize = 256;
+
+/// The x axis the **Zone statistics** plot bins every media over: the union
+/// of their zone extents, so the lines are comparable bin for bin. `n` bins
+/// from `min` to `max` inclusive, bin `i` standing for [`value(i)`](Self::value)
+/// — one bin per value when every frame is integer and the span is narrow
+/// (no comb of empty bins), else [`ZONE_BINS`]. A constant zone is one bin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneAxis {
+    pub min: f32,
+    pub max: f32,
+    pub n: usize,
+}
+
+impl ZoneAxis {
+    /// The union of `extents` (`(min, max)` per media; non-finite ends left
+    /// out). `None` when no extent has a finite end.
+    pub fn union(extents: impl IntoIterator<Item = (f32, f32)>, integer: bool) -> Option<Self> {
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for (lo, hi) in extents {
+            for v in [lo, hi].into_iter().filter(|v| v.is_finite()) {
+                min = min.min(v);
+                max = max.max(v);
+            }
+        }
+        if !(min <= max) {
+            return None;
+        }
+        let span = max - min;
+        let whole = integer && min.fract() == 0.0 && max.fract() == 0.0;
+        let n = if !(span > 0.0) {
+            1
+        } else if whole && span < ZONE_BINS as f32 {
+            span as usize + 1
+        } else {
+            ZONE_BINS
+        };
+        Some(Self { min, max, n })
+    }
+
+    /// The bin `v` falls in (the nearest bin value).
+    pub fn bin(&self, v: f32) -> usize {
+        LevelHist::float_bin(v, self.min, self.max, self.n)
+    }
+
+    /// The value bin `i` stands for.
+    pub fn value(&self, i: usize) -> f32 {
+        if self.n <= 1 {
+            self.min
+        } else {
+            self.min + (self.max - self.min) * i as f32 / (self.n - 1) as f32
+        }
+    }
+
+    /// A cache key: the exact ends and the bin count.
+    pub fn key(&self) -> (u32, u32, usize) {
+        (self.min.to_bits(), self.max.to_bits(), self.n)
+    }
+}
+
+/// Which plotted line the zone plot's hover reports: the one whose height at
+/// the cursor's x (`ys[i]`, `None` for a media with no line) is closest to the
+/// cursor's `y`. A tie goes to the first; NaN never wins.
+pub fn closest_series(ys: &[Option<f32>], y: f32) -> Option<usize> {
+    ys.iter()
+        .enumerate()
+        .filter_map(|(i, v)| v.filter(|v| v.is_finite()).map(|v| (i, (v - y).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map(|(i, _)| i)
+}
+
 fn group_digits(n: i64) -> String {
     let s = n.unsigned_abs().to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3 + 1);
@@ -524,6 +615,57 @@ mod tests {
         assert_eq!(p[0], 550.0);
         assert!((p[1] - c.level(550.0)).abs() < 0.06);
         assert_eq!(add_point(&Curve::linear(3.0, 4.0), true), None);
+    }
+
+    /// Deltas are signed with a true minus, whole on integer frames.
+    #[test]
+    fn deltas_are_signed() {
+        assert_eq!(fmt_delta(137.2, true), "+137");
+        assert_eq!(fmt_delta(-82.0, true), "−82");
+        assert_eq!(fmt_delta(0.3, true), "0");
+        assert_eq!(fmt_delta(-1234.0, true), "−1 234");
+        assert_eq!(fmt_delta(0.25, false), "+0.2500");
+        assert_eq!(fmt_delta(f64::NAN, false), "—");
+        assert_eq!(fmt_count(10029), "10 029");
+    }
+
+    /// The union axis spans every extent, bins every media alike, and never
+    /// divides by zero on a constant zone.
+    #[test]
+    fn the_zone_axis_is_the_union() {
+        let a = ZoneAxis::union([(655.0, 9000.0), (700.0, 9102.0)], true).unwrap();
+        assert_eq!((a.min, a.max, a.n), (655.0, 9102.0, ZONE_BINS));
+        assert_eq!((a.bin(655.0), a.bin(9102.0)), (0, ZONE_BINS - 1));
+        assert_eq!(a.value(ZONE_BINS - 1), 9102.0);
+        // A narrow integer span: one bin per value.
+        let a = ZoneAxis::union([(10.0, 20.0), (12.0, 14.0)], true).unwrap();
+        assert_eq!(a.n, 11);
+        assert_eq!((a.bin(13.0), a.value(3)), (3, 13.0));
+        // Floats always get the full grid.
+        assert_eq!(ZoneAxis::union([(0.0, 1.0)], false).unwrap().n, ZONE_BINS);
+        // Constant: one bin, every value in it.
+        let c = ZoneAxis::union([(5.0, 5.0), (5.0, 5.0)], true).unwrap();
+        assert_eq!((c.n, c.bin(5.0), c.bin(7.0), c.value(0)), (1, 0, 0, 5.0));
+        // Non-finite ends are ignored; nothing finite is no axis.
+        let a = ZoneAxis::union([(f32::NEG_INFINITY, 3.0), (1.0, f32::NAN)], false).unwrap();
+        assert_eq!((a.min, a.max), (1.0, 3.0));
+        assert_eq!(ZoneAxis::union([(f32::NAN, f32::NAN)], false), None);
+        assert_eq!(ZoneAxis::union([], true), None);
+    }
+
+    /// The hover reports the line nearest the cursor's y; a tie goes to the
+    /// first, and a missing or NaN line is never picked.
+    #[test]
+    fn the_hover_picks_the_closest_line() {
+        assert_eq!(closest_series(&[Some(10.0), Some(30.0)], 26.0), Some(1));
+        assert_eq!(closest_series(&[Some(10.0), Some(30.0)], 20.0), Some(0));
+        assert_eq!(closest_series(&[Some(30.0), Some(10.0)], 20.0), Some(0));
+        assert_eq!(
+            closest_series(&[None, Some(f32::NAN), Some(90.0)], 0.0),
+            Some(2)
+        );
+        assert_eq!(closest_series(&[None, Some(f32::NAN)], 0.0), None);
+        assert_eq!(closest_series(&[], 0.0), None);
     }
 
     #[test]

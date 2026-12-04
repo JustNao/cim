@@ -5,23 +5,6 @@
 
 use super::*;
 
-/// Distinct per-media line colours, cycled by media index. Chosen to stay legible
-/// on the dark plot background and readily tell apart.
-const SERIES_PALETTE: &[Color32] = &[
-    Color32::from_rgb(90, 160, 240),
-    Color32::from_rgb(240, 130, 90),
-    Color32::from_rgb(120, 200, 120),
-    Color32::from_rgb(220, 180, 70),
-    Color32::from_rgb(200, 120, 220),
-    Color32::from_rgb(100, 210, 210),
-    Color32::from_rgb(240, 150, 180),
-    Color32::from_rgb(170, 170, 90),
-];
-
-fn series_color(i: usize) -> Color32 {
-    SERIES_PALETTE[i % SERIES_PALETTE.len()]
-}
-
 impl CimApp {
     /// Sample pane `idx`'s current frame intensity at `npts` evenly spaced points
     /// along the image-space line `lp`. Points that fall outside this pane's frame
@@ -78,7 +61,7 @@ impl CimApp {
                     .map(|i| {
                         (
                             self.pane_name(i),
-                            series_color(i),
+                            media_color(i),
                             self.line_samples(i, lp, npts),
                         )
                     })

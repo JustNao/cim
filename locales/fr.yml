@@ -287,19 +287,25 @@ tone.raw: Brut
 palette.diverging: Divergente
 
 # ---- statistiques de région ------------------------------------------------
-stats.mean: moy
-stats.std: éca
 stats.min: min
 stats.max: max
-stats.peak: pic
 stats.lut_global: Globale
 stats.lut_global_hover: LUT calculée sur toute l'image
 stats.lut_local: Locale
 stats.lut_local_hover: LUT calculée sur la région sélectionnée uniquement
 stats.lut_scope_off: "La LUT actuelle utilise toute la plage : une région ne la modifie pas"
-stats.hide: Masquer les stats
-stats.show: Stats
-stats.show_hover: Afficher les statistiques de la région
+zone.title: Statistiques de la zone
+zone.extent: "%{w} × %{h} px en (%{x}, %{y}) · image %{frame}"
+zone.chip: "μ %{mean} ± %{std}"
+zone.open_hover: Ouvrir les statistiques de la zone et sélectionner ce média
+zone.media: Média
+zone.mu: μ
+zone.sigma: σ
+zone.dmu: Δμ
+zone.dsigma: Δσ
+zone.ref: réf
+zone.hint: Cliquer sur une ligne sélectionne ce média et en fait la référence.
+zone.tip: "%{value} · %{count} px"
 
 # ---- profil de ligne -------------------------------------------------------
 preview.linear: linéaire (opérateurs désactivés)

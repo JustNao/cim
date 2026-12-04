@@ -709,4 +709,60 @@ mod tests {
         // 16 updates at ~3.2 steps each: ~50 frames; one per update is 16.
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
+
+    /// The zone chips read only the cheap per-pane statistics: the media's
+    /// zone histograms are binned while the Zone statistics panel is open,
+    /// never before, all on one axis. A pick (chip or row) selects the media —
+    /// the panel's reference — and clearing the zone closes the panel.
+    #[test]
+    fn zone_histograms_wait_for_the_panel() {
+        let dir = testutil::fixture_dir("headless_zone");
+        let pngs = testutil::write_png_run(&dir, 2, 64, 48);
+        let inputs = pngs.into_iter().map(cli::Input::Single).collect();
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        assert_eq!(app.panes.len(), 2);
+        app.mode = Mode::Grid;
+        app.set_stats_region(Some(Rect::from_min_max(
+            Pos2::new(4.0, 4.0),
+            Pos2::new(30.0, 20.0),
+        )));
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        for p in &app.panes {
+            let z = p.stats.as_ref().and_then(|s| s.data).expect("chip stats");
+            assert_eq!(z.count, 26 * 16);
+            assert!(p.zone_hist.is_none(), "a closed panel bins nothing");
+        }
+
+        app.zone_panel = true;
+        screen.pass(&mut app, |_, _| {});
+        let keys: Vec<_> = app
+            .panes
+            .iter()
+            .map(|p| {
+                let h = p.zone_hist.as_ref().expect("binned while open");
+                assert_eq!(h.bins.iter().sum::<u64>(), 26 * 16);
+                h.key.2
+            })
+            .collect();
+        assert_eq!(keys[0], keys[1], "one shared axis");
+
+        app.pick_zone_media(1);
+        assert_eq!(app.current, 1);
+        app.pick_zone_media(0);
+        assert_eq!(app.current, 0);
+
+        app.set_stats_region(None);
+        assert!(!app.zone_panel);
+        assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
+    }
 }
