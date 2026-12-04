@@ -489,4 +489,45 @@ mod tests {
         assert!(!replay.panes[1].sync_tone, "{cmd}");
         assert!(replay.panes[0].sync_tone, "{cmd}");
     }
+
+    /// Playback of frames rendered **off-thread** shows a new frame every
+    /// update, not every other one: the update that commits a step also starts
+    /// the next (`refresh_textures`). Before, the next step was only picked an
+    /// update later, so each frame cost two updates — and with every update
+    /// held to the display's refresh, playback ran at half the refresh rate
+    /// however fast the renders were.
+    #[test]
+    fn off_thread_playback_steps_every_update() {
+        let dir = testutil::fixture_dir("headless_playback");
+        let tif = dir.join("big.tif");
+        // A page at the off-thread threshold (`ASYNC_RENDER_PIXELS`), shown
+        // 1:1 with adaptive rendering off, so every frame renders on the pool.
+        testutil::write_multipage_tiff_u16(&tif, &[[1024, 1024]; 6]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.playback.fps = 20.0;
+        app.playback.playing = true;
+        // Every pass is due a step (each is longer than 1/20 s) and leaves the
+        // pool time to render; the first few warm the decode cache up.
+        let mut moved = 0;
+        for k in 0..16 {
+            let before = app.shared_frame;
+            screen.pass(&mut app, |_, _| {});
+            if k >= 6 && app.shared_frame != before {
+                moved += 1;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        assert!(moved >= 9, "a new frame on only {moved} of 10 updates");
+    }
 }
