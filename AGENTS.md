@@ -1224,7 +1224,10 @@ a pane's values (§11).
 `width` numbers, float or int; the count bounded by `[min_count, max_count]` or **set by an
 int scalar** (`count_from` — `window_count` sizing `windows`). `Shape::List` draws one panel
 row (a scalar, a list, + / − at its end when it may resize); `Shape::Rows` one row per element
-(`[l1 c1; l2 c2]`), under its `col_names`, + / − per row unless driven. A value set
+(`[l1 c1; l2 c2]`), under its `col_names`, + / − per row unless driven. A parameter holding
+more than `FOLD_OVER` (6) numbers — a matrix — is **folded** to its size and a *Show* until
+unfolded (`OpPanel::unfolded`, per operator and key, for the session): too big to edit
+faithfully, and it would bury the rest. A value set
 (`op_params::Values`) holds each parameter's numbers flat; `flatten` hands the library a
 `counts` array beside them (`create_with(w, h, counts, nparams, values, n)`), and
 `preset_values` is called twice (size, then fill). **`Schema::normalize` is the one fix-up**

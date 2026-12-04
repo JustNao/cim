@@ -21,6 +21,11 @@ use crate::op_params::{self, Origin, Schema, Sel, Shape, Values};
 /// The panel's width (it is an `Area`, so it is exactly this wide).
 const PANEL_W: f32 = 320.0;
 
+/// A parameter holding more numbers than this (a matrix, a long table) is
+/// folded to a one-line summary until shown: too big to edit faithfully in the
+/// panel, and it would bury the parameters around it.
+const FOLD_OVER: usize = 6;
+
 /// The width of one number of a per-element (`Rows`) parameter, so its rows and
 /// its column names line up.
 const COL_W: f32 = 64.0;
@@ -44,6 +49,9 @@ pub(crate) struct OpPanel {
     /// The width the parameter list measured last frame, which the panel grows
     /// to (never below `PANEL_W`) so a long list parameter fits on its row.
     list_w: f32,
+    /// The large parameters (over [`FOLD_OVER`] numbers) the user unfolded,
+    /// as `(operator id, key)` — folded by default, for the session.
+    unfolded: std::collections::HashSet<(&'static str, String)>,
 }
 
 /// What the parameters panel is open for: the pane's operator tone, or its
@@ -481,6 +489,34 @@ impl CimApp {
                         let key = ui.label(&p.key);
                         if let Some(range) = range_text(p) {
                             key.on_hover_text(range);
+                        }
+                        let fold_key = (op.id(), p.key.clone());
+                        let big = values[i].len() > FOLD_OVER;
+                        if big && !self.op_panel.unfolded.contains(&fold_key) {
+                            // Folded: its size and a Show, nothing to edit.
+                            ui.horizontal(|ui| {
+                                ui.weak(match p.shape {
+                                    Shape::Rows => {
+                                        t!("op_params.folded_rows", rows = count, cols = p.width)
+                                    }
+                                    Shape::List => {
+                                        t!("op_params.folded", n = values[i].len())
+                                    }
+                                });
+                                if small(ui, &t!("op_params.show"), t!("op_params.show_hover")) {
+                                    self.op_panel.unfolded.insert(fold_key);
+                                }
+                            });
+                            ui.end_row();
+                            continue;
+                        }
+                        if big {
+                            // Unfolded: its Hide on a row of its own, above.
+                            if small(ui, &t!("op_params.hide"), t!("op_params.hide_hover")) {
+                                self.op_panel.unfolded.remove(&fold_key);
+                            }
+                            ui.end_row();
+                            ui.label("");
                         }
                         match p.shape {
                             // One row: its numbers, then + / − when the length
