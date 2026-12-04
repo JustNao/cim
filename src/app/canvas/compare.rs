@@ -5,9 +5,7 @@
 //! values along a position axis. The plot theme itself (background, grid,
 //! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
 
-use super::hist_lut::{
-    caption, fade, paint_series_tip, BG, CURSOR, FOCUS_PX, GRID, MUTED, PRESSED_FILL,
-};
+use super::hist_lut::{caption, fade, paint_series_tip, BG, CURSOR, GRID, MUTED, PRESSED_FILL};
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
 use crate::histo::{self, fmt_value};
@@ -57,6 +55,7 @@ pub(in crate::app) fn media_table(
     rows: &[MediaRow],
 ) -> Option<usize> {
     let mut clicked = None;
+    let mut hovered = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, HEAD_H - ROW_GAP), Sense::hover());
@@ -79,12 +78,35 @@ pub(in crate::app) fn media_table(
             );
         }
         for row in rows {
-            if table_row(ui, w, cols, row).clicked() {
+            let r = table_row(ui, w, cols, row);
+            if r.clicked() {
                 clicked = Some(row.idx);
+            }
+            if r.hovered() {
+                hovered = Some(row.idx);
             }
         }
     });
+    // Kept for the plot above, drawn before the table: it reads this pass's
+    // hover on the next one, so a change asks for that pass right away.
+    let id = table_hover_id(ui);
+    if ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten() != hovered {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| d.insert_temp(id, hovered));
     clicked
+}
+
+fn table_hover_id(ui: &egui::Ui) -> Id {
+    ui.id().with("cim_media_table_hover")
+}
+
+/// The media whose row of this window's [`media_table`] the pointer is on
+/// (as of the last pass): its plot fades the other lines behind it. Call it
+/// from the same `ui` the table is drawn in.
+pub(in crate::app) fn media_table_hovered(ui: &egui::Ui) -> Option<usize> {
+    ui.data(|d| d.get_temp::<Option<usize>>(table_hover_id(ui)))
+        .flatten()
 }
 
 /// A row `rect`'s columns: swatch, name (what is left), the four numbers.
@@ -167,6 +189,7 @@ pub(in crate::app) fn draw_line_plot(
     size: Vec2,
     series: &[(Color32, &[f32])],
     selected: Option<usize>,
+    focus: Option<usize>,
     x_max: f32,
 ) -> Option<f32> {
     let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -271,8 +294,7 @@ pub(in crate::app) fn draw_line_plot(
 
     let x_of = |k: usize, n: usize| sx(k as f32 / (n - 1).max(1) as f32 * x_max);
 
-    // The hover first: the sample under the cursor, the line it reports, and
-    // — when the cursor is on that line — the one the others fade behind.
+    // The hover first: the sample under the cursor and the line it reports.
     let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
     let hover = resp.hover_pos().filter(|p| plot.contains(*p)).map(|pos| {
         if n < 2 {
@@ -286,10 +308,6 @@ pub(in crate::app) fn draw_line_plot(
             .map(|(_, v)| v.get(k).filter(|v| v.is_finite()).map(|&v| sy(v)))
             .collect();
         (pos, Some((k, histo::closest_series(&ys, pos.y))))
-    });
-    let focus = hover.and_then(|(pos, h)| {
-        let (k, s) = h?;
-        s.filter(|&s| (sy(series[s].1[k]) - pos.y).abs() <= FOCUS_PX)
     });
     for s in histo::paint_order(series.len(), selected, focus) {
         let (col, vals) = series[s];

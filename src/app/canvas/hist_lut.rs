@@ -1020,12 +1020,16 @@ const ZONE_TOP_PAD: f32 = 15.0;
 /// hover snaps to a bin and reports the one line nearest the cursor's height:
 /// a dot on it and a tooltip with that media's swatch, the value and the
 /// count.
+// The plot's inputs are all distinct (data, axis, emphasis, scale, format);
+// a struct for one call site would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_zone_plot(
     ui: &mut egui::Ui,
     size: Vec2,
     axis: &histo::ZoneAxis,
     series: &[(Color32, &[u64])],
     selected: Option<usize>,
+    focus: Option<usize>,
     log: bool,
     integer: bool,
 ) {
@@ -1043,8 +1047,7 @@ pub(super) fn draw_zone_plot(
         let c = series[s].1.get(i).copied().unwrap_or(0);
         rect.bottom() - histo::height(c as f64, peaks[s] as f64, log) * plot_h
     };
-    // The hover first: the line it reports, and — when the cursor is on it —
-    // the one the others fade behind.
+    // The hover: the bin under the cursor and the line it reports.
     let hover = resp.hover_pos().filter(|p| rect.contains(*p)).map(|pos| {
         let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width()));
         let ys: Vec<Option<f32>> = (0..series.len())
@@ -1052,8 +1055,6 @@ pub(super) fn draw_zone_plot(
             .collect();
         (pos, bin, histo::closest_series(&ys, pos.y))
     });
-    let focus =
-        hover.and_then(|(pos, bin, s)| s.filter(|&s| (y_of(s, bin) - pos.y).abs() <= FOCUS_PX));
     for s in histo::paint_order(series.len(), selected, focus) {
         let (col, bins) = series[s];
         if peaks[s] == 0 {
@@ -1096,12 +1097,8 @@ pub(super) fn draw_zone_plot(
     paint_series_tip(ui, rect, dot, col, text.into_owned());
 }
 
-/// How close (in points) the cursor must be to a comparison plot's line for
-/// the other lines to fade behind it.
-pub(super) const FOCUS_PX: f32 = 12.0;
-
-/// A comparison plot line's colour: faded when another line (`focus`) is
-/// hovered.
+/// A comparison plot line's colour: faded when another media (`focus`, its
+/// table row hovered) is singled out.
 pub(super) fn fade(col: Color32, s: usize, focus: Option<usize>) -> Color32 {
     if focus.is_some_and(|f| f != s) {
         col.gamma_multiply(0.25)

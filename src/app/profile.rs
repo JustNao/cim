@@ -4,7 +4,9 @@
 //! shared comparison line plot (`canvas::draw_line_plot`), one line per media in
 //! its colour, with the comparison table (`canvas::media_table`) underneath.
 
-use super::canvas::{draw_line_plot, media_table, media_table_height, MediaColumns, MediaRow};
+use super::canvas::{
+    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
+};
 use super::*;
 use crate::histo::fmt_value;
 
@@ -111,7 +113,10 @@ impl CimApp {
                     .collect();
                 // The selected media's line draws over the rest.
                 let selected = series.iter().position(|(i, _)| *i == current);
-                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, selected, length);
+                // A hovered table row singles its media's line out.
+                let hovered = media_table_hovered(ui);
+                let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
+                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, selected, focus, length);
                 pick = media_table(ui, w, &cols, &table);
                 clear = ui.button(t!("profile.clear_line")).clicked();
             });
