@@ -198,38 +198,64 @@ impl CimApp {
         // Fast-forward: advance by `ff` frames per step, skimming the ones in
         // between (they're never staged, and the frontier is discovered by header
         // only — see `ensure_lookahead`). `1` = play every frame.
-        let ff = self.playback.fast_forward.max(1) * n;
+        let ff = self.playback.fast_forward.max(1);
         let f = self.transport_frame();
-        let next = if f < lo {
-            Some(lo) // jump into the window
-        } else if f + ff <= hi {
-            Some(f + ff) // a full stride fits inside the discovered window
-        } else if f < hi && (!full || at_end) {
-            // The stride would overshoot, but the window end is a *real* boundary (a
-            // sub-range, or the true end of a fully-discovered sequence): take the
-            // final short stride onto it.
-            Some(hi)
-        } else if full && !at_end {
-            // The stride would run past the still-undiscovered frontier. Hold rather
-            // than clamp onto it — clamping would land on (and decode) every frontier
-            // frame one at a time and defeat the stride. `ensure_lookahead` keeps
-            // probing the frontier `ff` ahead (headers only), so once `f + ff` is
-            // discovered the full-stride branch above fires.
-            None
-        } else if self.playback.loop_playback {
-            Some(lo) // wrap to the window start
-        } else {
-            self.playback.playing = false; // stop on the last frame of the window
-            None
+        let looping = self.playback.loop_playback;
+        let land = |steps: usize| {
+            let ff = ff * steps;
+            if f < lo {
+                Land::To(lo) // jump into the window
+            } else if f + ff <= hi {
+                Land::To(f + ff) // a full stride fits inside the discovered window
+            } else if f < hi && (!full || at_end) {
+                // The stride would overshoot, but the window end is a *real*
+                // boundary (a sub-range, or the true end of a fully-discovered
+                // sequence): take the final short stride onto it.
+                Land::To(hi)
+            } else if full && !at_end {
+                // The stride would run past the still-undiscovered frontier.
+                // Hold rather than clamp onto it — clamping would land on (and
+                // decode) every frontier frame one at a time and defeat the
+                // stride. `ensure_lookahead` keeps probing the frontier `ff`
+                // ahead (headers only), so once `f + ff` is discovered the
+                // full-stride branch above fires.
+                Land::Hold
+            } else if looping {
+                Land::To(lo) // wrap to the window start
+            } else {
+                Land::Stop // stop on the last frame of the window
+            }
         };
-        if let Some(nf) = next {
-            // Pre-render this frame; `refresh_textures` commits it (and applies it
-            // to the transport's playhead — `shared_frame`, or the driven pane's
-            // own frame when an unsynced pane owns the transport) once all panes
-            // are ready. Only that one playhead moves: a pane the transport
-            // doesn't drive stays exactly where the user parked it.
-            self.playback.prefetch = Some(nf);
-            self.playback.prefetch_steps = n;
+        // Several steps due: land on the furthest of them already rendered
+        // (`render_ahead` renders the frames the commits have been taking,
+        // which jitter around the average). The steps not taken stay owed, so
+        // the sequence keeps the asked rate; with none rendered, take them all
+        // and wait for that frame as before.
+        let mut steps = n;
+        if n > 1 {
+            if let Some(m) = (1..=n)
+                .rev()
+                .find(|&m| matches!(land(m), Land::To(nf) if self.step_ready(ctx, nf)))
+            {
+                self.playback.accum += (n - m) as f32 * step;
+                steps = m;
+            }
+        }
+        match land(steps) {
+            Land::To(nf) => {
+                // Pre-render this frame; `refresh_textures` commits it (and
+                // applies it to the transport's playhead — `shared_frame`, or the
+                // driven pane's own frame when an unsynced pane owns the
+                // transport) once all panes are ready. Only that one playhead
+                // moves: a pane the transport doesn't drive stays exactly where
+                // the user parked it.
+                self.playback.prefetch = Some(nf);
+                self.playback.prefetch_steps = steps;
+                let avg = &mut self.playback.steps_per_commit;
+                *avg += (steps as f32 - *avg) / 8.0;
+            }
+            Land::Hold => {}
+            Land::Stop => self.playback.playing = false,
         }
     }
 
@@ -333,6 +359,15 @@ impl CimApp {
             self.open_paths(dropped, ctx);
         }
     }
+}
+
+/// Where a playback step lands (`advance_playback`).
+enum Land {
+    To(usize),
+    /// Hold at the still-undiscovered frontier.
+    Hold,
+    /// The window's end, not looping: playback stops.
+    Stop,
 }
 
 /// How many playback steps of `step` seconds are due after `accum` seconds have

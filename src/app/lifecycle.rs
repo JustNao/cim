@@ -758,6 +758,7 @@ impl CimApp {
             cell: Rect::ZERO,
             region_want: None,
             region_show: None,
+            region_ahead: Vec::new(),
             eager: Eager::Off,
             watch: Watch::default(),
             fast_jump: None,

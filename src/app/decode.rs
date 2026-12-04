@@ -4,6 +4,7 @@
 //! sequence length is discovered lazily (one page of lookahead while browsing,
 //! or driven to the end by "Load all").
 
+use super::workers::Flown;
 use super::*;
 
 impl CimApp {
@@ -417,90 +418,102 @@ impl CimApp {
         if !self.playback.playing || self.panes.is_empty() {
             return;
         }
-        // Same window as `advance_playback`, including its hold at the slowest
-        // still-discovering pane's frontier, so prefetch only ever asks for frames
-        // playback will actually land on.
-        let (tl, at_end) = self.playback_limit();
-        let (lo, hi) = self.loop_bounds(tl);
-        let full = self.playback.loop_range.is_none();
-
-        // Only the panes playback actually moves. When an unsynced pane owns the
-        // transport that is just that pane (nothing else advances with it, §8);
-        // otherwise the on-screen *synced* panes plus the loop-driving one (which
-        // drives the shared timeline even when it isn't displayed). A pane holding
-        // its parked frame has nothing to prefetch.
-        let targets: Vec<usize> = if self.transport_own() {
-            vec![self.transport()]
-        } else {
-            let ctrl = self.loop_control();
-            let mut t: Vec<usize> = self
-                .displayed_indices()
-                .into_iter()
-                .filter(|&i| self.panes[i].sync_temporal)
-                .collect();
-            if !t.contains(&ctrl) {
-                t.push(ctrl);
-            }
-            t
-        };
-        // Prefetch the frames playback will actually land on: with a fast-forward
-        // stride it steps by `ff`, so prefetch the strided targets (not the frames
-        // skimmed over) to match `advance_playback`.
-        let ff = self.playback.fast_forward.max(1);
+        // Decoding must stay ahead of rendering ahead: a frame `render_ahead`
+        // would render but that isn't decoded yet is simply skipped.
         let depth = prefetch_depth(
             self.decode_ema_secs,
             self.playback.fps,
             self.resolve_decode_threads(),
-            targets.len(),
-        );
+            self.advancing_panes().len(),
+        )
+        .max(self.render_ahead_depth() + 1);
 
-        // Build each pane's ordered list of the next frames it will show, then
-        // dispatch them round-robin *by distance* (every pane's +1, then every
-        // pane's +2, …). The lock-step commit waits on the slowest pane, and the
-        // decode pool is one shared queue — so requesting one pane's whole burst
-        // before the next's would front-load the queue and starve the very pane
-        // that gates the commit. Interleaving keeps each pane's nearest-needed
-        // frame near the front.
-        let mut plans: Vec<(usize, Vec<usize>)> = Vec::with_capacity(targets.len());
-        // Where playback is on the driven timeline — the shared one, or the owning
-        // pane's own frame. Every target advances along it (a synced pane shorter
-        // than the window simply stops at its own `known`).
-        let base = self.playback.prefetch.unwrap_or(self.transport_frame());
-        for i in targets {
-            let known = self.panes[i].media.frame_count();
-            let mut frames = Vec::with_capacity(depth);
-            // Walk the loop window forward from where playback is now, wrapping
-            // to the window start when looping — exactly the frames it shows next.
-            let mut f = base;
-            for _ in 0..depth {
-                // Mirror `advance_playback`'s stride decision exactly, so prefetch
-                // requests only the frames playback will actually land on — never a
-                // partial stride onto the undiscovered frontier (which would decode
-                // a frame the stride is meant to skim).
-                f = if f + ff <= hi {
-                    f + ff // a full stride fits inside the discovered window
-                } else if f < hi && (!full || at_end) {
-                    hi // final short stride onto a real window end
-                } else if full && !at_end {
-                    break; // holding at the frontier; discovery is ensure_lookahead's job
-                } else if self.playback.loop_playback {
-                    lo // wrap to the window start
-                } else {
-                    break; // playback will stop at the window end
-                };
-                if f >= known {
-                    break;
-                }
-                frames.push(f);
-            }
-            plans.push((i, frames));
-        }
-
+        // Each pane's ordered list of the next frames it will show, dispatched
+        // round-robin *by distance* (every pane's +1, then every pane's +2, …).
+        // The lock-step commit waits on the slowest pane, and the decode pool is
+        // one shared queue — so requesting one pane's whole burst before the
+        // next's would front-load the queue and starve the very pane that gates
+        // the commit. Interleaving keeps each pane's nearest-needed frame near
+        // the front.
+        let plans = self.upcoming(self.advancing_panes(), depth);
         for (i, f) in interleave_prefetch(&plans) {
             if self.panes[i].media.resident(f).is_none() {
                 self.request(i, f);
             }
         }
+    }
+
+    /// The panes playback actually moves. When an unsynced pane owns the
+    /// transport that is just that pane (nothing else advances with it, §8);
+    /// otherwise the on-screen *synced* panes plus the loop-driving one (which
+    /// drives the shared timeline even when it isn't displayed). A pane holding
+    /// its parked frame has nothing upcoming.
+    fn advancing_panes(&self) -> Vec<usize> {
+        if self.transport_own() {
+            return vec![self.transport()];
+        }
+        let ctrl = self.loop_control();
+        let mut t: Vec<usize> = self
+            .displayed_indices()
+            .into_iter()
+            .filter(|&i| self.panes[i].sync_temporal)
+            .collect();
+        if !t.contains(&ctrl) {
+            t.push(ctrl);
+        }
+        t
+    }
+
+    /// The next `depth` frames each of `panes` will show while playing, nearest
+    /// first, after the one already staged (`playback.prefetch`, else the
+    /// playhead). Follows `advance_playback` exactly — the loop window, its
+    /// hold at the slowest still-discovering pane's frontier, the fast-forward
+    /// stride — so neither the decode prefetch nor `render_ahead` works on a
+    /// frame playback won't land on; and nothing past the known length (lazy
+    /// frontier discovery stays with `ensure_lookahead`).
+    ///
+    /// When the display can't keep up with `fps` and frames are skipped, the
+    /// walk takes the stride the commits are actually taking
+    /// (`steps_per_commit`), so the frames it names are the ones shown.
+    fn upcoming(&self, panes: Vec<usize>, depth: usize) -> Vec<(usize, Vec<usize>)> {
+        let (tl, at_end) = self.playback_limit();
+        let (lo, hi) = self.loop_bounds(tl);
+        let full = self.playback.loop_range.is_none();
+        let skip = (self.playback.steps_per_commit.round() as usize).max(1);
+        let ff = self.playback.fast_forward.max(1) * skip;
+        // Where playback is on the driven timeline — the shared one, or the
+        // owning pane's own frame. Every pane advances along it (a synced pane
+        // shorter than the window simply stops at its own `known`).
+        let base = self.playback.prefetch.unwrap_or(self.transport_frame());
+        panes
+            .into_iter()
+            .map(|i| {
+                let known = self.panes[i].media.frame_count();
+                let mut frames = Vec::with_capacity(depth);
+                let mut f = base;
+                for _ in 0..depth {
+                    // Mirror `advance_playback`'s stride decision exactly — never
+                    // a partial stride onto the undiscovered frontier (which
+                    // would decode a frame the stride is meant to skim).
+                    f = if f + ff <= hi {
+                        f + ff // a full stride fits inside the discovered window
+                    } else if f < hi && (!full || at_end) {
+                        hi // final short stride onto a real window end
+                    } else if full && !at_end {
+                        break; // holding at the frontier; discovery is ensure_lookahead's job
+                    } else if self.playback.loop_playback {
+                        lo // wrap to the window start
+                    } else {
+                        break; // playback will stop at the window end
+                    };
+                    if f >= known {
+                        break;
+                    }
+                    frames.push(f);
+                }
+                (i, frames)
+            })
+            .collect()
     }
 
     /// Evict least-recently-viewed frames once resident memory exceeds the
@@ -586,17 +599,25 @@ impl CimApp {
                     self.metrics.expand.record(d.expand_time);
                 }
             }
+            // Always on, like the decode EMA: how deep `render_ahead` queues.
+            let s = (d.lut_time + d.ops_time + d.expand_time).as_secs_f32();
+            self.render_ema_secs = if self.render_ema_secs <= 0.0 {
+                s
+            } else {
+                self.render_ema_secs + (s - self.render_ema_secs) / 8.0
+            };
             // A viewport-region render lands in the region cache (it decorates
-            // the base, never replacing it); a whole-image render is the pane's
-            // next base texture.
-            match d.target {
-                crate::renderer::Target::Viewport => self.land_region(ctx, d),
-                crate::renderer::Target::Base => {
-                    self.work.render_inflight.remove(&d.id);
+            // the base, never replacing it); a whole-image render is one of the
+            // pane's staged textures. A result whose job is no longer filed
+            // belongs to a pane closed or reloaded mid-flight.
+            match self.work.land(&d) {
+                Some(Flown::Region(key)) => self.land_region(ctx, key, d),
+                Some(Flown::Base(_)) => {
                     if let Some(idx) = self.panes.iter().position(|p| p.id == d.id) {
                         self.upload_tex(ctx, idx, d);
                     }
                 }
+                None => {}
             }
         }
     }
@@ -605,13 +626,12 @@ impl CimApp {
     /// `render_region` filed when it queued the job. The pane may be gone or the
     /// view moved on — the cache keeps it regardless; a stale region simply stops
     /// being painted and ages out by LRU.
-    fn land_region(&mut self, ctx: &egui::Context, d: crate::renderer::RenderDone) {
-        // One region render per pane at a time (`render_region`), so the guard —
-        // and the key — are keyed on the pane, not on the region's identity. A
-        // result with no entry belongs to a pane closed or reloaded mid-flight.
-        let Some(key) = self.work.roi_inflight.remove(&d.id) else {
-            return;
-        };
+    fn land_region(
+        &mut self,
+        ctx: &egui::Context,
+        key: roi::RegionKey,
+        d: crate::renderer::RenderDone,
+    ) {
         // `roi_plan` refuses a region larger than the backend accepts, so this
         // can only differ if the limit shrank mid-flight; drop it rather than
         // assert inside the upload, and the next update re-plans.
@@ -640,6 +660,17 @@ impl CimApp {
     /// renders were. Now the update that shows frame N also starts N+1, and the
     /// render has a whole refresh interval to land.
     pub(super) fn refresh_textures(&mut self, ctx: &egui::Context) {
+        // What each pane wants is restated from scratch every update (into
+        // `wanting`; `trim` makes it the new `want`).
+        self.stage_textures(ctx);
+        self.render_ahead(ctx);
+        for p in &mut self.panes {
+            p.tex.trim();
+        }
+    }
+
+    /// The staging and commit half of `refresh_textures`.
+    fn stage_textures(&mut self, ctx: &egui::Context) {
         if self.stage_and_commit(ctx, true) == Staged::Stepped && self.playback.playing {
             // Pick the next frame if it is already due (the gate's latency
             // counts toward the interval, so usually it is) and stage it — but
@@ -690,10 +721,10 @@ impl CimApp {
         let now = ctx.input(|i| i.time);
         let max_side = max_side(ctx);
         let mut all_ready = true;
-        // `(pane, frame, sig, step)` — what each pane was staged toward. The
-        // commit flips a pane only to exactly that, so `stage`, the region and
-        // the commit can't disagree about the texture's identity.
-        let mut staged: Vec<(usize, usize, u64, usize)> = Vec::with_capacity(panes.len());
+        // `(pane, texture)` — what each pane was staged toward. The commit
+        // flips a pane only to exactly that, so `stage`, the region and the
+        // commit can't disagree about the texture's identity.
+        let mut staged: Vec<(usize, TexKey)> = Vec::with_capacity(panes.len());
         for &idx in &panes {
             // A pane discovering toward a far target holds its last committed
             // frame (keeps `tex`) instead of flipping through the pages in
@@ -726,36 +757,39 @@ impl CimApp {
             // nearest-decimation step (1 for a heavy operator pane, which never
             // decimates) — part of the identity, so a zoom that changes it
             // re-renders.
-            let sig = self.tone_sig(idx);
-            let step = self.want_step(idx, target, ppp, max_side, plan.is_some());
-            if !self.stage(ctx, idx, target, sig, step) {
+            let key = TexKey {
+                frame: target,
+                sig: self.tone_sig(idx),
+                step: self.want_step(idx, target, ppp, max_side, plan.is_some()),
+            };
+            if !self.stage(ctx, idx, key) {
                 all_ready = false;
             }
             // The adaptive viewport region is staged with the base and gates the
             // same commit, so the two layers a pane draws always come from one
             // frame (§7.1). A non-adaptive pane reports ready immediately.
-            if !self.stage_region(ctx, idx, target, sig, plan, now) {
+            if !self.stage_region(ctx, idx, target, key.sig, plan, now) {
                 all_ready = false;
             }
-            staged.push((idx, target, sig, step));
+            staged.push((idx, key));
         }
         if !all_ready {
+            // A playback step that wasn't ready when it was due: the debug
+            // window's measure of whether rendering ahead keeps up.
+            self.playback.waited |= self.playback.prefetch.is_some();
             return Staged::NotReady;
         }
         if !commit {
             return Staged::Ready;
         }
-        // Commit: flip each pane whose *pending* slot holds the target frame to the
-        // front. Only then — a bare `pending.is_some()` would also fire on idle
-        // repaints (cursor move / pan), where `pending` still holds the previous
-        // frame's texture kept for handle reuse, swapping the stale frame back in
-        // and making the image flicker between frames. The swap keeps the old
-        // texture in `pending` so its handle is reused next frame (no per-frame
-        // texture allocation during playback).
-        for &(idx, target, sig, step) in &staged {
-            self.panes[idx]
-                .tex
-                .commit(|t| t.shown == target && t.sig == sig && t.step == step);
+        // Commit: flip each pane to the staged texture of exactly the identity it
+        // was staged toward. Only that one — the staged set also holds the
+        // previous frame's texture (kept for handle reuse) and frames rendered
+        // ahead, and flipping to any of those would make the image jump. The
+        // spent front goes back among the staged so its handle is reused (no
+        // per-frame texture allocation during playback).
+        for &(idx, key) in &staged {
+            self.panes[idx].tex.commit(key);
             // Promote the staged region alongside its base, so drawing never
             // pairs a freshly committed base with the previous frame's region.
             self.panes[idx].region_show = self.panes[idx].region_want;
@@ -784,9 +818,189 @@ impl CimApp {
         match self.playback.prefetch.take() {
             Some(f) => {
                 self.set_transport_frame(f);
+                self.steps_committed += 1;
+                if std::mem::take(&mut self.playback.waited) {
+                    self.steps_waited += 1;
+                }
                 Staged::Stepped
             }
             None => Staged::Ready,
+        }
+    }
+
+    /// While playing, render the frames playback is about to show **before**
+    /// they are due, so a step finds its textures already staged and commits
+    /// the update it is due — rendering's speed, not its latency, then sets
+    /// the frame rate. Each displayed, advancing pane queues the next
+    /// [`render_ahead_depth`](Self::render_ahead_depth) frames on its own
+    /// worker (base and, when adaptive, region), dispatched round-robin by
+    /// distance like the decode prefetch so no pane's burst starves the pane
+    /// that gates the commit; the pane's texture budget ([`AHEAD_BYTES`],
+    /// shared out between them) stops it earlier for big frames. Only decoded
+    /// frames are rendered — `prefetch_playback` keeps decoding a frame ahead
+    /// of this.
+    ///
+    /// Nothing rendered ahead can be shown wrong: a texture is filed under its
+    /// whole identity ([`TexKey`] — frame, tone signature, step) and a region
+    /// under its [`RegionKey`](roi::RegionKey), so one rendered for a tone or
+    /// zoom that has since changed simply never matches, and is dropped by
+    /// `PaneTex::trim` / retired from the region cache. That is also why a
+    /// **Share clip** pane is left out: its tone follows the Control's *current*
+    /// frame, so a frame rendered ahead would never match the tone it is shown
+    /// with.
+    fn render_ahead(&mut self, ctx: &egui::Context) {
+        for p in &mut self.panes {
+            p.region_ahead.clear();
+        }
+        // Not while seeking (nothing is staged), nor on the GPU display path,
+        // which tones the shown frame itself.
+        if !self.playback.playing || self.pending_seek.is_some() || self.gpu.is_some() {
+            return;
+        }
+        let depth = self.render_ahead_depth();
+        let shown: Vec<usize> = self.displayed_indices();
+        let panes: Vec<usize> = self
+            .advancing_panes()
+            .into_iter()
+            .filter(|i| shown.contains(i))
+            .collect();
+        if panes.is_empty() {
+            return;
+        }
+        let budget = AHEAD_BYTES / panes.len();
+        let mut used = vec![0usize; self.panes.len()];
+        let ppp = ctx.pixels_per_point();
+        let max_side = max_side(ctx);
+        let plans = self.upcoming(panes, depth);
+        for (idx, f) in interleave_prefetch(&plans) {
+            // A pane past its share of the budget renders no further ahead.
+            if used[idx] < budget {
+                if let Some(bytes) = self.render_one_ahead(ctx, idx, f, depth, ppp, max_side) {
+                    used[idx] += bytes;
+                }
+            }
+        }
+    }
+
+    /// Render pane `idx`'s frame `f` ahead (see `render_ahead`), unless it is
+    /// staged or queued already or the pane has `depth` frames' worth queued.
+    /// Returns the texture bytes the frame takes once rendered, or `None` when
+    /// it is skipped.
+    fn render_one_ahead(
+        &mut self,
+        ctx: &egui::Context,
+        idx: usize,
+        f: usize,
+        depth: usize,
+        ppp: f32,
+        max_side: usize,
+    ) -> Option<usize> {
+        let p = &self.panes[idx];
+        if p.error.is_some()
+            || p.tex_error.is_some()
+            || self.catching_up(idx)
+            || self.view_ref(idx).needs_fit
+            || self.shares_control_tone(idx)
+            || p.compute.is_some()
+        {
+            return None;
+        }
+        let frame = p.media.resident(f)?;
+        let plan = self.roi_plan(idx, f, ppp, max_side);
+        let key = TexKey {
+            frame: f,
+            sig: self.tone_sig(idx),
+            step: self.want_step(idx, f, ppp, max_side, plan.is_some()),
+        };
+        let out = decimated_size(frame.size, key.step);
+        if out[0] > max_side || out[1] > max_side {
+            return None;
+        }
+        let id = self.panes[idx].id;
+        // Two jobs per frame at most (base, region).
+        let room = |w: &super::workers::Workers| w.ahead(id) < 2 * depth;
+        self.panes[idx].tex.wanting.push(key);
+        let mut bytes = out[0] * out[1] * 4;
+        let what = Flown::Base(key);
+        if !self.panes[idx].tex.has(key) && !self.work.in_flight(id, &what) && room(&self.work) {
+            let job = self.base_job(idx, &frame, key);
+            self.work.render(job, what, true);
+        }
+        if let Some(plan) = plan {
+            let rkey = self.region_key(idx, &frame, plan, key.sig);
+            self.panes[idx].region_ahead.push(rkey);
+            bytes += rkey.region().texels() * 4;
+            if self.work.regions.get(&rkey).is_none() && room(&self.work) {
+                self.render_region(ctx, idx, f, &frame, rkey, true);
+            }
+        }
+        Some(bytes)
+    }
+
+    /// How many frames per pane `render_ahead` keeps rendered or queued: enough
+    /// to cover a render's latency at the playback rate (two jobs a frame — base
+    /// and region — on the pane's one worker), plus one of slack, between
+    /// [`RENDER_AHEAD_MIN`] and [`RENDER_AHEAD_CAP`]. `prefetch_playback`
+    /// decodes at least one frame further.
+    pub(super) fn render_ahead_depth(&self) -> usize {
+        if !self.playback.playing || self.render_ema_secs <= 0.0 {
+            return RENDER_AHEAD_MIN;
+        }
+        let interval = self.playback.steps_per_commit.max(1.0) / self.playback.fps.max(0.1);
+        let need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        need.clamp(RENDER_AHEAD_MIN, RENDER_AHEAD_CAP)
+    }
+
+    /// Whether the frame the transport would show at `next` is ready to commit
+    /// on every displayed pane — its base texture staged (or on screen) and,
+    /// for an adaptive pane, its region cached. What `advance_playback` asks
+    /// when several steps are due, to land on one already rendered.
+    pub(super) fn step_ready(&self, ctx: &egui::Context, next: usize) -> bool {
+        let ppp = ctx.pixels_per_point();
+        let max_side = max_side(ctx);
+        self.displayed_indices().into_iter().all(|idx| {
+            let target = self.stage_target_at(idx, next);
+            let Some(frame) = self.panes[idx].media.resident(target) else {
+                return false;
+            };
+            let plan = self.roi_plan(idx, target, ppp, max_side);
+            let key = TexKey {
+                frame: target,
+                sig: self.tone_sig(idx),
+                step: self.want_step(idx, target, ppp, max_side, plan.is_some()),
+            };
+            self.panes[idx].tex.has(key)
+                && plan.is_none_or(|plan| {
+                    let rkey = self.region_key(idx, &frame, plan, key.sig);
+                    self.work.regions.get(&rkey).is_some()
+                })
+        })
+    }
+
+    /// The render job for pane `idx`'s whole-image base texture `key` of
+    /// `frame` — one definition for `stage` and `render_ahead`.
+    fn base_job(
+        &self,
+        idx: usize,
+        frame: &std::sync::Arc<media::FrameData>,
+        key: TexKey,
+    ) -> crate::renderer::RenderJob {
+        let cmap = crate::tone::uses_colormap(self.visual(idx).contrast, frame);
+        crate::renderer::RenderJob {
+            id: self.panes[idx].id,
+            tag: 0, // filed by `Workers::render`
+            frame: key.frame,
+            sig: key.sig,
+            data: frame.clone(),
+            tone: crate::imageproc::Display {
+                curve: self.tone_curve(idx, frame),
+                palette: cmap.then(|| self.visual(idx).tone.palette),
+                ops: self.ops_of(idx),
+            },
+            // The whole image; `step` is 1 except for an adaptive pane's capped
+            // base (`want_step` — an operator pane then runs on the reduced
+            // input, by design).
+            region: media::Region::whole(frame.size, key.step),
         }
     }
 
@@ -814,7 +1028,16 @@ impl CimApp {
     /// single unsynced pane that owns it. Every other pane holds where it is
     /// (`frame_at_timeline`, which is `frame_disp`'s rule).
     pub(super) fn stage_target(&self, idx: usize) -> usize {
-        let next = self.playback.prefetch.unwrap_or(self.transport_frame());
+        self.stage_target_at(
+            idx,
+            self.playback.prefetch.unwrap_or(self.transport_frame()),
+        )
+    }
+
+    /// [`stage_target`](Self::stage_target) with the transport's next playhead
+    /// position given: the frame pane `idx` shows when the transport is at
+    /// `next`.
+    fn stage_target_at(&self, idx: usize, next: usize) -> usize {
         if self.transport_own() {
             if idx == self.transport() {
                 return next.min(self.panes[idx].media.frame_count().max(1) - 1);
@@ -908,10 +1131,10 @@ impl CimApp {
         }
     }
 
-    /// Render pane `idx`'s texture for frame `target` **without disturbing what's
-    /// currently shown** (`tex`): the result lands in `pending`, to be committed
-    /// by `refresh_textures`. Returns whether `target` is ready — already in `tex`,
-    /// or staged in `pending`.
+    /// Render pane `idx`'s texture of identity `key` **without disturbing what's
+    /// currently shown** (`tex.front`): the result is staged, to be committed by
+    /// `refresh_textures`. Returns whether it is ready — on screen already, or
+    /// staged (rendered just now, or earlier by `render_ahead`).
     ///
     /// The plain LUT render (Linear / Linear+Clip, and masks) of a small or
     /// decimated frame is cheap and stays **synchronous**. The heavy proprietary
@@ -921,18 +1144,15 @@ impl CimApp {
     /// `pump_render`, so neither a slow operator nor a big frame blocks the UI
     /// thread. An errored pane reports ready so it can't stall a lockstep commit.
     ///
-    /// `sig` (`tone_sig`) and `step` (`want_step`) are the texture's identity
-    /// besides the frame, derived once by the caller: with `shown` they tell a
+    /// `key` is derived once by the caller: its tone signature and step tell a
     /// still-current texture from a stale one without recomputing the
     /// (possibly O(N)) bounds.
-    fn stage(
-        &mut self,
-        ctx: &egui::Context,
-        idx: usize,
-        target: usize,
-        sig: u64,
-        step: usize,
-    ) -> bool {
+    fn stage(&mut self, ctx: &egui::Context, idx: usize, key: TexKey) -> bool {
+        let TexKey {
+            frame: target,
+            sig,
+            step,
+        } = key;
         if self.panes[idx].error.is_some() {
             return true; // can't produce a frame; keep the last texture
         }
@@ -951,17 +1171,13 @@ impl CimApp {
         if self.panes[idx].tex_error.is_some() {
             return true; // like an errored pane: never stall the lock-step commit
         }
-        // Already committed to the target — nothing to stage.
-        if let Some(t) = &self.panes[idx].tex.front {
-            if t.shown == target && t.sig == sig && t.step == step {
-                return true;
-            }
+        // Wanted first, so nothing written below can take its texture.
+        if !self.panes[idx].tex.wanting.contains(&key) {
+            self.panes[idx].tex.wanting.insert(0, key);
         }
-        // Already staged the target (rendered, awaiting the group commit).
-        if let Some(t) = &self.panes[idx].tex.pending {
-            if t.shown == target && t.sig == sig && t.step == step {
-                return true;
-            }
+        // On screen, or already staged (awaiting the group commit).
+        if self.panes[idx].tex.has(key) {
+            return true;
         }
         let Some(frame) = self.panes[idx].media.resident(target) else {
             // A generated (add/sub) frame is never decoded: it's computed at the
@@ -1021,14 +1237,16 @@ impl CimApp {
             };
             let pane_id = self.panes[idx].id;
             let t = crate::debug::enabled().then(std::time::Instant::now);
-            let done = self.gpu.as_mut().expect("checked above").tone_into(
-                pane_id,
-                &frame,
-                tone,
-                &mut self.panes[idx].tex.pending,
-                target,
-                sig,
-            );
+            let mut slot = self.panes[idx].tex.spare();
+            let done = self
+                .gpu
+                .as_mut()
+                .expect("checked above")
+                .tone_into(pane_id, &frame, tone, &mut slot, target, sig);
+            // Staged even on failure when the slot survived (it is spare).
+            if let Some(t) = slot {
+                self.panes[idx].tex.put(t);
+            }
             match done {
                 Ok(()) => {
                     if let Some(t) = t {
@@ -1048,29 +1266,16 @@ impl CimApp {
         }
 
         if heavy || bulk {
-            // Render off-thread. One render per pane at a time, so rapid tone /
-            // frame changes coalesce instead of piling up jobs.
+            // Render off-thread — unless it already is (queued ahead, or for an
+            // earlier update). One render per pane for what it shows next, so
+            // rapid tone / frame changes coalesce instead of piling up jobs.
             let id = self.panes[idx].id;
-            if !self.work.render_inflight.contains(&id) {
-                self.work.renderer.request(crate::renderer::RenderJob {
-                    id,
-                    frame: target,
-                    sig,
-                    data: frame.clone(),
-                    tone: crate::imageproc::Display {
-                        curve: self.tone_curve(idx, &frame),
-                        palette: cmap.then(|| self.visual(idx).tone.palette),
-                        ops,
-                    },
-                    // The whole image; `step` is 1 except for an adaptive pane's
-                    // capped base (`want_step` — an operator pane then runs on
-                    // the reduced input, by design).
-                    region: media::Region::whole(frame.size, step),
-                    target: crate::renderer::Target::Base,
-                });
-                self.work.render_inflight.insert(id);
+            let what = Flown::Base(key);
+            if !self.work.in_flight(id, &what) && !self.work.next_busy(id, false) {
+                let job = self.base_job(idx, &frame, key);
+                self.work.render(job, what, false);
             }
-            false // lands in `pending` when the render finishes
+            false // staged when the render lands
         } else {
             // Synchronous LUT render (no proprietary operators). Always nearest,
             // at any zoom: the value under the cursor must be a true source
@@ -1109,16 +1314,10 @@ impl CimApp {
             };
             let name = format!("m{}", self.panes[idx].id);
             let native = frame.size; // `region.out` above is the decimated texel count
-            set_cached_tex(
-                &mut self.panes[idx].tex.pending,
-                ctx,
-                name,
-                img,
-                target,
-                native,
-                sig,
-                step,
-            );
+            let tex = &mut self.panes[idx].tex;
+            let mut slot = tex.spare();
+            set_cached_tex(&mut slot, ctx, name, img, target, native, sig, step);
+            tex.put(slot.expect("set_cached_tex fills the slot"));
             if let Some(t) = t {
                 self.metrics.upload.record(t.elapsed());
             }
@@ -1141,8 +1340,10 @@ impl CimApp {
         }
         let t = crate::debug::enabled().then(std::time::Instant::now);
         let name = format!("m{}", self.panes[idx].id);
+        let tex = &mut self.panes[idx].tex;
+        let mut slot = tex.spare();
         set_cached_tex(
-            &mut self.panes[idx].tex.pending,
+            &mut slot,
             ctx,
             name,
             d.image,
@@ -1151,6 +1352,7 @@ impl CimApp {
             d.sig,
             d.region.step,
         );
+        tex.put(slot.expect("set_cached_tex fills the slot"));
         if let Some(t) = t {
             self.metrics.upload.record(t.elapsed());
         }
@@ -1596,6 +1798,14 @@ fn set_cached_tex(
     t.sig = sig;
     t.step = step;
 }
+
+/// The fewest frames per pane `render_ahead` keeps ahead of playback.
+const RENDER_AHEAD_MIN: usize = 2;
+/// The most — each is a texture per pane (two with a region), so this bounds
+/// the memory as much as [`AHEAD_BYTES`] does.
+const RENDER_AHEAD_CAP: usize = 6;
+/// Texture memory all panes' frames rendered ahead may take together.
+const AHEAD_BYTES: usize = 256 << 20;
 
 /// What one staging pass of `refresh_textures` came to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

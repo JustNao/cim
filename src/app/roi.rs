@@ -606,11 +606,19 @@ impl CimApp {
     /// (`region_want`, still waiting on a slower pane in the group) merely throws
     /// away work that is about to be asked for again, but there is no reason to
     /// pay for it.
+    ///
+    /// The regions rendered ahead of playback (`region_ahead`) are protected
+    /// too: they are about to be shown, and retiring one as "another frame's"
+    /// would throw away the very work rendering ahead exists to do.
     fn live_regions(&self) -> Vec<RegionKey> {
         self.panes
             .iter()
-            .flat_map(|p| [p.region_show, p.region_want])
-            .flatten()
+            .flat_map(|p| {
+                [p.region_show, p.region_want]
+                    .into_iter()
+                    .flatten()
+                    .chain(p.region_ahead.iter().copied())
+            })
             .collect()
     }
 
@@ -656,18 +664,8 @@ impl CimApp {
         // velocity estimate tracks real elapsed time. The bias is clamped so the
         // *unbiased* viewport stays covered even if the estimate freezes between
         // paced repaints.
-        let pan = &mut self.panes[idx].pan_vel;
-        pan.sample(now, plan.center);
-        let bias = pan.bias(bias_limit(plan.dims, plan.span, plan.step));
-        let origin = region_origin(plan.center + bias, plan.dims, frame.size, plan.step);
-        let key = RegionKey {
-            pane: self.panes[idx].id,
-            uid: frame.uid(),
-            sig,
-            step: plan.step,
-            origin,
-            dims: plan.dims,
-        };
+        self.panes[idx].pan_vel.sample(now, plan.center);
+        let key = self.region_key(idx, &frame, plan, sig);
         self.panes[idx].region_want = Some(key);
         if self.work.regions.get(&key).is_some() {
             self.work.regions.touch(&key, self.clock);
@@ -676,7 +674,32 @@ impl CimApp {
         // A synchronous render leaves the region in the cache, so the pane is
         // ready in this same update — reporting otherwise would cost the commit
         // (and so every playback frame) a needless extra round of staging.
-        self.render_region(ctx, idx, target, &frame, key)
+        self.render_region(ctx, idx, target, &frame, key, false)
+    }
+
+    /// The region of `frame` pane `idx` stages under `plan` and tone `sig`:
+    /// centred on the plan's view point, biased by the pan velocity as last
+    /// sampled (`stage_region` samples it; `render_ahead` and `step_ready` take
+    /// it as it stands, so a still view gives them the key staging will ask
+    /// for).
+    pub(super) fn region_key(
+        &self,
+        idx: usize,
+        frame: &media::FrameData,
+        plan: RegionPlan,
+        sig: u64,
+    ) -> RegionKey {
+        let bias = self.panes[idx]
+            .pan_vel
+            .bias(bias_limit(plan.dims, plan.span, plan.step));
+        RegionKey {
+            pane: self.panes[idx].id,
+            uid: frame.uid(),
+            sig,
+            step: plan.step,
+            origin: region_origin(plan.center + bias, plan.dims, frame.size, plan.step),
+            dims: plan.dims,
+        }
     }
 
     /// Render the region `key` describes for pane `idx`, or leave it to the
@@ -685,15 +708,19 @@ impl CimApp {
     /// thread) and any large output go off-thread; a small plain region renders
     /// inline, where the worker round-trip would cost more than the render.
     ///
+    /// `ahead` (a frame rendered ahead of playback, `render_ahead`) always
+    /// goes to the worker: it is work the UI thread needn't do now.
+    ///
     /// Returns whether the region is in the cache when this returns — true for
     /// the inline path, false when it was handed to the worker.
-    fn render_region(
+    pub(super) fn render_region(
         &mut self,
         ctx: &egui::Context,
         idx: usize,
         target: usize,
         frame: &std::sync::Arc<media::FrameData>,
         key: RegionKey,
+        ahead: bool,
     ) -> bool {
         let id = self.panes[idx].id;
         let contrast = self.visual(idx).contrast;
@@ -710,24 +737,25 @@ impl CimApp {
         };
         let region = key.region();
 
-        if heavy || region.texels() >= ASYNC_RENDER_PIXELS {
-            // One region render per pane at a time — keyed by **pane**, not by
-            // the region's identity, so a playing sequence (whose key changes
+        if ahead || heavy || region.texels() >= ASYNC_RENDER_PIXELS {
+            // For what the pane shows next, one region render per pane at a
+            // time — whatever its key, so a playing sequence (whose key changes
             // every frame) can't queue a job per frame behind the pane's base
-            // render. That is `RenderPool`'s documented invariant. The key is
-            // filed here and read back in `land_region`, so a result never has
-            // to be re-derived from the geometry it was rendered at.
-            if let std::collections::hash_map::Entry::Vacant(e) = self.work.roi_inflight.entry(id) {
-                e.insert(key);
-                self.work.renderer.request(crate::renderer::RenderJob {
+            // render. The key is filed with the job and handed back when it
+            // lands, so a result never has to be re-derived from the geometry
+            // it was rendered at.
+            let what = super::workers::Flown::Region(key);
+            if !self.work.in_flight(id, &what) && (ahead || !self.work.next_busy(id, true)) {
+                let job = crate::renderer::RenderJob {
                     id,
+                    tag: 0, // filed by `Workers::render`
                     frame: target,
                     sig: key.sig,
                     data: frame.clone(),
                     tone,
                     region,
-                    target: crate::renderer::Target::Viewport,
-                });
+                };
+                self.work.render(job, what, ahead);
             }
             return false;
         }

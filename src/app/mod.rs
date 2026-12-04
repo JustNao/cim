@@ -283,15 +283,50 @@ struct CachedTex {
     step: usize,
 }
 
-/// A pane's double-buffered display texture: the committed `front` that drawing
-/// reads, and the `pending` next frame staged while `front` keeps showing. The
-/// lock-step commit (`refresh_textures`) swaps `pending` to `front` only once
-/// every on-screen pane is ready, so they all flip together; the swap parks the
-/// old texture back in `pending` so its handle is reused (no per-frame alloc).
+/// A base texture's identity besides its handle: the frame it shows, the tone
+/// signature it was rendered with (`CimApp::tone_sig`) and its decimation step
+/// (`CimApp::want_step`). Staging, the render queue and the commit all compare
+/// textures by this, so they can't disagree about which one is which.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) struct TexKey {
+    pub frame: usize,
+    pub sig: u64,
+    pub step: usize,
+}
+
+impl CachedTex {
+    fn key(&self) -> TexKey {
+        TexKey {
+            frame: self.shown,
+            sig: self.sig,
+            step: self.step,
+        }
+    }
+}
+
+/// How many textures a pane keeps beyond the ones it wants, to write the next
+/// render into instead of allocating one: the frame just taken off screen.
+const SPARE_TEXTURES: usize = 1;
+
+/// A pane's display textures: the committed `front` that drawing reads, and the
+/// `staged` ones rendered but not shown yet — the frame `refresh_textures` is
+/// staging toward and, while playing, the frames rendered ahead of it
+/// (`render_ahead`). The lock-step commit (`refresh_textures`) moves the wanted
+/// one to `front` only once every on-screen pane has its own, so they all flip
+/// together; the spent front goes back among the staged, where the next render
+/// writes into its handle (no per-frame allocation).
 #[derive(Default)]
 struct PaneTex {
     front: Option<CachedTex>,
-    pending: Option<CachedTex>,
+    staged: Vec<CachedTex>,
+    /// What this pane wants: the frame it is staging toward, then the ones
+    /// rendered ahead — as of the last update (`want`), and as restated so far
+    /// in this one (`wanting`, which `trim` makes the new `want`). A staged
+    /// texture in neither is spare: written over by the next render, or
+    /// dropped. Both count so that nothing staged early in an update can take
+    /// the texture of a frame only re-wanted later in it.
+    want: Vec<TexKey>,
+    wanting: Vec<TexKey>,
     /// Cached value→display table for this pane's synchronous LUT render, reused
     /// across frames so a fixed-tone playback run doesn't rebuild the 64 Ki-entry
     /// table each frame (per-pane, since each pane's `(lo,hi)` is its own).
@@ -299,32 +334,82 @@ struct PaneTex {
 }
 
 impl PaneTex {
-    /// Commit the staged frame if it's the wanted one and `front` isn't already
-    /// showing it: swap it to the front, parking the spent texture in `pending`
-    /// for handle reuse. `ready` tests a texture against the target identity.
-    fn commit(&mut self, ready: impl Fn(&CachedTex) -> bool) {
-        let front_shows = self.front.as_ref().is_some_and(&ready);
-        let pending_shows = self.pending.as_ref().is_some_and(&ready);
-        if !front_shows && pending_shows {
-            std::mem::swap(&mut self.front, &mut self.pending);
+    /// Whether a texture of identity `key` is on screen or staged.
+    fn has(&self, key: TexKey) -> bool {
+        self.front.as_ref().is_some_and(|t| t.key() == key)
+            || self.staged.iter().any(|t| t.key() == key)
+    }
+
+    /// Commit the staged texture of identity `key` if `front` isn't already
+    /// showing it, putting the spent front back among the staged for reuse.
+    fn commit(&mut self, key: TexKey) {
+        if self.front.as_ref().is_some_and(|t| t.key() == key) {
+            return;
+        }
+        if let Some(at) = self.staged.iter().position(|t| t.key() == key) {
+            let t = self.staged.swap_remove(at);
+            if let Some(old) = self.front.replace(t) {
+                self.staged.push(old);
+            }
         }
     }
 
+    /// A staged texture nothing wants, to render into (its handle reused), or
+    /// `None` when every staged one is wanted — the caller then allocates.
+    fn spare(&mut self) -> Option<CachedTex> {
+        let wanted = |k: &TexKey| self.want.contains(k) || self.wanting.contains(k);
+        let at = self.staged.iter().position(|t| !wanted(&t.key()))?;
+        Some(self.staged.swap_remove(at))
+    }
+
+    /// Stage a rendered texture. One of the same identity (a re-render) is
+    /// replaced rather than kept twice.
+    fn put(&mut self, t: CachedTex) {
+        self.staged.retain(|s| s.key() != t.key());
+        self.staged.push(t);
+    }
+
+    /// End the update's restatement of what is wanted, and drop staged
+    /// textures nothing wants, keeping [`SPARE_TEXTURES`] to render into —
+    /// what bounds a pane's texture memory once playback stops or its tone
+    /// changes.
+    fn trim(&mut self) {
+        self.want = std::mem::take(&mut self.wanting);
+        let mut spare = 0;
+        let want = &self.want;
+        self.staged.retain(|t| {
+            want.contains(&t.key()) || {
+                spare += 1;
+                spare <= SPARE_TEXTURES
+            }
+        });
+    }
+
+    /// How many wanted textures past the first are staged — the frames this
+    /// pane has ready ahead of playback (the debug window shows it).
+    fn ready_ahead(&self) -> usize {
+        self.want
+            .iter()
+            .skip(1)
+            .filter(|&&k| self.staged.iter().any(|t| t.key() == k))
+            .count()
+    }
+
     /// The texture handle to draw: the committed `front`, or — only until the
-    /// first commit lands — the freshly staged `pending`, so a pane isn't blank
-    /// while its siblings still render.
+    /// first commit lands — a freshly staged one, so a pane isn't blank while
+    /// its siblings still render.
     fn id(&self) -> Option<TextureId> {
         self.front
             .as_ref()
-            .or(self.pending.as_ref())
+            .or(self.staged.first())
             .map(|t| t.image.id())
     }
 
-    /// Drop both textures, so the frame re-renders from fresh data (reload,
+    /// Drop every texture, so the frame re-renders from fresh data (reload,
     /// recompute, newly loaded operator library).
     fn clear(&mut self) {
         self.front = None;
-        self.pending = None;
+        self.staged.clear();
     }
 }
 
@@ -663,6 +748,13 @@ struct Playback {
     /// display can't keep up and frames are skipped (`advance_playback`), so the
     /// Hz readout counts the rate the sequence plays at, not just the commits.
     prefetch_steps: usize,
+    /// Average steps taken per playback commit (EMA): about 1 while the display
+    /// keeps up with `fps`, more when frames are skipped. `render_ahead` renders
+    /// frames this far apart, so it renders the ones that will be shown.
+    steps_per_commit: f32,
+    /// The step in `prefetch` had to wait for a render or decode after it was
+    /// due (the debug window counts these).
+    waited: bool,
     /// The rate new frames actually reach the screen, for the frame bar's Hz
     /// readout — against `fps`, the rate asked for.
     shown: ShownRate,
@@ -732,6 +824,8 @@ impl Default for Playback {
             fast_forward: 1,
             prefetch: None,
             prefetch_steps: 1,
+            steps_per_commit: 1.0,
+            waited: false,
             shown: ShownRate::default(),
         }
     }
@@ -1038,6 +1132,10 @@ struct Pane {
     /// blanks the sharp layer. `None` when adaptive rendering is off or inactive
     /// for this pane.
     region_show: Option<roi::RegionKey>,
+    /// The regions of the frames rendered ahead of playback (`render_ahead`),
+    /// rebuilt every update: protected from the cache's retirement and
+    /// eviction until they are shown or no longer upcoming.
+    region_ahead: Vec<roi::RegionKey>,
 }
 
 /// A pane's auto-reload file-watch state: watch the source file(s) on disk and
@@ -1293,6 +1391,14 @@ pub struct CimApp {
     /// Always maintained (unlike `metrics`, which is `CIM_DEBUG`-only) so playback
     /// prefetch depth can adapt to how slow decoding actually is (`prefetch_depth`).
     decode_ema_secs: f32,
+    /// The same for one render job on a pane's worker (tone map, operators,
+    /// expansion), so `render_ahead` queues as deep as rendering is slow.
+    render_ema_secs: f32,
+    /// Playback steps committed, and how many of them had to wait for a render
+    /// or decode after they were due — the debug window's measure of whether
+    /// rendering ahead keeps up.
+    steps_committed: u64,
+    steps_waited: u64,
     /// True while a "Load all" / "Load offsets" batch is still running, so the
     /// status line can be cleared once every queued frame/probe has landed.
     decoding_all: bool,
@@ -1510,6 +1616,9 @@ impl CimApp {
             preview: Preview::default(),
             metrics: crate::debug::Metrics::default(),
             decode_ema_secs: 0.0,
+            render_ema_secs: 0.0,
+            steps_committed: 0,
+            steps_waited: 0,
             show_debug: false,
             decoding_all: false,
             load_cache_exhausted: false,
@@ -2984,7 +3093,7 @@ fn region_view(reg: Rect) -> ViewTransform {
 
 #[cfg(test)]
 mod tests {
-    use super::{limit_by_frontiers, ShownRate};
+    use super::{limit_by_frontiers, CachedTex, PaneTex, ShownRate, TexImage, TexKey};
     use eframe::egui;
 
     /// The Hz readout counts playback steps, not commits: 60 commits a second
@@ -3113,5 +3222,58 @@ mod tests {
         assert_eq!(limit_by_frontiers(50, true, [40, 30, 45]), (30, false));
         // A Control still discovering its own end stays not-at-end.
         assert_eq!(limit_by_frontiers(50, false, [80]), (50, false));
+    }
+
+    /// A pane's staged textures: the commit flips to exactly the wanted one
+    /// (never to a frame rendered ahead), a render reuses only a texture
+    /// nothing wants — what this update restated *or* what the last one did,
+    /// so a frame rendered ahead isn't written over before it is re-wanted —
+    /// and `trim` keeps the wanted ones plus one spare.
+    #[test]
+    fn staged_textures_commit_reuse_and_trim_by_identity() {
+        let ctx = egui::Context::default();
+        let key = |frame| TexKey {
+            frame,
+            sig: 7,
+            step: 1,
+        };
+        let tex = |frame| {
+            let img = egui::ColorImage::new([2, 2], egui::Color32::BLACK);
+            CachedTex {
+                image: TexImage::Managed(ctx.load_texture("t", img, Default::default())),
+                shown: frame,
+                size: [2, 2],
+                sig: 7,
+                step: 1,
+            }
+        };
+        let mut t = PaneTex::default();
+        for f in [1, 2, 3] {
+            t.put(tex(f));
+        }
+        // Frame 1 is shown next, 2 and 3 are rendered ahead.
+        t.wanting = vec![key(1), key(2), key(3)];
+        t.trim();
+        t.commit(key(1));
+        assert_eq!(t.front.as_ref().map(|f| f.shown), Some(1));
+        assert!(t.has(key(2)) && t.has(key(3)));
+        assert_eq!(t.ready_ahead(), 2);
+        // Early in the next update only frame 2 is restated so far: the spare
+        // a render may take is nothing the last update wanted either.
+        t.commit(key(2));
+        t.wanting = vec![key(2)];
+        assert!(t.spare().is_none(), "frames 1 and 3 were still wanted");
+        t.wanting.extend([key(3), key(4)]);
+        t.trim();
+        // Frame 1 left the screen and isn't wanted: the one spare kept.
+        assert_eq!(t.spare().map(|s| s.shown), Some(1));
+        assert!(t.has(key(3)), "a frame rendered ahead outlives the trim");
+        // Once nothing is wanted, all but one spare go.
+        t.put(tex(5));
+        t.put(tex(6));
+        t.trim();
+        t.trim();
+        assert_eq!(t.staged.len(), 1);
+        assert!(t.front.is_some(), "what is on screen is never dropped");
     }
 }

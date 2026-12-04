@@ -435,6 +435,8 @@ debug.stage_expand: Sortie des opérateurs en RGBA
 debug.stage_upload: Envoi de la texture
 debug.stage_update: Mise à jour globale
 debug.regions: "Régions adaptatives : %{mb} Mio de textures en cache"
+debug.steps_waited: "Pas de lecture ayant attendu une image : %{waited} sur %{steps}"
+debug.ahead: "Images rendues d'avance (jusqu'à %{depth}) : %{panes}"
 help.title: Aide
 help.reload: Recharger
 help.reload_hover: Relire help.md depuis le disque
