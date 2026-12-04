@@ -1192,6 +1192,7 @@ mod tests {
             center: Vec2::new(1600.0, 1300.0),
             zoom: 4.0,
             needs_fit: false,
+            ..Default::default()
         };
 
         // Unrotated, the view centre *is* what the middle of the pane shows.

@@ -1609,6 +1609,7 @@ mod tests {
             zoom: 1.0,
             center: Vec2::new(x, y),
             needs_fit: false,
+            ..Default::default()
         }
     }
 

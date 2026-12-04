@@ -1504,11 +1504,16 @@ texture bookkeeping.
 `actual_size`, `img_to_screen`/`screen_to_img`, `image_rect`, `zoom_at`, `pan`; zoom
 clamps to `[1e-4, 512]`. The toolbar shows the zoom as a **factor** (`fmt_zoom`: `x2`, `x1.5`,
 `x0.8`, `x0.33` — two significant digits below 1) in a typeable field (`zoom_edit`; `parse_zoom` takes `x4`, `1/2`, `0.25`, `300%`),
-applied about the view centre on Enter / focus loss; the button beside it is `x1` (actual size). A fit (first draw, **Fit** / ResetView) is `fit_within(img,
-cell, unobscured(cell, header))`: sized to the part of the cell the toolbar, the pane
-header (not in A/B) and the frame bar leave uncovered, with the centre offset so the
-image sits in that sub-rect while the view still maps through the whole cell. The
-pane footer still overlays the bottom strip.
+applied about the view centre on Enter / focus loss; the button beside it is `x1` (actual size).
+**Media opens at x1**: a view's pending placement (`needs_fit`, applied by `draw_pane` /
+`draw_ab` once the cell is known) lands per `ViewTransform::place` — `Place::Actual` (zoom 1,
+centred) unless the **Fit** command (ResetView) asked for a fit (`request_fit`), which is a
+one-off. So opening media, a new Compute pane, and a reload or Scale change that resizes the
+media all land at x1; only Fit fits. Either is placed by `place_within(img, cell,
+unobscured(cell, header))`: within the part of the cell the toolbar, the pane header (not in
+A/B) and the frame bar leave uncovered — a fit sized to it, x1 centred in it — with the centre
+offset so the image sits in that sub-rect while the view still maps through the whole cell.
+The pane footer still overlays the bottom strip.
 
 Each `Pane` has its own `transform`/`frame` plus `sync_spatial`/`sync_temporal`
 flags; `CimApp` holds `shared_view`/`shared_frame`. `view_ref/view_mut(i)` and

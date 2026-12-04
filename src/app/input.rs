@@ -79,9 +79,9 @@ impl CimApp {
                 }
             }
             Action::ResetView => {
-                self.shared_view.needs_fit = true;
+                self.shared_view.request_fit();
                 for p in &mut self.panes {
-                    p.transform.needs_fit = true;
+                    p.transform.request_fit();
                 }
             }
             Action::ActualSize if n > 0 => {

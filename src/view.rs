@@ -9,8 +9,24 @@ pub struct ViewTransform {
     pub zoom: f32,
     /// Image-space point (in pixels) shown at the centre of each pane.
     pub center: Vec2,
-    /// True until the first image loads / a reset is requested, so we know to fit.
+    /// True until the view is first placed (an image opens, or its size
+    /// changes), or a fit is asked for — how, `place` says. Applied on the
+    /// pane's next draw (`place_within`), where its area is known.
     pub needs_fit: bool,
+    /// How a pending placement (`needs_fit`) lands: at actual size unless the
+    /// **Fit** command asked for a fit (`request_fit`).
+    pub place: Place,
+}
+
+/// How a view is placed when it next draws (`ViewTransform::place_within`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Place {
+    /// Zoom x1 — one screen point per image pixel, as the toolbar's x1 — with
+    /// the image centred: how media opens.
+    #[default]
+    Actual,
+    /// The whole image fitted: the Fit command.
+    Fit,
 }
 
 impl Default for ViewTransform {
@@ -19,6 +35,7 @@ impl Default for ViewTransform {
             zoom: 1.0,
             center: Vec2::ZERO,
             needs_fit: true,
+            place: Place::Actual,
         }
     }
 }
@@ -45,6 +62,35 @@ impl ViewTransform {
         // leave a sliver of pane background showing between a bar and the image.
         self.zoom = sx.min(sy).max(1e-4);
         self.center = Vec2::new(iw / 2.0, ih / 2.0) + (pane.center() - inner.center()) / self.zoom;
+        self.needs_fit = false;
+    }
+
+    /// Ask for a fit on the next draw (the Fit command) — every other pending
+    /// placement lands at actual size.
+    pub fn request_fit(&mut self) {
+        self.needs_fit = true;
+        self.place = Place::Fit;
+    }
+
+    /// Apply the pending placement, as [`place`](Self::place) says, inside
+    /// `inner` (the part of `pane` no bar covers — see
+    /// [`fit_within`](Self::fit_within)). A fit is a one-off: the next
+    /// placement is at actual size again.
+    pub fn place_within(&mut self, img: [usize; 2], pane: Rect, inner: Rect) {
+        match self.place {
+            Place::Fit => self.fit_within(img, pane, inner),
+            Place::Actual => self.actual_within(img, pane, inner),
+        }
+        self.place = Place::Actual;
+    }
+
+    /// Zoom x1 with the image centred in `inner`, a sub-rect of the view
+    /// reference `pane`, as [`fit_within`](Self::fit_within) centres it.
+    pub fn actual_within(&mut self, img: [usize; 2], pane: Rect, inner: Rect) {
+        let inner = if inner.is_positive() { inner } else { pane };
+        self.zoom = 1.0;
+        self.center =
+            Vec2::new(img[0] as f32 / 2.0, img[1] as f32 / 2.0) + (pane.center() - inner.center());
         self.needs_fit = false;
     }
 
@@ -150,6 +196,26 @@ mod tests {
         let mut same = ViewTransform::default();
         same.fit_within([400, 400], pane, pane);
         assert_eq!((plain.zoom, plain.center), (same.zoom, same.center));
+    }
+
+    /// Media opens at zoom x1, centred clear of the bars; only the Fit command
+    /// fits, once — the next placement is at x1 again.
+    #[test]
+    fn media_opens_at_x1_and_fits_only_when_asked() {
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let inner = Rect::from_min_max(Pos2::new(0.0, 40.0), Pos2::new(800.0, 600.0));
+        let mut v = ViewTransform::default();
+        v.place_within([2000, 1000], pane, inner);
+        assert_eq!(v.zoom, 1.0);
+        assert!(!v.needs_fit);
+        let r = v.image_rect([2000, 1000], pane);
+        assert!((r.center() - inner.center()).length() < 1e-3, "{r:?}");
+        v.request_fit();
+        v.place_within([2000, 1000], pane, inner);
+        assert!((v.zoom - 0.4).abs() < 1e-6, "{}", v.zoom);
+        v.needs_fit = true; // e.g. the media changed size
+        v.place_within([2000, 1000], pane, inner);
+        assert_eq!(v.zoom, 1.0);
     }
 
     #[test]
