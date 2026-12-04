@@ -670,4 +670,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(80));
         }
     }
+
+    /// Asking for more frames per second than are presented skips the ones the
+    /// screen has no time for, so the sequence plays at the rate asked: here
+    /// updates come ~80 ms apart against a 25 ms step, so each should advance
+    /// about three frames. Capping a step in flight at one step of elapsed time
+    /// — and with frames rendered ahead a step is nearly always in flight —
+    /// held it to one frame per update whatever the fps.
+    #[test]
+    fn a_rate_above_the_update_rate_skips_frames() {
+        let dir = testutil::fixture_dir("headless_skip");
+        let tif = dir.join("big.tif");
+        let len = 12;
+        testutil::write_multipage_tiff_u16(&tif, &[[1024, 1024]; 12]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.playback.fps = 40.0;
+        app.playback.playing = true;
+        let mut moved = 0;
+        for k in 0..30 {
+            let before = app.shared_frame;
+            screen.pass(&mut app, |_, _| {});
+            if k >= 14 {
+                moved += (app.shared_frame + len - before) % len;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        // 16 updates at ~3.2 steps each: ~50 frames; one per update is 16.
+        assert!(moved >= 32, "only {moved} frames in 16 updates");
+    }
 }

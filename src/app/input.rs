@@ -162,10 +162,31 @@ impl CimApp {
         // wait — so a slow operator paces playback instead of the counter racing
         // ahead of the image. Keep accumulating real time so the gate's own
         // latency doesn't stretch the frame interval (the next frame is due `step`
-        // after this one *fired*, not after it committed), but cap the backlog at
-        // one step so a slow operator can't burst several frames when it lands.
+        // after this one *fired*, not after it committed), but cap the backlog
+        // so a slow operator can't burst several frames when it lands.
+        //
+        // The cap is what one **presented frame** spans — the time between
+        // updates whose frame didn't have to wait (`present_secs`) — plus the
+        // step's worth of time carried from the last commit. A step is in
+        // flight nearly always (the commit starts the next one,
+        // `refresh_textures`), so capping at one step meant one frame per
+        // update: asking for more fps than the screen shows could never skip,
+        // and every late update just lost time — 120 fps on a 60 Hz screen
+        // played at ~50, unsteadily. A step that had to **wait** for its frame
+        // keeps the one-step cap, and updates that waited don't feed
+        // `present_secs`: a slow render still paces playback instead of being
+        // skipped over.
+        if !self.playback.waited && dt > 0.0 {
+            let p = &mut self.playback.present_secs;
+            *p = if *p <= 0.0 { dt } else { *p + (dt - *p) / 8.0 };
+        }
         if self.playback.prefetch.is_some() {
-            self.playback.accum = (self.playback.accum + dt).min(step);
+            let cap = if self.playback.waited {
+                step
+            } else {
+                step + self.playback.present_secs
+            };
+            self.playback.accum = (self.playback.accum + dt).min(cap);
             return;
         }
         // Loop window: a user sub-range, else the whole sequence. When it's the
@@ -192,7 +213,8 @@ impl CimApp {
         // the display has no time to show — one commit, never a burst. Only the
         // time of a normal update interval counts (`MAX_SKIP_SECS`): a longer
         // stall (a dragged window, a slow gate) must not leap the playhead.
-        let (n, carry) = steps_due(self.playback.accum, step);
+        let due_secs = self.playback.accum;
+        let (n, carry) = steps_due(due_secs, step);
         self.playback.accum = carry;
 
         // Fast-forward: advance by `ff` frames per step, skimming the ones in
@@ -231,15 +253,24 @@ impl CimApp {
         // which jitter around the average). The steps not taken stay owed, so
         // the sequence keeps the asked rate; with none rendered, take them all
         // and wait for that frame as before.
+        let ready = |m: usize| matches!(land(m), Land::To(nf) if self.step_ready(ctx, nf));
         let mut steps = n;
-        if n > 1 {
-            if let Some(m) = (1..=n)
-                .rev()
-                .find(|&m| matches!(land(m), Land::To(nf) if self.step_ready(ctx, nf)))
-            {
+        match (1..=n).rev().find(|&m| ready(m)) {
+            Some(m) => {
                 self.playback.accum += (n - m) as f32 * step;
                 steps = m;
             }
+            // None of the due frames is rendered, but the one a step further
+            // is — rendering ahead strides by the *average* steps due, so when
+            // fewer than that are due this once, the frame due was never
+            // rendered. Hold the current frame one more update (the time stays
+            // owed, so this is no slower) and land on the rendered one next,
+            // rather than wait on a render the stride was right to skip.
+            None if ready(n + 1) => {
+                self.playback.accum = due_secs;
+                return;
+            }
+            None => {}
         }
         match land(steps) {
             Land::To(nf) => {
@@ -251,8 +282,11 @@ impl CimApp {
                 // the user parked it.
                 self.playback.prefetch = Some(nf);
                 self.playback.prefetch_steps = steps;
+                // The steps *due*, not the ones taken: `render_ahead` renders
+                // at this stride, so following what was taken — never more
+                // than the stride already rendered — would never let it grow.
                 let avg = &mut self.playback.steps_per_commit;
-                *avg += (steps as f32 - *avg) / 8.0;
+                *avg += (n as f32 - *avg) / 8.0;
             }
             Land::Hold => {}
             Land::Stop => self.playback.playing = false,
