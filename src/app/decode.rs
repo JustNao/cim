@@ -672,11 +672,22 @@ impl CimApp {
     }
 
     /// The texture data one update may upload before frames rendered ahead
-    /// wait for the next: twice what one playback step shows across the
-    /// panes, so the queue drains faster than playback consumes it, and never
-    /// less than `upload_floor` (32 MiB), which spreads only a real burst.
+    /// wait for the next. **While playing, one playback step's worth** — what
+    /// the panes show per commit (`step_bytes`) — so every update uploads
+    /// about the same amount. The paint copies whatever was uploaded, on the
+    /// main thread, so uploading frames as fast as they land (several in one
+    /// update, none in the next) made the paint, and with it the frame rate,
+    /// swing with the render queue's bursts. Frames rendered ahead have slack
+    /// to spare for that; a frame needed *now* never waits for the budget
+    /// (`stage` takes it out of the queue). Otherwise — paused, or before the
+    /// first step is measured — `upload_floor` (32 MiB), which spreads only a
+    /// real burst.
     fn upload_budget(&self) -> usize {
-        self.upload_floor.max(2 * self.step_bytes)
+        if self.playback.playing && self.step_bytes > 0 {
+            self.step_bytes
+        } else {
+            self.upload_floor
+        }
     }
 
     /// Store a finished viewport-region render in the region cache under the key

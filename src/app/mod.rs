@@ -2741,8 +2741,14 @@ impl eframe::App for CimApp {
         if crate::debug::enabled() {
             if let (Some(total), Some(update)) = (frame.info().cpu_usage, self.metrics.frame.last())
             {
-                let paint = f64::from(total) * 1e3 - update;
-                self.metrics.paint.record_value(paint.max(0.0));
+                let paint = (f64::from(total) * 1e3 - update).max(0.0);
+                self.metrics.paint.record_value(paint);
+                // `uploaded_last` is still that frame's: set at its end.
+                if self.uploaded_last > 0 {
+                    self.metrics.paint_upload.record_value(paint);
+                } else {
+                    self.metrics.paint_idle.record_value(paint);
+                }
             }
         }
         self.frame(ctx);

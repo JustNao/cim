@@ -116,6 +116,12 @@ pub struct Metrics {
     /// thread, before the swap that waits for the display. The real cost of
     /// getting pixels to the screen, which `upload` can't see.
     pub paint: Stage,
+    /// `paint` split by whether the update before it uploaded any texture
+    /// data: if only the first varies, the uploads are the cost; if both do,
+    /// it is the draw or the driver (e.g. a vsync wait taken inside a draw
+    /// call rather than in the swap).
+    pub paint_upload: Stage,
+    pub paint_idle: Stage,
     /// Texture data handed to egui per update, in MiB — what `paint` copies.
     pub uploaded: Stage,
     /// The whole `update` call: input, decode/render bookkeeping, and building
