@@ -949,11 +949,16 @@ impl CimApp {
         // render, so there's nothing heavy to push off-thread.
         let ops = self.ops_of(idx);
         let heavy = !cmap && crate::imageproc::ops_active(&frame, ops);
-        if heavy && ops.lut_alpha_gpu {
-            // The GPU build's one-time start-up, on its own thread the first
+        if heavy {
+            // A GPU build's one-time start-up, on its own thread the first
             // time any pane needs it (a no-op after that).
-            let ctx = ctx.clone();
-            crate::imageproc::warm_lut_alpha_gpu(move || ctx.request_repaint());
+            for op in crate::imageproc::Op::ALL
+                .into_iter()
+                .filter(|&op| ops.on_gpu(op))
+            {
+                let ctx = ctx.clone();
+                crate::imageproc::warm_gpu(op, move || ctx.request_repaint());
+            }
         }
         // A plain LUT render of a *large* output is tens of milliseconds, a
         // hitch if done here while the user pans; it goes to the render pool
@@ -1176,8 +1181,8 @@ impl CimApp {
         // that run — the mapping `ops_of` hands the render).
         let ops = self.ops_of(idx);
         (ops.lut_alpha_params, ops.boost_params, ops.details_params).hash(&mut h);
-        // Which build of LUT_ALPHA runs: the two differ slightly in output.
-        ops.lut_alpha_gpu.hash(&mut h);
+        // Which build each operator runs: the two differ slightly in output.
+        ops.gpu.hash(&mut h);
         let region = self.panes[idx].region_tone;
         region.hash(&mut h);
         if region {

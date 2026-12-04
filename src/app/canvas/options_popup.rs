@@ -210,13 +210,6 @@ impl CimApp {
                             // Linear's clip, with the ⚙ for its parameters panel.
                             if let Some(op) = super::op_params_panel::tunable_op(contrast) {
                                 self.draw_op_preset_row(ui, pane_id, op, &mut tone);
-                                // Remembered: new panes, and the next start,
-                                // take the build last chosen.
-                                if op == crate::imageproc::Op::LutAlpha
-                                    && draw_gpu_row(ui, &mut tone)
-                                {
-                                    self.config.lut_alpha_gpu = tone.lut_alpha_gpu;
-                                }
                             }
                             draw_tone_options(ui, pane_id, contrast, &mut tone);
 
@@ -568,40 +561,6 @@ fn draw_tone_options(ui: &mut egui::Ui, _pane_id: u64, mode: ContrastMode, tone:
         // Raw is the samples as they are: nothing to set.
         ContrastMode::Raw => {}
     }
-}
-
-/// LUT_ALPHA's GPU toggle, under its Preset row: which build of the operator
-/// the pane runs. Greyed when no GPU build is loaded; once the build has started
-/// up and says it fell back to its CPU code (no usable device), a note says so.
-/// Returns whether the user flipped it.
-fn draw_gpu_row(ui: &mut egui::Ui, tone: &mut ToneOptions) -> bool {
-    use crate::imageproc::{self, GpuBackend};
-    let available = imageproc::lut_alpha_gpu_available();
-    ui.label(t!("transform.gpu"));
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        let why = imageproc::lut_alpha_gpu_mismatch()
-            .unwrap_or_else(|| t!("transform.gpu_missing").into_owned());
-        changed = ui
-            .add_enabled(
-                available,
-                egui::Checkbox::without_text(&mut tone.lut_alpha_gpu),
-            )
-            .on_hover_text(t!("transform.gpu_hover"))
-            .on_disabled_hover_text(why)
-            .changed();
-        if available && tone.lut_alpha_gpu && imageproc::lut_alpha_gpu_backend() == GpuBackend::Cpu
-        {
-            ui.label(
-                egui::RichText::new(t!("transform.gpu_fallback"))
-                    .weak()
-                    .small(),
-            )
-            .on_hover_text(t!("transform.gpu_fallback_hover"));
-        }
-    });
-    ui.end_row();
-    changed
 }
 
 /// The clip toggle/percentile, the "Global statistics" and "Share clip" rows,

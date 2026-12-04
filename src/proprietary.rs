@@ -44,7 +44,8 @@ pub struct Operator {
     /// `_destroy`.
     pub symbol: Option<String>,
     /// The file name of a GPU build of the same operator (same symbols, same
-    /// parameters), loaded beside `library` when present. Only LUT_ALPHA has one.
+    /// parameters), loaded beside `library` when present. Read for the
+    /// operators that have one (LUT_ALPHA, Details — `imageproc::OPS`).
     pub gpu_library: Option<String>,
 }
 

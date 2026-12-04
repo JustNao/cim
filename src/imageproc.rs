@@ -122,7 +122,8 @@ struct Placeholder {
     library: &'static str,
     symbol: &'static str,
     /// A GPU build of the same operator: same symbols and parameters, loaded
-    /// into its own slot beside the CPU one (see [`LUT_ALPHA_GPU`]).
+    /// into its own slot beside the CPU one (see [`GPU`]). `None` = the
+    /// operator has no GPU build; naming one here is all a new one needs.
     gpu_library: Option<&'static str>,
 }
 
@@ -143,11 +144,18 @@ const OPS: [Placeholder; 3] = [
         name: "Details",
         library: "libcim_details_enhanced.so",
         symbol: "cim_details_enhanced",
-        gpu_library: None,
+        gpu_library: Some("libcim_details_enhanced_gpu.so"),
     },
 ];
 
 impl Op {
+    /// Every operator, in [`OPS`] order — what [`Libs`] and the slots index by.
+    pub const ALL: [Op; 3] = [Op::LutAlpha, Op::Boost, Op::Details];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
     fn names(self) -> (&'static crate::proprietary::Operator, &'static Placeholder) {
         let p = crate::proprietary::get();
         match self {
@@ -179,8 +187,8 @@ impl Op {
         real.library.as_deref().unwrap_or(ph.library)
     }
 
-    /// The GPU build's file name, resolved like [`library`](Self::library).
-    /// Only LUT_ALPHA has one.
+    /// The GPU build's file name, resolved like [`library`](Self::library),
+    /// for an operator that has one.
     fn gpu_library(self) -> Option<&'static str> {
         let (real, ph) = self.names();
         let placeholder = ph.gpu_library?;
@@ -204,9 +212,7 @@ impl Op {
 
     /// The operator a stable [`id`](Self::id) names.
     pub fn from_id(id: &str) -> Option<Op> {
-        [Op::LutAlpha, Op::Boost, Op::Details]
-            .into_iter()
-            .find(|o| o.id() == id)
+        Op::ALL.into_iter().find(|o| o.id() == id)
     }
 
     fn slot(self) -> &'static RwLock<Option<Operator>> {
@@ -215,6 +221,22 @@ impl Op {
             Op::Boost => &BOOST,
             Op::Details => &DETAILS,
         }
+    }
+
+    /// The slot its GPU build loads into ([`GPU`]).
+    fn gpu_slot(self) -> &'static RwLock<Option<Operator>> {
+        &GPU[self.index()]
+    }
+
+    /// Whether either build is loaded and callable — what the UI gates the
+    /// operator on.
+    pub fn available(self) -> bool {
+        self.slot().read().unwrap().is_some() || self.gpu_available()
+    }
+
+    /// Whether its GPU build is loaded.
+    pub fn gpu_available(self) -> bool {
+        self.gpu_slot().read().unwrap().is_some()
     }
 }
 
@@ -228,11 +250,11 @@ pub fn schema(op: Op) -> Option<Arc<crate::op_params::Schema>> {
             .as_ref()
             .map(|o| o.params.as_ref().map(|p| p.schema.clone()))
     };
-    // LUT_ALPHA's two builds carry one schema (checked at load), so the CPU
+    // An operator's two builds carry one schema (checked at load), so the CPU
     // build's answers for both — or the GPU build's, when it is alone.
-    match (op, of(op.slot())) {
-        (Op::LutAlpha, None) => of(&LUT_ALPHA_GPU).flatten(),
-        (_, found) => found.flatten(),
+    match of(op.slot()) {
+        None => of(op.gpu_slot()).flatten(),
+        found => found.flatten(),
     }
 }
 
@@ -283,22 +305,40 @@ unsafe impl Sync for Operator {}
 static LUT_ALPHA: RwLock<Option<Operator>> = RwLock::new(None);
 static BOOST: RwLock<Option<Operator>> = RwLock::new(None);
 static DETAILS: RwLock<Option<Operator>> = RwLock::new(None);
-/// LUT_ALPHA's GPU build, loaded beside [`LUT_ALPHA`] when its file is present.
-/// Both builds stay loaded for the life of the process — each pane picks one
-/// per instance ([`Ops::lut_alpha_gpu`]), so switching is a different slot for
-/// the next `create`, never a reload. Neither is ever unloaded: the GPU build
-/// deliberately leaks its CUDA context, which must not outlive its code.
-static LUT_ALPHA_GPU: RwLock<Option<Operator>> = RwLock::new(None);
+/// Each operator's GPU build (indexed by [`Op`]), loaded beside its CPU one
+/// when the file is present. Both builds stay loaded for the life of the
+/// process — which one an instance comes from is resolved per render
+/// ([`Ops::for_tone`], from [`gpu_operators`]), so switching is a different
+/// slot for the next `create`, never a reload. Neither is ever unloaded: a GPU
+/// build may deliberately leak its device context, which must not outlive its
+/// code.
+static GPU: [RwLock<Option<Operator>>; 3] = [const { RwLock::new(None) }; 3];
 
 /// Set when a GPU build loaded but its parameters differ from the CPU build's,
 /// so it was refused (one pane's values must build either backend): the first
-/// difference found, for the toggle's hover.
-static GPU_MISMATCH: Mutex<Option<SchemaDiff>> = Mutex::new(None);
+/// difference found, for the Settings hover. Indexed by [`Op`].
+static GPU_MISMATCH: [Mutex<Option<SchemaDiff>>; 3] = [const { Mutex::new(None) }; 3];
 
-/// What the GPU build reported it runs on, once warmed ([`warm_lut_alpha_gpu`]):
-/// `-1` unknown, `0` CPU (its internal fallback), `1` GPU.
-static GPU_BACKEND: AtomicI8 = AtomicI8::new(-1);
-static GPU_WARMED: AtomicBool = AtomicBool::new(false);
+/// What each GPU build reported it runs on, once warmed ([`warm_gpu`]):
+/// `-1` unknown, `0` CPU (its internal fallback), `1` GPU. Indexed by [`Op`].
+static GPU_BACKEND: [AtomicI8; 3] = [const { AtomicI8::new(-1) }; 3];
+static GPU_WARMED: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
+
+/// Whether an operator with a loaded GPU build runs it (else its CPU build).
+/// Mirrors `Config::gpu_operators`, pushed here at startup and on every change
+/// — process-wide like [`FORCE_NON_U16`], since the render workers and the
+/// export resolve [`Ops`] off the UI thread.
+static GPU_OPERATORS: AtomicBool = AtomicBool::new(true);
+
+/// Set whether operators run their GPU build when one is loaded.
+pub fn set_gpu_operators(on: bool) {
+    GPU_OPERATORS.store(on, Ordering::Relaxed);
+}
+
+/// Whether operators run their GPU build when one is loaded ([`GPU_OPERATORS`]).
+pub fn gpu_operators() -> bool {
+    GPU_OPERATORS.load(Ordering::Relaxed)
+}
 
 /// Whether the operators also run on single-channel `uint8` / float frames,
 /// scaled to the 16-bit range first (see the module docs). Mirrors
@@ -498,32 +538,33 @@ pub fn init(dir: Option<&Path>) {
 /// operators that failed to load at startup (empty/wrong folder then); repointing
 /// an *already-loaded* operator at a different folder still needs a restart.
 pub fn load_missing(dir: Option<&Path>) -> Libs {
-    for (slot, op) in [
-        (&LUT_ALPHA, Op::LutAlpha),
-        (&BOOST, Op::Boost),
-        (&DETAILS, Op::Details),
-    ] {
+    for op in Op::ALL {
         let (lib, stem) = (op.library(), op.symbol());
         // Hold each slot's write lock only while (re)loading it, so the
         // `loaded()` read below takes fresh read locks.
-        let mut slot = slot.write().unwrap();
+        let mut slot = op.slot().write().unwrap();
         if slot.is_none() {
             if let Ok(op) = load_one(&resolve(dir, lib), stem) {
                 *slot = Some(op);
             }
         }
     }
-    let op = Op::LutAlpha;
-    if let Some(lib) = op.gpu_library() {
-        let mut gpu = LUT_ALPHA_GPU.write().unwrap();
-        let mut mismatch = GPU_MISMATCH.lock().unwrap();
+    for op in Op::ALL {
+        let Some(lib) = op.gpu_library() else {
+            continue;
+        };
+        let mut gpu = op.gpu_slot().write().unwrap();
+        let mut mismatch = GPU_MISMATCH[op.index()].lock().unwrap();
         if gpu.is_none() && mismatch.is_none() {
             if let Ok(loaded) = load_one(&resolve(dir, lib), op.symbol()) {
-                match schemas_differ(LUT_ALPHA.read().unwrap().as_ref(), &loaded) {
+                match schemas_differ(op.slot().read().unwrap().as_ref(), &loaded) {
                     None => *gpu = Some(loaded),
                     Some(diff) => {
                         if crate::debug::enabled() {
-                            crate::debug::log(&format!("LUT_ALPHA GPU build refused: {diff:?}"));
+                            crate::debug::log(&format!(
+                                "{} GPU build refused: {diff:?}",
+                                op.name()
+                            ));
                         }
                         *mismatch = Some(diff);
                         // Kept loaded (never unloaded, as everywhere here) but unused.
@@ -646,11 +687,11 @@ fn schema_diff(c: &crate::op_params::Schema, g: &crate::op_params::Schema) -> Op
     None
 }
 
-/// Why a GPU build of LUT_ALPHA was found but refused — the first way its
-/// parameters differ from the CPU build's — for the toggle's hover.
-pub fn lut_alpha_gpu_mismatch() -> Option<String> {
+/// Why `op`'s GPU build was found but refused — the first way its parameters
+/// differ from the CPU build's — for the Settings hover.
+pub fn gpu_mismatch(op: Op) -> Option<String> {
     use rust_i18n::t;
-    let d = GPU_MISMATCH.lock().unwrap().clone()?;
+    let d = GPU_MISMATCH[op.index()].lock().unwrap().clone()?;
     let n = d.n + 1;
     let what = match d.what {
         DiffWhat::Abi => t!("transform.gpu_diff_abi"),
@@ -663,6 +704,7 @@ pub fn lut_alpha_gpu_mismatch() -> Option<String> {
     Some(
         t!(
             "transform.gpu_mismatch",
+            op = op.name(),
             what = what,
             cpu = d.cpu,
             gpu = d.gpu
@@ -671,49 +713,63 @@ pub fn lut_alpha_gpu_mismatch() -> Option<String> {
     )
 }
 
-/// One flag per operator library — which are present in a folder
-/// ([`libs_present`]) or loaded ([`loaded`]). A struct rather than a tuple so
-/// adding an operator can't silently shift a positional bool at a call site.
+/// One flag per operator library, indexed by [`Op`] — which are present in a
+/// folder ([`libs_present`]) or loaded ([`loaded`]): each operator's CPU build
+/// and its optional GPU build. Indexed rather than one named bool per library
+/// so a further operator, or a further GPU build, needs no new field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Libs {
-    pub lut_alpha: bool,
-    pub boost: bool,
-    pub details: bool,
-    /// LUT_ALPHA's optional GPU build.
-    pub lut_alpha_gpu: bool,
+    pub cpu: [bool; 3],
+    pub gpu: [bool; 3],
 }
 
 impl Libs {
-    fn flags(self) -> [bool; 3] {
-        [self.lut_alpha, self.boost, self.details]
-    }
+    /// Every operator's CPU build, no GPU build — the full list, for naming.
+    pub const EVERY_OPERATOR: Libs = Libs {
+        cpu: [true; 3],
+        gpu: [false; 3],
+    };
 
-    /// Whether every operator's library is set. The GPU build is optional, so
-    /// it doesn't count.
+    /// Whether every operator's library is set. The GPU builds are optional,
+    /// so they don't count.
     pub fn all(self) -> bool {
-        self.flags().iter().all(|&f| f)
+        self.cpu.iter().all(|&f| f)
     }
 
     /// Whether no operator's library is set.
     pub fn none(self) -> bool {
-        !self.flags().iter().any(|&f| f) && !self.lut_alpha_gpu
+        !self.cpu.iter().chain(&self.gpu).any(|&f| f)
     }
 
-    /// The set operators' names, comma-separated (`"LUT_ALPHA, Details"`), for
-    /// the Settings indicators and the toolbar note.
+    /// What `self` has that `before` didn't.
+    pub fn added_since(self, before: Libs) -> Libs {
+        let new = |a: [bool; 3], b: [bool; 3]| std::array::from_fn(|i| a[i] && !b[i]);
+        Libs {
+            cpu: new(self.cpu, before.cpu),
+            gpu: new(self.gpu, before.gpu),
+        }
+    }
+
+    /// The set libraries' names, comma-separated, each GPU build right after
+    /// its CPU one (`"LUT_ALPHA, LUT_ALPHA (GPU), Details"`), for the Settings
+    /// indicators and the toolbar note.
     pub fn names(self) -> String {
-        let mut names: Vec<String> = [Op::LutAlpha, Op::Boost, Op::Details]
-            .iter()
-            .zip(self.flags())
-            .filter(|&(_, f)| f)
-            .map(|(op, _)| op.name().to_string())
-            .collect();
-        if self.lut_alpha_gpu {
-            let gpu = rust_i18n::t!("transform.gpu_library", op = Op::LutAlpha.name());
-            names.insert(usize::from(self.lut_alpha), gpu.into_owned());
+        let mut names = Vec::new();
+        for op in Op::ALL {
+            if self.cpu[op.index()] {
+                names.push(op.name().to_string());
+            }
+            if self.gpu[op.index()] {
+                names.push(gpu_name(op));
+            }
         }
         names.join(", ")
     }
+}
+
+/// `op`'s GPU build as the UI names it (`"LUT_ALPHA (GPU)"`).
+pub fn gpu_name(op: Op) -> String {
+    rust_i18n::t!("transform.gpu_library", op = op.name()).into_owned()
 }
 
 /// Which operator library **files** are present in `dir` (or, with no directory,
@@ -723,43 +779,32 @@ impl Libs {
 /// edits the path.
 pub fn libs_present(dir: Option<&Path>) -> Libs {
     Libs {
-        lut_alpha: resolve(dir, Op::LutAlpha.library()).is_file(),
-        boost: resolve(dir, Op::Boost.library()).is_file(),
-        details: resolve(dir, Op::Details.library()).is_file(),
-        lut_alpha_gpu: Op::LutAlpha
-            .gpu_library()
-            .is_some_and(|l| resolve(dir, l).is_file()),
+        cpu: Op::ALL.map(|op| resolve(dir, op.library()).is_file()),
+        gpu: Op::ALL.map(|op| op.gpu_library().is_some_and(|l| resolve(dir, l).is_file())),
     }
 }
 
 /// Which operators are loaded and callable right now.
 pub fn loaded() -> Libs {
     Libs {
-        lut_alpha: lut_alpha_available(),
-        boost: boost_available(),
-        details: details_available(),
-        lut_alpha_gpu: lut_alpha_gpu_available(),
+        cpu: Op::ALL.map(|op| op.slot().read().unwrap().is_some()),
+        gpu: Op::ALL.map(Op::gpu_available),
     }
 }
 
 /// Whether the LUT_ALPHA operator is loaded and callable, by either build. The
 /// UI gates the LUT_ALPHA contrast mode on this.
 pub fn lut_alpha_available() -> bool {
-    LUT_ALPHA.read().unwrap().is_some() || lut_alpha_gpu_available()
+    Op::LutAlpha.available()
 }
 
-/// Whether LUT_ALPHA's GPU build is loaded. The pane's GPU toggle is gated on it.
-pub fn lut_alpha_gpu_available() -> bool {
-    LUT_ALPHA_GPU.read().unwrap().is_some()
-}
-
-/// Which build a LUT_ALPHA pane runs: the GPU one when it asks for it and it is
-/// loaded, or when it is the only one loaded.
+/// Which build an operator runs: the GPU one when GPU operators are on and it
+/// is loaded, or when it is the only one loaded.
 fn use_gpu(want: bool, cpu: bool, gpu: bool) -> bool {
     gpu && (want || !cpu)
 }
 
-/// What LUT_ALPHA's GPU build runs on, as far as cim can tell.
+/// What an operator's GPU build runs on, as far as cim can tell.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GpuBackend {
     /// Not known yet (not warmed), or the build doesn't say.
@@ -769,34 +814,39 @@ pub enum GpuBackend {
     Gpu,
 }
 
-/// What the GPU build reported when warmed ([`warm_lut_alpha_gpu`]).
-pub fn lut_alpha_gpu_backend() -> GpuBackend {
-    match GPU_BACKEND.load(Ordering::Relaxed) {
+/// What `op`'s GPU build reported when warmed ([`warm_gpu`]).
+pub fn gpu_backend(op: Op) -> GpuBackend {
+    match GPU_BACKEND[op.index()].load(Ordering::Relaxed) {
         0 => GpuBackend::Cpu,
         1 => GpuBackend::Gpu,
         _ => GpuBackend::Unknown,
     }
 }
 
-/// Pay the GPU build's one-time start-up (device context, kernel load — a few
-/// hundred ms on its first `create`) once, on a thread of its own, rather than
-/// on a pane's first render; then ask the build what it runs on and call
-/// `done`. Idempotent: only the first call does anything. Called the first
-/// time a pane renders LUT_ALPHA on the GPU, so an instance that never does
-/// never pays for the device at all. It holds `CONSTRUCT` for that build, like
-/// any `create`.
-pub fn warm_lut_alpha_gpu(done: impl FnOnce() + Send + 'static) {
-    if !lut_alpha_gpu_available() || GPU_WARMED.swap(true, Ordering::Relaxed) {
+/// Pay `op`'s GPU build's one-time start-up (device context, kernel load — a
+/// few hundred ms on its first `create`) once, on a thread of its own, rather
+/// than on a pane's first render; then ask the build what it runs on and call
+/// `done`. Idempotent per operator: only the first call does anything. Called
+/// the first time a pane renders the operator on the GPU, so an instance that
+/// never does never pays for the device at all. It holds `CONSTRUCT` for that
+/// build, like any `create`.
+pub fn warm_gpu(op: Op, done: impl FnOnce() + Send + 'static) {
+    if !op.gpu_available() || GPU_WARMED[op.index()].swap(true, Ordering::Relaxed) {
         return;
     }
     std::thread::spawn(move || {
         let mut slot = Vec::new();
         // `apply` too: it loads the device code, which is part of the cost.
-        if let Some(inst) = PaneOps::ensure(&mut slot, &LUT_ALPHA_GPU, true, 64, 64, None) {
-            run(inst, &mut vec![0u16; 64 * 64]);
+        if let Some(inst) = PaneOps::ensure(&mut slot, op.gpu_slot(), true, 64, 64, None) {
+            let mut gray = vec![0u16; 64 * 64];
+            match op {
+                Op::Details => run_details(inst, &mut gray, &[0u8; 64 * 64]),
+                _ => run(inst, &mut gray),
+            }
         }
         drop(slot);
-        let active = LUT_ALPHA_GPU
+        let active = op
+            .gpu_slot()
             .read()
             .unwrap()
             .as_ref()
@@ -804,7 +854,7 @@ pub fn warm_lut_alpha_gpu(done: impl FnOnce() + Send + 'static) {
             // SAFETY: the optional ABI symbol; takes nothing and never fails.
             .map(|f| unsafe { f() });
         if let Some(v) = active {
-            GPU_BACKEND.store(i8::from(v == 1), Ordering::Relaxed);
+            GPU_BACKEND[op.index()].store(i8::from(v == 1), Ordering::Relaxed);
         }
         done();
     });
@@ -813,13 +863,13 @@ pub fn warm_lut_alpha_gpu(done: impl FnOnce() + Send + 'static) {
 /// Whether the Boost operator is loaded and callable. The UI gates the Boost
 /// contrast mode on this.
 pub fn boost_available() -> bool {
-    BOOST.read().unwrap().is_some()
+    Op::Boost.available()
 }
 
 /// Whether the Details (detail-enhancement) operator is loaded and callable. The
 /// UI gates the RC/Details toggle on this.
 pub fn details_available() -> bool {
-    DETAILS.read().unwrap().is_some()
+    Op::Details.available()
 }
 
 /// Whether a proprietary operator actually runs on `frame` for the given tone.
@@ -874,18 +924,29 @@ pub struct Ops {
     pub lut_alpha_params: Option<crate::op_params::ParamsRef>,
     pub boost_params: Option<crate::op_params::ParamsRef>,
     pub details_params: Option<crate::op_params::ParamsRef>,
-    /// Run LUT_ALPHA's **GPU** build. The build that will actually run, not the
-    /// pane's wish ([`Ops::for_tone`] resolves it against what is loaded), so a
-    /// toggle with no GPU build changes nothing downstream. Part of the
-    /// instance key and of the pane's tone signature.
-    pub lut_alpha_gpu: bool,
+    /// Which operators run their **GPU** build, indexed by [`Op`]. The build
+    /// that will actually run, not the setting's wish ([`Ops::for_tone`]
+    /// resolves it against what is loaded), so the toggle changes nothing
+    /// downstream for an operator with no GPU build. Part of the instance key
+    /// and of the pane's tone signature.
+    pub gpu: [bool; 3],
 }
 
 impl Ops {
     /// The operators a pane's tone asks for: its contrast mode, Details toggle
-    /// and parameter selections. The one mapping the live view (`ops_of`) and
-    /// the export (`ExportPane`) share, so they cannot ask for different ones.
+    /// and parameter selections, each on the build [`gpu_operators`] picks. The
+    /// one mapping the live view (`ops_of`) and the export (`ExportPane`)
+    /// share, so they cannot ask for different ones.
     pub fn for_tone(
+        contrast: crate::settings::ContrastMode,
+        details: bool,
+        params: crate::op_params::OpParamSel,
+    ) -> Ops {
+        Self::for_tone_with(contrast, details, params, gpu_operators())
+    }
+
+    /// [`for_tone`](Self::for_tone) with the GPU setting passed in.
+    fn for_tone_with(
         contrast: crate::settings::ContrastMode,
         details: bool,
         params: crate::op_params::OpParamSel,
@@ -903,12 +964,28 @@ impl Ops {
             lut_alpha_params: params.lut_alpha.filter(|_| lut_alpha).map(|s| s.values),
             boost_params: params.boost.filter(|_| boost).map(|s| s.values),
             details_params: params.details.filter(|_| details).map(|s| s.values),
-            lut_alpha_gpu: lut_alpha
-                && use_gpu(
-                    gpu,
-                    LUT_ALPHA.read().unwrap().is_some(),
-                    lut_alpha_gpu_available(),
-                ),
+            gpu: Op::ALL.map(|op| {
+                let runs = match op {
+                    Op::LutAlpha => lut_alpha,
+                    Op::Boost => boost,
+                    Op::Details => details,
+                };
+                runs && use_gpu(gpu, op.slot().read().unwrap().is_some(), op.gpu_available())
+            }),
+        }
+    }
+
+    /// Whether `op` runs its GPU build.
+    pub fn on_gpu(self, op: Op) -> bool {
+        self.gpu[op.index()]
+    }
+
+    /// The slot `op`'s instances come from: its GPU build's or its CPU one's.
+    fn build(self, op: Op) -> &'static RwLock<Option<Operator>> {
+        if self.on_gpu(op) {
+            op.gpu_slot()
+        } else {
+            op.slot()
         }
     }
 }
@@ -931,7 +1008,7 @@ struct Instance {
     dims: (usize, usize),
     /// The construction parameters it was built with (`None` = plain `create`).
     params: Option<crate::op_params::ParamsRef>,
-    /// Built by LUT_ALPHA's GPU build rather than the CPU one.
+    /// Built by the operator's GPU build rather than its CPU one.
     gpu: bool,
     handle: *mut c_void,
     apply: ApplyFn,
@@ -1004,15 +1081,10 @@ impl PaneOps {
     /// pixel-for-pixel.
     pub fn apply(&mut self, gray: &mut [u16], width: usize, height: usize, ops: Ops) {
         if ops.lut_alpha {
-            let slot = if ops.lut_alpha_gpu {
-                &LUT_ALPHA_GPU
-            } else {
-                &LUT_ALPHA
-            };
             if let Some(inst) = Self::ensure(
                 &mut self.lut_alpha,
-                slot,
-                ops.lut_alpha_gpu,
+                ops.build(Op::LutAlpha),
+                ops.on_gpu(Op::LutAlpha),
                 width,
                 height,
                 ops.lut_alpha_params,
@@ -1023,8 +1095,8 @@ impl PaneOps {
         if ops.boost {
             if let Some(inst) = Self::ensure(
                 &mut self.boost,
-                &BOOST,
-                false,
+                ops.build(Op::Boost),
+                ops.on_gpu(Op::Boost),
                 width,
                 height,
                 ops.boost_params,
@@ -1035,8 +1107,8 @@ impl PaneOps {
         if ops.details {
             if let Some(inst) = Self::ensure(
                 &mut self.details,
-                &DETAILS,
-                false,
+                ops.build(Op::Details),
+                ops.on_gpu(Op::Details),
                 width,
                 height,
                 ops.details_params,
@@ -1165,8 +1237,8 @@ impl PaneOps {
         self.gray = gray;
     }
 
-    /// The instance of `op` built for `(w, h)` and `params` — by LUT_ALPHA's
-    /// GPU build when `gpu`, which `op` must then be — reusing a cached
+    /// The instance of `op` built for `(w, h)` and `params` — by the
+    /// operator's GPU build when `gpu`, which `op` must then be — reusing a cached
     /// one (moved to the front, most recently used) or creating it — evicting the
     /// least-recently-used instance beyond [`INSTANCES_PER_OP`] *before* the
     /// build, so a heavy rebuild never holds an extra instance. `params` builds
@@ -1320,31 +1392,39 @@ mod tests {
         assert!(none.none() && !none.all());
         assert_eq!(none.names(), "");
         let some = Libs {
-            lut_alpha: true,
-            details: true,
+            cpu: [true, false, true],
             ..none
         };
         assert!(!some.none() && !some.all());
         assert_eq!(some.names(), "LUT_ALPHA, Details");
-        let all = Libs {
-            boost: true,
-            ..some
-        };
+        let all = Libs::EVERY_OPERATOR;
         assert!(all.all());
         assert_eq!(all.names(), "LUT_ALPHA, Boost, Details");
-        // The GPU build is optional: listed after the CPU one, not needed for all.
+        // The GPU builds are optional: each listed after its CPU one, not
+        // needed for all.
         let gpu = Libs {
-            lut_alpha_gpu: true,
+            gpu: [true, false, true],
             ..all
         };
         assert!(gpu.all());
-        assert_eq!(gpu.names(), "LUT_ALPHA, LUT_ALPHA (GPU), Boost, Details");
+        assert_eq!(
+            gpu.names(),
+            "LUT_ALPHA, LUT_ALPHA (GPU), Boost, Details, Details (GPU)"
+        );
         let only_gpu = Libs {
-            lut_alpha_gpu: true,
+            gpu: [false, false, true],
             ..none
         };
         assert!(!only_gpu.none());
-        assert_eq!(only_gpu.names(), "LUT_ALPHA (GPU)");
+        assert_eq!(only_gpu.names(), "Details (GPU)");
+        // What a load added: only the libraries new since the one before.
+        assert_eq!(
+            gpu.added_since(all),
+            Libs {
+                gpu: [true, false, true],
+                ..none
+            }
+        );
     }
 
     /// A stand-in operator built from Rust `extern "C"` fns, counting how its
@@ -1482,8 +1562,6 @@ mod tests {
         assert_eq!(slot.len(), 2, "switching back reuses the cached instance");
     }
 
-    /// The GPU build runs when a pane asks for it and it is loaded, or when it
-    /// is the only build; otherwise the CPU build does.
     /// A pane's Details selection reaches the render only while Details runs,
     /// beside the tone operator's own — the two are independent selections.
     #[test]
@@ -1499,18 +1577,20 @@ mod tests {
             details: Some(sel(2.0)),
             ..Default::default()
         };
-        let ops = Ops::for_tone(ContrastMode::Boost, true, params, false);
+        let ops = Ops::for_tone_with(ContrastMode::Boost, true, params, false);
         assert_eq!(ops.details_params, Some(sel(2.0).values));
         assert_eq!(ops.boost_params, Some(sel(1.0).values));
-        let off = Ops::for_tone(ContrastMode::Linear, false, params, false);
+        let off = Ops::for_tone_with(ContrastMode::Linear, false, params, false);
         assert_eq!((off.details_params, off.boost_params), (None, None));
         // Raw runs no operator, Details included.
-        let raw = Ops::for_tone(ContrastMode::Raw, true, params, false);
+        let raw = Ops::for_tone_with(ContrastMode::Raw, true, params, false);
         assert_eq!(raw.details_params, None);
-        let linear = Ops::for_tone(ContrastMode::Linear, true, params, false);
+        let linear = Ops::for_tone_with(ContrastMode::Linear, true, params, false);
         assert_eq!(linear.details_params, Some(sel(2.0).values));
     }
 
+    /// An operator's GPU build runs when GPU operators are on and it is
+    /// loaded, or when it is the only build; otherwise the CPU build does.
     #[test]
     fn the_gpu_build_runs_only_when_wanted_and_loaded() {
         for (want, cpu, gpu, runs_gpu) in [
@@ -1525,9 +1605,9 @@ mod tests {
         }
         // With no library loaded (the test process), the toggle changes nothing.
         let ops = |gpu| {
-            Ops::for_tone(
+            Ops::for_tone_with(
                 crate::settings::ContrastMode::LutAlpha,
-                false,
+                true,
                 Default::default(),
                 gpu,
             )

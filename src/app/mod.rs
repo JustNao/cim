@@ -1431,6 +1431,7 @@ impl CimApp {
         let cpp_dir = cpp_lib_dir(&config);
         crate::imageproc::init(cpp_dir.as_deref());
         crate::imageproc::set_force_non_u16(config.force_ops_non_u16);
+        crate::imageproc::set_gpu_operators(config.gpu_operators);
         let cpp_dir_active = config.cpp_lib_dir.clone();
         let accel_active = config.hardware_accel;
 
@@ -1718,12 +1719,7 @@ impl CimApp {
     /// loaded libraries: `imageproc::ops_active`.
     pub(super) fn ops_of(&self, i: usize) -> crate::imageproc::Ops {
         let v = self.visual(i);
-        crate::imageproc::Ops::for_tone(
-            v.contrast,
-            v.details,
-            v.tone.op_params,
-            v.tone.lut_alpha_gpu,
-        )
+        crate::imageproc::Ops::for_tone(v.contrast, v.details, v.tone.op_params)
     }
 
     /// Load any not-yet-loaded proprietary operator library from the configured
@@ -1744,12 +1740,7 @@ impl CimApp {
         }
         self.drop_all_renders();
         // Name only what this call added (`load_missing` never unloads).
-        let added = crate::imageproc::Libs {
-            lut_alpha: after.lut_alpha && !before.lut_alpha,
-            boost: after.boost && !before.boost,
-            details: after.details && !before.details,
-            lut_alpha_gpu: after.lut_alpha_gpu && !before.lut_alpha_gpu,
-        };
+        let added = after.added_since(before);
         self.status
             .set(t!("status.libs_loaded", libs = added.names()).into_owned());
     }
@@ -2452,6 +2443,9 @@ impl CimApp {
             crate::imageproc::set_force_non_u16(self.config.force_ops_non_u16);
             self.drop_all_renders();
         }
+        // Which build the operators run on is part of every pane's tone
+        // signature (`Ops::gpu`), so a flip re-renders on its own.
+        crate::imageproc::set_gpu_operators(self.config.gpu_operators);
 
         self.poll_opening();
         self.pump_decoder();

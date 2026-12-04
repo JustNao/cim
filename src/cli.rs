@@ -163,7 +163,6 @@ pub const PANE_FLAGS: &[&str] = &[
     "share-clip",
     "global-stats",
     "detail",
-    "lut-alpha-gpu",
     "show",
     "scale",
     "dai-rotate",
@@ -335,6 +334,10 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             *i += 1;
         }
+        // Retired: the operators' build is now a machine setting (Settings >
+        // GPU operators), not a pane's. Its value is skipped so an older view
+        // command still replays instead of taking `1,0` for a file to open.
+        "--lut-alpha-gpu" => *i += 1,
         "--tsync" => {
             view.tsync = next(*i).and_then(parse_details);
             *i += 1;
@@ -1733,6 +1736,12 @@ mod tests {
         assert_eq!(view.export.output.as_deref(), Some(r"D:\o u t.mp4"));
         // Text that isn't a command.
         assert!(parse_command("hello world").is_none());
+        // The retired per-pane GPU flag is skipped with its value, not taken
+        // for a file to open.
+        let (view, inputs) =
+            parse_command("cim x.tif --lut-alpha-gpu 1 --detail 1").expect("a command");
+        assert_eq!(inputs, 1);
+        assert_eq!(view.pane_flag("detail"), Some(&[true][..]));
     }
 
     /// A folder opens by what it holds: its images as one sequence, sorted by

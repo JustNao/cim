@@ -231,29 +231,36 @@ extern "C" void*       cim_lut_alpha_create_with(size_t w, size_t h,
   with two scalars (`strength`, `radius` of a placeholder unsharp mask) and three
   presets, its default (`strength = 0`) keeping plain `create`'s identity.
 
-## Optional: a GPU build of LUT_ALPHA
+## Optional: GPU builds (LUT_ALPHA, DETAILS_ENHANCED)
 
-A second library, **`libcim_lut_alpha_gpu.so`** (or `proprietary.yaml`'s
-`operators.lut_alpha.gpu_library`), may sit beside `libcim_lut_alpha.so`. It exports
-the **same** `cim_lut_alpha_*` symbols and the **same** parameters and presets; cim
-loads both (`RTLD_LOCAL`, so each binds its own symbols), keeps both for the life of
-the process — never unloading either — and each pane picks one with the **GPU**
-checkbox under LUT_ALPHA's Preset row (on by default; the last choice is remembered
-for new panes and the next start). The two builds share user presets, so their
-schemas **must** match: a GPU build whose parameters differ is refused, with a hover
-saying so. Either build alone is enough to offer LUT_ALPHA.
+An operator may come in a second, GPU build: **`libcim_lut_alpha_gpu.so`** and
+**`libcim_details_enhanced_gpu.so`** (or `proprietary.yaml`'s
+`operators.<op>.gpu_library`), beside the CPU library. A GPU build exports the
+**same** `cim_<op>_*` symbols — DETAILS_ENHANCED's two-buffer `apply` included — and
+the **same** parameters and presets; cim loads both (`RTLD_LOCAL`, so each binds its
+own symbols) and keeps both for the life of the process, never unloading either.
+
+Which one runs is **one machine-wide setting**, *Settings > Image operators > GPU
+operators when available* (on by default): while on, every operator whose GPU build is
+loaded runs it, in every pane and in the export; while off, the CPU builds run. It is
+not a per-pane choice, so a new GPU build needs no new control — only its library name
+(`imageproc::OPS`, Boost having none yet). Settings lists the GPU builds loaded beside
+the toggle. The two builds share user presets, so their schemas **must** match: a GPU
+build whose parameters differ is refused, and Settings names it with the first
+difference on hover. Either build alone is enough to offer the operator.
 
 ```c
-extern "C" int cim_lut_alpha_backend_active(void);  // optional: 0 = CPU, 1 = GPU
+extern "C" int cim_lut_alpha_backend_active(void);         // optional: 0 = CPU, 1 = GPU
+extern "C" int cim_details_enhanced_backend_active(void);  // optional: 0 = CPU, 1 = GPU
 ```
 
 A GPU build that can't use its device runs its CPU code instead and still returns
 valid handles, so cim can't tell from `create`. When the build exports
 `backend_active`, cim calls it once after the start-up warm-up below and, on `0`,
-notes "using CPU" beside the checkbox. The warm-up — one `create(64, 64)` + `apply` +
-`destroy` on a thread of its own — runs the first time any pane renders LUT_ALPHA on
-the GPU, so a cim instance that never does takes no device memory. It holds the same
-construction lock as every `create`.
+notes "using CPU" beside that build in Settings. The warm-up — one `create(64, 64)` +
+`apply` + `destroy` on a thread of its own, per operator — runs the first time any
+pane renders that operator on the GPU, so a cim instance that never does takes no
+device memory. It holds the same construction lock as every `create`.
 
 ## Building the library — cim and the shim build separately
 
