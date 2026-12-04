@@ -6,22 +6,16 @@
 //! μ / σ / Δμ / Δσ table against a reference media. The zone lives in image
 //! space, so it and its stats replicate across every pane.
 
-use super::hist_lut::{caption, draw_zone_plot, lin_log, value_labels, MUTED, PRESSED_FILL};
-use super::EditTarget;
+use super::hist_lut::{draw_zone_plot, lin_log, value_labels, MUTED, PANEL_PLOT_H};
+use super::{media_table, media_table_height, EditTarget, MediaColumns, MediaRow};
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, Axis, ZoneAxis};
 
-/// The Zone statistics window's content width.
+/// The Zone statistics window's first content width, the least it can be
+/// narrowed to, and its first height without the table.
 const ZONE_W: f32 = 344.0;
-/// Its table: the swatch and the four number columns (the name takes the
-/// rest), the gap between columns and the row's side padding.
-const COL_SWATCH: f32 = 12.0;
-const COL_NUM: [f32; 4] = [46.0, 42.0, 42.0, 42.0];
-const COL_GAP: f32 = 6.0;
-const ROW_PAD: f32 = 6.0;
-const ROW_H: f32 = 22.0;
-const ROW_HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
-const TABLE_TEXT: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
+const ZONE_MIN_W: f32 = 300.0;
+const ZONE_DEFAULT_H: f32 = 240.0;
 /// The chip: `rgba(14,14,14,.82)`, its text.
 const CHIP_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 209);
 const CHIP_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
@@ -356,17 +350,46 @@ impl CimApp {
             frame = reference.map_or(self.shared_frame, |i| self.frame_disp(i)) + 1,
         );
 
+        let table: Vec<MediaRow> = rows
+            .iter()
+            .map(|r| {
+                let selected = Some(r.idx) == reference;
+                MediaRow {
+                    idx: r.idx,
+                    name: r.name.clone(),
+                    color: r.color,
+                    cells: zone_cells(r.stats, selected, ref_stats),
+                    selected,
+                }
+            })
+            .collect();
+        let cols = MediaColumns {
+            heads: [
+                t!("zone.mu").into_owned(),
+                t!("zone.sigma").into_owned(),
+                t!("zone.dmu").into_owned(),
+                t!("zone.dsigma").into_owned(),
+            ],
+            widths: [46.0, 42.0, 42.0, 42.0],
+            muted_from: 2,
+        };
+        let table_h = media_table_height(table.len());
+
         let mut open = true;
         let mut log = self.zone_log;
         let mut pick = None;
+        // Resizable both ways: the width goes to the names (ellipsized to fit)
+        // and the plot, extra height to the plot.
         egui::Window::new(t!("zone.title"))
             .id(Id::new("zone_stats"))
             .default_pos(window_pos(ctx, ZONE_W))
             .scroll(false)
-            .resizable(false)
+            .resizable(true)
             .default_width(ZONE_W)
+            .default_height(ZONE_DEFAULT_H + table_h)
+            .min_width(ZONE_MIN_W)
             .show_closable(ctx, &mut open, |ui| {
-                ui.set_width(ZONE_W);
+                let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(
                     egui::RichText::new(extent)
@@ -408,9 +431,11 @@ impl CimApp {
                         series.iter().map(|(c, b)| (*c, b.as_slice())).collect();
                     match &axis {
                         Some(axis) => {
-                            draw_zone_plot(ui, ZONE_W, axis, &refs, log, integer);
+                            // Labels (13 + 4), then 10 to the table.
+                            let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
+                            draw_zone_plot(ui, Vec2::new(w, plot_h), axis, &refs, log, integer);
                             let dax = Axis::new(axis.min, axis.max).drawable();
-                            value_labels(ui, ZONE_W, dax, 5, |v| fmt_value(v, integer));
+                            value_labels(ui, w, dax, 5, |v| fmt_value(v, integer));
                         }
                         None => {
                             ui.label(egui::RichText::new(t!("lut.no_data")).color(MUTED));
@@ -419,17 +444,7 @@ impl CimApp {
                 });
 
                 // ---- Table ------------------------------------------------
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    zone_table_header(ui);
-                    for row in &rows {
-                        let is_ref = Some(row.idx) == reference;
-                        let cells = zone_cells(row.stats, is_ref, ref_stats);
-                        if zone_table_row(ui, row, is_ref, &cells).clicked() {
-                            pick = Some(row.idx);
-                        }
-                    }
-                });
+                pick = media_table(ui, w, &cols, &table);
             });
         self.zone_log = log;
         if !open {
@@ -461,99 +476,4 @@ fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [Stri
         dm,
         ds,
     ]
-}
-
-/// The table's column x ranges inside a row `rect`: swatch, name, then the
-/// four numbers.
-fn zone_columns(rect: Rect) -> (Rect, Rect, [Rect; 4]) {
-    let inner = rect.shrink2(Vec2::new(ROW_PAD, 0.0));
-    let mut right = inner.right();
-    let mut nums = [Rect::NOTHING; 4];
-    for k in (0..4).rev() {
-        let left = right - COL_NUM[k];
-        nums[k] = Rect::from_x_y_ranges(left..=right, inner.y_range());
-        right = left - COL_GAP;
-    }
-    let swatch = Rect::from_x_y_ranges(inner.left()..=inner.left() + COL_SWATCH, inner.y_range());
-    let name = Rect::from_x_y_ranges(swatch.right() + COL_GAP..=right, inner.y_range());
-    (swatch, name, nums)
-}
-
-/// The table's header row: `MEDIA` as a caption, the Greek letters as they
-/// are (an uppercase style would turn μ / σ into Μ / Σ).
-fn zone_table_header(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ZONE_W, 16.0), Sense::hover());
-    let (_, name, nums) = zone_columns(rect);
-    let p = ui.painter();
-    let media = caption(t!("zone.media")).text().to_owned();
-    p.text(
-        Pos2::new(name.left(), rect.bottom()),
-        Align2::LEFT_BOTTOM,
-        media,
-        FontId::proportional(10.0),
-        MUTED,
-    );
-    let heads = [
-        t!("zone.mu"),
-        t!("zone.sigma"),
-        t!("zone.dmu"),
-        t!("zone.dsigma"),
-    ];
-    for (r, h) in nums.iter().zip(heads) {
-        p.text(
-            Pos2::new(r.right(), rect.bottom()),
-            Align2::RIGHT_BOTTOM,
-            h,
-            FontId::proportional(12.0),
-            MUTED,
-        );
-    }
-}
-
-/// One media's row: its colour, its name (ellipsized) and `cells`.
-/// Clickable; the reference row is highlighted.
-fn zone_table_row(
-    ui: &mut egui::Ui,
-    row: &ZoneRow,
-    is_ref: bool,
-    cells: &[String; 4],
-) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ZONE_W, ROW_H), Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let p = ui.painter();
-    if is_ref {
-        p.rect_filled(rect, 0.0, PRESSED_FILL);
-    } else if resp.hovered() {
-        p.rect_filled(rect, 0.0, ROW_HOVER);
-    }
-    let (swatch, name, nums) = zone_columns(rect);
-    p.rect_filled(
-        Rect::from_center_size(
-            Pos2::new(swatch.left() + 5.0, swatch.center().y),
-            Vec2::new(10.0, 3.0),
-        ),
-        0.0,
-        row.color,
-    );
-    let mut job = egui::text::LayoutJob::single_section(
-        row.name.clone(),
-        egui::TextFormat::simple(FontId::proportional(12.0), TABLE_TEXT),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
-    let galley = ui.fonts(|f| f.layout_job(job));
-    p.galley(
-        Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
-        galley,
-        TABLE_TEXT,
-    );
-    for (k, (r, text)) in nums.iter().zip(cells).enumerate() {
-        p.text(
-            Pos2::new(r.right(), r.center().y),
-            Align2::RIGHT_CENTER,
-            text,
-            FontId::monospace(12.0),
-            if k < 2 { TABLE_TEXT } else { MUTED },
-        );
-    }
-    resp
 }

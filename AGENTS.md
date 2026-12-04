@@ -188,6 +188,8 @@ src/
       op_params_panel.rs  The operator-parameters panel docked beside it (§7).
       hist_lut.rs    The panel's Histogram section + the docked LUT editor (§9).
       region_stats.rs   Right-drag stats zone: per-pane chip + Zone statistics window.
+      compare.rs        The media-comparison table + line plot (Zone statistics,
+                        Line profile).
       line_profile.rs   Shift+right-drag profile line overlay.
       compute_ui.rs     In-pane Compute controls.
     preview.rs   Timeline hover preview: which pane/frame, the substituted tone,
@@ -2108,7 +2110,10 @@ background, grid and peak markers, one plain line per media normalised to its ow
 every media binned on one shared `histo::ZoneAxis` (the union of their zone extents; one
 bin per value on a narrow integer span), hover = the line closest to the cursor's height
 (`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
-table (one row per shown, non-mask media covering the zone). **The reference is
+table (one row per shown, non-mask media covering the zone; `canvas/compare.rs`'s
+`media_table`, shared with the Line profile). The window resizes both ways: the width
+goes to the media names (ellipsized to the room left) and the plot, extra height to the
+plot. **The reference is
 `current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so
 selecting a pane any other way moves it too; with no row for `current` the first row
 stands in. The per-media zone histograms (`zone_hist`, keyed on
@@ -2187,17 +2192,17 @@ legend entry; colour stays keyed on pane index so a media keeps its colour regar
 of which others are hidden) (`FrameData::intensity_at` — mono
 value or mean of R/G/B) sampled along the line (`line_samples`, one point per line pixel,
 `NaN`/break where a pane's frame doesn't cover it): **position on the x axis, value on the
-y axis**, default range the samples' **min/max**. One coloured polyline per media
-(`series_color`), value/position **ticks** (`nice_ticks`), and a **legend** of each media
-name + colour underneath. **Hover readout:** while the pointer is over the plot a
-full-span **crosshair** in the axis colour follows it, **snapped to a plotted sample** —
-the cursor's x picks the sample index, and the series whose value there is nearest the
-cursor's y wins (marked with a dot in its own colour; an all-NaN stretch has nothing to
-snap to, so the crosshair just follows the cursor there). Each arm is labelled with its
-value where it meets its axis (`label_box`, boxed so it stays legible over the tick
-labels), and the hovered position is stored in `CimApp.line_hover` (distance along the
-line, in line pixels) so **every pane** echoes it as a **green dot** on the line itself
-(`draw_line_overlay`, `LINE_HOVER_COL`). Leaving the plot clears it (`draw_profile`
+y axis**, the y range spanning the samples exactly with the true **min / max** labelled at
+its ends and `nice_ticks` between. It shares the Zone statistics window's theme and
+parts (`canvas/compare.rs`): `draw_line_plot` (the histogram's background, grid, cursor
+line and tooltip; one line per media in its `media_color`, broken at NaN; the hover
+snaps to a sample, picks the line nearest the cursor's height — `histo::closest_series` —
+and shows a dot and a `value · position` tooltip), then `media_table` with each media's
+μ / σ / min / max along the line (a row click selects the media), then **Clear line**.
+Above the plot, the line's length and ends. The window resizes both ways: the plot
+takes the height, the names the width. The hovered position is stored in
+`CimApp.line_hover` (distance along the line, in line pixels) so **every pane** echoes it
+as a **green dot** on the line itself (`draw_line_overlay`, `LINE_HOVER_COL`). Leaving the plot clears it (`draw_profile`
 resets `line_hover` each frame and only re-sets it while hovered); since the panes draw
 *before* the window, a changed hover asks for one more repaint so the dot doesn't lag.
 

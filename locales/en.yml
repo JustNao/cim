@@ -299,7 +299,8 @@ zone.tip: "%{value} · %{count} px"
 preview.linear: linear (operators off)
 profile.title: Line profile
 profile.clear_line: Clear line
-profile.position_axis: position (px)
+profile.extent: "%{length} px from (%{ax}, %{ay}) to (%{bx}, %{by})"
+profile.tip: "%{value} · %{pos} px"
 
 # ---- Compute panes ---------------------------------------------------------
 compute.new: New compute

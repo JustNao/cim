@@ -1,0 +1,297 @@
+//! What the windows comparing media share — **Zone statistics**
+//! (`region_stats.rs`) and **Line profile** (`app/profile.rs`): the media table
+//! (a colour swatch, the name ellipsized to the room the window leaves, four
+//! number columns; a row click selects the media) and the themed line plot of
+//! values along a position axis. The plot theme itself (background, grid,
+//! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
+
+use super::hist_lut::{caption, paint_series_tip, BG, CURSOR, GRID, MUTED, PRESSED_FILL};
+use crate::app::profile::{fmt_tick, nice_ticks};
+use crate::app::*;
+use crate::histo::{self, fmt_value};
+
+const COL_SWATCH: f32 = 12.0;
+const COL_GAP: f32 = 6.0;
+const ROW_PAD: f32 = 6.0;
+const ROW_H: f32 = 22.0;
+const HEAD_H: f32 = 16.0;
+/// Space between rows.
+const ROW_GAP: f32 = 2.0;
+const ROW_HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
+const TABLE_TEXT: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
+
+/// One media's row of a comparison table.
+pub(in crate::app) struct MediaRow {
+    pub idx: usize,
+    pub name: String,
+    pub color: Color32,
+    pub cells: [String; 4],
+    /// Highlighted: the selected media (the Zone statistics reference).
+    pub selected: bool,
+}
+
+/// A comparison table's columns: the four number headers, their widths, and
+/// from which one on the numbers are muted (the deltas).
+pub(in crate::app) struct MediaColumns {
+    pub heads: [String; 4],
+    pub widths: [f32; 4],
+    pub muted_from: usize,
+}
+
+/// The height [`media_table`] takes for `rows` rows.
+pub(in crate::app) fn media_table_height(rows: usize) -> f32 {
+    HEAD_H + rows as f32 * (ROW_H + ROW_GAP)
+}
+
+/// The table, `w` wide: a header (`MEDIA` as a caption, the number headers
+/// as they are — an uppercase style would turn μ / σ into Μ / Σ), then one
+/// clickable row per media. Names are ellipsized to the width left once the
+/// numbers are placed, so widening the window shows more of them. Returns the
+/// clicked row's media.
+pub(in crate::app) fn media_table(
+    ui: &mut egui::Ui,
+    w: f32,
+    cols: &MediaColumns,
+    rows: &[MediaRow],
+) -> Option<usize> {
+    let mut clicked = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, HEAD_H - ROW_GAP), Sense::hover());
+        let (_, name, nums) = columns(rect, &cols.widths);
+        let p = ui.painter();
+        p.text(
+            Pos2::new(name.left(), rect.bottom()),
+            Align2::LEFT_BOTTOM,
+            caption(t!("zone.media")).text(),
+            FontId::proportional(10.0),
+            MUTED,
+        );
+        for (r, h) in nums.iter().zip(&cols.heads) {
+            p.text(
+                Pos2::new(r.right(), rect.bottom()),
+                Align2::RIGHT_BOTTOM,
+                h,
+                FontId::proportional(12.0),
+                MUTED,
+            );
+        }
+        for row in rows {
+            if table_row(ui, w, cols, row).clicked() {
+                clicked = Some(row.idx);
+            }
+        }
+    });
+    clicked
+}
+
+/// A row `rect`'s columns: swatch, name (what is left), the four numbers.
+fn columns(rect: Rect, widths: &[f32; 4]) -> (Rect, Rect, [Rect; 4]) {
+    let inner = rect.shrink2(Vec2::new(ROW_PAD, 0.0));
+    let mut right = inner.right();
+    let mut nums = [Rect::NOTHING; 4];
+    for k in (0..4).rev() {
+        let left = right - widths[k];
+        nums[k] = Rect::from_x_y_ranges(left..=right, inner.y_range());
+        right = left - COL_GAP;
+    }
+    let swatch = Rect::from_x_y_ranges(inner.left()..=inner.left() + COL_SWATCH, inner.y_range());
+    let name = Rect::from_x_y_ranges(swatch.right() + COL_GAP..=right, inner.y_range());
+    (swatch, name, nums)
+}
+
+fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    if row.selected {
+        p.rect_filled(rect, 0.0, PRESSED_FILL);
+    } else if resp.hovered() {
+        p.rect_filled(rect, 0.0, ROW_HOVER);
+    }
+    let (swatch, name, nums) = columns(rect, &cols.widths);
+    p.rect_filled(
+        Rect::from_center_size(
+            Pos2::new(swatch.left() + 5.0, swatch.center().y),
+            Vec2::new(10.0, 3.0),
+        ),
+        0.0,
+        row.color,
+    );
+    let mut job = egui::text::LayoutJob::single_section(
+        row.name.clone(),
+        egui::TextFormat::simple(FontId::proportional(12.0), TABLE_TEXT),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
+    let galley = ui.fonts(|f| f.layout_job(job));
+    p.galley(
+        Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
+        galley,
+        TABLE_TEXT,
+    );
+    for (k, (r, text)) in nums.iter().zip(&row.cells).enumerate() {
+        p.text(
+            Pos2::new(r.right(), r.center().y),
+            Align2::RIGHT_CENTER,
+            text,
+            FontId::monospace(12.0),
+            if k < cols.muted_from {
+                TABLE_TEXT
+            } else {
+                MUTED
+            },
+        );
+    }
+    resp
+}
+
+/// Room for the value labels left of the line plot, and the positions under it.
+const Y_LABELS_W: f32 = 56.0;
+const X_LABELS_H: f32 = 16.0;
+/// Headroom above the plot's top value.
+const TOP_PAD: f32 = 6.0;
+/// The exact extremes' labels, brighter than the ticks'.
+const EXTREME: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
+
+/// A line plot of each media's values along a position axis (`0..=x_max`),
+/// in the histogram's theme: one line per `series` entry (`(colour, values)`,
+/// evenly spaced, broken at NaN), the y axis spanning every finite value
+/// exactly, its ends labelled with the true min / max and nice ticks between.
+/// The hover snaps to a sample, draws the cursor line and, on the line nearest
+/// the cursor's height, a dot and a `value · position` tooltip. Returns the
+/// hovered position, if any.
+pub(in crate::app) fn draw_line_plot(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    series: &[(Color32, &[f32])],
+    x_max: f32,
+) -> Option<f32> {
+    let (outer, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let plot = Rect::from_min_max(
+        outer.min + Vec2::new(Y_LABELS_W, TOP_PAD),
+        outer.max - Vec2::new(0.0, X_LABELS_H),
+    );
+    if !plot.is_positive() {
+        return None;
+    }
+    let painter = ui.painter_at(outer);
+    painter.rect_filled(plot, 0.0, BG);
+
+    let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
+    for v in series.iter().flat_map(|(_, v)| v.iter()) {
+        if v.is_finite() {
+            ymin = ymin.min(*v);
+            ymax = ymax.max(*v);
+        }
+    }
+    let has_data = ymin <= ymax;
+    if ymax <= ymin {
+        // No data (the ±∞ seeds survive; never NaN), or a flat line: a unit
+        // span from it.
+        let c = if has_data { ymin } else { 0.0 };
+        (ymin, ymax) = (c, c + 1.0);
+    }
+    let x_max = x_max.max(1e-3);
+    let sx = |x: f32| plot.left() + x / x_max * plot.width();
+    let sy = |y: f32| plot.bottom() - (y - ymin) / (ymax - ymin) * plot.height();
+    let font = FontId::monospace(10.0);
+    let grid = Stroke::new(1.0_f32, GRID);
+
+    // Values: nice ticks between the exact ends, which carry min / max.
+    let yt = nice_ticks(ymin as f64, ymax as f64, 5);
+    for v in yt.values.iter().map(|&v| v as f32) {
+        let y = sy(v);
+        if !(plot.top() + 10.0..=plot.bottom() - 10.0).contains(&y) {
+            continue;
+        }
+        painter.hline(plot.x_range(), y, grid);
+        painter.text(
+            Pos2::new(plot.left() - 6.0, y),
+            Align2::RIGHT_CENTER,
+            fmt_tick(v as f64, yt.step),
+            font.clone(),
+            MUTED,
+        );
+    }
+    if has_data {
+        for (tag, v, y) in [
+            (t!("stats.min"), ymin, plot.bottom()),
+            (t!("stats.max"), ymax, plot.top()),
+        ] {
+            painter.hline(plot.x_range(), y, grid);
+            painter.text(
+                Pos2::new(plot.left() - 6.0, y),
+                Align2::RIGHT_CENTER,
+                format!("{tag} {}", fmt_value(v, v.fract() == 0.0)),
+                font.clone(),
+                EXTREME,
+            );
+        }
+    }
+    // Positions along the line.
+    let xt = nice_ticks(0.0, x_max as f64, 6);
+    for v in xt.values.iter().map(|&v| v as f32) {
+        if !(0.0..=x_max).contains(&v) {
+            continue;
+        }
+        let x = sx(v);
+        painter.vline(x, plot.y_range(), grid);
+        let align = if v == 0.0 {
+            Align2::LEFT_TOP
+        } else {
+            Align2::CENTER_TOP
+        };
+        painter.text(
+            Pos2::new(x, plot.bottom() + 3.0),
+            align,
+            fmt_tick(v as f64, xt.step),
+            font.clone(),
+            MUTED,
+        );
+    }
+
+    let x_of = |k: usize, n: usize| sx(k as f32 / (n - 1).max(1) as f32 * x_max);
+    for (col, vals) in series {
+        let mut run: Vec<Pos2> = Vec::new();
+        let stroke = Stroke::new(1.4_f32, *col);
+        for (k, &v) in vals.iter().enumerate() {
+            if v.is_finite() {
+                run.push(Pos2::new(x_of(k, vals.len()), sy(v)));
+            } else if !run.is_empty() {
+                painter.add(egui::Shape::line(std::mem::take(&mut run), stroke));
+            }
+        }
+        if run.len() >= 2 {
+            painter.add(egui::Shape::line(run, stroke));
+        }
+    }
+
+    let pos = resp.hover_pos().filter(|p| plot.contains(*p))?;
+    let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+    if n < 2 {
+        return Some((pos.x - plot.left()) / plot.width() * x_max);
+    }
+    let k = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
+        .round()
+        .clamp(0.0, (n - 1) as f32) as usize;
+    let xv = k as f32 / (n - 1) as f32 * x_max;
+    let x = sx(xv);
+    painter.vline(x, plot.y_range(), Stroke::new(1.0_f32, CURSOR));
+    let ys: Vec<Option<f32>> = series
+        .iter()
+        .map(|(_, v)| v.get(k).filter(|v| v.is_finite()).map(|&v| sy(v)))
+        .collect();
+    if let Some(s) = histo::closest_series(&ys, pos.y) {
+        let (col, vals) = series[s];
+        let v = vals[k];
+        let dot = Pos2::new(x, sy(v));
+        painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
+        let text = t!(
+            "profile.tip",
+            value = fmt_value(v, v.fract() == 0.0),
+            pos = fmt_tick(xv as f64, xt.step / 10.0),
+        );
+        paint_series_tip(ui, plot, dot, col, text.into_owned());
+    }
+    Some(xv)
+}
