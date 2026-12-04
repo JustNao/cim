@@ -402,11 +402,18 @@ impl<V> RegionCache<V> {
     /// entry, every pane missed every frame, and — since regions gate the
     /// lock-step commit — playback stopped dead.
     ///
+    /// The value handed back must also have been unused for
+    /// [`TEXTURE_REUSE_AFTER`] updates before `clock` (its tick is its last
+    /// use): during playback the stale region is the one drawn a frame ago,
+    /// and writing into a texture the driver may still be drawing from makes
+    /// the write wait for it. Too recent, it is retired all the same and the
+    /// caller allocates.
+    ///
     /// Scans the whole key set. Deliberately: the map holds tens of entries in
     /// practice (a pane's pan trail, bounded by [`REGION_CACHE_BYTES`]), and a
     /// per-pane index would be a second structure to keep consistent with the
     /// LRU for a scan that has never shown up in a profile.
-    fn retire_stale(&mut self, key: &RegionKey, protect: &[RegionKey]) -> Option<V> {
+    fn retire_stale(&mut self, key: &RegionKey, protect: &[RegionKey], clock: u64) -> Option<V> {
         let stale: Vec<RegionKey> = self
             .map
             .keys()
@@ -420,7 +427,8 @@ impl<V> RegionCache<V> {
             if let Some((v, tick)) = self.map.remove(&k) {
                 self.lru.remove(&(tick, k));
                 self.bytes -= k.bytes();
-                if reclaimed.is_none() && k.dims == key.dims {
+                if reclaimed.is_none() && k.dims == key.dims && tick + TEXTURE_REUSE_AFTER <= clock
+                {
                     reclaimed = Some(v);
                 }
             }
@@ -493,10 +501,16 @@ impl RegionCache<TextureHandle> {
         clock: u64,
         protect: &[RegionKey],
     ) {
-        let existing = self.map.get(&key).map(|(h, _)| h.clone());
+        // The entry already at `key` only when it isn't one being drawn
+        // (`retire_stale` says why).
+        let existing = self
+            .map
+            .get(&key)
+            .filter(|(_, tick)| tick + TEXTURE_REUSE_AFTER <= clock)
+            .map(|(h, _)| h.clone());
         // Always retire, whether or not the handle is reusable, so the pane
         // keeps at most its current frame's regions while playing.
-        let stale = self.retire_stale(&key, protect);
+        let stale = self.retire_stale(&key, protect, clock);
         let recycled = existing
             .filter(|h| h.size() == img.size)
             .or_else(|| stale.filter(|h| h.size() == img.size));
@@ -999,7 +1013,7 @@ mod tests {
         for pane in 0..6u64 {
             let k = key(pane, 100, 0);
             assert!(
-                cache.retire_stale(&k, &[]).is_none(),
+                cache.retire_stale(&k, &[], 100).is_none(),
                 "pane {pane} retired something"
             );
             cache.insert_value(k, pane as u32, 10);
@@ -1017,7 +1031,7 @@ mod tests {
         // that trail *is* the pan-back cache.
         for (n, origin) in [256usize, 512, 768].iter().enumerate() {
             let k = key(0, 100, *origin);
-            assert!(cache.retire_stale(&k, &[]).is_none());
+            assert!(cache.retire_stale(&k, &[], 100).is_none());
             cache.insert_value(k, 90 + n as u32, 11);
         }
         assert_eq!(cache.get(&key(0, 100, 512)), Some(&91));
@@ -1027,7 +1041,7 @@ mod tests {
         // handed back to recycle), every other pane is untouched.
         let next = key(0, 101, 0);
         assert!(
-            cache.retire_stale(&next, &[]).is_some(),
+            cache.retire_stale(&next, &[], 100).is_some(),
             "a same-sized value should be reclaimable"
         );
         cache.insert_value(next, 42, 12);
@@ -1042,8 +1056,15 @@ mod tests {
 
         // A tone change retires the pane's regions just as a frame change does.
         let toned = RegionKey { sig: 8, ..next };
-        assert!(cache.retire_stale(&toned, &[]).is_some());
+        assert!(cache.retire_stale(&toned, &[], 100).is_some());
         assert!(cache.get(&next).is_none());
+
+        // A region used too recently is retired but not handed back to write
+        // into: the driver may still be drawing from it.
+        cache.insert_value(toned, 7, 99);
+        let again = RegionKey { sig: 9, ..toned };
+        assert!(cache.retire_stale(&again, &[], 100).is_none());
+        assert!(cache.get(&toned).is_none(), "retired all the same");
     }
 
     /// A region a pane is showing survives both retirement and eviction. This
@@ -1068,7 +1089,7 @@ mod tests {
         let shown = [key(10)];
 
         // The next frame's region lands before the commit: the shown one stays.
-        assert!(cache.retire_stale(&key(11), &shown).is_none());
+        assert!(cache.retire_stale(&key(11), &shown, 100).is_none());
         cache.insert_value(key(11), 11, 2);
         assert_eq!(cache.get(&key(10)), Some(&10), "shown region was retired");
         assert_eq!(cache.get(&key(11)), Some(&11));
@@ -1085,7 +1106,7 @@ mod tests {
         // Once the commit moves on, the old one is retired normally.
         let shown = [key(11)];
         cache.insert_value(key(11), 11, 3);
-        assert!(cache.retire_stale(&key(11), &shown).is_some());
+        assert!(cache.retire_stale(&key(11), &shown, 100).is_some());
         assert!(cache.get(&key(10)).is_none());
     }
 

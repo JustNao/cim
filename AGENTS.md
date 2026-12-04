@@ -761,9 +761,17 @@ a texture of the same **`TexKey`** — frame, tone signature, step — on screen
 reused, including one `render_ahead` rendered earlier, §7.4), or off-thread for a heavy one
 (staged via `pump_render`). Only when **all** shown panes report ready does the commit loop
 move each pane's staged texture of exactly that key to `front` (the spent front goes back
-among the staged, where the next render writes into its handle — no per-frame allocation;
-`PaneTex::spare` hands out only a texture nothing wants, as of this update *or* the last,
-and `trim` drops the rest past one spare). `pane_texture(idx)` (read by drawing) returns
+among the staged, stamped with the update it left the screen, `CachedTex::retired`; later
+renders write into its handle rather than allocating — `PaneTex::spare` hands out only a
+texture nothing wants, as of this update *or* the last, **and off screen for
+`TEXTURE_REUSE_AFTER` (3) updates**, oldest first, else the caller allocates; `trim` keeps the
+most recently retired `SPARE_TEXTURES` (3, within `SPARE_BYTES` = 64 MiB per pane) as that
+rotation). **Why the age rule:** egui re-specifies the whole texture on every write
+(`glTexImage2D`), and a driver that queues frames ahead — or a VNC server reading the last
+one back — may still be drawing from a texture shown a frame ago; the write then *waits* for
+it. Measured: paint ~12 ms after an update that uploaded barely 2 MiB, ~4 ms after one that
+uploaded nothing. Freeing a texture still in use is deferred by the driver, so allocating
+fresh never stalls. `pane_texture(idx)` (read by drawing) returns
 the committed `front`, falling back to a staged one only before the first commit so a pane
 isn't blank while its siblings load. **No spinner:** a pane holds
 its last committed frame until the group flips. The single-pane render pipeline: bounds →
@@ -902,10 +910,11 @@ ahead (§7.4) are queued besides, bounded by the depth.
 **Cache**: `RegionCache` on `CimApp` — the `SeqCache` idiom (`BTreeSet<(tick, key)>` LRU +
 byte accounting over `CimApp.clock`), 256 MiB of texture bytes. Keys carry the **pane id**, and
 every insert first `retire_stale`s that pane's entries for a *different frame or tone*, handing
-one back to recycle its texture handle. That single rule covers both regimes: paused, the frame
-and tone hold still so a pane's regions at other origins accumulate and *are* the pan-back
-cache; playing, each frame supersedes the last, so the cache stays small and a pane writes into
-a live texture instead of allocating one per frame (the reason `set_cached_tex` reuses handles).
+one back to recycle its texture handle — only one unused for `TEXTURE_REUSE_AFTER` updates
+(its tick), for the same driver-stall reason as the base textures (§7); a more recent one is
+retired all the same and a texture allocated. That single rule covers both regimes: paused, the
+frame and tone hold still so a pane's regions at other origins accumulate and *are* the pan-back
+cache; playing, each frame supersedes the last, so the cache stays small.
 **Do not "recycle the LRU entry" instead** — that let each pane's insert evict the *previous
 pane's* region, so a multi-pane grid held one entry total, every pane missed every frame and,
 since regions gate the commit, playback stopped dead (`insert_retires_only_the_pane_s_own_stale_regions`).
