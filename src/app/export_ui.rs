@@ -438,7 +438,6 @@ impl CimApp {
             }
             // The operators' construction parameters, as the view builds them.
             pane.op_params = t.op_params;
-            pane.lut_alpha_gpu = t.lut_alpha_gpu;
         }
         // Same region the live bounds are computed over (export crop → stats
         // region → none), so a region-pinned tone survives the export.

@@ -156,5 +156,9 @@ CIM_EXPORT void* cim_details_enhanced_create_with(std::size_t width, std::size_t
                                                   const std::size_t* counts,
                                                   std::size_t nparams, const double* values,
                                                   std::size_t n);
+// Optional, exported by a GPU build (libcim_details_enhanced_gpu.so — same
+// symbols, `apply` signature and parameters as the CPU build). Same contract
+// as cim_lut_alpha_backend_active: 0 = CPU, 1 = GPU.
+CIM_EXPORT int cim_details_enhanced_backend_active(void);
 
 } // extern "C"

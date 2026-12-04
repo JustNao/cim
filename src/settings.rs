@@ -475,7 +475,7 @@ impl Default for ClipOptions {
 /// Per-pane tone options. Extend by growing this struct and reading it in
 /// `stage`/`tone_bounds`/`tone_sig`/`view_command`/`export_pane`. (LUT_ALPHA and
 /// Boost take only their construction parameters, `op_params`.)
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Default)]
 pub struct ToneOptions {
     pub clip: ClipOptions,
     /// Lock this pane's display bounds to the **Control** media's `[lo, hi]`
@@ -504,23 +504,6 @@ pub struct ToneOptions {
     /// beside the tone (`op_params`): `None` per operator = the library's own
     /// default preset. Only read by LUT_ALPHA / Boost.
     pub op_params: crate::op_params::OpParamSel,
-    /// Run LUT_ALPHA's **GPU** build when it is loaded (on by default). Only
-    /// read by LUT_ALPHA; `Ops::for_tone` resolves it against what is loaded.
-    pub lut_alpha_gpu: bool,
-}
-
-impl Default for ToneOptions {
-    fn default() -> Self {
-        ToneOptions {
-            clip: ClipOptions::default(),
-            share_clip: false,
-            global: false,
-            palette: crate::palette::Palette::default(),
-            curve: None,
-            op_params: crate::op_params::OpParamSel::default(),
-            lut_alpha_gpu: true,
-        }
-    }
 }
 
 /// Grid columns before wrapping, by default — also what the view command
@@ -600,10 +583,12 @@ pub struct Config {
     /// `uint16`. On by default (see `crate::imageproc::accepts`).
     #[serde(default = "default_true")]
     pub force_ops_non_u16: bool,
-    /// The LUT_ALPHA build last chosen with a pane's GPU toggle (on by default):
-    /// what new panes start on, so the choice survives a restart.
-    #[serde(default = "default_true")]
-    pub lut_alpha_gpu: bool,
+    /// Run an operator's GPU build when one is loaded, else its CPU build (on
+    /// by default). One setting for every operator that has a GPU build —
+    /// mirrored into `crate::imageproc::set_gpu_operators`. Read from the
+    /// retired per-pane LUT_ALPHA choice's key, so that choice carries over.
+    #[serde(default = "default_true", alias = "lut_alpha_gpu")]
+    pub gpu_operators: bool,
     /// Build a pane's display pixels on the GPU when the machine has a hardware
     /// adapter (see `crate::gpu`). **Off by default:** the CPU path is what every
     /// run used before this existed, it is the one tested on every machine, and
@@ -697,7 +682,7 @@ impl Default for Config {
             adaptive_render: true,
             cpp_lib_dir: String::new(),
             force_ops_non_u16: true,
-            lut_alpha_gpu: true,
+            gpu_operators: true,
             hardware_accel: false,
             export: ExportSettings::default(),
             lut_editor: false,

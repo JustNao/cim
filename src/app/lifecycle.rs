@@ -479,11 +479,7 @@ impl CimApp {
                     .join(",")
             };
             for flag in PANE_FLAGS {
-                let emit = match flag.emit {
-                    Emit::Unless(default) => (0..n).any(|i| (flag.get)(self, i) != default),
-                    Emit::When(when) => when(self),
-                };
-                if emit {
+                if (0..n).any(|i| (flag.get)(self, i) != flag.default) {
                     parts.push(format!(
                         "--{} {}",
                         flag.name,
@@ -724,8 +720,6 @@ impl CimApp {
         // 8-bit displays 1:1, so clip defaults off (a plain identity map).
         let mut visual = Visual::default();
         visual.tone.clip.enabled = media.hi_depth();
-        // The LUT_ALPHA build last chosen in the Transformations panel.
-        visual.tone.lut_alpha_gpu = self.config.lut_alpha_gpu;
         // Transformations sync is on by default; the first opened media seeds the
         // shared set (so its depth-appropriate tone becomes the group default).
         if self.panes.is_empty() {
@@ -1047,14 +1041,6 @@ pub(super) fn quote_arg(s: &str) -> String {
     }
 }
 
-/// When a per-pane flag is worth writing into the view command.
-pub(super) enum Emit {
-    /// When some pane differs from this default.
-    Unless(bool),
-    /// When this says so (whatever the values).
-    When(fn(&CimApp) -> bool),
-}
-
 /// A per-pane on/off view flag (`--NAME 1,0,…`, [`cli::PANE_FLAGS`]): what it
 /// reads and sets, and how it replays. One row per flag drives the parse, the
 /// apply and the view command alike — including the rule that replaying a
@@ -1068,7 +1054,9 @@ pub(super) struct PaneFlag {
     pub get: fn(&CimApp, usize) -> bool,
     /// Replay: set the pane's own value.
     pub set: fn(&mut Pane, bool),
-    emit: Emit,
+    /// The flag is written into the view command only when some pane differs
+    /// from this.
+    default: bool,
 }
 
 /// The table, for tests that walk it.
@@ -1084,46 +1072,35 @@ const PANE_FLAGS: &[PaneFlag] = &[
         tone: true,
         get: |a, i| a.visual(i).tone.share_clip,
         set: |p, v| p.visual.tone.share_clip = v,
-        emit: Emit::Unless(false),
+        default: false,
     },
     PaneFlag {
         name: "global-stats",
         tone: true,
         get: |a, i| a.visual(i).tone.global,
         set: |p, v| p.visual.tone.global = v,
-        emit: Emit::Unless(false),
+        default: false,
     },
     PaneFlag {
         name: "detail",
         tone: true,
         get: |a, i| a.visual(i).details,
         set: |p, v| p.visual.details = v,
-        emit: Emit::Unless(false),
-    },
-    // The LUT_ALPHA build: its default is the replaying machine's own last
-    // choice, so it is stated whenever a pane runs LUT_ALPHA.
-    PaneFlag {
-        name: "lut-alpha-gpu",
-        tone: true,
-        get: |a, i| a.visual(i).tone.lut_alpha_gpu,
-        set: |p, v| p.visual.tone.lut_alpha_gpu = v,
-        emit: Emit::When(|a| {
-            (0..a.panes.len()).any(|i| a.visual(i).contrast == ContrastMode::LutAlpha)
-        }),
+        default: false,
     },
     PaneFlag {
         name: "show",
         tone: false,
         get: |a, i| a.panes[i].visible,
         set: |p, v| p.visible = v,
-        emit: Emit::Unless(true),
+        default: true,
     },
     PaneFlag {
         name: "scale",
         tone: false,
         get: |a, i| a.panes[i].scale,
         set: |p, v| p.scale = v,
-        emit: Emit::Unless(false),
+        default: false,
     },
     // Not part of the Geometry sync (the DAI is the media's own). On by
     // default, and the DAI is found afresh by the replay.
@@ -1132,7 +1109,7 @@ const PANE_FLAGS: &[PaneFlag] = &[
         tone: false,
         get: |a, i| a.panes[i].dai_rotate,
         set: |p, v| p.dai_rotate = v,
-        emit: Emit::Unless(true),
+        default: true,
     },
 ];
 

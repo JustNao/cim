@@ -143,11 +143,8 @@ transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géom
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Rehaussement / netteté
-transform.gpu: GPU
-transform.gpu_hover: Exécuter cet opérateur sur la carte graphique — bien plus rapide. Son résultat peut différer très légèrement de celui du CPU.
-transform.gpu_missing: Bibliothèque GPU de l'opérateur introuvable
 transform.gpu_mismatch: |-
-  Les paramètres de la bibliothèque GPU diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée.
+  Les paramètres de la bibliothèque GPU de %{op} diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée.
   %{what} : CPU %{cpu} — GPU %{gpu}
 transform.gpu_diff_abi: Exporte les fonctions de paramètres
 transform.gpu_diff_param_count: Nombre de paramètres
@@ -533,6 +530,14 @@ settings.force_ops_non_u16_hover: >-
   valeurs sont d'abord ramenées à la plage uint16 : 0–255 pour l'uint8, le
   min–max de l'image pour le flottant. Désactivé, les opérateurs ne
   s'appliquent qu'aux images uint16.
+settings.gpu_operators: Opérateurs GPU si disponibles
+settings.gpu_operators_hover: >-
+  Exécuter sur la carte graphique — bien plus rapide — chaque opérateur qui a une
+  bibliothèque GPU, sinon sur sa bibliothèque CPU. S'applique à tous les panneaux
+  et à l'export. Le résultat d'une bibliothèque GPU peut différer très légèrement
+  de celui du CPU.
+settings.gpu_none: aucune bibliothèque GPU chargée
+settings.gpu_refused: "%{op} : non utilisée"
 settings.shortcuts: Raccourcis clavier
 settings.shortcuts_help: >-
   Cliquez sur Réassigner, puis appuyez sur une touche — maintenez Ctrl / Maj /

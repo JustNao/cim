@@ -1315,13 +1315,7 @@ impl CimApp {
                 ui.horizontal(|ui| {
                     ui.label(t!("settings.library_folder")).on_hover_text(t!(
                         "settings.library_folder_hover",
-                        ops = crate::imageproc::Libs {
-                            lut_alpha: true,
-                            boost: true,
-                            details: true,
-                            lut_alpha_gpu: false,
-                        }
-                        .names()
+                        ops = crate::imageproc::Libs::EVERY_OPERATOR.names()
                     ));
                     if ui.button(t!("settings.browse")).clicked() {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -1378,6 +1372,11 @@ impl CimApp {
                     t!("settings.force_ops_non_u16"),
                 )
                 .on_hover_text(t!("settings.force_ops_non_u16_hover"));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.config.gpu_operators, t!("settings.gpu_operators"))
+                        .on_hover_text(t!("settings.gpu_operators_hover"));
+                    draw_gpu_status(ui, self.config.gpu_operators);
+                });
 
                 ui.add_space(8.0);
                 ui.separator();
@@ -1457,5 +1456,39 @@ impl CimApp {
                 });
             });
         self.show_settings = open;
+    }
+}
+
+/// Beside the "GPU operators" toggle: each GPU build the libraries offer and
+/// how it stands — loaded (and, once warmed, whether it fell back to its CPU
+/// code), or refused because its parameters differ from the CPU build's, the
+/// reason on hover. Says so when no GPU build is loaded at all.
+fn draw_gpu_status(ui: &mut egui::Ui, on: bool) {
+    use crate::imageproc::{gpu_backend, gpu_mismatch, gpu_name, GpuBackend, Op};
+    let mut any = false;
+    for op in Op::ALL {
+        if let Some(why) = gpu_mismatch(op) {
+            any = true;
+            ui.colored_label(
+                Color32::from_rgb(240, 180, 90),
+                t!("settings.gpu_refused", op = gpu_name(op)),
+            )
+            .on_hover_text(why);
+        } else if op.gpu_available() {
+            any = true;
+            if on && gpu_backend(op) == GpuBackend::Cpu {
+                ui.weak(format!(
+                    "{}: {}",
+                    gpu_name(op),
+                    t!("transform.gpu_fallback")
+                ))
+                .on_hover_text(t!("transform.gpu_fallback_hover"));
+            } else {
+                ui.weak(gpu_name(op));
+            }
+        }
+    }
+    if !any {
+        ui.weak(t!("settings.gpu_none"));
     }
 }

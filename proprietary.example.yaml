@@ -19,8 +19,9 @@ operators:
   # Each operator: the name shown in the UI, the library's file name (looked up
   # in Settings > Library folder), and the C symbol prefix it exports
   # (`<symbol>_create`, `<symbol>_apply`, `<symbol>_destroy`).
-  # LUT_ALPHA may also name a GPU build (`gpu_library`): same symbols and
-  # parameters, loaded beside the CPU one and chosen per pane by its GPU toggle.
+  # LUT_ALPHA and Details may also name a GPU build (`gpu_library`): same
+  # symbols and parameters, loaded beside the CPU one and run instead of it
+  # while Settings > GPU operators when available is on.
   lut_alpha:
     name: LUT_ALPHA
     library: libcim_lut_alpha.so
@@ -34,3 +35,4 @@ operators:
     name: Details
     library: libcim_details_enhanced.so
     symbol: cim_details_enhanced
+    gpu_library: libcim_details_enhanced_gpu.so

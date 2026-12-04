@@ -134,11 +134,8 @@ transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation)
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Enhancement / sharpening
-transform.gpu: GPU
-transform.gpu_hover: Run this operator on the graphics card — much faster. Its output may differ very slightly from the CPU's.
-transform.gpu_missing: GPU operator library not found
 transform.gpu_mismatch: |-
-  The GPU operator library's parameters differ from the CPU library's, so it is not used.
+  The %{op} GPU library's parameters differ from the CPU library's, so it is not used.
   %{what}: CPU %{cpu} — GPU %{gpu}
 transform.gpu_diff_abi: Exports the parameter functions
 transform.gpu_diff_param_count: Number of parameters
@@ -513,6 +510,13 @@ settings.force_ops_non_u16_hover: >-
   Also run the operators on single-channel uint8 and float images. Their values
   are first scaled to the uint16 range: uint8 from 0–255, float from the image's
   own min–max. When off, the operators only run on uint16 images.
+settings.gpu_operators: GPU operators when available
+settings.gpu_operators_hover: >-
+  Run each operator that has a GPU library on the graphics card — much faster —
+  else on its CPU library. Applies to every pane and to the export. A GPU
+  library's output may differ very slightly from the CPU's.
+settings.gpu_none: no GPU library loaded
+settings.gpu_refused: "%{op}: not used"
 settings.shortcuts: Keyboard shortcuts
 settings.shortcuts_help: >-
   Rebind, then press a key — hold Ctrl / Shift / Alt for a chord (e.g. Ctrl+R).

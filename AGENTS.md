@@ -991,24 +991,27 @@ frame, memoized in `FrameData`'s `OnceLock` cells.
   percentile are seeded in `add_pane` and editable per pane. The default mode.
 - **LUT_ALPHA** — full-range map then the proprietary operator at full strength
   (no options; ignores the clip). Knobs slot in via `draw_tone_options`.
-  **Two builds:** an optional GPU library (`libcim_lut_alpha_gpu.so`, same symbols and
-  parameters) loads into its own slot (`imageproc::LUT_ALPHA_GPU`) beside the CPU one, and
-  each pane picks one with the **GPU** checkbox under its Preset row
-  (`ToneOptions::lut_alpha_gpu`, so it rides the Visualization sync; `draw_gpu_row`). The
-  last choice is persisted as `Config::lut_alpha_gpu` (default on) and seeds every new
-  pane in `add_pane`. `Ops::for_tone` resolves the **effective** build into
-  `Ops::lut_alpha_gpu` (GPU when wanted and loaded, or when it is the only build), so a
-  toggle with no GPU library changes nothing; it is part of the instance key (`ensure`)
-  and of `tone_sig`, so a flip rebuilds and re-renders — and the export, building its
-  `Ops` through the same function, runs the same build. A GPU library whose schema differs
-  from the CPU one's is refused (`schemas_differ`), and `lut_alpha_gpu_mismatch` names the
-  first difference in the toggle's hover. Floats compare **by bits**: an unbounded
-  `min`/`max` is `NaN` by the ABI, and a derived `==` refused two identical libraries. Its one-time
-  device start-up (~0.2 s) is paid by `warm_lut_alpha_gpu` on a thread of its own the
-  first time `stage` sees a GPU LUT_ALPHA pane, which then reads the optional
-  `cim_lut_alpha_backend_active` (`lut_alpha_gpu_backend`) so the panel can say when the
-  build fell back to its CPU code. `--lut-alpha-gpu` (per pane, 1/0) is emitted whenever a
-  pane is on LUT_ALPHA, since the default is each machine's own last choice.
+  **GPU builds** (LUT_ALPHA and Details; `imageproc::OPS`' `gpu_library`, so a further
+  one is a library name): an optional GPU library (`libcim_lut_alpha_gpu.so`,
+  `libcim_details_enhanced_gpu.so` — same symbols and parameters) loads into its
+  operator's slot in `imageproc::GPU` beside the CPU one. Which runs is **one machine
+  setting**, not a pane's: `Config::gpu_operators` (*Settings > Image operators > GPU
+  operators when available*, default on; read from the retired `lut_alpha_gpu` key too),
+  mirrored into the process-wide `imageproc::set_gpu_operators` like `force_ops_non_u16`.
+  `Ops::for_tone` resolves the **effective** build per operator into `Ops::gpu` (GPU when
+  the setting is on and it is loaded, or when it is the only build), so the toggle changes
+  nothing for an operator without one; it is part of the instance key (`ensure`) and of
+  `tone_sig`, so a flip rebuilds and re-renders — and the export, building its `Ops`
+  through the same function, runs the same build. A GPU library whose schema differs from
+  the CPU one's is refused (`schemas_differ`), and `gpu_mismatch(op)` names the first
+  difference in the Settings hover (`draw_gpu_status`, beside the toggle, also lists the
+  GPU builds loaded). Floats compare **by bits**: an unbounded `min`/`max` is `NaN` by the
+  ABI, and a derived `==` refused two identical libraries. Each build's one-time device
+  start-up (~0.2 s) is paid by `warm_gpu(op)` on a thread of its own the first time `stage`
+  sees a pane run that operator on the GPU, which then reads the optional
+  `cim_<op>_backend_active` (`gpu_backend(op)`) so Settings can say when the build fell
+  back to its CPU code. The retired `--lut-alpha-gpu` flag is still parsed (its value
+  skipped), so an older view command replays.
 - **Boost** — a second proprietary auto-contrast tone with **exactly LUT_ALPHA's
   behaviour** (own library `libcim_boost.so`, `Ops.boost`, same ABI, same exemptions),
   an alternative to it rather than a stage after it. Everything that exempts an operator
@@ -1163,7 +1166,7 @@ so an exported frame matches the live view's tone exactly.
 
 The operators are **loaded at runtime** (`libloading`, Linux-only) at startup
 (`imageproc::init(dir)`) from **three separate libraries**, one per operator, by
-their file names (plus LUT_ALPHA's optional GPU build, above) — `proprietary.yaml`'s (§12.2), else the placeholders in `imageproc::OPS`,
+their file names (plus the optional GPU builds of LUT_ALPHA and Details, above) — `proprietary.yaml`'s (§12.2), else the placeholders in `imageproc::OPS`,
 with the display names and C symbol prefixes resolved the same way (`imageproc::Op`). The
 directory is the **Library folder** Setting (`config.cpp_lib_dir`): when set,
 each lib is loaded as `<dir>/<name>`; when empty, it defaults to a **`LIBS`
@@ -2553,7 +2556,7 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   at each pane's depth default), `--share-clip` (per-pane `1`/`0` — lock the pane's bounds
   to the Control media's), `--curve` (per-pane tone curve: `auto` or a manual curve's
   points `VALUE:LEVEL/VALUE:LEVEL/...`, emitted only when some pane is manual),
-  `--detail` (per-pane `1`/`0`), `--lut-alpha-gpu` (per-pane `1`/`0`, LUT_ALPHA's GPU build),
+  `--detail` (per-pane `1`/`0`),
   `--show` (per-pane visibility), `--scale` (per-pane Scale to the Control's size), `--tsync` (per-pane Visualization-sync),
   `--gsync` (per-pane Geometry-sync — rotation), `--rotate` (per-pane display rotation
   in degrees, `-180..180`), `--dai-rotate` (per-pane 1/0, add the DAI camera rotation —
@@ -2571,10 +2574,10 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   Only present flags override defaults,
   and `view_command` **omits any flag left at its default** to keep the line short; a
   restored `--zoom`/`--center` clears `needs_fit`. Only the *shared* view is captured.
-  The per-pane **on/off** flags (`--share-clip --global-stats --detail --lut-alpha-gpu
+  The per-pane **on/off** flags (`--share-clip --global-stats --detail
   --show --scale --dai-rotate`) are one table: `cli::PANE_FLAGS` names them (parsed alike
   into `ViewState::pane_flags`), and `app::lifecycle::PANE_FLAGS` gives each its getter,
-  setter, sync group and emission rule (`Emit::Unless(default)` / `Emit::When`). Apply and
+  setter, sync group and default (emitted only when some pane differs from it). Apply and
   emit both walk it, and a Visualization row forces `--tsync`, so a new flag is a name and a
   row (`every_pane_flag_has_a_meaning`, `pane_flags_round_trip_through_the_view_command`).
 - Positional args accept a **compact numbered-sequence token**
@@ -2646,8 +2649,8 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
 ## 12. Settings & persistence (`settings.rs`)
 
 `Config { language, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
-cursor_dot, timeline_preview, adaptive_render, cpp_lib_dir, lut_alpha_gpu, hardware_accel, export, keybindings }`
-(`lut_alpha_gpu` = the LUT_ALPHA build last chosen with a pane's GPU toggle, default on — §7)
+cursor_dot, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
+(`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
 own, colours as premultiplied `[r, g, b, a]`) (`header_parents` = how many
 parent folders prefixed to a pane's name — `CimApp::pane_name`, from
@@ -2686,7 +2689,7 @@ which is then saved the same way.
 ### 12.2 Proprietary names (`proprietary.rs`, `proprietary.yaml`)
 
 Names that must not be in the repository — the DAI rotation columns / keys and each
-operator's display **name**, **library** file and C **symbol** prefix (and LUT_ALPHA's
+operator's display **name**, **library** file and C **symbol** prefix (and LUT_ALPHA's and Details'
 optional **`gpu_library`**) — come from a
 **`proprietary.yaml`** that git ignores; `proprietary.example.yaml` documents the format
 (with placeholders) and is parsed by a test. The first found wins:
