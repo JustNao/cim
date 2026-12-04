@@ -630,12 +630,42 @@ impl CimApp {
     ///
     /// No spinner: a pane keeps showing its last committed frame while the next
     /// one decodes / renders, then swaps in atomically.
+    ///
+    /// **A playback commit starts the next step in the same update.** Without
+    /// that, the frame after it was only picked by `advance_playback` in the
+    /// *following* update — which runs before this one — so an off-thread
+    /// render cost two updates per frame: one to start it, one to commit it.
+    /// Each update waits for the display's refresh, so that capped playback at
+    /// half the refresh rate (30 Hz on a 60 Hz screen) however fast the
+    /// renders were. Now the update that shows frame N also starts N+1, and the
+    /// render has a whole refresh interval to land.
     pub(super) fn refresh_textures(&mut self, ctx: &egui::Context) {
+        if self.stage_and_commit(ctx, true) == Staged::Stepped && self.playback.playing {
+            // Pick the next frame if it is already due (the gate's latency
+            // counts toward the interval, so usually it is) and stage it — but
+            // never commit it here: this update paints the frame just
+            // committed, and a second commit would skip it unseen.
+            self.advance_playback(ctx);
+            if self.playback.prefetch.is_some()
+                && self.stage_and_commit(ctx, false) == Staged::Ready
+            {
+                // Staged synchronously: nothing will wake us to commit it, and
+                // the paced fallback for an in-flight step is far slower than
+                // a frame. The next update is still held to the display's
+                // refresh, so this can't run ahead of what the screen shows.
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Stage every on-screen pane toward its target and, when `commit` and all
+    /// of them are ready, flip them together (see `refresh_textures`).
+    fn stage_and_commit(&mut self, ctx: &egui::Context, commit: bool) -> Staged {
         // While a length-discovery seek rides the frontier, freeze the display
         // (keep the last committed textures) rather than rendering every frame the
         // probe passes through; `drive_seek` snaps to the target when it's found.
         if self.pending_seek.is_some() {
-            return;
+            return Staged::NotReady;
         }
         // A deferred Single-view switch (`focus_media`) is staged beside the
         // shown pane and takes over at the commit below. One that can't stage
@@ -651,7 +681,7 @@ impl CimApp {
         }
         let mut panes = self.displayed_indices();
         if panes.is_empty() {
-            return;
+            return Staged::NotReady;
         }
         panes.extend(self.pending_current);
         // Physical pixels per point (OS DPI × UI-scale zoom factor), so decimation
@@ -710,7 +740,10 @@ impl CimApp {
             staged.push((idx, target, sig, step));
         }
         if !all_ready {
-            return;
+            return Staged::NotReady;
+        }
+        if !commit {
+            return Staged::Ready;
         }
         // Commit: flip each pane whose *pending* slot holds the target frame to the
         // front. Only then — a bare `pending.is_some()` would also fire on idle
@@ -748,8 +781,12 @@ impl CimApp {
         // we just showed — so the counter and the image stay on the same frame.
         // That is the shared timeline, or the driven pane's own frame when an
         // unsynced pane owns the transport (§8).
-        if let Some(f) = self.playback.prefetch.take() {
-            self.set_transport_frame(f);
+        match self.playback.prefetch.take() {
+            Some(f) => {
+                self.set_transport_frame(f);
+                Staged::Stepped
+            }
+            None => Staged::Ready,
         }
     }
 
@@ -1558,6 +1595,17 @@ fn set_cached_tex(
     t.size = size;
     t.sig = sig;
     t.step = step;
+}
+
+/// What one staging pass of `refresh_textures` came to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Staged {
+    /// Some on-screen pane is still decoding or rendering its target.
+    NotReady,
+    /// Every pane holds its target (committed, unless the pass was told not to).
+    Ready,
+    /// Committed, and the commit was a playback step.
+    Stepped,
 }
 
 /// How many frames per pane to prefetch, adapting to how slow decoding actually

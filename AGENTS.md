@@ -1558,6 +1558,15 @@ pause, any manual next/prev/seek, and length clamping; when an unsynced pane own
 transport the commit lands on **its** `frame` instead of `shared_frame`, staged the
 same way.
 
+**A commit starts the next step in the same update** (`refresh_textures` →
+`stage_and_commit`, then `advance_playback` again and a stage-only pass). `advance_playback`
+runs *before* the staging, so on its own the frame after a commit was only picked an update
+later: an off-thread render then cost two updates per frame, and since each update waits for
+the display's refresh, playback ran at half the refresh rate (~30–40 Hz on a 60 Hz screen
+asking for 60) whatever the render cost. The stage-only pass never commits — that update
+paints the frame just committed — and when it staged everything synchronously it asks for a
+repaint, since no worker will. `off_thread_playback_steps_every_update` pins it.
+
 **Switching media in Single view waits for its texture** (`focus_media` →
 `pending_current`). Only displayed panes are staged, so a pane brought back into Single
 view still holds the texture of whatever frame it last showed; with an off-thread render
