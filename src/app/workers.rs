@@ -153,6 +153,14 @@ impl Workers {
         self.uploads.iter().any(|(w, d)| d.id == id && w == what)
     }
 
+    /// How many base textures of pane `id` have landed and wait to upload.
+    pub fn queued_bases(&self, id: u64) -> usize {
+        self.uploads
+            .iter()
+            .filter(|(w, d)| d.id == id && matches!(w, Flown::Base(_)))
+            .count()
+    }
+
     /// Take pane `id`'s landed render of `what` out of the upload queue — it
     /// is needed now, ahead of its turn.
     pub fn take_queued(&mut self, id: u64, what: &Flown) -> Option<crate::renderer::RenderDone> {

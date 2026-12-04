@@ -516,7 +516,7 @@ impl RegionCache<TextureHandle> {
             .or_else(|| stale.filter(|h| h.size() == img.size));
         match recycled {
             Some(mut h) => {
-                h.set(img, TextureOptions::NEAREST);
+                super::decode::write_texture(&mut h, img, TextureOptions::NEAREST);
                 self.insert_value(key, h, clock);
             }
             None => {

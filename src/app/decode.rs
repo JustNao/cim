@@ -1870,9 +1870,7 @@ fn set_cached_tex(
         Some(CachedTex {
             image: TexImage::Managed(handle),
             ..
-        }) => {
-            handle.set(img, opts);
-        }
+        }) => write_texture(handle, img, opts),
         _ => {
             *slot = Some(CachedTex {
                 image: TexImage::Managed(ctx.load_texture(name, img, opts)),
@@ -1910,6 +1908,20 @@ enum Staged {
     Ready,
     /// Committed, and the commit was a playback step.
     Stepped,
+}
+
+/// Write `img` into an existing texture. Into its existing storage when the
+/// size matches — a *partial* update covering the whole texture, which egui_glow
+/// turns into `glTexSubImage2D` — rather than `set`, which it turns into
+/// `glTexImage2D`: that discards the storage and allocates it anew on every
+/// write, and the paint after an update that uploaded a mere 2.3 MiB took ~10 ms
+/// against ~4 ms after none. A size change still re-specifies it.
+pub(super) fn write_texture(handle: &mut TextureHandle, img: ColorImage, opts: TextureOptions) {
+    if handle.size() == img.size {
+        handle.set_partial([0, 0], img, opts);
+    } else {
+        handle.set(img, opts);
+    }
 }
 
 /// How many frames per pane to prefetch, adapting to how slow decoding actually
@@ -1951,8 +1963,32 @@ fn interleave_prefetch(plans: &[(usize, Vec<usize>)]) -> Vec<(usize, usize)> {
 mod tests {
     use super::{
         base_texture_step, decimated_size, interleave_prefetch, prefetch_depth, texture_fit_step,
-        PLAY_PREFETCH,
+        write_texture, PLAY_PREFETCH,
     };
+    use eframe::egui;
+
+    /// Writing a frame into a texture of its size updates the storage in place
+    /// — a partial delta at the origin, which egui_glow uploads with
+    /// `glTexSubImage2D` — instead of re-specifying it (a whole delta, i.e.
+    /// `glTexImage2D`, which reallocates and measured several ms a paint); a
+    /// write of another size still re-specifies it.
+    #[test]
+    fn a_same_size_write_updates_the_texture_in_place() {
+        let ctx = egui::Context::default();
+        let img = |w, h| egui::ColorImage::new([w, h], egui::Color32::WHITE);
+        let opts = egui::TextureOptions::NEAREST;
+        let mut h = ctx.load_texture("t", img(4, 3), opts);
+        let deltas = |ctx: &egui::Context| ctx.tex_manager().write().take_delta().set;
+        deltas(&ctx);
+        write_texture(&mut h, img(4, 3), opts);
+        let d = deltas(&ctx);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].1.pos, Some([0, 0]), "re-specified instead of updated");
+        write_texture(&mut h, img(5, 3), opts);
+        let d = deltas(&ctx);
+        assert_eq!(d[0].1.pos, None);
+        assert_eq!(h.size(), [5, 3]);
+    }
 
     /// An operator pane whose `roi_plan` declined must fall back to the classic
     /// full-resolution render, not sit on the `BASE_MAX`-capped base with nothing
