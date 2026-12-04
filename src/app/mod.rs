@@ -620,19 +620,25 @@ struct HistCache {
     output: std::cell::Cell<Option<(Curve, [u64; 256])>>,
 }
 
+/// The pixel rectangle `(x0, y0, x1, y1)` a zone covers in one frame (`None`:
+/// none of it) — what the zone caches key on, so a live move / resize rescans
+/// as soon as it reaches another pixel, and a sub-pixel one doesn't.
+type ZoneBounds = Option<(usize, usize, usize, usize)>;
+
 /// Cached statistics for a pane's current view of the shared stats region
-/// (the zone chip and the Zone statistics table). Recomputed when the frame or
-/// the region (via `stats_gen`) changes. `data` is `None` when the zone covers
-/// no finite level of the frame (outside it, or all NaN): no chip, no row.
+/// (the zone chip and the Zone statistics table), keyed on the frame and the
+/// pixels the zone *as shown* covers — the live edit while one is dragged.
+/// `data` is `None` when the zone covers no finite level of the frame
+/// (outside it, or all NaN): no chip, no row.
 struct RegionStatsCache {
-    key: (usize, u64), // (frame, stats_gen)
+    key: (usize, ZoneBounds), // (frame, pixels)
     data: Option<ZoneStats>,
 }
 
 /// A pane's zone levels binned on the Zone statistics plot's shared axis —
 /// computed only while that panel is open.
 struct ZoneHistCache {
-    key: (usize, u64, (u32, u32, usize)), // (frame, stats_gen, axis)
+    key: (usize, ZoneBounds, (u32, u32, usize)), // (frame, pixels, axis)
     bins: Vec<u64>,
 }
 
@@ -2571,24 +2577,27 @@ impl CimApp {
         }
     }
 
-    /// Ensure pane `idx` has current statistics for the shared region and its
-    /// displayed frame, recomputing only when the frame or region changed.
+    /// Ensure pane `idx` has current statistics for the zone as shown (the
+    /// live edit during a move / resize, so the chips and the panel follow the
+    /// drag) and its displayed frame, recomputing only when the frame or the
+    /// pixels covered changed.
     pub(super) fn ensure_region_stats(&mut self, idx: usize) {
-        let Some(reg) = self.stats_region else {
+        let Some(reg) = self.edit_shown(canvas::EditTarget::Stats) else {
             self.panes[idx].stats = None;
             return;
         };
         let f = self.frame_disp(idx);
-        let key = (f, self.stats_gen);
-        if self.panes[idx].stats.as_ref().map(|s| s.key) == Some(key) {
-            return;
-        }
         let Some(frame) = self.panes[idx].media.resident(f) else {
             return; // not decoded yet; keep any previous stats until it lands
         };
+        let bounds = pixel_bounds(reg, frame.size);
+        let key = (f, bounds);
+        if self.panes[idx].stats.as_ref().map(|s| s.key) == Some(key) {
+            return;
+        }
         // On the budgeted pool: the scan splits across cores for a large zone,
         // on the UI thread (`crate::cpu`).
-        let data = pixel_bounds(reg, frame.size)
+        let data = bounds
             .and_then(|(x0, y0, x1, y1)| crate::cpu::install(|| frame.zone_stats(x0, y0, x1, y1)));
         self.panes[idx].stats = Some(RegionStatsCache { key, data });
     }

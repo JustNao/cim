@@ -25,6 +25,8 @@ const TABLE_TEXT: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
 /// The chip: `rgba(14,14,14,.82)`, its text.
 const CHIP_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 209);
 const CHIP_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
+/// The chip's offset under the zone's bottom edge.
+const CHIP_GAP: f32 = 3.0;
 
 /// One media's row of the Zone statistics table.
 struct ZoneRow {
@@ -87,7 +89,7 @@ impl CimApp {
             v.img_to_screen(reg.min.to_vec2(), coord_area),
             v.img_to_screen(reg.max.to_vec2(), coord_area),
         );
-        self.region_edit(ui, ctx, EditTarget::Stats, idx, coord_area, clip_rect, full);
+        self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
 
         // The pane's `μ ± σ` chip under the zone (it opens the panel).
         self.ensure_region_stats(idx);
@@ -201,7 +203,8 @@ impl CimApp {
                 .layout_no_wrap(text.into_owned(), FontId::monospace(11.0), CHIP_TEXT);
         let (bar, gap, pad) = (Vec2::new(8.0, 3.0), 6.0, Vec2::new(8.0, 2.0));
         let size = Vec2::new(bar.x + gap + galley.size().x, galley.size().y) + 2.0 * pad;
-        let chip = Rect::from_min_size(r.left_bottom(), size);
+        // A few points below the zone, clear of its outline.
+        let chip = Rect::from_min_size(r.left_bottom() + Vec2::new(0.0, CHIP_GAP), size);
         if chip.width() > r.width() || chip.bottom() > clip.bottom() {
             return;
         }
@@ -250,21 +253,23 @@ impl CimApp {
     }
 
     /// Pane `idx`'s zone levels binned on the panel's shared `axis`, cached
-    /// on the pane per `(frame, stats_gen, axis)`. Only the open panel calls
-    /// this, so a closed one costs nothing beyond the chips.
+    /// on the pane per `(frame, pixels covered, axis)` — the zone as shown, so
+    /// it follows a live move / resize. Only the open panel calls this, so a
+    /// closed one costs nothing beyond the chips.
     fn ensure_zone_hist(&mut self, idx: usize, axis: &ZoneAxis) {
-        let Some(reg) = self.stats_region else {
+        let Some(reg) = self.edit_shown(EditTarget::Stats) else {
             return;
         };
         let f = self.frame_disp(idx);
-        let key = (f, self.stats_gen, axis.key());
-        if self.panes[idx].zone_hist.as_ref().map(|h| h.key) == Some(key) {
-            return;
-        }
         let Some(frame) = self.panes[idx].media.resident(f) else {
             return; // not decoded yet; keep the last one until it lands
         };
-        self.panes[idx].zone_hist = pixel_bounds(reg, frame.size).map(|(x0, y0, x1, y1)| {
+        let bounds = pixel_bounds(reg, frame.size);
+        let key = (f, bounds, axis.key());
+        if self.panes[idx].zone_hist.as_ref().map(|h| h.key) == Some(key) {
+            return;
+        }
+        self.panes[idx].zone_hist = bounds.map(|(x0, y0, x1, y1)| {
             let bins = crate::cpu::install(|| frame.zone_hist(x0, y0, x1, y1, axis));
             ZoneHistCache { key, bins }
         });
@@ -302,7 +307,11 @@ impl CimApp {
     /// reference *is* the selection, so selecting a pane any other way moves
     /// it too; when the selection has no row, the first row stands in).
     pub(in crate::app) fn draw_zone_panel(&mut self, ctx: &egui::Context) {
-        let Some(reg) = self.stats_region else {
+        if self.stats_region.is_none() {
+            self.zone_panel = false;
+            return;
+        }
+        let Some(reg) = self.edit_shown(EditTarget::Stats) else {
             self.zone_panel = false;
             return;
         };
@@ -336,12 +345,14 @@ impl CimApp {
             }
         }
         let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
+        let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
         let extent = t!(
             "zone.extent",
-            w = (reg.max.x.ceil() - x) as i64,
-            h = (reg.max.y.ceil() - y) as i64,
+            w = w as i64,
+            h = h as i64,
             x = x as i64,
             y = y as i64,
+            count = crate::histo::fmt_count((w.max(0.0) as u64) * (h.max(0.0) as u64)),
             frame = reference.map_or(self.shared_frame, |i| self.frame_disp(i)) + 1,
         );
 

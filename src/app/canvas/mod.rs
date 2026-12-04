@@ -175,7 +175,7 @@ impl CimApp {
             if r.is_positive() {
                 dim_outside(&ui.painter_at(img_area), img_area, r);
             }
-            self.region_edit(ui, ctx, EditTarget::Export, idx, img_area, img_area, full);
+            self.region_edit(ui, EditTarget::Export, idx, img_area, img_area, full);
         }
     }
 
