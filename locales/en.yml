@@ -402,13 +402,16 @@ viewcmd.intro: "Reopen the current files at this exact view by running:"
 viewcmd.copy: Copy to clipboard
 viewcmd.copy_hover: Or press Ctrl+Shift+C anywhere
 viewcmd.too_long: "This command is too long to show (%{len} characters, more than %{max}). Copy it with the button below. Some shells (cmd.exe) refuse a line this long — PowerShell or a script file will take it."
-debug.title: Debug — pipeline timing
+debug.title: Debug - pipeline timing
 debug.intro: Time each frame spends per stage on its way to the screen.
+debug.reset: Reset
+debug.reset_hover: Clear every timing and counter, to measure from now on
 debug.col_stage: stage
 debug.col_last: last
 debug.col_avg: avg
 debug.col_min: min
 debug.col_max: max
+debug.col_std: std
 debug.col_n: "n"
 debug.stage_read: Read
 debug.stage_decode: Decode
@@ -418,10 +421,10 @@ debug.stage_expand: Operator output to RGBA
 debug.stage_upload: Texture upload
 debug.stage_update: Global update
 debug.stage_paint: Paint (incl. texture upload)
-debug.stage_paint_upload: "  …after an upload"
-debug.stage_paint_idle: "  …with nothing uploaded"
+debug.stage_paint_upload: Paint after an upload
+debug.stage_paint_idle: Paint with nothing uploaded
 debug.regions: "Adaptive regions: %{mb} MiB of cached textures"
-debug.uploaded: "Texture data per update: %{last} MiB last, %{avg} avg, %{max} max · %{queued} rendered frames waiting to upload"
+debug.uploaded: "Texture data per update: %{last} MiB last, %{avg} avg, %{max} max; %{queued} rendered frames waiting to upload"
 debug.steps_waited: "Playback steps that waited for a frame: %{waited} of %{steps}"
 debug.ahead: "Frames rendered ahead (up to %{depth}): %{panes}"
 help.title: Help
