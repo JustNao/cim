@@ -1025,6 +1025,7 @@ pub(super) fn draw_zone_plot(
     size: Vec2,
     axis: &histo::ZoneAxis,
     series: &[(Color32, &[u64])],
+    selected: Option<usize>,
     log: bool,
     integer: bool,
 ) {
@@ -1042,10 +1043,23 @@ pub(super) fn draw_zone_plot(
         let c = series[s].1.get(i).copied().unwrap_or(0);
         rect.bottom() - histo::height(c as f64, peaks[s] as f64, log) * plot_h
     };
-    for (s, (col, bins)) in series.iter().enumerate() {
+    // The hover first: the line it reports, and — when the cursor is on it —
+    // the one the others fade behind.
+    let hover = resp.hover_pos().filter(|p| rect.contains(*p)).map(|pos| {
+        let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width()));
+        let ys: Vec<Option<f32>> = (0..series.len())
+            .map(|s| (peaks[s] > 0).then(|| y_of(s, bin)))
+            .collect();
+        (pos, bin, histo::closest_series(&ys, pos.y))
+    });
+    let focus =
+        hover.and_then(|(pos, bin, s)| s.filter(|&s| (y_of(s, bin) - pos.y).abs() <= FOCUS_PX));
+    for s in histo::paint_order(series.len(), selected, focus) {
+        let (col, bins) = series[s];
         if peaks[s] == 0 {
             continue;
         }
+        let col = &fade(col, s, focus);
         let stroke = Stroke::new(1.4_f32, *col);
         if bins.len() == 1 {
             // A constant zone: a single spike.
@@ -1062,16 +1076,12 @@ pub(super) fn draw_zone_plot(
         }
     }
 
-    let Some(pos) = resp.hover_pos().filter(|p| rect.contains(*p)) else {
+    let Some((_, bin, s)) = hover else {
         return;
     };
-    let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width()));
     let x = x_of(bin);
     painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, CURSOR));
-    let ys: Vec<Option<f32>> = (0..series.len())
-        .map(|s| (peaks[s] > 0).then(|| y_of(s, bin)))
-        .collect();
-    let Some(s) = histo::closest_series(&ys, pos.y) else {
+    let Some(s) = s else {
         return;
     };
     let (col, bins) = series[s];
@@ -1084,6 +1094,20 @@ pub(super) fn draw_zone_plot(
         count = histo::fmt_count(bins.get(bin).copied().unwrap_or(0)),
     );
     paint_series_tip(ui, rect, dot, col, text.into_owned());
+}
+
+/// How close (in points) the cursor must be to a comparison plot's line for
+/// the other lines to fade behind it.
+pub(super) const FOCUS_PX: f32 = 12.0;
+
+/// A comparison plot line's colour: faded when another line (`focus`) is
+/// hovered.
+pub(super) fn fade(col: Color32, s: usize, focus: Option<usize>) -> Color32 {
+    if focus.is_some_and(|f| f != s) {
+        col.gamma_multiply(0.25)
+    } else {
+        col
+    }
 }
 
 /// The hover tooltip of a media-comparison plot: beside `dot` (the hovered

@@ -2111,7 +2111,9 @@ every media binned on one shared `histo::ZoneAxis` (the union of their zone exte
 bin per value on a narrow integer span), hover = the line closest to the cursor's height
 (`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
 table (one row per shown, non-mask media covering the zone; `canvas/compare.rs`'s
-`media_table`, shared with the Line profile). The window resizes both ways: the width
+`media_table`, shared with the Line profile). Both comparison plots (this one and the Line profile's) paint the
+selected media's line over the others and, while the cursor is on a line (within
+`FOCUS_PX`), fade every other line behind it (`histo::paint_order`, `fade`). The window resizes both ways: the width
 goes to the media names (ellipsized to the room left) and the plot, extra height to the
 plot. **The reference is
 `current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so

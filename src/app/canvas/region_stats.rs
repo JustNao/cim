@@ -325,7 +325,7 @@ impl CimApp {
             .collect();
         let integer = ready.iter().all(|(_, z)| z.integer);
         let axis = ZoneAxis::union(ready.iter().map(|(_, z)| (z.min, z.max)), integer);
-        let mut series: Vec<(Color32, Vec<u64>)> = Vec::new();
+        let mut series: Vec<(usize, Vec<u64>)> = Vec::new();
         if let Some(axis) = &axis {
             for &(idx, _) in &ready {
                 self.ensure_zone_hist(idx, axis);
@@ -334,7 +334,7 @@ impl CimApp {
                     .as_ref()
                     .filter(|h| h.key.2 == axis.key())
                 {
-                    series.push((media_color(idx), h.bins.clone()));
+                    series.push((idx, h.bins.clone()));
                 }
             }
         }
@@ -427,13 +427,25 @@ impl CimApp {
                 }
                 header.body_unindented(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    let refs: Vec<(Color32, &[u64])> =
-                        series.iter().map(|(c, b)| (*c, b.as_slice())).collect();
+                    let refs: Vec<(Color32, &[u64])> = series
+                        .iter()
+                        .map(|(i, b)| (media_color(*i), b.as_slice()))
+                        .collect();
+                    // The reference (the selected media) draws over the rest.
+                    let selected = series.iter().position(|(i, _)| Some(*i) == reference);
                     match &axis {
                         Some(axis) => {
                             // Labels (13 + 4), then 10 to the table.
                             let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
-                            draw_zone_plot(ui, Vec2::new(w, plot_h), axis, &refs, log, integer);
+                            draw_zone_plot(
+                                ui,
+                                Vec2::new(w, plot_h),
+                                axis,
+                                &refs,
+                                selected,
+                                log,
+                                integer,
+                            );
                             let dax = Axis::new(axis.min, axis.max).drawable();
                             value_labels(ui, w, dax, 5, |v| fmt_value(v, integer));
                         }

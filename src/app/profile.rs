@@ -83,6 +83,7 @@ impl CimApp {
             muted_from: 4,
         };
         let table_h = media_table_height(table.len());
+        let current = self.current;
 
         // The window's cross (like the Media / Transformations panels') clears
         // the line, which is what closes this window in the first place.
@@ -108,7 +109,9 @@ impl CimApp {
                     .iter()
                     .map(|(i, v)| (media_color(*i), v.as_slice()))
                     .collect();
-                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, length);
+                // The selected media's line draws over the rest.
+                let selected = series.iter().position(|(i, _)| *i == current);
+                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, selected, length);
                 pick = media_table(ui, w, &cols, &table);
                 clear = ui.button(t!("profile.clear_line")).clicked();
             });
