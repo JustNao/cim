@@ -293,11 +293,11 @@ struct CachedTex {
 /// How many updates a texture must have been off screen before its handle is
 /// written into again; until then a new texture is allocated instead.
 ///
-/// egui re-specifies the whole texture on every write (`glTexImage2D`), and a
-/// driver may still be using one it drew a frame or two ago — it queues
-/// frames ahead of the display, and a VNC server reads the last one back. A
-/// write then **waits** for that use to finish: measured as a paint of ~12 ms
-/// after an upload of barely 2 MiB, against ~4 ms after none. Three updates
+/// A driver may still be using a texture it drew a frame or two ago — it
+/// queues frames ahead of the display, and a VNC server reads the last one
+/// back. A write into it then **waits** for that use to finish: measured as a
+/// paint of ~12 ms after an upload of barely 2 MiB, against ~4 ms after none.
+/// (The write itself updates the storage in place: `decode::write_texture`.) Three updates
 /// covers the deepest queue a driver keeps by default. Freeing a texture
 /// still in use is not a problem — the driver defers it — so allocating
 /// fresh is always safe, only a little more work than reuse.

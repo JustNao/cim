@@ -722,7 +722,11 @@ impl CimApp {
                 let ahead: Vec<String> = self
                     .displayed_indices()
                     .into_iter()
-                    .map(|i| self.panes[i].tex.ready_ahead().to_string())
+                    // Rendered, whether uploaded yet or still in the queue.
+                    .map(|i| {
+                        let queued = self.work.queued_bases(self.panes[i].id);
+                        (self.panes[i].tex.ready_ahead() + queued).to_string()
+                    })
                     .collect();
                 ui.label(t!(
                     "debug.ahead",

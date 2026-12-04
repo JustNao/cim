@@ -766,12 +766,16 @@ renders write into its handle rather than allocating — `PaneTex::spare` hands 
 texture nothing wants, as of this update *or* the last, **and off screen for
 `TEXTURE_REUSE_AFTER` (3) updates**, oldest first, else the caller allocates; `trim` keeps the
 most recently retired `SPARE_TEXTURES` (3, within `SPARE_BYTES` = 64 MiB per pane) as that
-rotation). **Why the age rule:** egui re-specifies the whole texture on every write
-(`glTexImage2D`), and a driver that queues frames ahead — or a VNC server reading the last
-one back — may still be drawing from a texture shown a frame ago; the write then *waits* for
-it. Measured: paint ~12 ms after an update that uploaded barely 2 MiB, ~4 ms after one that
-uploaded nothing. Freeing a texture still in use is deferred by the driver, so allocating
-fresh never stalls. `pane_texture(idx)` (read by drawing) returns
+rotation). **Why the age rule:** a driver that queues frames ahead — or a VNC server reading
+the last one back — may still be drawing from a texture shown a frame ago, and a write into it
+then *waits* for that. Measured: paint ~12 ms after an update that uploaded barely 2 MiB,
+~4 ms after one that uploaded nothing. Freeing a texture still in use is deferred by the
+driver, so allocating fresh never stalls. **And the write updates the storage in place**
+(`decode::write_texture`, also used by the region cache): a same-size write goes to egui as a
+*partial* update at the origin, which egui_glow uploads with `glTexSubImage2D`, where `set`
+would make it `glTexImage2D` — discarding and reallocating the storage on every write, which
+still cost ~10 ms a paint for a steady 2.3 MiB after the age rule
+(`a_same_size_write_updates_the_texture_in_place`). `pane_texture(idx)` (read by drawing) returns
 the committed `front`, falling back to a staged one only before the first commit so a pane
 isn't blank while its siblings load. **No spinner:** a pane holds
 its last committed frame until the group flips. The single-pane render pipeline: bounds →
@@ -3073,8 +3077,8 @@ image to egui — which only *queues* the copy), **Update** (the whole `update` 
 **Paint** — the real cost of getting pixels to the screen: the previous frame's eframe CPU
 time (`Frame::info().cpu_usage`, which stops before the swap that waits for the display)
 minus its update, i.e. tessellation, the **texture uploads** and the draw, on the main thread
-(egui_glow re-specifies the whole texture with a synchronous `glTexImage2D` from client
-memory on every `set`). Paint is also split by whether its update uploaded anything
+(egui_glow uploads synchronously from client memory: `glTexImage2D` for a `set`,
+`glTexSubImage2D` for the partial updates cim writes into existing textures, §7). Paint is also split by whether its update uploaded anything
 (`paint_upload` / `paint_idle`): if only the first swings, the uploads are the cost; if
 both do, it is the draw or the driver — some drivers take the vsync wait inside a draw call
 once their queue of pending frames is full, which then reads as paint, not as the swap.
