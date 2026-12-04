@@ -241,14 +241,14 @@ impl CimApp {
         // frame later (see `Pane::cell`) to size its region against the viewport.
         self.panes[idx].cell = img_area;
 
-        // Fit this pane's effective view on first draw / after a reset — into
-        // the part of the cell the toolbar, the pane header and the frame bar
-        // leave uncovered, so no image pixel starts out hidden behind a bar.
+        // Place this pane's effective view on first draw (x1) / after a Fit —
+        // within the part of the cell the toolbar, the pane header and the
+        // frame bar leave uncovered, so the image starts centred clear of them.
         {
             let inner = self.unobscured(img_area, true);
             let v = self.view_mut(idx);
             if v.needs_fit {
-                v.fit_within(size, img_area, inner);
+                v.place_within(size, img_area, inner);
             }
         }
 

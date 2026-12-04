@@ -29,7 +29,7 @@ impl CimApp {
             let size = self.panes[idx].media.size();
             let v = self.view_mut(idx);
             if v.needs_fit {
-                v.fit_within(size, img, inner);
+                v.place_within(size, img, inner);
             }
         }
 

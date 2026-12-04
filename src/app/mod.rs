@@ -3181,6 +3181,7 @@ fn region_view(reg: Rect) -> ViewTransform {
         zoom: 1.0,
         center: reg.center().to_vec2(),
         needs_fit: false,
+        ..Default::default()
     }
 }
 
