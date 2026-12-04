@@ -691,9 +691,22 @@ impl CimApp {
                         row(ui, t!("debug.stage_operators"), &m.operators);
                         row(ui, t!("debug.stage_expand"), &m.expand);
                         row(ui, t!("debug.stage_upload"), &m.upload);
+                        row(ui, t!("debug.stage_paint"), &m.paint);
                         row(ui, t!("debug.stage_update"), &m.frame);
                     });
 
+                // The texture data behind the paint row, and how much of it the
+                // ahead queue is holding back (`drain_uploads`).
+                ui.add_space(6.0);
+                let mib =
+                    |v: Option<f64>| v.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into());
+                ui.label(t!(
+                    "debug.uploaded",
+                    last = mib(self.metrics.uploaded.last()),
+                    avg = mib(self.metrics.uploaded.avg()),
+                    max = mib(self.metrics.uploaded.max()),
+                    queued = self.work.uploads.len()
+                ));
                 // Playback: how often a step found its frame not ready when it
                 // was due, and how far ahead each shown pane has rendered —
                 // together they say whether rendering keeps up (an empty

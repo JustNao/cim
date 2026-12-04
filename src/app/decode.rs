@@ -610,16 +610,73 @@ impl CimApp {
             // the base, never replacing it); a whole-image render is one of the
             // pane's staged textures. A result whose job is no longer filed
             // belongs to a pane closed or reloaded mid-flight.
+            // A frame rendered ahead waits its turn to upload (`drain_uploads`).
             match self.work.land(&d) {
-                Some(Flown::Region(key)) => self.land_region(ctx, key, d),
-                Some(Flown::Base(_)) => {
-                    if let Some(idx) = self.panes.iter().position(|p| p.id == d.id) {
-                        self.upload_tex(ctx, idx, d);
-                    }
-                }
+                Some((what, true)) => self.work.uploads.push_back((what, d)),
+                Some((what, false)) => self.upload_landed(ctx, what, d),
                 None => {}
             }
         }
+        self.drain_uploads(ctx);
+    }
+
+    /// Upload a landed render: a base texture is staged on its pane, a region
+    /// goes into the region cache.
+    fn upload_landed(&mut self, ctx: &egui::Context, what: Flown, d: crate::renderer::RenderDone) {
+        match what {
+            Flown::Region(key) => self.land_region(ctx, key, d),
+            Flown::Base(_) => {
+                if let Some(idx) = self.panes.iter().position(|p| p.id == d.id) {
+                    self.upload_tex(ctx, idx, d);
+                }
+            }
+        }
+    }
+
+    /// Upload frames rendered ahead from the queue, nearest first, up to this
+    /// update's budget (`upload_budget`, counting what was already uploaded).
+    ///
+    /// egui copies every texture handed to it during an update in the paint
+    /// right after, on the main thread. Rendered ahead, those copies happen
+    /// while the screen still shows earlier frames — but a burst of them (the
+    /// queue refilling after a seek, or at the start) would all land in one
+    /// paint and stall it, so the rest wait as CPU images for the next
+    /// updates. At least one is uploaded per update whatever its size, so a
+    /// frame larger than the budget still gets through. One that nothing
+    /// wants any more (a tone or zoom since changed, or no longer upcoming)
+    /// is dropped rather than uploaded. A frame that is needed **now** never
+    /// waits for its turn: `stage` / `stage_region` take it out of the queue.
+    pub(super) fn drain_uploads(&mut self, ctx: &egui::Context) {
+        let budget = self.upload_budget();
+        while let Some((what, d)) = self.work.uploads.front() {
+            let Some(idx) = self.panes.iter().position(|p| p.id == d.id) else {
+                self.work.uploads.pop_front();
+                continue;
+            };
+            let p = &self.panes[idx];
+            let wanted = match what {
+                Flown::Base(k) => p.tex.want.contains(k) || p.tex.wanting.contains(k),
+                Flown::Region(k) => p.region_ahead.contains(k) || p.region_want == Some(*k),
+            };
+            if !wanted {
+                self.work.uploads.pop_front();
+                continue;
+            }
+            let bytes = d.image.size[0] * d.image.size[1] * 4;
+            if self.uploaded_now > 0 && self.uploaded_now + bytes > budget {
+                break;
+            }
+            let (what, d) = self.work.uploads.pop_front().expect("peeked above");
+            self.upload_landed(ctx, what, d);
+        }
+    }
+
+    /// The texture data one update may upload before frames rendered ahead
+    /// wait for the next: twice what one playback step shows across the
+    /// panes, so the queue drains faster than playback consumes it, and never
+    /// less than `upload_floor` (32 MiB), which spreads only a real burst.
+    fn upload_budget(&self) -> usize {
+        self.upload_floor.max(2 * self.step_bytes)
     }
 
     /// Store a finished viewport-region render in the region cache under the key
@@ -788,8 +845,16 @@ impl CimApp {
         // ahead, and flipping to any of those would make the image jump. The
         // spent front goes back among the staged so its handle is reused (no
         // per-frame texture allocation during playback).
+        let mut step_bytes = 0;
         for &(idx, key) in &staged {
             self.panes[idx].tex.commit(key);
+            if let Some(t) = &self.panes[idx].tex.front {
+                let [w, h] = decimated_size(t.size, t.step);
+                step_bytes += w * h * 4;
+            }
+            if let Some(r) = self.panes[idx].region_want {
+                step_bytes += r.region().texels() * 4;
+            }
             // Promote the staged region alongside its base, so drawing never
             // pairs a freshly committed base with the previous frame's region.
             self.panes[idx].region_show = self.panes[idx].region_want;
@@ -819,6 +884,7 @@ impl CimApp {
             Some(f) => {
                 self.set_transport_frame(f);
                 self.steps_committed += 1;
+                self.step_bytes = step_bytes;
                 if std::mem::take(&mut self.playback.waited) {
                     self.steps_waited += 1;
                 }
@@ -922,7 +988,8 @@ impl CimApp {
         self.panes[idx].tex.wanting.push(key);
         let mut bytes = out[0] * out[1] * 4;
         let what = Flown::Base(key);
-        if !self.panes[idx].tex.has(key) && !self.work.in_flight(id, &what) && room(&self.work) {
+        let done = self.panes[idx].tex.has(key) || self.work.queued(id, &what);
+        if !done && !self.work.in_flight(id, &what) && room(&self.work) {
             let job = self.base_job(idx, &frame, key);
             self.work.render(job, what, true);
         }
@@ -930,7 +997,8 @@ impl CimApp {
             let rkey = self.region_key(idx, &frame, plan, key.sig);
             self.panes[idx].region_ahead.push(rkey);
             bytes += rkey.region().texels() * 4;
-            if self.work.regions.get(&rkey).is_none() && room(&self.work) {
+            let queued = self.work.queued(id, &Flown::Region(rkey));
+            if self.work.regions.get(&rkey).is_none() && !queued && room(&self.work) {
                 self.render_region(ctx, idx, f, &frame, rkey, true);
             }
         }
@@ -969,10 +1037,13 @@ impl CimApp {
                 sig: self.tone_sig(idx),
                 step: self.want_step(idx, target, ppp, max_side, plan.is_some()),
             };
-            self.panes[idx].tex.has(key)
+            // Landed but waiting to upload counts: staging takes it at once.
+            let id = self.panes[idx].id;
+            (self.panes[idx].tex.has(key) || self.work.queued(id, &Flown::Base(key)))
                 && plan.is_none_or(|plan| {
                     let rkey = self.region_key(idx, &frame, plan, key.sig);
                     self.work.regions.get(&rkey).is_some()
+                        || self.work.queued(id, &Flown::Region(rkey))
                 })
         })
     }
@@ -1175,6 +1246,12 @@ impl CimApp {
         if !self.panes[idx].tex.wanting.contains(&key) {
             self.panes[idx].tex.wanting.insert(0, key);
         }
+        // Rendered ahead and waiting its turn to upload: needed now, so it
+        // jumps the queue (`drain_uploads`).
+        let id = self.panes[idx].id;
+        if let Some(d) = self.work.take_queued(id, &Flown::Base(key)) {
+            self.upload_tex(ctx, idx, d);
+        }
         // On screen, or already staged (awaiting the group commit).
         if self.panes[idx].tex.has(key) {
             return true;
@@ -1312,6 +1389,7 @@ impl CimApp {
                 size: region.out,
                 pixels,
             };
+            self.uploaded_now += region.texels() * 4;
             let name = format!("m{}", self.panes[idx].id);
             let native = frame.size; // `region.out` above is the decimated texel count
             let tex = &mut self.panes[idx].tex;
@@ -1339,6 +1417,7 @@ impl CimApp {
             return;
         }
         let t = crate::debug::enabled().then(std::time::Instant::now);
+        self.uploaded_now += d.image.size[0] * d.image.size[1] * 4;
         let name = format!("m{}", self.panes[idx].id);
         let tex = &mut self.panes[idx].tex;
         let mut slot = tex.spare();

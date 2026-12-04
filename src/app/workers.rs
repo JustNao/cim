@@ -25,6 +25,11 @@ pub(super) struct Workers {
     flights: HashMap<u64, Vec<Flight>>,
     /// The tag the next render request is filed under.
     next_tag: u64,
+    /// Frames rendered ahead of playback, landed but not uploaded yet: they
+    /// wait here as CPU images so a burst of them (the queue refilling after
+    /// a seek or a start) is spread over several paints instead of stalling
+    /// one (`CimApp::drain_uploads`). Oldest — nearest — first.
+    pub uploads: std::collections::VecDeque<(Flown, crate::renderer::RenderDone)>,
     /// Finished adaptive-render regions, LRU'd across panes (see [`roi`]).
     pub regions: roi::RegionCache,
     /// Page counts of fast-scannable sequences, measured off the UI thread.
@@ -49,6 +54,7 @@ impl Workers {
             renderer: crate::renderer::RenderPool::new(ctx.clone()),
             flights: HashMap::new(),
             next_tag: 0,
+            uploads: std::collections::VecDeque::new(),
             regions: roi::RegionCache::default(),
             scanner: crate::offsets::scanner(ctx.clone()),
             watcher: crate::watcher::watcher(ctx.clone()),
@@ -75,6 +81,7 @@ impl Workers {
         self.inflight.retain(|(pid, _)| *pid != id);
         self.renderer.forget(id);
         self.flights.remove(&id);
+        self.uploads.retain(|(_, d)| d.id != id);
         self.regions.forget_pane(id);
         self.thumb_cache.forget_pane(id);
     }
@@ -130,13 +137,30 @@ impl Workers {
             .map_or(0, |f| f.iter().filter(|f| f.ahead).count())
     }
 
-    /// Take the record of the job `d` answers. `None` when it isn't one this
-    /// pane has queued any more — the pane was closed, reloaded or changed
-    /// since, and the result describes frames it no longer has.
-    pub fn land(&mut self, d: &crate::renderer::RenderDone) -> Option<Flown> {
+    /// Take the record of the job `d` answers: what it lands as, and whether
+    /// it was rendered ahead of playback. `None` when it isn't one this pane
+    /// has queued any more — the pane was closed, reloaded or changed since,
+    /// and the result describes frames it no longer has.
+    pub fn land(&mut self, d: &crate::renderer::RenderDone) -> Option<(Flown, bool)> {
         let flights = self.flights.get_mut(&d.id)?;
         let at = flights.iter().position(|f| f.tag == d.tag)?;
-        Some(flights.remove(at).what)
+        let f = flights.remove(at);
+        Some((f.what, f.ahead))
+    }
+
+    /// Whether pane `id`'s render of `what` has landed and waits to upload.
+    pub fn queued(&self, id: u64, what: &Flown) -> bool {
+        self.uploads.iter().any(|(w, d)| d.id == id && w == what)
+    }
+
+    /// Take pane `id`'s landed render of `what` out of the upload queue — it
+    /// is needed now, ahead of its turn.
+    pub fn take_queued(&mut self, id: u64, what: &Flown) -> Option<crate::renderer::RenderDone> {
+        let at = self
+            .uploads
+            .iter()
+            .position(|(w, d)| d.id == id && w == what)?;
+        self.uploads.remove(at).map(|(_, d)| d)
     }
 }
 

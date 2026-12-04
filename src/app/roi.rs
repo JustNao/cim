@@ -667,6 +667,11 @@ impl CimApp {
         self.panes[idx].pan_vel.sample(now, plan.center);
         let key = self.region_key(idx, &frame, plan, sig);
         self.panes[idx].region_want = Some(key);
+        // Rendered ahead and waiting its turn to upload: needed now.
+        let what = super::workers::Flown::Region(key);
+        if let Some(d) = self.work.take_queued(self.panes[idx].id, &what) {
+            self.upload_region(ctx, key, d.image);
+        }
         if self.work.regions.get(&key).is_some() {
             self.work.regions.touch(&key, self.clock);
             return true;
@@ -791,6 +796,7 @@ impl CimApp {
     /// path's own handle reuse (`set_cached_tex`) exists to avoid.
     pub(super) fn upload_region(&mut self, ctx: &egui::Context, key: RegionKey, img: ColorImage) {
         let t = crate::debug::enabled().then(std::time::Instant::now);
+        self.uploaded_now += img.size[0] * img.size[1] * 4;
         let protect = self.live_regions();
         self.work
             .regions

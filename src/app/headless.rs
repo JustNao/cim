@@ -596,4 +596,59 @@ mod tests {
             assert!(app.steps_committed > before, "playback resumed");
         }
     }
+
+    /// Frames rendered ahead are uploaded within a per-update budget: a burst
+    /// of them waits in the queue rather than all landing in one paint, while
+    /// a frame needed *now* jumps the queue — so playback never waits on the
+    /// rationing itself, even with two panes whose frames compete for it.
+    #[test]
+    fn uploads_of_frames_rendered_ahead_are_rationed() {
+        let dir = testutil::fixture_dir("headless_uploads");
+        let tif = dir.join("big.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[1024, 1024]; 10]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(tif.clone()), cli::Input::Single(tif)];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.playback.fps = 20.0;
+        app.playback.playing = true;
+        // A budget of one frame per update, though each update shows one per
+        // pane; and a slow measured render, so each pane's queue runs as deep
+        // as it goes and its frames land in bursts.
+        app.upload_floor = 1;
+        let frame = 1024 * 1024 * 4;
+        let (mut held_back, mut waited) = (false, 0);
+        for k in 0..24 {
+            app.render_ema_secs = 0.5;
+            app.step_bytes = 0;
+            if k == 10 {
+                waited = app.steps_waited;
+            }
+            screen.pass(&mut app, |_, _| {});
+            if k >= 10 {
+                // The budget's one frame, plus the frames needed at once.
+                assert!(
+                    app.uploaded_last <= 3 * frame,
+                    "{} MiB in one update",
+                    app.uploaded_last >> 20
+                );
+            }
+            held_back |= !app.work.uploads.is_empty();
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        assert!(held_back, "no burst was ever held back");
+        assert_eq!(
+            app.steps_waited, waited,
+            "a due step waited on the rationing"
+        );
+    }
 }
