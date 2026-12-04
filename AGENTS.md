@@ -1010,8 +1010,7 @@ frame, memoized in `FrameData`'s `OnceLock` cells.
   start-up (~0.2 s) is paid by `warm_gpu(op)` on a thread of its own the first time `stage`
   sees a pane run that operator on the GPU, which then reads the optional
   `cim_<op>_backend_active` (`gpu_backend(op)`) so Settings can say when the build fell
-  back to its CPU code. The retired `--lut-alpha-gpu` flag is still parsed (its value
-  skipped), so an older view command replays.
+  back to its CPU code.
 - **Boost** — a second proprietary auto-contrast tone with **exactly LUT_ALPHA's
   behaviour** (own library `libcim_boost.so`, `Ops.boost`, same ABI, same exemptions),
   an alternative to it rather than a stage after it. Everything that exempts an operator

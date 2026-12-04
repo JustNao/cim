@@ -693,7 +693,6 @@ cli.help: |
           --global-stats <B,B,...> Per-pane min/max over all frames in memory (1/0)
           --curve <K,K,...>        Per-pane tone curve: auto | VALUE:LEVEL/VALUE:LEVEL/...
           --detail <B,B,...>       Per-pane details-operator toggles (1/0)
-          --lut-alpha-gpu <B,B,...> Per-pane LUT_ALPHA GPU toggles (1/0)
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
                                    repeat per pane
           --show <B,B,...>         Per-pane visibility / show-hide (1/0)

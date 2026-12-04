@@ -467,8 +467,6 @@ mod tests {
         };
         let mut live = open(cli::ViewState::default());
         live.panes[1].sync_tone = false;
-        // `--lut-alpha-gpu` is only stated for a pane on LUT_ALPHA.
-        live.panes[1].visual.contrast = ContrastMode::LutAlpha;
         for flag in super::super::lifecycle::pane_flags() {
             let on = !(flag.get)(&live, 1);
             (flag.set)(&mut live.panes[1], on);
