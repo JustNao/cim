@@ -34,8 +34,8 @@ impl CimApp {
     }
 
     /// The **Line profile** window. Appears while a line exists (drawing one with
-    /// shift + right-drag opens it, clearing it closes it): the line's length
-    /// and ends, every shown media's values along it on one line plot (y spanning
+    /// shift + right-drag opens it on release, clearing it closes it): every
+    /// shown media's values along it on one line plot (y spanning
     /// the values, the exact min / max at its ends), and a table of each media's
     /// μ / σ / min / max along the line — the Zone statistics window's theme.
     /// A row click selects the media.
@@ -83,14 +83,6 @@ impl CimApp {
             muted_from: 4,
         };
         let table_h = media_table_height(table.len());
-        let extent = t!(
-            "profile.extent",
-            length = fmt_value(length.round(), true),
-            ax = lp.a.x.floor() as i64,
-            ay = lp.a.y.floor() as i64,
-            bx = lp.b.x.floor() as i64,
-            by = lp.b.y.floor() as i64,
-        );
 
         // The window's cross (like the Media / Transformations panels') clears
         // the line, which is what closes this window in the first place.
@@ -109,12 +101,6 @@ impl CimApp {
             .show_closable(ctx, &mut open, |ui| {
                 let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
-                ui.label(
-                    egui::RichText::new(extent)
-                        .monospace()
-                        .size(11.0)
-                        .color(Color32::from_rgb(0x9a, 0x9a, 0x9a)),
-                );
                 // The plot takes the height the table and the button leave.
                 let below = table_h + ui.spacing().interact_size.y + 20.0;
                 let plot_h = (ui.available_height() - below).max(160.0);

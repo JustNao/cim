@@ -75,7 +75,11 @@ impl CimApp {
         let pos = ctx.input(|i| i.pointer.interact_pos());
         match self.line_sel.grab {
             None => {
-                if !(shift && down && hovered) {
+                // Never while a stats-zone drag is going: pressing shift once
+                // that drag started must not draw a line on top of it (the
+                // zone's own input likewise ignores a press while a line drag
+                // is going), so one gesture makes one or the other.
+                if !(shift && down && hovered) || self.region_sel.pane.is_some() {
                     return;
                 }
                 let Some(p) = pos.filter(|p| hit_rect.contains(*p)) else {

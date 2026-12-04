@@ -2183,23 +2183,26 @@ so it **replicates on every pane** and can be edited from any of them). `line_in
 stats overlay) hit-tests the press: near an endpoint → drag it (`LineGrab::Start/End`),
 near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
-same button. The line and its endpoint handles paint in **amber** (`LINE_COL`). The
+same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
+after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). The
 **Line profile** tab (`app/profile.rs::draw_profile`) is a window that shows **only while a
-line exists** — drawing one opens it, clearing it (or its **Clear line** button) closes it
-(`update` gates the draw on `line_profile.is_some()`); it plots each **shown** media's
+line exists** — it opens when a fresh line's drag is **released** (not while it is drawn;
+it stays up while a line is redrawn), clearing it (or its **Clear line** button) closes it
+(`update` keeps `line_window`); it plots each **shown** media's
 pixel **intensity** (only `visible_indices` — a Hidden pane draws no curve and no
 legend entry; colour stays keyed on pane index so a media keeps its colour regardless
 of which others are hidden) (`FrameData::intensity_at` — mono
 value or mean of R/G/B) sampled along the line (`line_samples`, one point per line pixel,
 `NaN`/break where a pane's frame doesn't cover it): **position on the x axis, value on the
 y axis**, the y range spanning the samples exactly with the true **min / max** labelled at
-its ends and `nice_ticks` between. It shares the Zone statistics window's theme and
+its ends (two decimals at most; the label column is as wide as its widest label) and
+`nice_ticks` between. It shares the Zone statistics window's theme and
 parts (`canvas/compare.rs`): `draw_line_plot` (the histogram's background, grid, cursor
 line and tooltip; one line per media in its `media_color`, broken at NaN; the hover
 snaps to a sample, picks the line nearest the cursor's height — `histo::closest_series` —
 and shows a dot and a `value · position` tooltip), then `media_table` with each media's
 μ / σ / min / max along the line (a row click selects the media), then **Clear line**.
-Above the plot, the line's length and ends. The window resizes both ways: the plot
+The window resizes both ways: the plot
 takes the height, the names the width. The hovered position is stored in
 `CimApp.line_hover` (distance along the line, in line pixels) so **every pane** echoes it
 as a **green dot** on the line itself (`draw_line_overlay`, `LINE_HOVER_COL`). Leaving the plot clears it (`draw_profile`
