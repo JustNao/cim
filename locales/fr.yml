@@ -295,7 +295,7 @@ stats.lut_local: Locale
 stats.lut_local_hover: LUT calculée sur la région sélectionnée uniquement
 stats.lut_scope_off: "La LUT actuelle utilise toute la plage : une région ne la modifie pas"
 zone.title: Statistiques de la zone
-zone.extent: "%{w} × %{h} px en (%{x}, %{y}) · image %{frame}"
+zone.extent: "%{w} × %{h} px en (%{x}, %{y}) · %{count} px · image %{frame}"
 zone.chip: "μ %{mean} ± %{std}"
 zone.open_hover: Ouvrir les statistiques de la zone et sélectionner ce média
 zone.media: Média
@@ -304,7 +304,6 @@ zone.sigma: σ
 zone.dmu: Δμ
 zone.dsigma: Δσ
 zone.tip: "%{value} · %{count} px"
-zone.count: "%{count} px"
 
 # ---- profil de ligne -------------------------------------------------------
 preview.linear: linéaire (opérateurs désactivés)

@@ -2089,21 +2089,22 @@ left out of the export too (the export replicates the view).
 stored in **image space** (`stats_region`) so the region and each pane's own stats
 **replicate across panes**. `region_overlay_for_pane` (from `draw_pane` and both A/B
 sides) runs the selection (`region_input`, secondary-button edge detection), draws the
-rubber band, else the outline plus the pane's **chip** hanging under the zone's
-bottom-left corner: the media's colour (`media_color`, a fixed 10-colour palette by pane
+rubber band, else the outline plus the pane's **chip** hanging a few points under the
+zone's bottom-left corner (clear of its outline): the media's colour (`media_color`, a fixed 10-colour palette by pane
 index, repeating from the 11th — colour in this UI always means *which media*, never the zone cyan nor the clip
 orange; the Line profile uses it too) and `μ mean ± std`. Those come from
 `FrameData::zone_stats` — one pass over the zone's **levels** (the sample, or the Rec. 709
 luminance on colour, like the Transformations histogram), NaN/±∞ left out — cached per
-pane as `stats` keyed on `(frame, stats_gen)` (`ensure_region_stats`; `data: None` = the
+pane as `stats` keyed on the frame and the pixels the zone *as shown* covers
+(`edit_shown`: the live edit during a move / resize, so the chips and the panel follow
+the drag, rescanning only when it reaches another pixel) (`ensure_region_stats`; `data: None` = the
 zone covers no finite pixel: no chip). No chip on a mask pane or when the zone is too
 narrow / too low in the pane to fit it. Clicking a chip opens the single **Zone
 statistics** window (`zone_panel`, closed by default, not persisted; its cross or
 clearing the zone closes it) and selects that media. The window
-(`draw_zone_panel`) shows the zone's size/place and frame, a collapsible **Histogram**
+(`draw_zone_panel`) shows the zone's size/place, its pixel count and frame, a collapsible **Histogram**
 (`Lin | Log`, `zone_log`) drawn by `hist_lut::draw_zone_plot` — the panel plot's
-background, grid and peak markers, one plain line per media on one shared count scale
-(its top labelled in px),
+background, grid and peak markers, one plain line per media normalised to its own peak,
 every media binned on one shared `histo::ZoneAxis` (the union of their zone extents; one
 bin per value on a narrow integer span), hover = the line closest to the cursor's height
 (`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
@@ -2111,7 +2112,7 @@ table (one row per shown, non-mask media covering the zone). **The reference is
 `current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so
 selecting a pane any other way moves it too; with no row for `current` the first row
 stands in. The per-media zone histograms (`zone_hist`, keyed on
-`(frame, stats_gen, axis)`) are computed **only while the window is open**, so a closed
+`(frame, pixels, axis)`) are computed **only while the window is open**, so a closed
 one costs nothing beyond the chips. A near-zero drag / plain right-click clears the
 zone. Once drawn it is **edited exactly like the export crop** (§10 — the shared
 `canvas/region_edit.rs`, `EditTarget::Stats`, live edit in `stats_edit`, committed through
@@ -2121,7 +2122,9 @@ the **W × H px** box carries the **Global / Local** switch on its right (defaul
 greyed on a full-range tone (`ContrastMode::full_range`: the operators and Raw), which a
 region never restricts. The size box is drawn once per pass (`RegionEdit::box_drawn`, reset
 in `draw_central`) — the zone's on the selected pane when it is on screen, so it follows
-the selection; the crop's (and the zone's otherwise) on the first pane drawn. Scaling the LUT to the zone lives on that switch only — the
+the selection; the crop's (and the zone's otherwise) on the first pane drawn. It is
+a child of the pane's `ui` (the image area's layer), not an `Area`, so every window
+covers it. Scaling the LUT to the zone lives on that switch only — the
 statistics UI never duplicates it. Pan/reorder are **primary-button-only** so the right-drag isn't stolen.
 
 **Pane rotation (Alt + drag / Transformations panel Geometry slider).** Each pane

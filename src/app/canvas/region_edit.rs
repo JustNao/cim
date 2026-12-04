@@ -87,7 +87,6 @@ impl CimApp {
     pub(in crate::app) fn region_edit(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
         t: EditTarget,
         idx: usize,
         coord: Rect,
@@ -100,7 +99,7 @@ impl CimApp {
             || !self.displayed_indices().contains(&self.current);
         if here && !self.edit_state(t).box_drawn {
             self.edit_state(t).box_drawn = true;
-            self.region_size_box(ctx, t, idx, clip, full);
+            self.region_size_box(ui, t, idx, clip, full);
         }
     }
 
@@ -248,9 +247,12 @@ impl CimApp {
     /// Editing a size moves the right / bottom edge, keeping the top-left corner
     /// where it is. The switch is greyed on a full-range tone (operators, Raw),
     /// which a region never restricts.
+    ///
+    /// Drawn in the image area's own layer (a child of the pane's `ui`, not an
+    /// `Area`), so every window — Zone statistics, Transformations… — covers it.
     fn region_size_box(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         t: EditTarget,
         idx: usize,
         clip: Rect,
@@ -286,38 +288,50 @@ impl CimApp {
         let local = self.edit_local(t, idx);
         let mut pick = local;
         let mut changed = false;
-        egui::Area::new(egui::Id::new(("region_size", t)))
-            .order(egui::Order::Foreground)
-            .pivot(pivot)
-            .fixed_pos(pos)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let hover = t!("export.region_size_hover");
-                        changed |= ui
-                            .add(egui::DragValue::new(&mut w).range(1..=max_w))
-                            .on_hover_text(hover.as_ref())
-                            .changed();
-                        ui.label("\u{d7}");
-                        changed |= ui
-                            .add(egui::DragValue::new(&mut h).range(1..=max_h))
-                            .on_hover_text(hover.as_ref())
-                            .changed();
-                        ui.label("px");
-                        ui.separator();
-                        ui.add_enabled_ui(scope_ok, |ui| {
-                            for (is_local, label, tip) in [
-                                (false, t!("stats.lut_global"), t!("stats.lut_global_hover")),
-                                (true, t!("stats.lut_local"), t!("stats.lut_local_hover")),
-                            ] {
-                                ui.selectable_value(&mut pick, is_local, label)
-                                    .on_hover_text(tip)
-                                    .on_disabled_hover_text(t!("stats.lut_scope_off"));
-                            }
-                        });
+        // A child ui needs its rect up front: anchor last pass's size (an
+        // estimate on the first) at the pivot.
+        let size_id = egui::Id::new(("region_size", t));
+        let size = ui
+            .data(|d| d.get_temp::<Vec2>(size_id))
+            .unwrap_or(Vec2::new(240.0, 26.0));
+        let rect = pivot.anchor_size(pos, size);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(size_id)
+                .max_rect(Rect::from_min_size(rect.min, Vec2::new(1000.0, 200.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Min)),
+        );
+        let drawn = egui::Frame::popup(child.style())
+            .show(&mut child, |ui| {
+                ui.horizontal(|ui| {
+                    let hover = t!("export.region_size_hover");
+                    changed |= ui
+                        .add(egui::DragValue::new(&mut w).range(1..=max_w))
+                        .on_hover_text(hover.as_ref())
+                        .changed();
+                    ui.label("\u{d7}");
+                    changed |= ui
+                        .add(egui::DragValue::new(&mut h).range(1..=max_h))
+                        .on_hover_text(hover.as_ref())
+                        .changed();
+                    ui.label("px");
+                    ui.separator();
+                    ui.add_enabled_ui(scope_ok, |ui| {
+                        for (is_local, label, tip) in [
+                            (false, t!("stats.lut_global"), t!("stats.lut_global_hover")),
+                            (true, t!("stats.lut_local"), t!("stats.lut_local_hover")),
+                        ] {
+                            ui.selectable_value(&mut pick, is_local, label)
+                                .on_hover_text(tip)
+                                .on_disabled_hover_text(t!("stats.lut_scope_off"));
+                        }
                     });
                 });
-            });
+            })
+            .response
+            .rect
+            .size();
+        ui.data_mut(|d| d.insert_temp(size_id, drawn));
         if changed && self.edit_state(t).resize.is_none() {
             self.commit_edit(
                 t,

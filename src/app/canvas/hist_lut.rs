@@ -1015,8 +1015,8 @@ const ZONE_TOP_PAD: f32 = 15.0;
 
 /// The **Zone statistics** plot (`region_stats.rs`): the panel plot's
 /// background, grid and peak markers, but one plain line per media in its
-/// colour — `series[i]` is `(colour, bins on axis)` — on one shared count
-/// scale whose top (the fullest bin of any media) is labelled. No curve. The
+/// colour — `series[i]` is `(colour, bins on axis)` — each normalised to its
+/// own peak so the shapes compare whatever the pixel counts. No curve. The
 /// hover snaps to a bin and reports the one line nearest the cursor's height:
 /// a dot on it and a tooltip with that media's swatch, the value and the
 /// count.
@@ -1038,22 +1038,10 @@ pub(super) fn draw_zone_plot(
         .iter()
         .map(|(_, b)| b.iter().copied().max().unwrap_or(0))
         .collect();
-    // One count scale for every line (the zone has the same pixels in every
-    // media), its top labelled under the top gridline.
-    let top = peaks.iter().copied().max().unwrap_or(0);
     let y_of = |s: usize, i: usize| {
         let c = series[s].1.get(i).copied().unwrap_or(0);
-        rect.bottom() - histo::height(c as f64, top as f64, log) * plot_h
+        rect.bottom() - histo::height(c as f64, peaks[s] as f64, log) * plot_h
     };
-    if top > 0 {
-        painter.text(
-            Pos2::new(rect.left() + 4.0, rect.top() + ZONE_TOP_PAD + 2.0),
-            Align2::LEFT_TOP,
-            t!("zone.count", count = histo::fmt_count(top)),
-            FontId::monospace(10.0),
-            MUTED,
-        );
-    }
     for (s, (col, bins)) in series.iter().enumerate() {
         if peaks[s] == 0 {
             continue;
