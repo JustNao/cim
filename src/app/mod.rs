@@ -284,7 +284,24 @@ struct CachedTex {
     /// zoom change that alters it re-renders and re-commits. Heavy (proprietary
     /// operator) renders and overlays always use 1.
     step: usize,
+    /// The update (`CimApp::clock`) this texture left the screen, `0` if it
+    /// never was on it — when it may be written into again
+    /// ([`TEXTURE_REUSE_AFTER`]).
+    retired: u64,
 }
+
+/// How many updates a texture must have been off screen before its handle is
+/// written into again; until then a new texture is allocated instead.
+///
+/// egui re-specifies the whole texture on every write (`glTexImage2D`), and a
+/// driver may still be using one it drew a frame or two ago — it queues
+/// frames ahead of the display, and a VNC server reads the last one back. A
+/// write then **waits** for that use to finish: measured as a paint of ~12 ms
+/// after an upload of barely 2 MiB, against ~4 ms after none. Three updates
+/// covers the deepest queue a driver keeps by default. Freeing a texture
+/// still in use is not a problem — the driver defers it — so allocating
+/// fresh is always safe, only a little more work than reuse.
+const TEXTURE_REUSE_AFTER: u64 = 3;
 
 /// A base texture's identity besides its handle: the frame it shows, the tone
 /// signature it was rendered with (`CimApp::tone_sig`) and its decimation step
@@ -308,8 +325,13 @@ impl CachedTex {
 }
 
 /// How many textures a pane keeps beyond the ones it wants, to write the next
-/// render into instead of allocating one: the frame just taken off screen.
-const SPARE_TEXTURES: usize = 1;
+/// renders into instead of allocating: the frames last taken off screen, as
+/// they age past [`TEXTURE_REUSE_AFTER`] — a rotation, one in and one out per
+/// playback step.
+const SPARE_TEXTURES: usize = TEXTURE_REUSE_AFTER as usize;
+/// …within this many bytes per pane, so a huge image doesn't keep three
+/// spare copies; past it a pane allocates a fresh texture each frame.
+const SPARE_BYTES: usize = 64 << 20;
 
 /// A pane's display textures: the committed `front` that drawing reads, and the
 /// `staged` ones rendered but not shown yet — the frame `refresh_textures` is
@@ -344,24 +366,35 @@ impl PaneTex {
     }
 
     /// Commit the staged texture of identity `key` if `front` isn't already
-    /// showing it, putting the spent front back among the staged for reuse.
-    fn commit(&mut self, key: TexKey) {
+    /// showing it, putting the spent front back among the staged for reuse —
+    /// stamped with `clock`, the update it left the screen.
+    fn commit(&mut self, key: TexKey, clock: u64) {
         if self.front.as_ref().is_some_and(|t| t.key() == key) {
             return;
         }
         if let Some(at) = self.staged.iter().position(|t| t.key() == key) {
             let t = self.staged.swap_remove(at);
-            if let Some(old) = self.front.replace(t) {
+            if let Some(mut old) = self.front.replace(t) {
+                old.retired = clock;
                 self.staged.push(old);
             }
         }
     }
 
-    /// A staged texture nothing wants, to render into (its handle reused), or
-    /// `None` when every staged one is wanted — the caller then allocates.
-    fn spare(&mut self) -> Option<CachedTex> {
+    /// The staged texture nothing wants that has been off screen longest, to
+    /// render into (its handle reused) — only one never shown, or retired at
+    /// least [`TEXTURE_REUSE_AFTER`] updates before `clock`, so the write
+    /// never waits on the driver. `None` otherwise: the caller allocates.
+    fn spare(&mut self, clock: u64) -> Option<CachedTex> {
         let wanted = |k: &TexKey| self.want.contains(k) || self.wanting.contains(k);
-        let at = self.staged.iter().position(|t| !wanted(&t.key()))?;
+        let at = self
+            .staged
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !wanted(&t.key()))
+            .filter(|(_, t)| t.retired == 0 || t.retired + TEXTURE_REUSE_AFTER <= clock)
+            .min_by_key(|(_, t)| t.retired)?
+            .0;
         Some(self.staged.swap_remove(at))
     }
 
@@ -373,19 +406,29 @@ impl PaneTex {
     }
 
     /// End the update's restatement of what is wanted, and drop staged
-    /// textures nothing wants, keeping [`SPARE_TEXTURES`] to render into —
-    /// what bounds a pane's texture memory once playback stops or its tone
-    /// changes.
+    /// textures nothing wants, keeping the most recently retired
+    /// [`SPARE_TEXTURES`] (within [`SPARE_BYTES`], always at least one) to
+    /// render into as they age — what bounds a pane's texture memory once
+    /// playback stops or its tone changes.
     fn trim(&mut self) {
         self.want = std::mem::take(&mut self.wanting);
-        let mut spare = 0;
         let want = &self.want;
-        self.staged.retain(|t| {
-            want.contains(&t.key()) || {
-                spare += 1;
-                spare <= SPARE_TEXTURES
-            }
+        let (wanted, mut spare): (Vec<_>, Vec<_>) = std::mem::take(&mut self.staged)
+            .into_iter()
+            .partition(|t| want.contains(&t.key()));
+        // Newest first: the ones still too recently drawn to reuse, which
+        // become the next ones that can be.
+        spare.sort_by_key(|t| std::cmp::Reverse(t.retired));
+        let mut bytes = 0;
+        let mut kept = 0;
+        spare.retain(|t| {
+            let [w, h] = decode::decimated_size(t.size, t.step);
+            bytes += w * h * 4;
+            kept += 1;
+            kept == 1 || (kept <= SPARE_TEXTURES && bytes <= SPARE_BYTES)
         });
+        self.staged = wanted;
+        self.staged.extend(spare);
     }
 
     /// How many wanted textures past the first are staged — the frames this
@@ -492,6 +535,7 @@ impl GpuState {
             sig,
             // Never decimated — the GPU path only ever renders full resolution.
             step: 1,
+            retired: 0,
         });
         Ok(())
     }
@@ -3132,7 +3176,9 @@ fn region_view(reg: Rect) -> ViewTransform {
 
 #[cfg(test)]
 mod tests {
-    use super::{limit_by_frontiers, CachedTex, PaneTex, ShownRate, TexImage, TexKey};
+    use super::{
+        limit_by_frontiers, CachedTex, PaneTex, ShownRate, TexImage, TexKey, TEXTURE_REUSE_AFTER,
+    };
     use eframe::egui;
 
     /// The Hz readout counts playback steps, not commits: 60 commits a second
@@ -3284,6 +3330,7 @@ mod tests {
                 size: [2, 2],
                 sig: 7,
                 step: 1,
+                retired: 0,
             }
         };
         let mut t = PaneTex::default();
@@ -3293,26 +3340,38 @@ mod tests {
         // Frame 1 is shown next, 2 and 3 are rendered ahead.
         t.wanting = vec![key(1), key(2), key(3)];
         t.trim();
-        t.commit(key(1));
+        t.commit(key(1), 10);
         assert_eq!(t.front.as_ref().map(|f| f.shown), Some(1));
         assert!(t.has(key(2)) && t.has(key(3)));
         assert_eq!(t.ready_ahead(), 2);
         // Early in the next update only frame 2 is restated so far: the spare
         // a render may take is nothing the last update wanted either.
-        t.commit(key(2));
+        t.commit(key(2), 11);
         t.wanting = vec![key(2)];
-        assert!(t.spare().is_none(), "frames 1 and 3 were still wanted");
+        assert!(t.spare(11).is_none(), "frames 1 and 3 were still wanted");
         t.wanting.extend([key(3), key(4)]);
         t.trim();
-        // Frame 1 left the screen and isn't wanted: the one spare kept.
-        assert_eq!(t.spare().map(|s| s.shown), Some(1));
+        // Frame 1 left the screen at update 11 and isn't wanted — but it is
+        // written into again only once the driver can't still be drawing it.
+        assert!(t.spare(11 + TEXTURE_REUSE_AFTER - 1).is_none());
+        assert_eq!(t.spare(11 + TEXTURE_REUSE_AFTER).map(|s| s.shown), Some(1));
         assert!(t.has(key(3)), "a frame rendered ahead outlives the trim");
-        // Once nothing is wanted, all but one spare go.
-        t.put(tex(5));
-        t.put(tex(6));
+        // Never shown, a texture is free to reuse at once.
+        t.put(tex(9));
+        assert_eq!(t.spare(12).map(|s| s.shown), Some(9));
+        // Once nothing is wanted, the spares go down to the most recently
+        // retired few — the rotation the next frames are written into.
+        for f in 20..26 {
+            let mut x = tex(f);
+            x.retired = f as u64;
+            t.put(x);
+        }
         t.trim();
         t.trim();
-        assert_eq!(t.staged.len(), 1);
+        let mut kept: Vec<usize> = t.staged.iter().map(|s| s.shown).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, vec![23, 24, 25]);
+        assert_eq!(t.spare(30).map(|s| s.shown), Some(23), "the oldest first");
         assert!(t.front.is_some(), "what is on screen is never dropped");
     }
 }

@@ -858,7 +858,7 @@ impl CimApp {
         // per-frame texture allocation during playback).
         let mut step_bytes = 0;
         for &(idx, key) in &staged {
-            self.panes[idx].tex.commit(key);
+            self.panes[idx].tex.commit(key, self.clock);
             if let Some(t) = &self.panes[idx].tex.front {
                 let [w, h] = decimated_size(t.size, t.step);
                 step_bytes += w * h * 4;
@@ -1325,7 +1325,7 @@ impl CimApp {
             };
             let pane_id = self.panes[idx].id;
             let t = crate::debug::enabled().then(std::time::Instant::now);
-            let mut slot = self.panes[idx].tex.spare();
+            let mut slot = self.panes[idx].tex.spare(self.clock);
             let done = self
                 .gpu
                 .as_mut()
@@ -1403,8 +1403,9 @@ impl CimApp {
             self.uploaded_now += region.texels() * 4;
             let name = format!("m{}", self.panes[idx].id);
             let native = frame.size; // `region.out` above is the decimated texel count
+            let clock = self.clock;
             let tex = &mut self.panes[idx].tex;
-            let mut slot = tex.spare();
+            let mut slot = tex.spare(clock);
             set_cached_tex(&mut slot, ctx, name, img, target, native, sig, step);
             tex.put(slot.expect("set_cached_tex fills the slot"));
             if let Some(t) = t {
@@ -1430,8 +1431,9 @@ impl CimApp {
         let t = crate::debug::enabled().then(std::time::Instant::now);
         self.uploaded_now += d.image.size[0] * d.image.size[1] * 4;
         let name = format!("m{}", self.panes[idx].id);
+        let clock = self.clock;
         let tex = &mut self.panes[idx].tex;
-        let mut slot = tex.spare();
+        let mut slot = tex.spare(clock);
         set_cached_tex(
             &mut slot,
             ctx,
@@ -1878,6 +1880,7 @@ fn set_cached_tex(
                 size,
                 sig,
                 step,
+                retired: 0,
             });
             return;
         }
@@ -1887,6 +1890,7 @@ fn set_cached_tex(
     t.size = size;
     t.sig = sig;
     t.step = step;
+    t.retired = 0; // new contents, not yet on screen
 }
 
 /// The fewest frames per pane `render_ahead` keeps ahead of playback.
