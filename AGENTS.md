@@ -2112,8 +2112,10 @@ bin per value on a narrow integer span), hover = the line closest to the cursor'
 (`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
 table (one row per shown, non-mask media covering the zone; `canvas/compare.rs`'s
 `media_table`, shared with the Line profile). Both comparison plots (this one and the Line profile's) paint the
-selected media's line over the others and, while the cursor is on a line (within
-`FOCUS_PX`), fade every other line behind it (`histo::paint_order`, `fade`). The window resizes both ways: the width
+selected media's line over the others and, while the pointer is on a media's
+**table row**, draw that line on top and fade the others (`histo::paint_order`, `fade`;
+the table keeps its hovered row in egui temp data, `media_table_hovered`, read on the
+next pass since the plot draws first). The window resizes both ways: the width
 goes to the media names (ellipsized to the room left) and the plot, extra height to the
 plot. **The reference is
 `current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so

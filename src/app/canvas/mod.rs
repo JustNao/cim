@@ -5,7 +5,7 @@ mod ab;
 mod chrome;
 mod compare;
 pub(in crate::app) use compare::{
-    draw_line_plot, media_table, media_table_height, MediaColumns, MediaRow,
+    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
 };
 mod compute_ui;
 mod hist_lut;

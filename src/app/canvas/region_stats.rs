@@ -7,7 +7,9 @@
 //! space, so it and its stats replicate across every pane.
 
 use super::hist_lut::{draw_zone_plot, lin_log, value_labels, MUTED, PANEL_PLOT_H};
-use super::{media_table, media_table_height, EditTarget, MediaColumns, MediaRow};
+use super::{
+    media_table, media_table_height, media_table_hovered, EditTarget, MediaColumns, MediaRow,
+};
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, Axis, ZoneAxis};
 
@@ -390,6 +392,8 @@ impl CimApp {
             .min_width(ZONE_MIN_W)
             .show_closable(ctx, &mut open, |ui| {
                 let w = ui.available_width();
+                // A hovered table row singles its media's line out.
+                let hovered = media_table_hovered(ui);
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(
                     egui::RichText::new(extent)
@@ -433,6 +437,7 @@ impl CimApp {
                         .collect();
                     // The reference (the selected media) draws over the rest.
                     let selected = series.iter().position(|(i, _)| Some(*i) == reference);
+                    let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
                     match &axis {
                         Some(axis) => {
                             // Labels (13 + 4), then 10 to the table.
@@ -443,6 +448,7 @@ impl CimApp {
                                 axis,
                                 &refs,
                                 selected,
+                                focus,
                                 log,
                                 integer,
                             );
