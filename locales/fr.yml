@@ -143,18 +143,18 @@ transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géom
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Rehaussement / netteté
-transform.gpu_mismatch: |-
+settings.gpu_mismatch: |-
   Les paramètres de la bibliothèque GPU de %{op} diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée.
   %{what} : CPU %{cpu} — GPU %{gpu}
-transform.gpu_diff_abi: Exporte les fonctions de paramètres
-transform.gpu_diff_param_count: Nombre de paramètres
-transform.gpu_diff_param: "Paramètre %{n}"
-transform.gpu_diff_preset_count: Nombre de préréglages
-transform.gpu_diff_preset: "Préréglage %{n}"
-transform.gpu_diff_default: Préréglage par défaut
-transform.gpu_fallback: CPU utilisé
-transform.gpu_fallback_hover: "Aucune carte graphique utilisable : la bibliothèque GPU exécute son code CPU à la place"
-transform.gpu_library: "%{op} (GPU)"
+settings.gpu_diff_abi: Exporte les fonctions de paramètres
+settings.gpu_diff_param_count: Nombre de paramètres
+settings.gpu_diff_param: "Paramètre %{n}"
+settings.gpu_diff_preset_count: Nombre de préréglages
+settings.gpu_diff_preset: "Préréglage %{n}"
+settings.gpu_diff_default: Préréglage par défaut
+settings.gpu_fallback: CPU utilisé
+settings.gpu_fallback_hover: "Aucune carte graphique utilisable : la bibliothèque GPU exécute son code CPU à la place"
+settings.gpu_library: "%{op} (GPU)"
 transform.op_missing_lib: "Bibliothèque de l'opérateur %{lib} introuvable"
 transform.op_needs_u16: Disponible uniquement pour les images 16 bits monocanal (uint16)
 transform.rc_raw: Désactivé avec la LUT Brut, qui affiche l'image sans modification

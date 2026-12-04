@@ -851,11 +851,11 @@ impl CimApp {
             return Staged::Ready;
         }
         // Commit: flip each pane to the staged texture of exactly the identity it
-        // was staged toward. Only that one — the staged set also holds the
-        // previous frame's texture (kept for handle reuse) and frames rendered
-        // ahead, and flipping to any of those would make the image jump. The
-        // spent front goes back among the staged so its handle is reused (no
-        // per-frame texture allocation during playback).
+        // was staged toward. Only that one — the staged set also holds spent
+        // textures kept for reuse and frames rendered ahead, and flipping to any
+        // of those would make the image jump. The spent front goes back among
+        // the staged, stamped with this update, to be written into once it has
+        // been off screen long enough (`PaneTex::spare`).
         let mut step_bytes = 0;
         for &(idx, key) in &staged {
             self.panes[idx].tex.commit(key, self.clock);
@@ -1038,6 +1038,16 @@ impl CimApp {
         let ppp = ctx.pixels_per_point();
         let max_side = max_side(ctx);
         self.displayed_indices().into_iter().all(|idx| {
+            // A pane the commit doesn't wait for doesn't hold this up either
+            // (the same stand-aside rules as `stage_and_commit` / `stage`).
+            let p = &self.panes[idx];
+            if p.error.is_some()
+                || p.tex_error.is_some()
+                || self.catching_up(idx)
+                || self.view_ref(idx).needs_fit
+            {
+                return true;
+            }
             let target = self.stage_target_at(idx, next);
             let Some(frame) = self.panes[idx].media.resident(target) else {
                 return false;

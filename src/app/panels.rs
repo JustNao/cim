@@ -1531,12 +1531,8 @@ fn draw_gpu_status(ui: &mut egui::Ui, on: bool) {
         } else if op.gpu_available() {
             any = true;
             if on && gpu_backend(op) == GpuBackend::Cpu {
-                ui.weak(format!(
-                    "{}: {}",
-                    gpu_name(op),
-                    t!("transform.gpu_fallback")
-                ))
-                .on_hover_text(t!("transform.gpu_fallback_hover"));
+                ui.weak(format!("{}: {}", gpu_name(op), t!("settings.gpu_fallback")))
+                    .on_hover_text(t!("settings.gpu_fallback_hover"));
             } else {
                 ui.weak(gpu_name(op));
             }

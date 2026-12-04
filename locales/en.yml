@@ -134,18 +134,18 @@ transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation)
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Enhancement / sharpening
-transform.gpu_mismatch: |-
+settings.gpu_mismatch: |-
   The %{op} GPU library's parameters differ from the CPU library's, so it is not used.
   %{what}: CPU %{cpu} — GPU %{gpu}
-transform.gpu_diff_abi: Exports the parameter functions
-transform.gpu_diff_param_count: Number of parameters
-transform.gpu_diff_param: "Parameter %{n}"
-transform.gpu_diff_preset_count: Number of presets
-transform.gpu_diff_preset: "Preset %{n}"
-transform.gpu_diff_default: Default preset
-transform.gpu_fallback: using CPU
-transform.gpu_fallback_hover: "No usable graphics card: the GPU library runs its CPU code instead"
-transform.gpu_library: "%{op} (GPU)"
+settings.gpu_diff_abi: Exports the parameter functions
+settings.gpu_diff_param_count: Number of parameters
+settings.gpu_diff_param: "Parameter %{n}"
+settings.gpu_diff_preset_count: Number of presets
+settings.gpu_diff_preset: "Preset %{n}"
+settings.gpu_diff_default: Default preset
+settings.gpu_fallback: using CPU
+settings.gpu_fallback_hover: "No usable graphics card: the GPU library runs its CPU code instead"
+settings.gpu_library: "%{op} (GPU)"
 transform.op_missing_lib: "%{lib} operator library not found"
 transform.op_needs_u16: Only available for single-channel 16-bit (uint16) images
 transform.rc_raw: Off under the Raw LUT, which shows the image unmodified

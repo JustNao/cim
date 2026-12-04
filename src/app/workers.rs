@@ -95,6 +95,14 @@ impl Workers {
         self.dai.cancel(id);
     }
 
+    /// Forget every render queued, in flight or waiting to upload: their
+    /// results are dropped when they land (`land` no longer knows them). For a
+    /// change that makes every render stale without changing its identity.
+    pub fn drop_renders(&mut self) {
+        self.flights.clear();
+        self.uploads.clear();
+    }
+
     /// Whether a decode or a render is still due to land.
     pub fn busy(&self) -> bool {
         !self.inflight.is_empty() || self.flights.values().any(|f| !f.is_empty())
