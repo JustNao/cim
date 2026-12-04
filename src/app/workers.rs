@@ -19,15 +19,14 @@ pub(super) struct Workers {
     pub inflight: HashSet<(u64, usize)>,
     /// One render thread per pane (see [`crate::renderer`]).
     pub renderer: crate::renderer::RenderPool,
-    /// Pane ids with a base render in flight: at most one per pane, so rapid
-    /// tone / frame changes coalesce.
-    pub render_inflight: HashSet<u64>,
+    /// The renders each pane has queued on its worker, oldest first (see
+    /// [`Flight`]). At most one is for what the pane shows next (`!ahead`), so
+    /// rapid tone / frame changes coalesce; the rest render ahead of playback.
+    flights: HashMap<u64, Vec<Flight>>,
+    /// The tag the next render request is filed under.
+    next_tag: u64,
     /// Finished adaptive-render regions, LRU'd across panes (see [`roi`]).
     pub regions: roi::RegionCache,
-    /// The region render in flight per pane, with the key it will land under.
-    /// Keyed by pane, not region: during playback every frame wants a new
-    /// region, so a region key would never dedupe.
-    pub roi_inflight: HashMap<u64, roi::RegionKey>,
     /// Page counts of fast-scannable sequences, measured off the UI thread.
     pub scanner: crate::offsets::OffsetScanner,
     /// Source-file signatures for auto-reload.
@@ -48,9 +47,9 @@ impl Workers {
             decoder: BackgroundDecoder::new(decode_threads, ctx.clone()),
             inflight: HashSet::new(),
             renderer: crate::renderer::RenderPool::new(ctx.clone()),
-            render_inflight: HashSet::new(),
+            flights: HashMap::new(),
+            next_tag: 0,
             regions: roi::RegionCache::default(),
-            roi_inflight: HashMap::new(),
             scanner: crate::offsets::scanner(ctx.clone()),
             watcher: crate::watcher::watcher(ctx.clone()),
             watch_polled_at: f64::NEG_INFINITY,
@@ -75,8 +74,7 @@ impl Workers {
         self.decoder.forget(id);
         self.inflight.retain(|(pid, _)| *pid != id);
         self.renderer.forget(id);
-        self.render_inflight.remove(&id);
-        self.roi_inflight.remove(&id);
+        self.flights.remove(&id);
         self.regions.forget_pane(id);
         self.thumb_cache.forget_pane(id);
     }
@@ -92,6 +90,70 @@ impl Workers {
 
     /// Whether a decode or a render is still due to land.
     pub fn busy(&self) -> bool {
-        !self.inflight.is_empty() || !self.render_inflight.is_empty()
+        !self.inflight.is_empty() || self.flights.values().any(|f| !f.is_empty())
     }
+
+    /// Queue `job` on its pane's worker, filed as `what` — a base texture
+    /// identity or a region key — and as rendered ahead of playback or not.
+    pub fn render(&mut self, mut job: crate::renderer::RenderJob, what: Flown, ahead: bool) {
+        job.tag = self.next_tag;
+        self.next_tag += 1;
+        self.flights.entry(job.id).or_default().push(Flight {
+            tag: job.tag,
+            what,
+            ahead,
+        });
+        self.renderer.request(job);
+    }
+
+    /// Whether pane `id` has a render queued for `what`.
+    pub fn in_flight(&self, id: u64, what: &Flown) -> bool {
+        self.flights
+            .get(&id)
+            .is_some_and(|f| f.iter().any(|f| f.what == *what))
+    }
+
+    /// Whether pane `id` has a render of the given kind (base or region)
+    /// queued for what it shows next — at most one each, so a tone being
+    /// dragged doesn't queue a render per update.
+    pub fn next_busy(&self, id: u64, region: bool) -> bool {
+        self.flights.get(&id).is_some_and(|f| {
+            f.iter()
+                .any(|f| !f.ahead && matches!(f.what, Flown::Region(_)) == region)
+        })
+    }
+
+    /// How many renders pane `id` has queued ahead of playback.
+    pub fn ahead(&self, id: u64) -> usize {
+        self.flights
+            .get(&id)
+            .map_or(0, |f| f.iter().filter(|f| f.ahead).count())
+    }
+
+    /// Take the record of the job `d` answers. `None` when it isn't one this
+    /// pane has queued any more — the pane was closed, reloaded or changed
+    /// since, and the result describes frames it no longer has.
+    pub fn land(&mut self, d: &crate::renderer::RenderDone) -> Option<Flown> {
+        let flights = self.flights.get_mut(&d.id)?;
+        let at = flights.iter().position(|f| f.tag == d.tag)?;
+        Some(flights.remove(at).what)
+    }
+}
+
+/// One render queued on a pane's worker.
+struct Flight {
+    tag: u64,
+    what: Flown,
+    /// Rendered ahead of playback (`CimApp::render_ahead`) rather than for
+    /// what the pane shows next.
+    ahead: bool,
+}
+
+/// What a queued render will land as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Flown {
+    /// A base texture of this identity (`TexKey`).
+    Base(super::TexKey),
+    /// A viewport region, filed under this key in the region cache.
+    Region(roi::RegionKey),
 }

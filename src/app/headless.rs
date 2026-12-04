@@ -530,4 +530,70 @@ mod tests {
         }
         assert!(moved >= 9, "a new frame on only {moved} of 10 updates");
     }
+
+    /// Frames rendered ahead of playback: once the queue has filled, a due step
+    /// finds its frame already rendered and never waits for a render — which is
+    /// what lets rendering's throughput, not its latency, set the frame rate.
+    /// And nothing rendered ahead under an older tone is ever shown: after a
+    /// tone change, every committed frame carries the new tone's signature.
+    #[test]
+    fn playback_renders_ahead_and_never_shows_a_stale_tone() {
+        let dir = testutil::fixture_dir("headless_ahead");
+        let tif = dir.join("big.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[1024, 1024]; 8]);
+        // Whole-image renders, then adaptive ones (a base and a region a frame).
+        for (adaptive, zoom) in [(false, 1.0), (true, 8.0)] {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let mut app = CimApp::with_context(
+                &screen.ctx,
+                Config::default(),
+                Preload::start(vec![cli::Input::Single(tif.clone())]),
+                cli::ViewState::default(),
+            );
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app.config.adaptive_render = adaptive;
+            app.shared_view.zoom = zoom;
+            app.shared_view.needs_fit = false;
+            app.playback.fps = 20.0;
+            app.playback.playing = true;
+            let pass = |app: &mut CimApp| {
+                screen.pass(app, |_, _| {});
+                std::thread::sleep(Duration::from_millis(80));
+            };
+            for _ in 0..10 {
+                pass(&mut app); // decode and render the queue full
+            }
+            let waited = app.steps_waited;
+            let steps = app.steps_committed;
+            for _ in 0..10 {
+                pass(&mut app);
+            }
+            assert!(app.steps_committed - steps >= 9, "adaptive {adaptive}");
+            assert_eq!(
+                app.steps_waited, waited,
+                "a due step waited for its render (adaptive {adaptive})"
+            );
+            assert_eq!(app.panes[0].region_show.is_some(), adaptive);
+
+            // A tone change: the frames already rendered ahead are for the old one.
+            app.visual_mut(0).tone.clip.percent = 2.5;
+            // (The pane keeps its last frame, old tone and all, until the first
+            // frame rendered with the new one commits.)
+            let sig = app.tone_sig(0);
+            let before = app.steps_committed;
+            for _ in 0..6 {
+                pass(&mut app);
+                if app.steps_committed > before {
+                    let front = app.panes[0].tex.front.as_ref().expect("a texture");
+                    assert_eq!(
+                        front.sig, sig,
+                        "frame {} shown with an old tone",
+                        front.shown
+                    );
+                }
+            }
+            assert!(app.steps_committed > before, "playback resumed");
+        }
+    }
 }

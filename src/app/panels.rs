@@ -694,6 +694,26 @@ impl CimApp {
                         row(ui, t!("debug.stage_update"), &m.frame);
                     });
 
+                // Playback: how often a step found its frame not ready when it
+                // was due, and how far ahead each shown pane has rendered —
+                // together they say whether rendering keeps up (an empty
+                // queue) or the display is the limit (a full one).
+                ui.add_space(6.0);
+                ui.label(t!(
+                    "debug.steps_waited",
+                    waited = self.steps_waited,
+                    steps = self.steps_committed
+                ));
+                let ahead: Vec<String> = self
+                    .displayed_indices()
+                    .into_iter()
+                    .map(|i| self.panes[i].tex.ready_ahead().to_string())
+                    .collect();
+                ui.label(t!(
+                    "debug.ahead",
+                    depth = self.render_ahead_depth(),
+                    panes = ahead.join(" · ")
+                ));
                 // Adaptive rendering: how much texture memory the cached
                 // viewport regions hold (the pan-back cache).
                 if self.config.adaptive_render {

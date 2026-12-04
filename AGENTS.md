@@ -755,14 +755,17 @@ update, after state settles, just before drawing) brings **every on-screen pane*
 (`displayed_indices`) up to date and flips them to their new frame **together**. For
 each pane it computes a `stage_target` (the frame to show — the shared frame, or the
 in-flight playback prefetch, or the pane's own when unsynced) and calls `stage`, which
-renders that frame into the pane's **`pending`** slot *without disturbing the shown
-`tex`* — synchronously for a cheap frame (render **only when stale**: `tex`/`pending`
-already showing `(target, sig)` is reused), or off-thread for a heavy one (lands in
-`pending` via `pump_render`). Only when **all** shown panes report ready does the commit
-loop swap each pane whose `pending` holds the target into `tex` (the swap parks the old
-texture back in `pending` for handle reuse — no per-frame allocation). `pane_texture(idx)`
-(read by drawing) returns the committed `tex`, falling back to `pending` only before the
-first commit so a pane isn't blank while its siblings load. **No spinner:** a pane holds
+renders that frame among the pane's **staged** textures (`PaneTex.staged`) *without
+disturbing the shown `front`* — synchronously for a cheap frame (render **only when stale**:
+a texture of the same **`TexKey`** — frame, tone signature, step — on screen or staged is
+reused, including one `render_ahead` rendered earlier, §7.4), or off-thread for a heavy one
+(staged via `pump_render`). Only when **all** shown panes report ready does the commit loop
+move each pane's staged texture of exactly that key to `front` (the spent front goes back
+among the staged, where the next render writes into its handle — no per-frame allocation;
+`PaneTex::spare` hands out only a texture nothing wants, as of this update *or* the last,
+and `trim` drops the rest past one spare). `pane_texture(idx)` (read by drawing) returns
+the committed `front`, falling back to a staged one only before the first commit so a pane
+isn't blank while its siblings load. **No spinner:** a pane holds
 its last committed frame until the group flips. The single-pane render pipeline: bounds →
 `render_lut(lo, hi, Region::whole(size, step), lut, &mut pixels)` — rendered straight
 into egui's `Color32` (`RgbaSink`), no conversion pass → texture `set`/`load`.
@@ -816,9 +819,10 @@ fresh frame decodes. `upload_tex` and `prepare_overlay` are guarded too — an o
 never decimated (it must line up 1:1 with the base image), so one past the limit is simply
 not drawn, the same silent skip as a size mismatch.
 
-*Commit gotcha:* the commit swaps a pane **only when `pending` actually holds the target**
-(not merely `pending.is_some()`) — otherwise an idle repaint (cursor move / pan) would keep
-swapping the spent old texture back to the front and flicker between frames.
+*Commit gotcha:* the commit flips a pane **only to the staged texture of exactly the target
+key** — the staged set also holds the spent previous frame and frames rendered ahead, and
+flipping to any of those (an idle repaint swapping the old texture back, or a frame rendered
+under a tone since changed) would make the image jump.
 
 ### 7.1 Adaptive rendering (viewport regions) — `app/roi.rs`
 
@@ -878,7 +882,7 @@ image was turned (`rotated_pane_centres_on_what_it_shows`). `view_center` is
 
 **Staging rides the lock-step commit.** `stage_region` is called from `refresh_textures`
 beside `stage`, so a pane is ready only when **both** layers are, and the group flips them
-together: `Pane::region_want` → `region_show` mirrors `pending` → `front`. This is required,
+together: `Pane::region_want` → `region_show` mirrors staged → `front`. This is required,
 not decorative — with a 256-capped base, a region one frame late would flash a heavily
 blurred frame mid-playback, and a comparison tool must not flicker between sharp and blurry.
 Pacing playback on the work it takes is what decode and the heavy operators already do. A
@@ -886,14 +890,14 @@ non-adaptive pane, or one whose frame isn't decoded (already reported by `stage`
 ready with no region.
 
 **Rendering** routes like `stage`: operators (whose instances belong to the pane's worker) and
-any output ≥ `ASYNC_RENDER_PIXELS` go off-thread as a `RenderJob` carrying the region and
-`Target::Viewport`; a small plain region renders inline. `roi_inflight` is a map keyed by
-**pane id**, not region identity — during playback the key changes every frame, so an
-identity-keyed guard never deduped and jobs piled up in the worker queue behind the pane's
-base render, violating `RenderPool`'s "at most one job per pane" invariant. It holds the
-**`RegionKey`** the job will land under, so `land_region` files the result straight from the
-map instead of reconstructing the key by inverting the job's geometry; a result with no entry
-belongs to a pane closed or reloaded mid-flight and is dropped.
+any output ≥ `ASYNC_RENDER_PIXELS` go off-thread as a `RenderJob` carrying the region; a
+small plain region renders inline. The job is filed in `Workers` (`render`, `Flown::Region`)
+with the **`RegionKey`** it will land under, so `land_region` files the result straight from
+that record instead of reconstructing the key by inverting the job's geometry. For what the
+pane shows next there is **one region job per pane** whatever its key (`next_busy`) —
+during playback the key changes every frame, so a key-only guard never deduped and jobs
+piled up in the worker queue behind the pane's base render; the regions of frames rendered
+ahead (§7.4) are queued besides, bounded by the depth.
 
 **Cache**: `RegionCache` on `CimApp` — the `SeqCache` idiom (`BTreeSet<(tick, key)>` LRU +
 byte accounting over `CimApp.clock`), 256 MiB of texture bytes. Keys carry the **pane id**, and
@@ -927,8 +931,9 @@ regions would sit in the budget until the LRU got round to them.
 to stand aside rather than freeze the timeline: an errored / `tex_error` pane, a pane whose
 frame isn't resident, and a plan whose region would exceed the backend limit all report ready
 with no region. A synchronous region render reports ready in the same update (it is already in
-the cache). `roi_inflight` is cleared alongside `render_inflight` on close and reload, or a
-pane's stranded guard would block its regions — and so the timeline — forever.
+the cache). A pane's in-flight records are dropped on close and reload
+(`Workers::forget_pane`), or a stranded one would block its regions — and so the timeline —
+forever; a result whose record is gone (`Workers::land` → `None`) is discarded.
 
 **Operators take reduced input — by design.** The ops `step 1` rule is dropped in adaptive
 mode: the base renders from the pow2-decimated image (`roi::base_step` with `ops` — which also
@@ -1244,19 +1249,23 @@ two scalars and three presets, loaded by `the_placeholder_details_library_takes_
 
 **Off-thread live render (`RenderPool`, §5-ish).** For a heavy pane, `stage`
 computes a cheap parameter-only `tone_sig` (contrast/clip%/details/region), and
-if neither the shown `tex` nor the `pending` slot holds `(target frame, sig)`,
-submits a `RenderJob` (frame `Arc`, pre-computed `lo/hi` bounds, the pane's
-`Ops`) and returns not-ready — the pane keeps showing its last committed frame.
-`render_inflight` (a set of pane ids) caps it to one render per pane, so rapid
-tone/frame changes coalesce. `pump_render` (each update) drains finished jobs into
-each pane's `pending` slot (not `tex` — the lock-step commit flips them); `CachedTex.sig`
-lets a landed texture be recognised as current or re-requested. The pool runs **one worker thread per pane**
+if no texture of the target `TexKey` is on screen or staged, submits a `RenderJob`
+(frame `Arc`, pre-computed `lo/hi` bounds, the pane's `Ops`) and returns not-ready — the
+pane keeps showing its last committed frame. Every job is filed in `app::workers::Workers`
+under a **tag** the result echoes (`render` / `land`), with what it will land as
+(`Flown::Base(TexKey)` or `Flown::Region(RegionKey)`) and whether it renders ahead of
+playback: one job per pane for what it shows next (`next_busy`), so rapid tone/frame
+changes coalesce, plus the frames rendered ahead (§7.4). Matching by tag rather than by
+pane is what lets a pane have several in flight, and drops a result from a pane's
+forgotten worker. `pump_render` (each update) stages finished jobs (not `front` — the
+lock-step commit flips them); the `TexKey` lets a landed texture be recognised as current
+or re-requested. The pool runs **one worker thread per pane**
 (keyed by stable pane `id`, spawned lazily on the pane's first heavy render,
 dropped by `renderer::RenderPool::forget` on close/reload): different panes render
 **in parallel**, while a single pane's operator calls stay **serialised** on its own
 thread. That per-pane thread is the sole owner of the pane's (future) proprietary
 operator instances — heavy to construct, dimension-keyed, not assumed reentrant — so
-they need no locking. `render_inflight` still caps each pane to one in-flight job.
+they need no locking. A pane's jobs run in the order queued.
 
 **Region-driven tone (`Pane.region_tone`).** When pinned (§9), a pane's linear
 bounds come from the shared stats region via `region_display_bounds` — the region's
@@ -1405,6 +1414,52 @@ Results are **identical, not close**: both paths call the same binner, and
 `the_memoized_histogram_changes_no_bounds` holds a reused frame against a freshly built one
 across a spread of percentiles.
 
+
+### 7.4 Rendering ahead of playback (`render_ahead`, `app/decode.rs`)
+
+Playback used to keep **one** frame in flight: a step was picked, staged, rendered, and only
+committed once it landed — so its frame rate was bounded by the render's *latency* (plus a
+UI update per hop, each held to the display's refresh), not by how many frames per second
+the workers could actually produce. While playing, `refresh_textures` now ends with
+`render_ahead`, which keeps each displayed, advancing pane's worker busy on the frames after
+the one being staged, so a due step usually finds its textures already staged and commits
+the update it is due:
+
+- **Which frames.** `upcoming(panes, depth)` — the walk `prefetch_playback` also uses, so
+  decode and render agree — follows `advance_playback` exactly (loop window, frontier hold,
+  fast-forward stride) and, when the display can't keep up with `fps`, the stride the commits
+  are actually taking (`Playback.steps_per_commit`, an EMA). Dispatch is round-robin by
+  distance (`interleave_prefetch`), so no pane's burst starves the one gating the commit.
+  Only decoded frames are rendered; `prefetch_playback` decodes at least one further.
+- **How deep.** `render_ahead_depth` covers a render's latency at the playback rate (two jobs
+  a frame — base and region — measured by `render_ema_secs`, always on like the decode EMA),
+  plus one, within `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..6); `AHEAD_BYTES` (256 MiB,
+  shared between the panes) stops a pane earlier for big frames.
+- **What is queued.** Base jobs (`base_job`, shared with `stage`) and region jobs
+  (`render_region` with `ahead`, which always goes off-thread) filed as *ahead* in
+  `Workers`, at most `2 × depth` per pane. The textures are staged under their `TexKey` and
+  declared wanted (`PaneTex.wanting`) so nothing reuses them; the regions are protected in
+  the cache through `Pane.region_ahead` (`live_regions`).
+- **Nothing stale is ever shown.** Everything is filed under its whole identity — `TexKey`
+  (frame, tone signature, step) and `RegionKey` — so a frame rendered for a tone or zoom since
+  changed never matches and is trimmed / retired; during interaction playback drops back to
+  rendering on demand until the queue refills. A **Share clip** pane is left out: its tone
+  follows the Control's *current* frame, so a frame rendered ahead could never match. The
+  GPU display path is left out too (it tones the shown frame itself).
+- **Several steps due** (the display slower than `fps`): `advance_playback` lands on the
+  furthest due frame already rendered on every displayed pane (`step_ready`) and keeps the
+  steps it didn't take owed in `accum`, so the sequence keeps its rate; with none rendered it
+  takes them all and waits, as before.
+- **Known cost.** A pane's worker runs its jobs in order, so after a seek while playing the
+  newly wanted frame can queue behind up to `2 × depth` jobs rendered ahead for the old
+  position (tens of ms at typical render times) before the queue refills from the new one.
+
+The debug window shows the result: how many playback steps had to wait for a frame after
+they were due (`steps_waited` of `steps_committed`), and each shown pane's frames ready
+ahead against the current depth — an empty queue means rendering is the limit, a full one
+that the display is. `playback_renders_ahead_and_never_shows_a_stale_tone` pins both halves
+(whole-image and adaptive), and `staged_textures_commit_reuse_and_trim_by_identity` the
+texture bookkeeping.
 ---
 
 ## 8. View / sync model
@@ -2148,7 +2203,7 @@ Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::
 **No black flash on recompute.** `recompute_pane` swaps in the new result media but
 does **not** null `tex`; instead it bumps a per-pane data generation
 (`Pane.render_gen`, folded into `tone_sig`). The stale front texture keeps showing
-while `stage` re-renders the new data into `pending` (off-thread for a large frame),
+while `stage` re-renders the new data into a staged texture (off-thread for a large frame),
 and the lock-step commit swaps it in when ready — so an auto-refreshing **Sub** pane
 holds its last frame instead of blanking to black each time it recomputes (nulling
 `tex` would blank a large/off-thread render until it lands).
@@ -2814,7 +2869,7 @@ a real maximized frame has been swapped, requesting repaints until then so those
 first frames come even while idle); **resize both shared pools if `cpu_budget`
 changed** (§5.1); `poll_opening` (add finished background opens) → `pump_decoder` →
 `pump_render` (stage
-finished tone renders into `pending`) → `handle_input` → `advance_playback` → `drive_seek`;
+finished tone renders) → `handle_input` → `advance_playback` → `drive_seek`;
 `drive_eager` → `ensure_lookahead` → `prefetch_playback` (pre-decode upcoming frames while
 playing, §5) → `poll_decoding_all` → `enforce_cache_budget`; clamp
 `shared_frame` (and any stale `playback.prefetch`); `poll_watches` (reload any watched
@@ -2823,8 +2878,9 @@ pane whose source file changed and settled) then recompute any Compute pane (a d
 `refresh_textures`, so a reloaded/recomputed texture (nulled by the reload/recompute)
 re-renders and commits in the same lock-step group as the other panes, never drawn black
 between the two; `refresh_textures`
-(stage on-screen panes and, when all ready, flip them + commit a playback step — runs last so
-it sees settled frame/tone state, just before drawing reads the textures); expire
+(stage on-screen panes and, when all ready, flip them + commit a playback step, then render
+the upcoming frames ahead, §7.4 — runs last so it sees settled frame/tone state, just before
+drawing reads the textures); expire
 the transient `status` note and `autosave_config` (write a settled Settings edit, §12);
 draw the central panel (always the **whole window** —
 the toolbar and bottom frame bar are anchored `Area` **overlays** floating over its
@@ -2849,7 +2905,7 @@ playback.accum)`, not a fixed `1/fps` interval, so a render-gated commit that al
 consumed part of the interval doesn't push the next frame late (while a playback step is
 **in flight** awaiting its gate it instead sets a slow `DECODE_POLL` fallback, since the
 worker wakes it the instant the frame lands — below); a pending background decode, an
-**in-flight tone render** (`render_inflight`), **or a running export** (which encodes on
+**in-flight tone render** (`Workers::busy`), **or a running export** (which encodes on
 its own thread — we just poll progress) wakes every `DECODE_POLL` (~30 fps, enough to
 pick up landed frames and commit them); a fully idle app requests no repaint at all.
 

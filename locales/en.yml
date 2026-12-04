@@ -418,6 +418,8 @@ debug.stage_expand: Operator output to RGBA
 debug.stage_upload: Texture upload
 debug.stage_update: Global update
 debug.regions: "Adaptive regions: %{mb} MiB of cached textures"
+debug.steps_waited: "Playback steps that waited for a frame: %{waited} of %{steps}"
+debug.ahead: "Frames rendered ahead (up to %{depth}): %{panes}"
 help.title: Help
 help.reload: Reload
 help.reload_hover: Re-read help.md from disk

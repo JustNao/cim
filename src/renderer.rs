@@ -29,20 +29,13 @@ use std::thread;
 
 use crate::media::FrameData;
 
-/// What a finished render becomes on the UI side — the app's routing decision,
-/// carried through the pool so a result never has to be re-classified.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Target {
-    /// The pane's whole-image base texture (`app::decode::upload_tex`).
-    Base,
-    /// One adaptive viewport region (`app::roi`). It lands in the region cache
-    /// under the key the app filed in `roi_inflight` when it queued the job, so
-    /// the key never has to be reconstructed from the geometry on the way back.
-    Viewport,
-}
-
 pub struct RenderJob {
     pub id: u64,
+    /// Which request this is, echoed back on [`RenderDone`]: the app matches a
+    /// result to the job it filed rather than to "the pane's job", since a pane
+    /// may have several in flight (the frames rendered ahead of playback), and
+    /// a forgotten pane's old worker may still deliver one.
+    pub tag: u64,
     pub frame: usize,
     /// Signature of the tone parameters this render was built for; the UI uses it
     /// to tell a still-current texture from a stale one (see `CimApp::tone_sig`).
@@ -57,12 +50,11 @@ pub struct RenderJob {
     /// for an operator pane a decimated base means the operators run on the
     /// reduced input, by design. The adaptive path passes its viewport region.
     pub region: crate::media::Region,
-    /// Where the result goes (echoed back on [`RenderDone`]).
-    pub target: Target,
 }
 
 pub struct RenderDone {
     pub id: u64,
+    pub tag: u64,
     pub frame: usize,
     pub sig: u64,
     /// The finished display image, rendered **directly** into egui's pixel type
@@ -75,8 +67,6 @@ pub struct RenderDone {
     /// The job's region, echoed back: its `step` is the texture's identity, and
     /// its `out` is `image.size`.
     pub region: crate::media::Region,
-    /// The job's target, echoed back (see [`RenderJob::target`]).
-    pub target: Target,
     /// LUT / tone map time (the gray or 8-bit render), for the `CIM_DEBUG` profiler.
     pub lut_time: std::time::Duration,
     /// Proprietary-operator `apply` time (zero when no operator ran).
@@ -157,8 +147,9 @@ impl RenderPool {
     }
 
     /// Submit a render for pane `job.id`, spawning that pane's worker thread on
-    /// first use. The caller (`prepare`) keeps at most one job per pane in flight,
-    /// so a pane's channel never backs up.
+    /// first use. Jobs of one pane run in the order submitted. The caller bounds
+    /// how many a pane has queued (`app::workers::Workers`): one for what the
+    /// pane shows next, plus the frames rendered ahead of playback.
     pub fn request(&mut self, job: RenderJob) {
         let id = job.id;
         if !self.workers.contains_key(&id) {
@@ -244,12 +235,12 @@ impl Worker {
         };
         RenderDone {
             id: job.id,
+            tag: job.tag,
             frame: job.frame,
             sig: job.sig,
             image,
             native,
             region: job.region,
-            target: job.target,
             lut_time: times.lut,
             ops_time: times.ops,
             expand_time: times.expand,
@@ -298,6 +289,7 @@ mod tests {
         ] {
             let done = worker.render(RenderJob {
                 id: 1,
+                tag: 0,
                 frame: 0,
                 sig: 9,
                 data: frame.clone(),
@@ -307,7 +299,6 @@ mod tests {
                     ops,
                 },
                 region: Region::whole([8, 4], 1),
-                target: Target::Base,
             });
             assert_eq!(done.image.size, [8, 4]);
             assert_eq!(done.image, reference, "{ops:?}");
@@ -337,6 +328,7 @@ mod tests {
         let mut worker = Worker::default();
         let done = worker.render(RenderJob {
             id: 1,
+            tag: 0,
             frame: 0,
             sig: 9,
             data: frame.clone(),
@@ -350,11 +342,10 @@ mod tests {
                 },
             },
             region,
-            target: Target::Viewport,
         });
         assert_eq!(done.image.size, [3, 2]);
         assert_eq!(done.native, [9, 6]);
-        assert_eq!((done.region, done.target), (region, Target::Viewport));
+        assert_eq!(done.region, region);
 
         let mut reference = Vec::<Color32>::new();
         frame.render_lut(
@@ -366,10 +357,11 @@ mod tests {
         assert_eq!(done.image.pixels, reference);
 
         // A decimated whole-image job (an adaptive base) sizes to the decimated
-        // grid and routes to the pane's base texture.
+        // grid.
         let base = Region::whole([9, 6], 2);
         let done = worker.render(RenderJob {
             id: 1,
+            tag: 0,
             frame: 0,
             sig: 9,
             data: frame.clone(),
@@ -379,11 +371,9 @@ mod tests {
                 ops: crate::imageproc::Ops::default(),
             },
             region: base,
-            target: Target::Base,
         });
         assert_eq!(done.image.size, [5, 3]);
         assert_eq!((done.native, done.region.step), ([9, 6], 2));
-        assert_eq!(done.target, Target::Base);
     }
 
     /// A **Colormap** job comes back false-coloured, whole-image or region.
@@ -434,12 +424,12 @@ mod tests {
         ] {
             let done = worker.render(RenderJob {
                 id: 1,
+                tag: 0,
                 frame: 0,
                 sig: 9,
                 data: frame.clone(),
                 tone,
                 region,
-                target: Target::Viewport,
             });
             let mut want = Vec::<Color32>::new();
             frame.render_cmap(
