@@ -223,16 +223,20 @@ const SEQ_WARN_LIMIT: usize = 8;
 const REGION_COL: Color32 = Color32::from_rgb(90, 210, 230);
 
 /// The colour that means "this media" wherever several are compared — the zone
-/// chips, the Zone statistics plot and table, the Line profile — cycled by pane
-/// index. Never the zone's cyan (`REGION_COL`) nor the LUT editor's clipping
-/// orange.
-const MEDIA_PALETTE: [Color32; 6] = [
+/// chips, the Zone statistics plot and table, the Line profile — by pane index:
+/// ten distinct colours, repeating from the 11th media on. Never the zone's
+/// cyan (`REGION_COL`) nor the LUT editor's clipping orange.
+const MEDIA_PALETTE: [Color32; 10] = [
     Color32::from_rgb(0x4e, 0xa1, 0xff), // blue
     Color32::from_rgb(0xf0, 0xb4, 0x29), // amber
     Color32::from_rgb(0xe0, 0x70, 0xc0), // magenta
     Color32::from_rgb(0x7b, 0xd8, 0x8f), // green
     Color32::from_rgb(0xb4, 0x8c, 0xff), // violet
     Color32::from_rgb(0xc8, 0xc8, 0xc8), // light grey
+    Color32::from_rgb(0xf2, 0x5f, 0x5c), // red
+    Color32::from_rgb(0xd4, 0xe1, 0x57), // lime
+    Color32::from_rgb(0xc4, 0x9a, 0x6c), // tan
+    Color32::from_rgb(0x5c, 0x6b, 0xd8), // indigo
 ];
 
 /// Pane `i`'s media colour (see [`MEDIA_PALETTE`]).

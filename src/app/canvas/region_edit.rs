@@ -79,7 +79,10 @@ impl CimApp {
     /// The editing controls for region `t` on pane `idx`: `full` is the region's
     /// screen rect (unclipped), `coord` the area that maps screen↔image and
     /// `clip` the visible part of the pane that the handles are held to (the
-    /// same rect but on an A/B side). Draws the size box + switch once per pass.
+    /// same rect but on an A/B side). Draws the size box + switch once per pass:
+    /// the stats zone's on the selected pane when it is on screen (it follows
+    /// the selection), else — and the export crop's always — on the first pane
+    /// drawn.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn region_edit(
         &mut self,
@@ -92,7 +95,10 @@ impl CimApp {
         full: Rect,
     ) {
         self.region_handles(ui, t, idx, coord, clip, full);
-        if !self.edit_state(t).box_drawn {
+        let here = t != EditTarget::Stats
+            || idx == self.current
+            || !self.displayed_indices().contains(&self.current);
+        if here && !self.edit_state(t).box_drawn {
             self.edit_state(t).box_drawn = true;
             self.region_size_box(ctx, t, idx, clip, full);
         }

@@ -293,9 +293,8 @@ zone.mu: μ
 zone.sigma: σ
 zone.dmu: Δμ
 zone.dsigma: Δσ
-zone.ref: ref
-zone.hint: Click a row to select that media and use it as the reference.
 zone.tip: "%{value} · %{count} px"
+zone.count: "%{count} px"
 
 # ---- line profile ----------------------------------------------------------
 preview.linear: linear (operators off)
