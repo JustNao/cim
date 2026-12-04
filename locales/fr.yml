@@ -309,7 +309,6 @@ zone.tip: "%{value} · %{count} px"
 preview.linear: linéaire (opérateurs désactivés)
 profile.title: Profil de ligne
 profile.clear_line: Effacer la ligne
-profile.extent: "%{length} px de (%{ax}, %{ay}) à (%{bx}, %{by})"
 profile.tip: "%{value} · %{pos} px"
 
 # ---- panneaux de calcul ----------------------------------------------------

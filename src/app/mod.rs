@@ -1382,6 +1382,8 @@ pub struct CimApp {
     /// hovered in the Line-profile plot, echoed back as a green marker on the
     /// line in every pane. `None` whenever the pointer is off the plot.
     line_hover: Option<f32>,
+    /// The Line profile window is up (see `update`: opened on a line's release).
+    line_window: bool,
 
     /// Edit buffer for the Transformations popup's typeable rotation angle, and
     /// the pane id currently being edited (so the buffer isn't overwritten with
@@ -1689,6 +1691,7 @@ impl CimApp {
             line_profile: None,
             line_sel: LineSel::default(),
             line_hover: None,
+            line_window: false,
             rotation_edit: String::new(),
             rotation_edit_pane: None,
             op_panel: Default::default(),
@@ -2950,9 +2953,13 @@ impl CimApp {
         if self.show_transform {
             self.draw_transform_panel(ctx);
         }
-        // The Line profile tab shows only while a line exists; drawing one opens
-        // it, clearing it (or "Clear line") closes it.
-        if self.line_profile.is_some() {
+        // The Line profile window shows only while a line exists: it opens when
+        // a fresh line's drag is released (not while it is being drawn), stays
+        // open while one is redrawn, and clearing the line (or "Clear line")
+        // closes it.
+        let drawing = matches!(self.line_sel.grab, Some(LineGrab::New(_)));
+        self.line_window = self.line_profile.is_some() && (self.line_window || !drawing);
+        if self.line_window {
             self.draw_profile(ctx);
         }
         if self.export.show {

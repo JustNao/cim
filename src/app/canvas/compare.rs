@@ -145,8 +145,8 @@ fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> 
     resp
 }
 
-/// Room for the value labels left of the line plot, and the positions under it.
-const Y_LABELS_W: f32 = 56.0;
+/// The positions' labels under the line plot (the values' column on its left
+/// is as wide as its widest label).
 const X_LABELS_H: f32 = 16.0;
 /// Headroom above the plot's top value.
 const TOP_PAD: f32 = 6.0;
@@ -166,17 +166,6 @@ pub(in crate::app) fn draw_line_plot(
     series: &[(Color32, &[f32])],
     x_max: f32,
 ) -> Option<f32> {
-    let (outer, resp) = ui.allocate_exact_size(size, Sense::hover());
-    let plot = Rect::from_min_max(
-        outer.min + Vec2::new(Y_LABELS_W, TOP_PAD),
-        outer.max - Vec2::new(0.0, X_LABELS_H),
-    );
-    if !plot.is_positive() {
-        return None;
-    }
-    let painter = ui.painter_at(outer);
-    painter.rect_filled(plot, 0.0, BG);
-
     let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
     for v in series.iter().flat_map(|(_, v)| v.iter()) {
         if v.is_finite() {
@@ -192,13 +181,42 @@ pub(in crate::app) fn draw_line_plot(
         (ymin, ymax) = (c, c + 1.0);
     }
     let x_max = x_max.max(1e-3);
+    let font = FontId::monospace(10.0);
+    let yt = nice_ticks(ymin as f64, ymax as f64, 5);
+    let extremes = [
+        (t!("stats.min"), ymin, false),
+        (t!("stats.max"), ymax, true),
+    ]
+    .map(|(tag, v, top)| (format!("{tag} {}", fmt_extreme(v)), top));
+
+    // The values' column: as wide as its widest label, so none is cut.
+    let label_w =
+        |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), MUTED).size().x);
+    let mut y_labels_w = yt
+        .values
+        .iter()
+        .map(|&v| label_w(&fmt_tick(v, yt.step)))
+        .fold(0.0, f32::max);
+    if has_data {
+        for (s, _) in &extremes {
+            y_labels_w = y_labels_w.max(label_w(s));
+        }
+    }
+    let (outer, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let plot = Rect::from_min_max(
+        outer.min + Vec2::new(y_labels_w + 10.0, TOP_PAD),
+        outer.max - Vec2::new(0.0, X_LABELS_H),
+    );
+    if !plot.is_positive() {
+        return None;
+    }
+    let painter = ui.painter_at(outer);
+    painter.rect_filled(plot, 0.0, BG);
     let sx = |x: f32| plot.left() + x / x_max * plot.width();
     let sy = |y: f32| plot.bottom() - (y - ymin) / (ymax - ymin) * plot.height();
-    let font = FontId::monospace(10.0);
     let grid = Stroke::new(1.0_f32, GRID);
 
     // Values: nice ticks between the exact ends, which carry min / max.
-    let yt = nice_ticks(ymin as f64, ymax as f64, 5);
     for v in yt.values.iter().map(|&v| v as f32) {
         let y = sy(v);
         if !(plot.top() + 10.0..=plot.bottom() - 10.0).contains(&y) {
@@ -214,15 +232,13 @@ pub(in crate::app) fn draw_line_plot(
         );
     }
     if has_data {
-        for (tag, v, y) in [
-            (t!("stats.min"), ymin, plot.bottom()),
-            (t!("stats.max"), ymax, plot.top()),
-        ] {
+        for (text, top) in extremes {
+            let y = if top { plot.top() } else { plot.bottom() };
             painter.hline(plot.x_range(), y, grid);
             painter.text(
                 Pos2::new(plot.left() - 6.0, y),
                 Align2::RIGHT_CENTER,
-                format!("{tag} {}", fmt_value(v, v.fract() == 0.0)),
+                text,
                 font.clone(),
                 EXTREME,
             );
@@ -294,4 +310,29 @@ pub(in crate::app) fn draw_line_plot(
         paint_series_tip(ui, plot, dot, col, text.into_owned());
     }
     Some(xv)
+}
+
+/// The line plot's exact min / max: at most two decimals, trailing zeros
+/// dropped, whole numbers grouped like the other values (`12 345`, `0.5`).
+fn fmt_extreme(v: f32) -> String {
+    let r = (v as f64 * 100.0).round() / 100.0;
+    if r.fract() == 0.0 {
+        return fmt_value(r as f32, true);
+    }
+    let s = format!("{r:.2}");
+    s.trim_end_matches('0').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fmt_extreme;
+
+    #[test]
+    fn extremes_keep_two_decimals_at_most() {
+        assert_eq!(fmt_extreme(12345.0), "12 345");
+        assert_eq!(fmt_extreme(0.5), "0.5");
+        assert_eq!(fmt_extreme(7.12345), "7.12");
+        assert_eq!(fmt_extreme(-0.004), "0");
+        assert_eq!(fmt_extreme(1.999), "2");
+    }
 }
