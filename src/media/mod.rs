@@ -30,7 +30,7 @@ pub use loader::{
 };
 pub use render::{expand_gray16, Region, RgbaSink, ToneLut};
 pub use source::{DecodeReq, Media, TiffEntry};
-pub use stats::{combine_frames, reduce_frames, HistData, Reduce, RegionStats};
+pub use stats::{combine_frames, reduce_frames, Reduce, ZoneStats};
 pub use video::VideoReader;
 
 use std::sync::{Arc, OnceLock};

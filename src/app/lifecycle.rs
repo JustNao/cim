@@ -748,6 +748,7 @@ impl CimApp {
             overlay_tex: None,
             region_tone: false,
             stats: None,
+            zone_hist: None,
             hist: None,
             hist_log: None,
             compute: None,
@@ -851,6 +852,7 @@ impl CimApp {
         let p = &mut self.panes[i];
         p.render_gen = p.render_gen.wrapping_add(1);
         p.stats = None;
+        p.zone_hist = None;
         p.hist = None;
         p.overlay_tex = None;
         p.error = None;

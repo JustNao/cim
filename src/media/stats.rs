@@ -8,22 +8,53 @@ use rayon::prelude::*;
 
 use super::{merge_hist, scan_band, FrameData, Sample, Samples, PAR_MIN_SCAN_PX};
 
-/// Per-channel histogram plus the true value extent, for the Visualise panel.
-pub struct HistData {
-    pub bins: Vec<Vec<u32>>, // 1 curve if mono, else R,G,B
+/// Statistics of a frame's **levels** over the zone (the right-drag statistics
+/// region): its samples on a single-channel frame, the Rec. 709 luminance on a
+/// colour one — the same level the Transformations histogram plots. NaN and
+/// ±∞ are left out of everything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneStats {
+    pub mean: f64,
+    /// Population standard deviation.
+    pub std: f64,
     pub min: f32,
     pub max: f32,
-    pub mono: bool,
+    /// Finite levels counted.
+    pub count: u64,
+    /// The frame holds integers (u8 / u16): values print whole.
+    pub integer: bool,
 }
 
-/// Statistics over a rectangular region of a frame, for the region stats panel
-/// shown under a right-drag selection. The histogram mirrors the Visualise
-/// panel; `mean`/`std` carry one entry per colour channel (1 mono, 3 RGB).
-pub struct RegionStats {
-    pub hist: HistData,
-    pub mean: Vec<f32>,
-    pub std: Vec<f32>,
-    pub count: usize,
+/// Running sums of a zone scan, merged across row bands.
+#[derive(Clone, Copy)]
+struct ZoneAcc {
+    n: u64,
+    sum: f64,
+    sumsq: f64,
+    min: f32,
+    max: f32,
+}
+
+impl ZoneAcc {
+    fn new() -> Self {
+        Self {
+            n: 0,
+            sum: 0.0,
+            sumsq: 0.0,
+            min: f32::INFINITY,
+            max: f32::NEG_INFINITY,
+        }
+    }
+
+    fn merge(a: Self, b: Self) -> Self {
+        Self {
+            n: a.n + b.n,
+            sum: a.sum + b.sum,
+            sumsq: a.sumsq + b.sumsq,
+            min: a.min.min(b.min),
+            max: a.max.max(b.max),
+        }
+    }
 }
 
 /// A Compute-panel operation. `Mean`/`Median`/`Std` reduce a stack of frames from one
@@ -380,62 +411,105 @@ impl FrameData {
         }
     }
 
-    /// Histogram + mean/std over the pixel rectangle `[x0, x1) × [y0, y1)`, for
-    /// the region stats panel. The histogram is binned across the region's own
-    /// value extent so the tails stay legible.
-    pub fn region_stats(
+    /// The level of the pixel whose first sample is at `base` (see [`ZoneStats`]).
+    #[inline]
+    fn level_at(&self, base: usize) -> f32 {
+        if self.color_channels() == 1 {
+            self.sample_f(base)
+        } else {
+            0.2126 * self.sample_f(base)
+                + 0.7152 * self.sample_f(base + 1)
+                + 0.0722 * self.sample_f(base + 2)
+        }
+    }
+
+    /// Fold every **finite** level of the pixel rectangle `[x0, x1) × [y0, y1)`
+    /// into an accumulator, by row bands across cores past `PAR_MIN_SCAN_PX`.
+    fn fold_zone<A: Send>(
+        &self,
+        (x0, y0, x1, y1): (usize, usize, usize, usize),
+        empty: impl Fn() -> A + Sync + Send,
+        px: impl Fn(&mut A, f32) + Sync + Send,
+        merge: impl Fn(A, A) -> A + Sync + Send,
+    ) -> A {
+        let (w, ch) = (self.size[0], self.channels);
+        let row = |mut acc: A, y: usize| {
+            for x in x0..x1 {
+                let l = self.level_at((y * w + x) * ch);
+                if l.is_finite() {
+                    px(&mut acc, l);
+                }
+            }
+            acc
+        };
+        let rows = y1.saturating_sub(y0);
+        if rows * x1.saturating_sub(x0) >= PAR_MIN_SCAN_PX {
+            (y0..y1)
+                .into_par_iter()
+                .with_min_len(scan_band(rows))
+                .fold(&empty, row)
+                .reduce(&empty, &merge)
+        } else {
+            (y0..y1).fold(empty(), row)
+        }
+    }
+
+    /// Mean / std / extent of the levels over the pixel rectangle
+    /// `[x0, x1) × [y0, y1)` — one pass, no histogram, so it stays cheap enough
+    /// for every pane's zone chip. `None` when the rectangle holds no finite
+    /// level.
+    pub fn zone_stats(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> Option<ZoneStats> {
+        let a = self.fold_zone(
+            (x0, y0, x1, y1),
+            ZoneAcc::new,
+            |a, l| {
+                let v = l as f64;
+                a.n += 1;
+                a.sum += v;
+                a.sumsq += v * v;
+                a.min = a.min.min(l);
+                a.max = a.max.max(l);
+            },
+            ZoneAcc::merge,
+        );
+        if a.n == 0 {
+            return None;
+        }
+        let n = a.n as f64;
+        let mean = a.sum / n;
+        Some(ZoneStats {
+            mean,
+            std: (a.sumsq / n - mean * mean).max(0.0).sqrt(),
+            min: a.min,
+            max: a.max,
+            count: a.n,
+            integer: !self.is_float(),
+        })
+    }
+
+    /// The levels over the pixel rectangle binned on the shared zone `axis`, so
+    /// every media's line on the Zone statistics plot counts the same bins.
+    /// Levels off the axis land in its end bins.
+    pub fn zone_hist(
         &self,
         x0: usize,
         y0: usize,
         x1: usize,
         y1: usize,
-        nbins: usize,
-    ) -> RegionStats {
-        let cc = self.color_channels();
-        let w = self.size[0];
-        let (min, max) = self.region_extent(x0, y0, x1, y1);
-        let span = (max - min).max(f32::MIN_POSITIVE);
-        let last = (nbins - 1) as f32;
-
-        let mut bins = vec![vec![0u32; nbins]; cc];
-        let mut sum = vec![0f64; cc];
-        let mut sumsq = vec![0f64; cc];
-        let mut count = 0usize;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let base = (y * w + x) * self.channels;
-                for c in 0..cc {
-                    let s = self.sample_f(base + c);
-                    if s.is_nan() {
-                        continue;
-                    }
-                    let bin = (((s - min) / span) * last) as usize;
-                    bins[c][bin.min(nbins - 1)] += 1;
-                    sum[c] += s as f64;
-                    sumsq[c] += (s as f64) * (s as f64);
+        axis: &crate::histo::ZoneAxis,
+    ) -> Vec<u64> {
+        let n = axis.n.max(1);
+        self.fold_zone(
+            (x0, y0, x1, y1),
+            || vec![0u64; n],
+            |b, l| b[axis.bin(l).min(n - 1)] += 1,
+            |mut a, b| {
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x += y;
                 }
-                count += 1;
-            }
-        }
-        let n = count.max(1) as f64;
-        let mean: Vec<f32> = (0..cc).map(|c| (sum[c] / n) as f32).collect();
-        let std: Vec<f32> = (0..cc)
-            .map(|c| {
-                let m = sum[c] / n;
-                ((sumsq[c] / n - m * m).max(0.0)).sqrt() as f32
-            })
-            .collect();
-        RegionStats {
-            hist: HistData {
-                bins,
-                min,
-                max,
-                mono: cc == 1,
+                a
             },
-            mean,
-            std,
-            count,
-        }
+        )
     }
 
     /// Display bounds derived from a region instead of the whole image: the
@@ -626,7 +700,7 @@ mod tests {
         assert_eq!(f.level_histogram().unwrap().min, 255.0);
     }
 
-    /// Region statistics cover only the selected pixels: mean/std/min/max and
+    /// Zone statistics cover only the selected pixels: mean/std/extent and
     /// the region-derived tone bounds ignore extremes elsewhere in the image.
     #[test]
     fn region_stats_and_bounds_cover_only_the_region() {
@@ -635,13 +709,10 @@ mod tests {
         let f = FrameData::new([3, 1], 1, Samples::U8(vec![255, 10, 20]));
 
         // Region = the last two pixels [1,3) x [0,1).
-        let s = f.region_stats(1, 0, 3, 1, 256);
-        assert_eq!(s.count, 2);
-        assert!(s.hist.mono);
-        assert_eq!(s.hist.min, 10.0);
-        assert_eq!(s.hist.max, 20.0);
-        assert_eq!(s.mean[0], 15.0);
-        assert_eq!(s.std[0], 5.0); // population std of {10,20}
+        let s = f.zone_stats(1, 0, 3, 1).unwrap();
+        assert_eq!((s.count, s.min, s.max, s.integer), (2, 10.0, 20.0, true));
+        assert_eq!(s.mean, 15.0);
+        assert_eq!(s.std, 5.0); // population std of {10,20}
 
         // Linear (no clip) region bounds are the region's own min/max — the
         // bright pixel at x=0 is excluded, so it will clamp to white on render.
@@ -652,6 +723,37 @@ mod tests {
 
         // Whole-image full-range bounds still span the outlier.
         assert_eq!(f.display_bounds(false), (0.0, 255.0));
+    }
+
+    /// NaN and ±∞ are no pixels at all; a colour frame counts its luminance;
+    /// the zone histogram bins on the shared axis and keeps every level.
+    #[test]
+    fn zone_stats_skip_non_finite_levels() {
+        let f = FrameData::new(
+            [4, 1],
+            1,
+            Samples::F32(vec![f32::NAN, 2.0, f32::INFINITY, 4.0]),
+        );
+        let s = f.zone_stats(0, 0, 4, 1).unwrap();
+        assert_eq!(
+            (s.count, s.mean, s.min, s.max, s.integer),
+            (2, 3.0, 2.0, 4.0, false)
+        );
+        let all_bad = FrameData::new([2, 1], 1, Samples::F32(vec![f32::NAN, f32::NEG_INFINITY]));
+        assert_eq!(all_bad.zone_stats(0, 0, 2, 1), None);
+
+        let rgb = FrameData::new([1, 1], 3, Samples::U8(vec![100, 100, 100]));
+        assert!((rgb.zone_stats(0, 0, 1, 1).unwrap().mean - 100.0).abs() < 1e-3);
+
+        let g = FrameData::new([4, 1], 1, Samples::U8(vec![10, 12, 12, 13]));
+        let axis = crate::histo::ZoneAxis::union([(10.0, 13.0), (8.0, 11.0)], true).unwrap();
+        assert_eq!(g.zone_hist(0, 0, 4, 1, &axis), vec![0, 0, 1, 0, 2, 1]);
+        // A constant zone: one bin, no division by zero.
+        let c = FrameData::new([2, 1], 1, Samples::U16(vec![7, 7]));
+        let s = c.zone_stats(0, 0, 2, 1).unwrap();
+        assert_eq!((s.std, s.min, s.max), (0.0, 7.0, 7.0));
+        let axis = crate::histo::ZoneAxis::union([(s.min, s.max)], true).unwrap();
+        assert_eq!(c.zone_hist(0, 0, 2, 1, &axis), vec![2]);
     }
 
     /// Reducing a stack of frames yields the per-pixel mean / median / std, and the

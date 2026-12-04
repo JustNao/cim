@@ -17,20 +17,20 @@ use crate::app::*;
 use crate::curve::{LEVEL_MAX, MAX_POINTS};
 use crate::histo::{self, fmt_value, value_to_x, x_to_value, Axis, LevelHist, Preset};
 
-const BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
+pub(super) const BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
 const GRID: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 /// `rgba(214,214,214,.20)`, premultiplied.
 const FILL: Color32 = Color32::from_rgba_premultiplied(43, 43, 43, 51);
 /// `#d6d6d6` at ~85 %, premultiplied.
 const OUTLINE: Color32 = Color32::from_rgba_premultiplied(182, 182, 182, 217);
 const ACCENT: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
-const PRESSED_FILL: Color32 = Color32::from_rgb(0x24, 0x36, 0x4f);
+pub(super) const PRESSED_FILL: Color32 = Color32::from_rgb(0x24, 0x36, 0x4f);
 const PRESSED_BORDER: Color32 = Color32::from_rgb(0x2f, 0x5f, 0x9e);
 const PEAK: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x29);
 const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 /// `rgba(0,0,0,.5)`.
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 128);
-const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
+pub(super) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The hover cursor: white at 35 %.
 const CURSOR: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 const CHIP_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
@@ -38,7 +38,7 @@ const CHIP_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const ROW_SELECTED: Color32 = Color32::from_rgb(0x22, 0x2f, 0x42);
 
 /// The panel's plot height and the output ramp under it.
-const PANEL_PLOT_H: f32 = 150.0;
+pub(super) const PANEL_PLOT_H: f32 = 150.0;
 const RAMP_H: f32 = 10.0;
 /// Space between the Histogram header row and the panel's plot.
 const PANEL_PLOT_TOP_PAD: f32 = 8.0;
@@ -655,16 +655,7 @@ fn draw_plot(
         outer
     };
     let painter = ui.painter_at(outer);
-    painter.rect_filled(rect, 0.0, BG);
-    // Gridlines: levels at quarters (and values at quarters on the big plot).
-    for q in 1..=4 {
-        let y = rect.bottom() - rect.height() * q as f32 / 4.0;
-        painter.hline(rect.x_range(), y, Stroke::new(1.0_f32, GRID));
-        if big && q < 4 {
-            let x = rect.left() + rect.width() * q as f32 / 4.0;
-            painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, GRID));
-        }
-    }
+    paint_plot_base(&painter, rect, 0.0, big);
     if big {
         for q in 0..=4 {
             let l = (q as f32 * 64.0).min(LEVEL_MAX);
@@ -806,15 +797,7 @@ fn draw_plot(
             2.0,
             3.0,
         ));
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                Pos2::new(x - 4.0, rect.top()),
-                Pos2::new(x + 4.0, rect.top()),
-                Pos2::new(x, rect.top() + 5.0),
-            ],
-            PEAK,
-            Stroke::NONE,
-        ));
+        paint_peak(&painter, rect, x, PEAK);
     }
 
     // ---- Editing -----------------------------------------------------------
@@ -998,6 +981,146 @@ fn draw_plot(
     edited
 }
 
+/// A plot's background over `rect` and its gridlines: levels at quarters of
+/// the height under `top_pad` (the headroom above the top level), and with
+/// `vertical` values at quarters too.
+fn paint_plot_base(painter: &egui::Painter, rect: Rect, top_pad: f32, vertical: bool) {
+    painter.rect_filled(rect, 0.0, BG);
+    let h = rect.height() - top_pad;
+    for q in 1..=4 {
+        let y = rect.bottom() - h * q as f32 / 4.0;
+        painter.hline(rect.x_range(), y, Stroke::new(1.0_f32, GRID));
+        if vertical && q < 4 {
+            let x = rect.left() + rect.width() * q as f32 / 4.0;
+            painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, GRID));
+        }
+    }
+}
+
+/// The peak marker: a small downward triangle at `x` on the plot's top edge.
+fn paint_peak(painter: &egui::Painter, rect: Rect, x: f32, col: Color32) {
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(x - 4.0, rect.top()),
+            Pos2::new(x + 4.0, rect.top()),
+            Pos2::new(x, rect.top() + 5.0),
+        ],
+        col,
+        Stroke::NONE,
+    ));
+}
+
+/// Headroom above the zone plot's tallest line, room for the peak markers.
+const ZONE_TOP_PAD: f32 = 15.0;
+
+/// The **Zone statistics** plot (`region_stats.rs`): the panel plot's
+/// background, grid and peak markers, but one plain line per media in its
+/// colour — `series[i]` is `(colour, bins on axis)` — each normalised to its
+/// own peak so the shapes compare whatever the pixel counts. No curve. The
+/// hover snaps to a bin and reports the one line nearest the cursor's height:
+/// a dot on it and a tooltip with that media's swatch, the value and the
+/// count.
+pub(super) fn draw_zone_plot(
+    ui: &mut egui::Ui,
+    w: f32,
+    axis: &histo::ZoneAxis,
+    series: &[(Color32, &[u64])],
+    log: bool,
+    integer: bool,
+) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, PANEL_PLOT_H), Sense::hover());
+    let painter = ui.painter_at(rect);
+    paint_plot_base(&painter, rect, ZONE_TOP_PAD, true);
+    let dax = Axis::new(axis.min, axis.max).drawable();
+    let x_of = |i: usize| value_to_x(axis.value(i), dax, rect.left(), rect.width());
+    let plot_h = rect.height() - ZONE_TOP_PAD;
+    let peaks: Vec<u64> = series
+        .iter()
+        .map(|(_, b)| b.iter().copied().max().unwrap_or(0))
+        .collect();
+    let y_of = |s: usize, i: usize| {
+        let c = series[s].1.get(i).copied().unwrap_or(0);
+        rect.bottom() - histo::height(c as f64, peaks[s] as f64, log) * plot_h
+    };
+    for (s, (col, bins)) in series.iter().enumerate() {
+        if peaks[s] == 0 {
+            continue;
+        }
+        let stroke = Stroke::new(1.4_f32, *col);
+        if bins.len() == 1 {
+            // A constant zone: a single spike.
+            painter.vline(x_of(0), y_of(s, 0)..=rect.bottom(), stroke);
+        } else {
+            let pts = (0..bins.len())
+                .map(|i| Pos2::new(x_of(i), y_of(s, i)))
+                .collect();
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        // The fullest bin (the first on a tie).
+        if let Some(p) = (0..bins.len()).max_by_key(|&i| (bins[i], std::cmp::Reverse(i))) {
+            paint_peak(&painter, rect, x_of(p), *col);
+        }
+    }
+
+    let Some(pos) = resp.hover_pos().filter(|p| rect.contains(*p)) else {
+        return;
+    };
+    let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width()));
+    let x = x_of(bin);
+    painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, CURSOR));
+    let ys: Vec<Option<f32>> = (0..series.len())
+        .map(|s| (peaks[s] > 0).then(|| y_of(s, bin)))
+        .collect();
+    let Some(s) = histo::closest_series(&ys, pos.y) else {
+        return;
+    };
+    let (col, bins) = series[s];
+    let dot = Pos2::new(x, y_of(s, bin));
+    painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
+
+    // The tooltip beside the dot, on a layer above the window.
+    let text = t!(
+        "zone.tip",
+        value = fmt_value(axis.value(bin), integer),
+        count = histo::fmt_count(bins.get(bin).copied().unwrap_or(0)),
+    );
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.into_owned(), FontId::monospace(11.0), TIP_TEXT);
+    let (swatch, gap, pad) = (Vec2::new(8.0, 3.0), 6.0, Vec2::new(8.0, 4.0));
+    let size = Vec2::new(swatch.x + gap + galley.size().x, galley.size().y) + 2.0 * pad;
+    let mut tip = Rect::from_min_size(Pos2::new(x + 10.0, dot.y - size.y / 2.0), size);
+    if tip.right() > rect.right() {
+        tip = tip.translate(Vec2::new(-size.x - 20.0, 0.0));
+    }
+    let dy =
+        (rect.top() + 2.0 - tip.top()).max(0.0) + (rect.bottom() - 2.0 - tip.bottom()).min(0.0);
+    tip = tip.translate(Vec2::new(0.0, dy));
+    let parent = ui.layer_id();
+    let layer = egui::LayerId::new(parent.order, parent.id.with("zone_tip"));
+    ui.ctx().set_sublayer(parent, layer);
+    let tp = ui.ctx().layer_painter(layer);
+    tp.rect(tip, 0.0, TIP_BG, Stroke::new(1.0_f32, TIP_BORDER));
+    let inner = tip.shrink2(pad);
+    tp.rect_filled(
+        Rect::from_center_size(
+            Pos2::new(inner.left() + swatch.x / 2.0, inner.center().y),
+            swatch,
+        ),
+        0.0,
+        col,
+    );
+    tp.galley(
+        Pos2::new(inner.left() + swatch.x + gap, inner.top()),
+        galley,
+        TIP_TEXT,
+    );
+}
+
+const TIP_BG: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
+const TIP_BORDER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
+const TIP_TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
+
 /// The output ramp under the panel's plot: for each x, the grey the curve
 /// maps that value to. Exact, since the curve is piecewise linear: one
 /// gradient quad per segment, flat past the ends.
@@ -1029,10 +1152,22 @@ fn draw_ramp(ui: &mut egui::Ui, w: f32, axis: Axis, c: &Curve) {
 
 /// `n` evenly spaced value labels (ends aligned to the edges) under a plot.
 fn x_labels(ui: &mut egui::Ui, w: f32, v: &HistView, axis: Axis, n: usize) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
     if v.hist.is_none() {
+        ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
         return;
     }
+    value_labels(ui, w, axis, n, |val| v.fmt(val));
+}
+
+/// `n` evenly spaced labels of `axis` (ends aligned to the edges), `w` wide.
+pub(super) fn value_labels(
+    ui: &mut egui::Ui,
+    w: f32,
+    axis: Axis,
+    n: usize,
+    fmt: impl Fn(f32) -> String,
+) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
     for k in 0..n {
         let t = k as f32 / (n - 1) as f32;
         let x = rect.left() + t * rect.width();
@@ -1044,7 +1179,7 @@ fn x_labels(ui: &mut egui::Ui, w: f32, v: &HistView, axis: Axis, n: usize) {
         ui.painter().text(
             Pos2::new(x, rect.top()),
             align,
-            v.fmt(x_to_value(x, axis, rect.left(), rect.width())),
+            fmt(x_to_value(x, axis, rect.left(), rect.width())),
             FontId::monospace(10.0),
             MUTED,
         );
@@ -1159,7 +1294,7 @@ fn draw_output(ui: &mut egui::Ui, out: Option<&[u64; 256]>) {
 }
 
 /// A small uppercase muted caption.
-fn caption(s: std::borrow::Cow<'_, str>) -> egui::RichText {
+pub(super) fn caption(s: std::borrow::Cow<'_, str>) -> egui::RichText {
     egui::RichText::new(s.to_uppercase())
         .size(10.0)
         .color(MUTED)
@@ -1179,7 +1314,7 @@ fn preset_label(p: Preset) -> String {
 }
 
 /// The `Lin | Log` y-scale toggle.
-fn lin_log(ui: &mut egui::Ui, log: &mut bool) {
+pub(super) fn lin_log(ui: &mut egui::Ui, log: &mut bool) {
     segmented(
         ui,
         log,

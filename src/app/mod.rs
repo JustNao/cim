@@ -52,7 +52,7 @@ use crate::export::{
     self, Encoder, ExportLayout, ExportPane, ExportPlan, ExportSource, GridCell, LabelAnchor,
     LabelBitmap, LabelStyle, SourceInput, TiffWriter,
 };
-use crate::media::{self, HistData, Media, Reduce, RegionStats};
+use crate::media::{self, Media, Reduce, ZoneStats};
 use crate::settings::{Action, Chord, Config, ContrastMode, ToneOptions};
 use crate::tone::pixel_bounds;
 use crate::view::ViewTransform;
@@ -221,6 +221,24 @@ const SEQ_WARN_LIMIT: usize = 8;
 /// Outline / accent colour for the right-drag statistics region (cyan, so it
 /// reads distinct from the amber export-region rectangle).
 const REGION_COL: Color32 = Color32::from_rgb(90, 210, 230);
+
+/// The colour that means "this media" wherever several are compared — the zone
+/// chips, the Zone statistics plot and table, the Line profile — cycled by pane
+/// index. Never the zone's cyan (`REGION_COL`) nor the LUT editor's clipping
+/// orange.
+const MEDIA_PALETTE: [Color32; 6] = [
+    Color32::from_rgb(0x4e, 0xa1, 0xff), // blue
+    Color32::from_rgb(0xf0, 0xb4, 0x29), // amber
+    Color32::from_rgb(0xe0, 0x70, 0xc0), // magenta
+    Color32::from_rgb(0x7b, 0xd8, 0x8f), // green
+    Color32::from_rgb(0xb4, 0x8c, 0xff), // violet
+    Color32::from_rgb(0xc8, 0xc8, 0xc8), // light grey
+];
+
+/// Pane `i`'s media colour (see [`MEDIA_PALETTE`]).
+fn media_color(i: usize) -> Color32 {
+    MEDIA_PALETTE[i % MEDIA_PALETTE.len()]
+}
 
 /// Colour of the editable intensity-profile line (shift + right-drag) and its
 /// endpoint handles — amber, matching the request.
@@ -598,11 +616,20 @@ struct HistCache {
     output: std::cell::Cell<Option<(Curve, [u64; 256])>>,
 }
 
-/// Cached statistics for a pane's current view of the shared stats region.
-/// Recomputed when the frame or the region (via `stats_gen`) changes.
+/// Cached statistics for a pane's current view of the shared stats region
+/// (the zone chip and the Zone statistics table). Recomputed when the frame or
+/// the region (via `stats_gen`) changes. `data` is `None` when the zone covers
+/// no finite level of the frame (outside it, or all NaN): no chip, no row.
 struct RegionStatsCache {
     key: (usize, u64), // (frame, stats_gen)
-    data: RegionStats,
+    data: Option<ZoneStats>,
+}
+
+/// A pane's zone levels binned on the Zone statistics plot's shared axis —
+/// computed only while that panel is open.
+struct ZoneHistCache {
+    key: (usize, u64, (u32, u32, usize)), // (frame, stats_gen, axis)
+    bins: Vec<u64>,
 }
 
 /// In-progress stats-region right-drag: anchor / current screen positions, the
@@ -1122,6 +1149,8 @@ struct Pane {
     region_tone: bool,
     /// Cached statistics of the shared region for this pane's current frame.
     stats: Option<RegionStatsCache>,
+    /// Its zone histogram on the Zone statistics plot's axis (panel open only).
+    zone_hist: Option<ZoneHistCache>,
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
@@ -1315,10 +1344,12 @@ pub struct CimApp {
     /// no black flash.
     pending_recompute: Option<u64>,
 
-    /// Draw the per-region stats panels (histogram + numbers). Off by default;
-    /// toggled by the button in the panel's top-left corner, and when off a
-    /// small button under the region brings it back. The outline stays visible.
-    show_stats: bool,
+    /// The **Zone statistics** window (one for all panes). Closed by default;
+    /// any pane's zone chip opens it, its cross or clearing the zone closes it.
+    /// Not persisted.
+    zone_panel: bool,
+    /// Its histogram's y scale (`Lin | Log`), view-only.
+    zone_log: bool,
     /// Right-drag statistics region, in IMAGE space (like `export_region`), so
     /// the same crop and its per-pane stats replicate across every pane. `None`
     /// = no region selected.
@@ -1638,7 +1669,8 @@ impl CimApp {
             help_doc: None,
             rebinding: None,
             pending_recompute: None,
-            show_stats: false,
+            zone_panel: false,
+            zone_log: false,
             stats_region: None,
             stats_edit: RegionEdit::default(),
             stats_gen: 0,
@@ -2513,12 +2545,14 @@ impl CimApp {
         self.stats_region = reg;
         self.stats_gen = self.stats_gen.wrapping_add(1);
         if reg.is_none() {
+            self.zone_panel = false;
             // A move / resize in flight has nothing left to commit to.
             self.stats_edit.resize = None;
             self.stats_edit.grab = None;
         }
         for p in &mut self.panes {
             p.stats = None;
+            p.zone_hist = None;
             if reg.is_none() && p.region_tone {
                 p.region_tone = false;
             }
@@ -2548,13 +2582,10 @@ impl CimApp {
         let Some(frame) = self.panes[idx].media.resident(f) else {
             return; // not decoded yet; keep any previous stats until it lands
         };
-        let Some((x0, y0, x1, y1)) = pixel_bounds(reg, frame.size) else {
-            self.panes[idx].stats = None;
-            return;
-        };
-        // On the budgeted pool: the region extent/percentile scan under this can
-        // split across cores for a large selection, on the UI thread (`crate::cpu`).
-        let data = crate::cpu::install(|| frame.region_stats(x0, y0, x1, y1, 256));
+        // On the budgeted pool: the scan splits across cores for a large zone,
+        // on the UI thread (`crate::cpu`).
+        let data = pixel_bounds(reg, frame.size)
+            .and_then(|(x0, y0, x1, y1)| crate::cpu::install(|| frame.zone_stats(x0, y0, x1, y1)));
         self.panes[idx].stats = Some(RegionStatsCache { key, data });
     }
 
@@ -2926,6 +2957,9 @@ impl CimApp {
         if self.dai_panel.show {
             self.draw_dai_panel(ctx);
         }
+        if self.zone_panel {
+            self.draw_zone_panel(ctx);
+        }
         if self.show_debug {
             self.draw_debug(ctx);
         }
@@ -3107,73 +3141,6 @@ fn default_cpp_lib_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join("LIBS"))
 }
-/// Draw a histogram's per-channel curves into `rect` over a dark base: one grey
-/// curve when mono, else R/G/B, each sqrt-scaled so the tails stay legible.
-/// Used by the region-stats mini histogram (`draw_stats_panel`); the
-/// Transformations histogram has its own plot (`canvas::hist_lut`).
-///
-/// For a mono histogram it also draws a full-height tick at the most-frequent
-/// value (the peak / mode) and returns that value, so the caller can label it
-/// under the graph next to min/max; returns `None` for multi-channel histograms.
-fn draw_hist_curves(painter: &egui::Painter, rect: Rect, hist: &HistData) -> Option<f32> {
-    painter.rect_filled(rect, 0.0, Color32::from_gray(16));
-    let peak = hist
-        .bins
-        .iter()
-        .flat_map(|c| c.iter().copied())
-        .max()
-        .unwrap_or(1)
-        .max(1) as f32;
-    let colors: &[Color32] = if hist.mono {
-        &[Color32::from_gray(210)]
-    } else {
-        &[
-            Color32::from_rgb(230, 90, 90),
-            Color32::from_rgb(90, 210, 90),
-            Color32::from_rgb(100, 140, 240),
-        ]
-    };
-    for (ci, chan) in hist.bins.iter().enumerate() {
-        let nb = chan.len().max(2);
-        let mut pts = Vec::with_capacity(nb);
-        for (v, &count) in chan.iter().enumerate() {
-            // Skip empty bins: a zero-count bin would pin the curve to the
-            // baseline, so a channel with no values in some sub-range (or sparse
-            // data with gaps) would show sharp drops. Plotting only populated
-            // bins connects each straight to the next non-zero value instead.
-            if count == 0 {
-                continue;
-            }
-            let x = rect.left() + (v as f32 / (nb - 1) as f32) * rect.width();
-            let hh = (count as f32 / peak).sqrt();
-            let y = rect.bottom() - hh * rect.height();
-            pts.push(Pos2::new(x, y));
-        }
-        painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, colors[ci])));
-    }
-
-    // For a single grey (mono) curve, mark the most-frequent value — the peak
-    // (mode) — with a full-height vertical line, and return its value so the
-    // caller can print it under the graph. Multi-channel histograms would need
-    // one per channel and get cluttered, so it's mono-only.
-    if !hist.mono {
-        return None;
-    }
-    let chan = hist.bins.first()?;
-    let (peak_bin, &cnt) = chan.iter().enumerate().max_by_key(|&(_, &c)| c)?;
-    if cnt == 0 {
-        return None;
-    }
-    let nb = chan.len().max(2);
-    let frac = peak_bin as f32 / (nb - 1) as f32;
-    let x = rect.left() + frac * rect.width();
-    painter.line_segment(
-        [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-        Stroke::new(1.5_f32, Color32::from_rgb(240, 200, 80)),
-    );
-    Some(hist.min + frac * (hist.max - hist.min))
-}
-
 /// The view that maps an export cell of exactly `reg`'s pixel size onto the
 /// image-space crop `reg` (1:1, centred) — a pane cropped to the region.
 fn region_view(reg: Rect) -> ViewTransform {
