@@ -694,16 +694,16 @@ pub fn gpu_mismatch(op: Op) -> Option<String> {
     let d = GPU_MISMATCH[op.index()].lock().unwrap().clone()?;
     let n = d.n + 1;
     let what = match d.what {
-        DiffWhat::Abi => t!("transform.gpu_diff_abi"),
-        DiffWhat::ParamCount => t!("transform.gpu_diff_param_count"),
-        DiffWhat::Param => t!("transform.gpu_diff_param", n = n),
-        DiffWhat::PresetCount => t!("transform.gpu_diff_preset_count"),
-        DiffWhat::Preset => t!("transform.gpu_diff_preset", n = n),
-        DiffWhat::Default => t!("transform.gpu_diff_default"),
+        DiffWhat::Abi => t!("settings.gpu_diff_abi"),
+        DiffWhat::ParamCount => t!("settings.gpu_diff_param_count"),
+        DiffWhat::Param => t!("settings.gpu_diff_param", n = n),
+        DiffWhat::PresetCount => t!("settings.gpu_diff_preset_count"),
+        DiffWhat::Preset => t!("settings.gpu_diff_preset", n = n),
+        DiffWhat::Default => t!("settings.gpu_diff_default"),
     };
     Some(
         t!(
-            "transform.gpu_mismatch",
+            "settings.gpu_mismatch",
             op = op.name(),
             what = what,
             cpu = d.cpu,
@@ -769,7 +769,7 @@ impl Libs {
 
 /// `op`'s GPU build as the UI names it (`"LUT_ALPHA (GPU)"`).
 pub fn gpu_name(op: Op) -> String {
-    rust_i18n::t!("transform.gpu_library", op = op.name()).into_owned()
+    rust_i18n::t!("settings.gpu_library", op = op.name()).into_owned()
 }
 
 /// Which operator library **files** are present in `dir` (or, with no directory,

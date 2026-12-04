@@ -431,12 +431,12 @@ impl PaneTex {
         self.staged.extend(spare);
     }
 
-    /// How many wanted textures past the first are staged — the frames this
-    /// pane has ready ahead of playback (the debug window shows it).
+    /// How many wanted textures are staged — rendered and not yet shown: the
+    /// frames this pane has ready ahead of playback (the debug window shows
+    /// it). The one on screen is `front`, never among them.
     fn ready_ahead(&self) -> usize {
         self.want
             .iter()
-            .skip(1)
             .filter(|&&k| self.staged.iter().any(|t| t.key() == k))
             .count()
     }
@@ -1934,6 +1934,10 @@ impl CimApp {
             p.region_show = None;
         }
         self.work.regions.clear();
+        // Renders queued or in flight were made under the old rule but carry
+        // the same identity (the change isn't in `tone_sig`), so they would
+        // land and be shown: forget them, so their results are dropped.
+        self.work.drop_renders();
     }
 
     /// Set a pane's **Visualization** sync flag. Turning it **off** snapshots the
@@ -3319,7 +3323,8 @@ mod tests {
     /// (never to a frame rendered ahead), a render reuses only a texture
     /// nothing wants — what this update restated *or* what the last one did,
     /// so a frame rendered ahead isn't written over before it is re-wanted —
-    /// and `trim` keeps the wanted ones plus one spare.
+    /// written into only once it has been off screen long enough, and `trim`
+    /// keeps the wanted ones plus the most recently retired spares.
     #[test]
     fn staged_textures_commit_reuse_and_trim_by_identity() {
         let ctx = egui::Context::default();
