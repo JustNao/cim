@@ -418,8 +418,6 @@ impl CimApp {
                             pick = Some(row.idx);
                         }
                     }
-                    ui.add_space(2.0);
-                    ui.label(egui::RichText::new(t!("zone.hint")).size(11.0).color(MUTED));
                 });
             });
         self.zone_log = log;
@@ -501,8 +499,8 @@ fn zone_table_header(ui: &mut egui::Ui) {
     }
 }
 
-/// One media's row: its colour, its name (ellipsized, `ref` after the
-/// reference's) and `cells`. Clickable; the reference row is highlighted.
+/// One media's row: its colour, its name (ellipsized) and `cells`.
+/// Clickable; the reference row is highlighted.
 fn zone_table_row(
     ui: &mut egui::Ui,
     row: &ZoneRow,
@@ -526,33 +524,17 @@ fn zone_table_row(
         0.0,
         row.color,
     );
-    let tag = is_ref.then(|| {
-        p.layout_no_wrap(
-            t!("zone.ref").into_owned(),
-            FontId::proportional(10.0),
-            MUTED,
-        )
-    });
-    let tag_w = tag.as_ref().map_or(0.0, |g| g.size().x + 6.0);
     let mut job = egui::text::LayoutJob::single_section(
         row.name.clone(),
         egui::TextFormat::simple(FontId::proportional(12.0), TABLE_TEXT),
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width((name.width() - tag_w).max(8.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
     let galley = ui.fonts(|f| f.layout_job(job));
-    let name_w = galley.size().x;
     p.galley(
         Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
         galley,
         TABLE_TEXT,
     );
-    if let Some(tag) = tag {
-        let pos = Pos2::new(
-            name.left() + name_w + 6.0,
-            name.center().y - tag.size().y / 2.0 + 1.0,
-        );
-        p.galley(pos, tag, MUTED);
-    }
     for (k, (r, text)) in nums.iter().zip(cells).enumerate() {
         p.text(
             Pos2::new(r.right(), r.center().y),

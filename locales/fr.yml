@@ -303,9 +303,8 @@ zone.mu: μ
 zone.sigma: σ
 zone.dmu: Δμ
 zone.dsigma: Δσ
-zone.ref: réf
-zone.hint: Cliquer sur une ligne sélectionne ce média et en fait la référence.
 zone.tip: "%{value} · %{count} px"
+zone.count: "%{count} px"
 
 # ---- profil de ligne -------------------------------------------------------
 preview.linear: linéaire (opérateurs désactivés)

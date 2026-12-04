@@ -2090,8 +2090,8 @@ stored in **image space** (`stats_region`) so the region and each pane's own sta
 **replicate across panes**. `region_overlay_for_pane` (from `draw_pane` and both A/B
 sides) runs the selection (`region_input`, secondary-button edge detection), draws the
 rubber band, else the outline plus the pane's **chip** hanging under the zone's
-bottom-left corner: the media's colour (`media_color`, a fixed 6-colour palette by pane
-index — colour in this UI always means *which media*, never the zone cyan nor the clip
+bottom-left corner: the media's colour (`media_color`, a fixed 10-colour palette by pane
+index, repeating from the 11th — colour in this UI always means *which media*, never the zone cyan nor the clip
 orange; the Line profile uses it too) and `μ mean ± std`. Those come from
 `FrameData::zone_stats` — one pass over the zone's **levels** (the sample, or the Rec. 709
 luminance on colour, like the Transformations histogram), NaN/±∞ left out — cached per
@@ -2102,7 +2102,8 @@ statistics** window (`zone_panel`, closed by default, not persisted; its cross o
 clearing the zone closes it) and selects that media. The window
 (`draw_zone_panel`) shows the zone's size/place and frame, a collapsible **Histogram**
 (`Lin | Log`, `zone_log`) drawn by `hist_lut::draw_zone_plot` — the panel plot's
-background, grid and peak markers, one plain line per media normalised to its own peak,
+background, grid and peak markers, one plain line per media on one shared count scale
+(its top labelled in px),
 every media binned on one shared `histo::ZoneAxis` (the union of their zone extents; one
 bin per value on a narrow integer span), hover = the line closest to the cursor's height
 (`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
@@ -2119,7 +2120,8 @@ the **W × H px** box carries the **Global / Local** switch on its right (defaul
 **Global**), which pins every pane's tone to the region when Local (`region_tone`, §7) —
 greyed on a full-range tone (`ContrastMode::full_range`: the operators and Raw), which a
 region never restricts. The size box is drawn once per pass (`RegionEdit::box_drawn`, reset
-in `draw_central`). Scaling the LUT to the zone lives on that switch only — the
+in `draw_central`) — the zone's on the selected pane when it is on screen, so it follows
+the selection; the crop's (and the zone's otherwise) on the first pane drawn. Scaling the LUT to the zone lives on that switch only — the
 statistics UI never duplicates it. Pan/reorder are **primary-button-only** so the right-drag isn't stolen.
 
 **Pane rotation (Alt + drag / Transformations panel Geometry slider).** Each pane
