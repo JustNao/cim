@@ -1,9 +1,12 @@
 //! The **Line profile** tab: samples each media's pixel intensities along the
 //! editable amber line (`line_profile`, drawn with shift + right-drag) and plots
-//! them — pixel position on the x axis, native intensity on the y axis. One
-//! coloured line per media, with a legend underneath and value/position ticks.
+//! them — pixel position on the x axis, native intensity on the y axis — on the
+//! shared comparison line plot (`canvas::draw_line_plot`), one line per media in
+//! its colour, with the comparison table (`canvas::media_table`) underneath.
 
+use super::canvas::{draw_line_plot, media_table, media_table_height, MediaColumns, MediaRow};
 use super::*;
+use crate::histo::fmt_value;
 
 impl CimApp {
     /// Sample pane `idx`'s current frame intensity at `npts` evenly spaced points
@@ -31,54 +34,104 @@ impl CimApp {
     }
 
     /// The **Line profile** window. Appears while a line exists (drawing one with
-    /// shift + right-drag opens it, clearing it closes it) and plots the intensity
-    /// of every media along the line, with a legend underneath.
+    /// shift + right-drag opens it, clearing it closes it): the line's length
+    /// and ends, every shown media's values along it on one line plot (y spanning
+    /// the values, the exact min / max at its ends), and a table of each media's
+    /// μ / σ / min / max along the line — the Zone statistics window's theme.
+    /// A row click selects the media.
     pub(super) fn draw_profile(&mut self, ctx: &egui::Context) {
         let Some(lp) = self.line_profile else { return };
         // Re-established below only while the pointer is actually over the plot,
         // so a collapsed window / a cursor that left clears the green marker.
         let prev_hover = self.line_hover;
         self.line_hover = None;
-        // The window's ✕ (like the Media / Transformations panels') clears the
-        // line, which is what closes this window in the first place.
+
+        // Sample every shown media along the line (shared x axis = the line's
+        // image-space length in pixels). Colour stays keyed on the pane index,
+        // so a media keeps its colour whichever others are hidden.
+        let length = (lp.b - lp.a).length();
+        let npts = (length.round() as usize + 1).clamp(2, 4096);
+        let series: Vec<(usize, Vec<f32>)> = self
+            .visible_indices()
+            .into_iter()
+            .map(|i| (i, self.line_samples(i, lp, npts)))
+            .collect();
+        let table: Vec<MediaRow> = series
+            .iter()
+            .map(|(i, vals)| {
+                let integer = self.panes[*i]
+                    .media
+                    .resident(self.frame_disp(*i))
+                    .is_some_and(|f| !f.is_float());
+                MediaRow {
+                    idx: *i,
+                    name: self.pane_name(*i),
+                    color: media_color(*i),
+                    cells: line_cells(vals, integer),
+                    selected: *i == self.current,
+                }
+            })
+            .collect();
+        let cols = MediaColumns {
+            heads: [
+                t!("zone.mu").into_owned(),
+                t!("zone.sigma").into_owned(),
+                t!("stats.min").into_owned(),
+                t!("stats.max").into_owned(),
+            ],
+            widths: [46.0, 42.0, 46.0, 46.0],
+            muted_from: 4,
+        };
+        let table_h = media_table_height(table.len());
+        let extent = t!(
+            "profile.extent",
+            length = fmt_value(length.round(), true),
+            ax = lp.a.x.floor() as i64,
+            ay = lp.a.y.floor() as i64,
+            bx = lp.b.x.floor() as i64,
+            by = lp.b.y.floor() as i64,
+        );
+
+        // The window's cross (like the Media / Transformations panels') clears
+        // the line, which is what closes this window in the first place.
         let mut open = true;
-        egui::Window::new(format!("📈 {}", t!("profile.title")))
+        let mut pick = None;
+        let mut clear = false;
+        let mut hover = None;
+        egui::Window::new(t!("profile.title"))
+            .id(Id::new("line_profile"))
             .default_pos(window_pos(ctx, 560.0))
+            .scroll(false)
             .resizable(true)
             .default_width(560.0)
-            .default_height(420.0)
+            .default_height(380.0 + table_h)
+            .min_width(320.0)
             .show_closable(ctx, &mut open, |ui| {
-                // Sample every media along the line (shared x axis = the line's
-                // image-space length in pixels).
-                let length = (lp.b - lp.a).length();
-                let npts = (length.round() as usize + 1).clamp(2, 4096);
-                // Only the shown panes plot a curve; hidden ones (Hide) are
-                // skipped. Colour stays keyed on the pane index so a media keeps
-                // its colour regardless of which others are hidden.
-                let series: Vec<(String, Color32, Vec<f32>)> = self
-                    .visible_indices()
-                    .into_iter()
-                    .map(|i| {
-                        (
-                            self.pane_name(i),
-                            media_color(i),
-                            self.line_samples(i, lp, npts),
-                        )
-                    })
+                let w = ui.available_width();
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.label(
+                    egui::RichText::new(extent)
+                        .monospace()
+                        .size(11.0)
+                        .color(Color32::from_rgb(0x9a, 0x9a, 0x9a)),
+                );
+                // The plot takes the height the table and the button leave.
+                let below = table_h + ui.spacing().interact_size.y + 20.0;
+                let plot_h = (ui.available_height() - below).max(160.0);
+                let refs: Vec<(Color32, &[f32])> = series
+                    .iter()
+                    .map(|(i, v)| (media_color(*i), v.as_slice()))
                     .collect();
-
-                self.draw_profile_plot(ui, length, &series);
-                ui.add_space(6.0);
-                ui.separator();
-                draw_profile_legend(ui, &series);
-
-                ui.add_space(4.0);
-                if ui.button(t!("profile.clear_line")).clicked() {
-                    self.line_profile = None;
-                }
+                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, length);
+                pick = media_table(ui, w, &cols, &table);
+                clear = ui.button(t!("profile.clear_line")).clicked();
             });
-        if !open {
+        self.line_hover = hover;
+        if clear || !open {
             self.line_profile = None;
+        }
+        if let Some(i) = pick {
+            self.focus_media(i);
         }
         // The panes draw before this window, so a hover change reaches their green
         // marker only on the next frame: ask for one (only when it actually moved,
@@ -87,238 +140,28 @@ impl CimApp {
             ctx.request_repaint();
         }
     }
+}
 
-    /// Draw the plot area itself: axes, gridlines with position (x) and value (y)
-    /// ticks, one coloured polyline per media, and — while the pointer is over the
-    /// plot — the readout crosshair. `length` is the line's pixel length (x range
-    /// `0..length`); the y range spans every series' min/max.
-    fn draw_profile_plot(
-        &mut self,
-        ui: &mut egui::Ui,
-        length: f32,
-        series: &[(String, Color32, Vec<f32>)],
-    ) {
-        let height = 300.0_f32.min((ui.available_height() - 90.0).max(140.0));
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(16));
-
-        // Inner plot rect, leaving room for axis labels (left = y, bottom = x).
-        // The left margin also has to fit the "min …"/"max …" end labels.
-        let ml = 62.0;
-        let mb = 22.0;
-        let mt = 6.0;
-        let mr = 8.0;
-        let plot = Rect::from_min_max(
-            Pos2::new(rect.left() + ml, rect.top() + mt),
-            Pos2::new(rect.right() - mr, rect.bottom() - mb),
-        );
-        if !plot.is_positive() {
-            return;
-        }
-
-        // Value (y) range over every finite sample: the default min/max.
-        let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
-        for (_, _, vals) in series {
-            for &v in vals {
-                if v.is_finite() {
-                    ymin = ymin.min(v);
-                    ymax = ymax.max(v);
-                }
-            }
-        }
-        // No data (the ±∞ seeds survive), or a perfectly flat line: give the axis
-        // a unit span. Only finite samples are folded in above, so neither end can
-        // be NaN and a plain `<=` is the whole test.
-        if ymax <= ymin {
-            if ymin.is_finite() {
-                ymax = ymin + 1.0;
-            } else {
-                ymin = 0.0;
-                ymax = 1.0;
-            }
-        }
-        let xmax = length.max(1e-3);
-
-        let sx = |x: f32| plot.left() + (x / xmax) * plot.width();
-        let sy = |y: f32| plot.bottom() - ((y - ymin) / (ymax - ymin)) * plot.height();
-
-        let grid = Color32::from_gray(40);
-        let axis_col = Color32::from_gray(150);
-        let font = FontId::proportional(9.0);
-
-        // Y ticks (values) — gridlines + right-aligned labels in the left margin.
-        // The two ends carry the *exact* data min/max (see below), so drop any
-        // rounded tick that would land on top of them.
-        let yticks = nice_ticks(ymin as f64, ymax as f64, 6);
-        for &v in &yticks.values {
-            let v = v as f32;
-            if v < ymin - 1e-4 || v > ymax + 1e-4 {
-                continue;
-            }
-            let y = sy(v);
-            if (y - plot.bottom()).abs() < 10.0 || (y - plot.top()).abs() < 10.0 {
-                continue;
-            }
-            painter.line_segment(
-                [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
-                Stroke::new(1.0_f32, grid),
-            );
-            painter.text(
-                Pos2::new(plot.left() - 4.0, y),
-                Align2::RIGHT_CENTER,
-                fmt_tick(v as f64, yticks.step),
-                font.clone(),
-                axis_col,
-            );
-        }
-
-        // X ticks (position along the line) — gridlines + labels under the axis.
-        let xticks = nice_ticks(0.0, xmax as f64, 6);
-        for &v in &xticks.values {
-            let v = v as f32;
-            if v < -1e-4 || v > xmax + 1e-4 {
-                continue;
-            }
-            let x = sx(v);
-            painter.line_segment(
-                [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-                Stroke::new(1.0_f32, grid),
-            );
-            painter.text(
-                Pos2::new(x, plot.bottom() + 3.0),
-                Align2::CENTER_TOP,
-                fmt_tick(v as f64, xticks.step),
-                font.clone(),
-                axis_col,
-            );
-        }
-
-        // Axis labels.
-        painter.text(
-            Pos2::new(plot.center().x, rect.bottom() - 1.0),
-            Align2::CENTER_BOTTOM,
-            t!("profile.position_axis"),
-            font.clone(),
-            axis_col,
-        );
-        // Plot border.
-        painter.rect_stroke(plot, 0.0, Stroke::new(1.0_f32, Color32::from_gray(70)));
-
-        // The y axis spans the data exactly, so its two ends *are* the overall
-        // min and max: label them there (amber, like the region histogram's) so
-        // the real extremes are readable and not just the rounded ticks.
-        let ext_col = Color32::from_rgb(240, 200, 80);
-        for (tag, v, y) in [
-            (t!("stats.min"), ymin, plot.bottom()),
-            (t!("stats.max"), ymax, plot.top()),
-        ] {
-            painter.line_segment(
-                [Pos2::new(plot.left() - 3.0, y), Pos2::new(plot.left(), y)],
-                Stroke::new(1.0_f32, ext_col),
-            );
-            painter.text(
-                Pos2::new(plot.left() - 5.0, y),
-                Align2::RIGHT_CENTER,
-                format!("{tag} {}", fmt_tick(v as f64, yticks.step / 10.0)),
-                font.clone(),
-                ext_col,
-            );
-        }
-
-        // Each media's curve, breaking at NaN gaps so out-of-frame stretches
-        // don't draw a false connecting segment.
-        for (_, color, vals) in series {
-            let mut run: Vec<Pos2> = Vec::new();
-            let flush = |run: &mut Vec<Pos2>| {
-                if run.len() >= 2 {
-                    painter.add(egui::Shape::line(run.clone(), Stroke::new(1.3_f32, *color)));
-                }
-                run.clear();
-            };
-            for (k, &v) in vals.iter().enumerate() {
-                if v.is_finite() {
-                    let t = k as f32 / (vals.len() - 1).max(1) as f32;
-                    run.push(Pos2::new(sx(t * xmax), sy(v)));
-                } else {
-                    flush(&mut run);
-                }
-            }
-            flush(&mut run);
-        }
-
-        // Readout crosshair: while the pointer is over the plot, a full-span
-        // horizontal + vertical line in the axis colour, each labelled with its
-        // value where it meets its axis. The hovered position is also recorded so
-        // every pane echoes it as a green marker on the line (`draw_line_overlay`).
-        if let Some(p) = resp.hover_pos().filter(|p| plot.contains(*p)) {
-            // Snap to a plotted sample: the cursor's x picks the sample index (the
-            // curves carry one point per line pixel), then among the series the one
-            // whose value there is nearest the cursor's y wins — so the readout is
-            // an actual pixel value, not a free position. A stretch where every
-            // series is NaN (out of frame) has nothing to snap to: the crosshair
-            // then just follows the cursor.
-            let npts = series.iter().map(|(_, _, v)| v.len()).max().unwrap_or(0);
-            let (xv, snap) = if npts >= 2 {
-                let k = (((p.x - plot.left()) / plot.width()) * (npts - 1) as f32)
-                    .round()
-                    .clamp(0.0, (npts - 1) as f32) as usize;
-                let mut best: Option<(f32, f32, Color32)> = None; // (screen dist, value, colour)
-                for (_, color, vals) in series {
-                    let Some(&v) = vals.get(k).filter(|v| v.is_finite()) else {
-                        continue;
-                    };
-                    let d = (sy(v) - p.y).abs();
-                    if best.is_none_or(|(bd, _, _)| d < bd) {
-                        best = Some((d, v, *color));
-                    }
-                }
-                (
-                    k as f32 / (npts - 1) as f32 * xmax,
-                    best.map(|(_, v, c)| (v, c)),
-                )
-            } else {
-                ((p.x - plot.left()) / plot.width() * xmax, None)
-            };
-            let yv = snap.map_or_else(
-                || ymin + ((plot.bottom() - p.y) / plot.height()) * (ymax - ymin),
-                |(v, _)| v,
-            );
-            let p = Pos2::new(sx(xv), sy(yv));
-            let stroke = Stroke::new(1.0_f32, axis_col);
-            painter.line_segment(
-                [Pos2::new(plot.left(), p.y), Pos2::new(plot.right(), p.y)],
-                stroke,
-            );
-            painter.line_segment(
-                [Pos2::new(p.x, plot.top()), Pos2::new(p.x, plot.bottom())],
-                stroke,
-            );
-            label_box(
-                &painter,
-                Pos2::new(plot.left() - 4.0, p.y),
-                Align2::RIGHT_CENTER,
-                fmt_tick(yv as f64, yticks.step / 10.0),
-                font.clone(),
-                axis_col,
-            );
-            label_box(
-                &painter,
-                Pos2::new(p.x, plot.bottom() + 3.0),
-                Align2::CENTER_TOP,
-                fmt_tick(xv as f64, xticks.step / 10.0),
-                font.clone(),
-                axis_col,
-            );
-            // Mark the snapped sample on its own curve, in that series' colour.
-            if let Some((_, color)) = snap {
-                painter.circle_filled(p, 3.5, color);
-                painter.circle_stroke(p, 3.5, Stroke::new(1.0_f32, Color32::from_black_alpha(180)));
-            }
-            self.line_hover = Some(xv);
-        }
+/// A media's row along the line: μ, σ, min, max of its finite samples
+/// (dashes when the line misses its frame).
+fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
+    let finite: Vec<f64> = vals
+        .iter()
+        .filter(|v| v.is_finite())
+        .map(|&v| v as f64)
+        .collect();
+    if finite.is_empty() {
+        return std::array::from_fn(|_| "—".to_owned());
     }
+    let n = finite.len() as f64;
+    let mean = finite.iter().sum::<f64>() / n;
+    let var = finite.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n;
+    let (lo, hi) = finite
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
+            (a.min(v), b.max(v))
+        });
+    [mean, var.sqrt(), lo, hi].map(|v| fmt_value(v as f32, integer))
 }
 
 /// Draw `text` anchored at `pos` over a dark box, so a crosshair readout stays
@@ -335,18 +178,6 @@ pub(super) fn label_box(
     let rect = align.anchor_size(pos, galley.size());
     painter.rect_filled(rect.expand(2.0), 0.0, Color32::from_black_alpha(220));
     painter.galley(rect.min, galley, color);
-}
-
-/// The legend under the plot: a colour swatch + name for each media.
-fn draw_profile_legend(ui: &mut egui::Ui, series: &[(String, Color32, Vec<f32>)]) {
-    ui.horizontal_wrapped(|ui| {
-        for (name, color, _) in series {
-            let (swatch, _) = ui.allocate_exact_size(Vec2::new(14.0, 3.0), Sense::hover());
-            ui.painter().rect_filled(swatch, 0.0, *color);
-            ui.label(name);
-            ui.add_space(8.0);
-        }
-    });
 }
 
 /// Axis ticks: the values (multiples of `step`) and the step itself, which

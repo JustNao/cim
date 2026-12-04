@@ -18,7 +18,7 @@ use crate::curve::{LEVEL_MAX, MAX_POINTS};
 use crate::histo::{self, fmt_value, value_to_x, x_to_value, Axis, LevelHist, Preset};
 
 pub(super) const BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
-const GRID: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
+pub(super) const GRID: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 /// `rgba(214,214,214,.20)`, premultiplied.
 const FILL: Color32 = Color32::from_rgba_premultiplied(43, 43, 43, 51);
 /// `#d6d6d6` at ~85 %, premultiplied.
@@ -32,7 +32,7 @@ const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 128);
 pub(super) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The hover cursor: white at 35 %.
-const CURSOR: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
+pub(super) const CURSOR: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 const CHIP_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const CHIP_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const ROW_SELECTED: Color32 = Color32::from_rgb(0x22, 0x2f, 0x42);
@@ -1022,13 +1022,13 @@ const ZONE_TOP_PAD: f32 = 15.0;
 /// count.
 pub(super) fn draw_zone_plot(
     ui: &mut egui::Ui,
-    w: f32,
+    size: Vec2,
     axis: &histo::ZoneAxis,
     series: &[(Color32, &[u64])],
     log: bool,
     integer: bool,
 ) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, PANEL_PLOT_H), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
     paint_plot_base(&painter, rect, ZONE_TOP_PAD, true);
     let dax = Axis::new(axis.min, axis.max).drawable();
@@ -1078,26 +1078,32 @@ pub(super) fn draw_zone_plot(
     let dot = Pos2::new(x, y_of(s, bin));
     painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
 
-    // The tooltip beside the dot, on a layer above the window.
     let text = t!(
         "zone.tip",
         value = fmt_value(axis.value(bin), integer),
         count = histo::fmt_count(bins.get(bin).copied().unwrap_or(0)),
     );
+    paint_series_tip(ui, rect, dot, col, text.into_owned());
+}
+
+/// The hover tooltip of a media-comparison plot: beside `dot` (the hovered
+/// point, on the line of colour `col`), a swatch of that colour and `text`,
+/// kept inside `plot`, on a layer above the window.
+pub(super) fn paint_series_tip(ui: &egui::Ui, plot: Rect, dot: Pos2, col: Color32, text: String) {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.into_owned(), FontId::monospace(11.0), TIP_TEXT);
+        .layout_no_wrap(text, FontId::monospace(11.0), TIP_TEXT);
     let (swatch, gap, pad) = (Vec2::new(8.0, 3.0), 6.0, Vec2::new(8.0, 4.0));
     let size = Vec2::new(swatch.x + gap + galley.size().x, galley.size().y) + 2.0 * pad;
-    let mut tip = Rect::from_min_size(Pos2::new(x + 10.0, dot.y - size.y / 2.0), size);
-    if tip.right() > rect.right() {
+    let mut tip = Rect::from_min_size(Pos2::new(dot.x + 10.0, dot.y - size.y / 2.0), size);
+    if tip.right() > plot.right() {
         tip = tip.translate(Vec2::new(-size.x - 20.0, 0.0));
     }
     let dy =
-        (rect.top() + 2.0 - tip.top()).max(0.0) + (rect.bottom() - 2.0 - tip.bottom()).min(0.0);
+        (plot.top() + 2.0 - tip.top()).max(0.0) + (plot.bottom() - 2.0 - tip.bottom()).min(0.0);
     tip = tip.translate(Vec2::new(0.0, dy));
     let parent = ui.layer_id();
-    let layer = egui::LayerId::new(parent.order, parent.id.with("zone_tip"));
+    let layer = egui::LayerId::new(parent.order, parent.id.with("series_tip"));
     ui.ctx().set_sublayer(parent, layer);
     let tp = ui.ctx().layer_painter(layer);
     tp.rect(tip, 0.0, TIP_BG, Stroke::new(1.0_f32, TIP_BORDER));
