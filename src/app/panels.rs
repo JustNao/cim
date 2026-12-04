@@ -656,15 +656,29 @@ impl CimApp {
             .resizable(true)
             .default_width(440.0)
             .show_closable(ctx, &mut open, |ui| {
-                ui.label(t!("debug.intro"));
+                ui.horizontal(|ui| {
+                    ui.label(t!("debug.intro"));
+                    if ui
+                        .button(t!("debug.reset"))
+                        .on_hover_text(t!("debug.reset_hover"))
+                        .clicked()
+                    {
+                        self.metrics = Default::default();
+                        self.steps_committed = 0;
+                        self.steps_waited = 0;
+                    }
+                });
                 ui.add_space(6.0);
 
+                // Plain ASCII only in this window: its text is copied out to be
+                // reported, and a VNC clipboard mangles anything past Latin-1.
                 let ms =
-                    |v: Option<f64>| v.map(|v| format!("{v:.2}")).unwrap_or_else(|| "—".into());
+                    |v: Option<f64>| v.map(|v| format!("{v:.2}")).unwrap_or_else(|| "-".into());
                 let row = |ui: &mut egui::Ui, name: std::borrow::Cow<'_, str>, s: &Stage| {
                     ui.label(name);
                     ui.monospace(ms(s.last()));
                     ui.monospace(ms(s.avg()));
+                    ui.monospace(ms(s.std()));
                     ui.monospace(ms(s.min()));
                     ui.monospace(ms(s.max()));
                     ui.monospace(format!("{}", s.count()));
@@ -672,13 +686,14 @@ impl CimApp {
                 };
 
                 egui::Grid::new("debug_timings")
-                    .num_columns(6)
+                    .num_columns(7)
                     .striped(true)
                     .spacing([14.0, 6.0])
                     .show(ui, |ui| {
                         ui.strong(t!("debug.col_stage"));
                         ui.strong(t!("debug.col_last"));
                         ui.strong(t!("debug.col_avg"));
+                        ui.strong(t!("debug.col_std"));
                         ui.strong(t!("debug.col_min"));
                         ui.strong(t!("debug.col_max"));
                         ui.strong(t!("debug.col_n"));
@@ -701,7 +716,7 @@ impl CimApp {
                 // ahead queue is holding back (`drain_uploads`).
                 ui.add_space(6.0);
                 let mib =
-                    |v: Option<f64>| v.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into());
+                    |v: Option<f64>| v.map(|v| format!("{v:.1}")).unwrap_or_else(|| "-".into());
                 ui.label(t!(
                     "debug.uploaded",
                     last = mib(self.metrics.uploaded.last()),
@@ -731,7 +746,7 @@ impl CimApp {
                 ui.label(t!(
                     "debug.ahead",
                     depth = self.render_ahead_depth(),
-                    panes = ahead.join(" · ")
+                    panes = ahead.join(", ")
                 ));
                 // Adaptive rendering: how much texture memory the cached
                 // viewport regions hold (the pan-back cache).

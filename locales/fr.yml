@@ -419,13 +419,16 @@ viewcmd.intro: "Rouvrez les fichiers courants sur cette vue exacte en lançant :
 viewcmd.copy: Copier dans le presse-papiers
 viewcmd.copy_hover: Ou appuyez sur Ctrl+Maj+C n'importe où
 viewcmd.too_long: "Cette commande est trop longue pour être affichée (%{len} caractères, plus de %{max}). Copiez-la avec le bouton ci-dessous. Certains shells (cmd.exe) refusent une ligne aussi longue — PowerShell ou un fichier de script l'acceptent."
-debug.title: Débogage — temps du pipeline
+debug.title: Débogage - temps du pipeline
 debug.intro: Temps passé par image dans chaque étape avant l'affichage.
+debug.reset: Réinitialiser
+debug.reset_hover: Effacer toutes les mesures et tous les compteurs, pour mesurer à partir de maintenant
 debug.col_stage: étape
 debug.col_last: dern.
 debug.col_avg: moy.
 debug.col_min: min
 debug.col_max: max
+debug.col_std: écart-type
 debug.col_n: "n"
 debug.stage_read: Lecture
 debug.stage_decode: Décodage
@@ -435,10 +438,10 @@ debug.stage_expand: Sortie des opérateurs en RGBA
 debug.stage_upload: Envoi de la texture
 debug.stage_update: Mise à jour globale
 debug.stage_paint: Dessin (envoi des textures compris)
-debug.stage_paint_upload: "  …après un envoi"
-debug.stage_paint_idle: "  …sans rien envoyer"
+debug.stage_paint_upload: Dessin après un envoi
+debug.stage_paint_idle: Dessin sans rien envoyer
 debug.regions: "Régions adaptatives : %{mb} Mio de textures en cache"
-debug.uploaded: "Données de texture par mise à jour : %{last} Mio dernière, %{avg} moy., %{max} max · %{queued} images rendues en attente d'envoi"
+debug.uploaded: "Données de texture par mise à jour : %{last} Mio dernière, %{avg} moy., %{max} max ; %{queued} images rendues en attente d'envoi"
 debug.steps_waited: "Pas de lecture ayant attendu une image : %{waited} sur %{steps}"
 debug.ahead: "Images rendues d'avance (jusqu'à %{depth}) : %{panes}"
 help.title: Aide

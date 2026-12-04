@@ -85,6 +85,15 @@ impl Stage {
     pub fn max(&self) -> Option<f64> {
         self.samples.iter().copied().reduce(f64::max)
     }
+
+    /// Standard deviation of the recent samples (population): how much the
+    /// stage varies, which the average alone hides.
+    pub fn std(&self) -> Option<f64> {
+        let avg = self.avg()?;
+        let var =
+            self.samples.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / self.samples.len() as f64;
+        Some(var.sqrt())
+    }
 }
 
 /// Timings for every measured stage of the read → display pipeline.

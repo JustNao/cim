@@ -3084,7 +3084,11 @@ both do, it is the draw or the driver — some drivers take the vsync wait insid
 once their queue of pending frames is full, which then reads as paint, not as the swap.
 Below the table, the texture data handed to egui per update (`Metrics::uploaded`, MiB) and
 the frames waiting in the upload queue (§7.4). The `⏱ Debug` window (`draw_debug`)
-tabulates them so the bottleneck stands out.
+tabulates them — last / avg / **std** / min / max over the recent samples, plus a lifetime
+count — so the bottleneck stands out, and its **Reset** button clears every timing and the
+playback counters to measure from a given moment. The window's text is **plain ASCII** (no
+`…` / `·` / `—`): it is copied out to be reported, and a VNC clipboard mangles anything past
+Latin-1.
 
 ---
 
