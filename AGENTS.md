@@ -1461,8 +1461,12 @@ the update it is due:
   GPU display path is left out too (it tones the shown frame itself).
 - **Several steps due** (the display slower than `fps`): `advance_playback` lands on the
   furthest due frame already rendered on every displayed pane (`step_ready`) and keeps the
-  steps it didn't take owed in `accum`, so the sequence keeps its rate; with none rendered it
-  takes them all and waits, as before.
+  steps it didn't take owed in `accum`, so the sequence keeps its rate. `steps_per_commit` —
+  the stride `upcoming` renders at — averages the steps **due**, not taken (taken can't exceed
+  what the stride already rendered, so it could never grow). When the steps due dip below
+  that stride, the frame due was never rendered: if the one a step further is, playback
+  **holds** the current frame one more update (time still owed) and lands on it next, rather
+  than wait on a render; with nothing rendered it takes them all and waits, as before.
 - **Known cost.** A pane's worker runs its jobs in order, so after a seek while playing the
   newly wanted frame can queue behind up to `2 × depth` jobs rendered ahead for the old
   position (tens of ms at typical render times) before the queue refills from the new one.
@@ -1636,11 +1640,17 @@ directly. When the accumulator is due, `advance_playback` picks the next frame a
 it in `playback.prefetch` (the candidate next shared frame), then stages the panes toward it;
 `refresh_textures` advances `shared_frame` to it only on the commit — i.e. once **every**
 on-screen pane has that frame ready. While a prefetch is in flight the accumulator **keeps
-counting real time but is capped at one `step`**: the gate's own latency doesn't stretch
-the frame interval (the next frame is due `step` after this one *fired*, not after it
-committed), yet a slow proprietary operator still **paces** playback — at most one frame
-fires the moment a long gate lands, never a burst — instead of the frame counter racing
-ahead of the image. `playback.prefetch` is cleared (playback step abandoned) by
+counting real time but is capped**: the gate's own latency doesn't stretch the frame interval
+(the next frame is due `step` after this one *fired*, not after it committed), yet a slow
+proprietary operator still **paces** playback instead of the frame counter racing ahead of
+the image. The cap is **one step when the step in flight had to wait** for its frame
+(`playback.waited`) — at most one frame fires the moment a long gate lands, never a burst —
+and otherwise **one presented frame plus one step**: `present_secs`, the time between updates
+whose frame didn't wait (an EMA; waiting updates don't feed it), plus the carry. That
+distinction matters since a step is in flight nearly always (below): a flat one-step cap
+meant one frame per update, so asking for more fps than the screen shows could never skip
+and every late update lost time — 120 fps on a 60 Hz screen played at ~45–55 Hz, unsteadily
+(`a_rate_above_the_update_rate_skips_frames`). `playback.prefetch` is cleared (playback step abandoned) by
 pause, any manual next/prev/seek, and length clamping; when an unsynced pane owns the
 transport the commit lands on **its** `frame` instead of `shared_frame`, staged the
 same way.
