@@ -723,7 +723,6 @@ cli.help: |
           --global-stats <B,B,...> Min/max de toutes les images en mémoire par panneau (1/0)
           --curve <K,K,...>        Courbe de tons par panneau : auto | VALEUR:NIVEAU/VALEUR:NIVEAU/...
           --detail <B,B,...>       Bascules de l'opérateur de détails par panneau (1/0)
-          --lut-alpha-gpu <B,B,...> Bascules GPU de LUT_ALPHA par panneau (1/0)
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
                                    à répéter par panneau
           --show <B,B,...>         Visibilité par panneau (1/0)
