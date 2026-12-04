@@ -240,6 +240,12 @@ op_params.range: "%{min} – %{max}"
 op_params.range_min: "≥ %{min}"
 op_params.range_max: "≤ %{max}"
 op_params.empty: (aucun)
+op_params.folded: "%{n} valeurs"
+op_params.folded_rows: "%{rows} lignes de %{cols}"
+op_params.show: Afficher
+op_params.show_hover: Afficher toutes les valeurs pour les modifier
+op_params.hide: Masquer
+op_params.hide_hover: Replier ces valeurs sur leur taille
 op_params.add_one: Ajouter une valeur
 op_params.remove_last: Retirer la dernière valeur
 op_params.add_row: Ajouter une ligne
