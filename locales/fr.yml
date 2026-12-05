@@ -327,19 +327,7 @@ compute.reduce_add: Addition
 compute.reduce_sub: Soustraction
 compute.reduce_surface: Surface
 surface.frame: image
-surface.frame_row: Image
-surface.follow: Suivre la lecture
-surface.height: Hauteur
-surface.raw: Valeurs brutes
-surface.display: Affichage (LUT)
 surface.grid: Grille
-surface.auto: Auto
-surface.grid_hint: "auto : 1/%{f}, %{w} × %{h} cellules"
-surface.region: Région
-surface.whole: Image entière
-surface.zone: Zone de statistiques
-surface.cell: Cellule
-surface.cell_hover: "Ce que montre chaque point de la grille : la moyenne de son bloc, ou son pixel le plus haut / le plus bas (garde une anomalie d'un seul pixel quelle que soit la grille)"
 surface.mean: Moyenne
 surface.max: Max
 surface.min: Min

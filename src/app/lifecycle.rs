@@ -688,11 +688,8 @@ impl CimApp {
                     surface,
                 } => {
                     let i = self.add_configured_compute_pane(kind);
-                    if let (Some((opts, pinned)), Some(c)) =
-                        (surface, self.panes[i].compute.as_mut())
-                    {
+                    if let (Some(opts), Some(c)) = (surface, self.panes[i].compute.as_mut()) {
                         c.surface.opts = opts;
-                        c.surface.pinned = pinned;
                     }
                     computes.push((i, a, b));
                 }

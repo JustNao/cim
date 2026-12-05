@@ -175,7 +175,7 @@ src/
     compute.rs   Compute panes: reduce/add/sub (add/sub as a generated,
                  cache-pooled sequence), source graph (chaining +
                  cycle guard), recompute/auto-refresh/save.
-    surface.rs   The Surface pane's state (SurfaceView: options, pinned frame,
+    surface.rs   The Surface pane's state (SurfaceView: options,
                  grid / cells / mesh caches) and drive_surfaces (which source
                  frame, rebuilt only when its keys move); surface_hover (the probe
                  as the shared cursor).
@@ -205,7 +205,7 @@ src/
       compare.rs        The media-comparison table + line plot (Zone statistics,
                         Line profile).
       line_profile.rs   Shift+right-drag profile line overlay.
-      compute_ui.rs     In-pane Compute controls (+ the Surface form rows).
+      compute_ui.rs     In-pane Compute controls (mode + sources form, status line).
       surface_ui.rs     A computed Surface pane: painting (plate, value axis,
                         mesh, labels, draped zone, probe), orbit indicator, HUD,
                         camera input.
@@ -2168,7 +2168,12 @@ the **W × H px** box carries the **Global / Local** switch on its right (defaul
 greyed on a full-range tone (`ContrastMode::full_range`: the operators and Raw), which a
 region never restricts. The size box is drawn once per pass (`RegionEdit::box_drawn`, reset
 in `draw_central`) — the zone's on the selected pane when it is on screen, so it follows
-the selection; the crop's (and the zone's otherwise) on the first pane drawn. It is
+the selection; the crop's (and the zone's otherwise) on the first pane drawn. A Compute
+pane still showing its form (`shows_compute_form`: its image is the 64×64 placeholder)
+draws no zone (nor line) and never hosts the box. The box's `DragValue`s cap an **edit**
+at the hosting pane's image (`clamp_existing_to_range(false)`): clamping the value shown
+reads as an edit, and committed the zone shrunk to a smaller current image — 1×1 px on a
+newly added Compute pane. It is
 a child of the pane's `ui` (the image area's layer), not an `Area`, so every window
 covers it. Scaling the LUT to the zone lives on that switch only — the
 statistics UI never duplicates it. Pan/reorder are **primary-button-only** so the right-drag isn't stolen.
@@ -2304,37 +2309,37 @@ as they land. `media::Reduce` modes:
 **Surface** (`crate::surface` maths, `app/surface.rs` state + refresh,
 `canvas/surface_ui.rs` drawing). The design spec and mockups this follows were handed
 over as `docs/design/surface-3d/` (not in the tree).
-- **Form.** *Surface* is one more entry of the Mode picker; its rows
-  (`compute_ui::surface_rows`): **Frame** (*Follow playback*, default on — else the
-  frame shown when Compute was pressed is pinned), **Height** (*Raw values* | *Display
-  (LUT)*: the 0–255 level the source's tone maps it to), **Grid** (*Auto* | 1/4 | 1/8 |
-  1/16, with what Auto resolves to for the chosen source), **Region** (*Whole image* |
-  *Stats zone*). Sources: any pane that isn't a mask (`compute_sources`). A Surface pane
+- **Form.** *Surface* is one more entry of the Mode picker, with nothing but its source:
+  a surface always **follows playback** (the frame its source shows), covers the
+  **whole frame** and takes its heights from the **raw values**; it starts on the
+  *Auto* grid and *Mean* cells, both changed from the HUD. (Earlier there were form
+  rows for a pinned frame, display-level heights, the grid, the cell value and a
+  stats-zone region; all were dropped.) Sources: any pane that isn't a mask (`compute_sources`). A Surface pane
   is **never a source** of anything (its media is only the placeholder) — excluded from
   every operation's list.
 - **State.** Every `Compute` carries a boxed `SurfaceView` (so the form keeps its
-  Surface choices across mode switches): `opts: SurfaceOpts` (form + HUD + `Camera`),
-  `pinned`, and three caches, each rebuilt only when its own key moves:
-  1. **grid** — `surface::build_grid`: one value per block of the frame (or the stats
-     zone, clipped; whole image when there is none) at the grid factor, NaN/±∞ left out
+  Surface choices across mode switches): `opts: SurfaceOpts` (HUD + `Camera`) and three
+  caches, each rebuilt only when its own key moves:
+  1. **grid** — `surface::build_grid`: one value per block of the whole frame at the
+     grid factor, NaN/±∞ left out
      of a block (a block of nothing else is a hole), RGB as luminance (+ per-channel
-     means for colour). The **cell value** (`CellValue`, form + HUD) picks it: **Mean**,
+     means for colour). The **cell value** (`CellValue`, HUD) picks it: **Mean**,
      or **Max** / **Min** — the block's extreme pixel (its colour too), so a
      single-pixel anomaly keeps its full height at any grid factor instead of being
      diluted factor²-fold; the grid then records each point's extreme pixel (`at`) and
      the probe snaps to it (`Grid::probe`). `Grid::mean` is the footprint's luminance
-     mean (for centring). Key: frame `uid`, region, factor, cell value. `GridSel::Auto` = `auto_factor`:
+     mean (for centring). Key: frame `uid`, factor, cell value. `GridSel::Auto` = `auto_factor`:
      the smallest power of two keeping ≤ `CELL_CAP` (80 k) points.
   2. **cells** — `surface::tone_cells`: per-point height `0..=1` and base colour. The
      colour is the **source pane's own tone** — `tone_curve(src, frame)` (Share clip,
      manual curve, global statistics, region tone all included) through `Curve::map_u8`,
      the very map the 2D `ToneLut` tabulates, and the palette under Colormap — so a
-     point is the gray the 2D pane shows. Raw heights normalise to the frame's
+     point is the gray the 2D pane shows. Heights are the raw values, normalised to the frame's
      `value_extent` (the media's `resident_extent` under Global statistics); a flat
      extent is a flat plane at 0. **Centre on mean** (HUD) instead measures heights from
      the footprint mean, `−1..=1` over the larger of its distances to the extent's ends,
      so values below the mean go below the base plane. Key: grid key, curve, palette,
-     height mode, extent, centred.
+     extent, centred.
      (An operator tone — LUT_ALPHA / Boost — is spatial, so the surface shows its
      linear window instead.)
   3. **mesh** (`MeshCache`, built at draw time when the rect is known) — the projected
@@ -2342,11 +2347,11 @@ over as `docs/design/surface-3d/` (not in the tree).
      for free). Key: cells key, camera, centred, plot rect, drag stride.
   `drive_surfaces` (end of `refresh_auto_compute`, before `refresh_textures`) refreshes
   levels 1–2 for every armed, computed Surface pane from `surface_frame` — the source's
-  `frame_disp` when following (the rule Add/Sub read with), else the pinned frame. A
+  `frame_disp` (the rule Add/Sub read with). A
   frame not resident is `request`ed and **the last surface stays up** (a status line
   only while there is none yet). A closed source sends the pane back to its **form**
   (`computed`/`armed` off, source cleared). `recompute_pane` for a Surface
-  (`recompute_surface`) only checks the source and pins the frame: nothing to compute,
+  (`recompute_surface`) only checks the source: nothing to compute,
   and `compute_sig` leaves the source's residency out (the frame key covers it).
 - **Rendering — CPU, no 3D API.** Orthographic: rotate by the azimuth about z, tilt by
   the elevation — `sx = xr`, `sy = yr·sin el − z·cos el`, depth `yr` (`Projector`).
@@ -2392,9 +2397,9 @@ over as `docs/design/surface-3d/` (not in the tree).
   Z ×0.55, fitted. Ctrl-drag still reorders and Ctrl+wheel still steps the frame. The
   2D pan/zoom sync does not apply.
 - **View command.** `compute:surface:<src>[:<opts>]`, `<opts>` the comma-separated
-  non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `lut`, `g4`/`g8`/`g16`,
-  `zone`, `fr<N>` = not following, pinned at frame N, and the camera's `az`/`el`/`z`/
-  `zm`/`px`/`py`). Unknown words (the old `wire`/`ridges` too) are ignored on replay.
+  non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `g4`/`g8`/`g16`,
+  and the camera's `az`/`el`/`z`/`zm`/`px`/`py`). Unknown words — an older command's
+  `wire`/`ridges`, `lut`, `zone` and `fr<N>` too — are ignored on replay.
 - **Export = the current view** (§10): `surface_shapes` is the one list of shapes the
   pane paints (plate, axis, mesh, front edges, labels, draped zone — not the probe,
   indicator or HUD); `surface_raster` fits a fresh full-grid mesh into the export's
@@ -2403,8 +2408,8 @@ over as `docs/design/surface-3d/` (not in the tree).
   point and `crate::raster` fill them over the **export's** background (0, not the
   pane's `#0e0e0e`). The Export panel's preview draws the same shapes, mapped into
   its box.
-- **Not done:** a following surface exports as a still of the frame shown (no
-  per-frame surface in an MP4); no "camera linked" sync between Surface panes yet.
+- **Not done:** a surface exports as a still of the frame shown (no per-frame surface
+  in an MP4); no "camera linked" sync between Surface panes yet.
 
 **A sequence paired with a still** needs no special case: a still shows its only frame
 at every timeline position, so it is applied to each frame of the sequence.
@@ -2638,7 +2643,7 @@ in a video before). **The output format is validated** by extension
   of the cell it draws in — the bounds of `surface_shapes` and the projected points,
   labels at an estimate of their size (no fonts there), plus `CONTENT_MARGIN` — so,
   like an image, it exports without the empty background a tall or wide pane leaves
-  around it: a Grid row beside a short image is no taller than the surface needs. A following
+  around it: a Grid row beside a short image is no taller than the surface needs. A
   surface is a still of the frame shown — the export's frames don't re-run it.
 - **TIFF** (`.tif`/`.tiff`) runs the video path (range, worker thread) with a
   `TiffWriter` in place of the ffmpeg `Encoder` — both are `export::FrameSink`s, which

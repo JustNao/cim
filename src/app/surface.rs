@@ -1,13 +1,14 @@
-//! The **Surface** Compute pane's state and refresh (§9 "Surface"): which
-//! source frame it shows, and the two caches it is built from. The maths is
+//! The **Surface** Compute pane's state and refresh (§9 "Surface"): the
+//! source frame it shows (always the one the source pane shows — the whole
+//! frame, its raw values), and the caches it is built from. The maths is
 //! `crate::surface`; the drawing, HUD and camera input are
 //! canvas/surface_ui.rs.
 //!
 //! Three cache levels, each rebuilt only when its own inputs move — so an
 //! orbit never re-reads the frame and a frame change never re-reads the tone:
-//! 1. the **grid** (block means) — source frame, region, grid factor;
+//! 1. the **grid** (one value per block) — source frame, grid factor, cell value;
 //! 2. the **cells** (heights + base colours) — the grid, the source's tone
-//!    curve / palette, the height mode and the extent heights normalise to;
+//!    curve / palette, centring and the extent heights normalise to;
 //! 3. the **mesh** (projected and painted, in `SurfaceView::mesh`) — the cells,
 //!    the camera, the look and the pane rect.
 //!
@@ -17,7 +18,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use crate::surface::{self as sf, RegionSel, SurfaceOpts};
+use crate::surface::{self as sf, SurfaceOpts};
 
 use super::*;
 
@@ -32,14 +33,11 @@ pub(super) struct MeshCache {
     pub(super) plot: Rect,
 }
 
-/// A Surface pane: its options (form + HUD) and caches. Lives in every
-/// `Compute` (boxed), so the form remembers the Surface choices.
+/// A Surface pane: its options (set from the HUD) and caches. Lives in every
+/// `Compute` (boxed).
 #[derive(Default)]
 pub(super) struct SurfaceView {
     pub(super) opts: SurfaceOpts,
-    /// The source frame a non-following surface holds: set when it is
-    /// computed (the frame shown then) or by a replayed `fr<N>`.
-    pub(super) pinned: Option<usize>,
     grid: Option<(u64, sf::Grid)>,
     pub(super) cells: Option<(u64, sf::Cells)>,
     /// The source frame the current grid was built from.
@@ -97,37 +95,29 @@ impl CimApp {
         self.pane_idx(c.source_id?)
     }
 
-    /// The source frame Surface pane `idx` shows: the source pane's own (Follow
-    /// playback — `frame_disp`, i.e. what Add/Sub read too), else the pinned one.
+    /// The source frame Surface pane `idx` shows: the source pane's own
+    /// (`frame_disp`, i.e. what Add/Sub read too) — it follows playback.
     pub(super) fn surface_frame(&self, idx: usize) -> Option<(usize, usize)> {
         let src = self.surface_source(idx)?;
-        let c = self.panes[idx].compute.as_ref()?;
-        let f = if c.surface.opts.follow {
-            self.frame_disp(src)
-        } else {
-            let n = self.panes[src].media.frame_count().max(1);
-            c.surface.pinned.unwrap_or(0).min(n - 1)
-        };
-        Some((src, f))
+        Some((src, self.frame_disp(src)))
     }
 
     /// `recompute_pane` for a Surface: check the source and switch to the
     /// result. Nothing is computed here — `drive_surfaces` builds it from the
     /// frame shown, every update, so a recompute never drops the last surface.
     pub(super) fn recompute_surface(&mut self, idx: usize) {
-        let Some(src) = self.panes[idx]
+        let has_source = self.panes[idx]
             .compute
             .as_ref()
             .and_then(|c| c.source_id)
             .and_then(|id| self.pane_idx(id))
-        else {
+            .is_some();
+        if !has_source {
             self.set_surface_status(idx, t!("compute.err_source_gone").into_owned());
             return;
-        };
-        let now = self.frame_disp(src);
+        }
         if let Some(c) = self.panes[idx].compute.as_mut() {
             c.computed = true;
-            c.surface.pinned.get_or_insert(now);
         }
     }
 
@@ -135,27 +125,6 @@ impl CimApp {
         if let Some(c) = self.panes[idx].compute.as_mut() {
             c.status = msg;
         }
-    }
-
-    /// The source-pixel rect `[x, y, w, h]` a surface covers on a `size` frame:
-    /// the whole frame, or the stats zone clipped to it (the whole frame again
-    /// when there is no zone, or it misses).
-    fn surface_region(&self, opts: &SurfaceOpts, size: [usize; 2]) -> [usize; 4] {
-        let whole = [0, 0, size[0], size[1]];
-        if opts.region != RegionSel::Zone {
-            return whole;
-        }
-        let Some(z) = self.stats_region else {
-            return whole;
-        };
-        let x0 = z.min.x.floor().max(0.0) as usize;
-        let y0 = z.min.y.floor().max(0.0) as usize;
-        let x1 = (z.max.x.ceil().max(0.0) as usize).min(size[0]);
-        let y1 = (z.max.y.ceil().max(0.0) as usize).min(size[1]);
-        if x1 <= x0 || y1 <= y0 {
-            return whole;
-        }
-        [x0, y0, x1 - x0, y1 - y0]
     }
 
     /// Refresh every armed Surface pane's grid and cells (cache levels 1–2,
@@ -193,7 +162,7 @@ impl CimApp {
                 continue;
             };
             let opts = self.panes[i].compute.as_ref().unwrap().surface.opts;
-            let region = self.surface_region(&opts, frame.size);
+            let region = [0, 0, frame.size[0], frame.size[1]];
             let factor = opts.grid.factor(region[2], region[3]);
             let grid_key = hash_of(|h| (frame.uid(), region, factor, opts.cell as u8).hash(h));
 
@@ -214,7 +183,6 @@ impl CimApp {
                 grid_key.hash(h);
                 curve.hash(h);
                 palette.map(|p| p.id()).hash(h);
-                (opts.height == sf::HeightFrom::Display).hash(h);
                 (extent.0.to_bits(), extent.1.to_bits()).hash(h);
                 opts.centred.hash(h);
             });
@@ -227,14 +195,8 @@ impl CimApp {
             }
             if sv.cells.as_ref().map(|c| c.0) != Some(cells_key) {
                 let g = &sv.grid.as_ref().unwrap().1;
-                let cells = sf::tone_cells(
-                    g,
-                    curve,
-                    palette.map(|p| p.table()),
-                    opts.height,
-                    extent,
-                    opts.centred,
-                );
+                let cells =
+                    sf::tone_cells(g, curve, palette.map(|p| p.table()), extent, opts.centred);
                 sv.cells = Some((cells_key, cells));
             }
             sv.shown = Some(f);

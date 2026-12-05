@@ -1028,8 +1028,8 @@ enum OpenItem {
         kind: Reduce,
         a: usize,
         b: Option<usize>,
-        /// A Surface pane's options and pinned frame (see `cli::Input::Compute`).
-        surface: Option<(crate::surface::SurfaceOpts, Option<usize>)>,
+        /// A Surface pane's options (see `cli::Input::Compute`).
+        surface: Option<crate::surface::SurfaceOpts>,
     },
 }
 

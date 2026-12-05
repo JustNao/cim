@@ -61,9 +61,9 @@ pub enum Input {
         kind: crate::media::Reduce,
         a: usize,
         b: Option<usize>,
-        /// A Surface pane's options (and pinned frame), from the token's
-        /// `:<opts>` tail; `None` for the other operations.
-        surface: Option<(crate::surface::SurfaceOpts, Option<usize>)>,
+        /// A Surface pane's options, from the token's `:<opts>` tail; `None`
+        /// for the other operations.
+        surface: Option<crate::surface::SurfaceOpts>,
     },
 }
 
@@ -1584,21 +1584,21 @@ mod tests {
             }
         ));
         // A Surface pane: one source, its options in a third segment.
+        // `fr3` (a pinned frame, from before every surface followed playback)
+        // is ignored.
         let (inputs, _) = run("a.tif compute:surface:0 compute:surface:0:max,g8,fr3");
         assert!(matches!(
             inputs[1],
-            Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some((o, None)) }
+            Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some(o) }
                 if o == crate::surface::SurfaceOpts::default()
         ));
         match &inputs[2] {
             Input::Compute {
-                surface: Some((o, pin)),
-                ..
+                surface: Some(o), ..
             } => {
                 assert_eq!(o.cell, crate::surface::CellValue::Max);
                 assert_eq!(o.grid, crate::surface::GridSel::Fixed(8));
-                assert!(!o.follow);
-                assert_eq!(*pin, Some(3));
+                assert_eq!(o.token(), "max,g8");
             }
             _ => panic!("not a surface"),
         }

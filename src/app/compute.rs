@@ -107,7 +107,7 @@ impl CimApp {
             a.to_string()
         };
         if c.kind.is_surface() {
-            let opts = c.surface.opts.token(c.surface.pinned.unwrap_or(0));
+            let opts = c.surface.opts.token();
             if !opts.is_empty() {
                 return Some(format!("compute:surface:{srcs}:{opts}"));
             }

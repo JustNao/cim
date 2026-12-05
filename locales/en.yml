@@ -317,19 +317,7 @@ compute.reduce_add: Add
 compute.reduce_sub: Subtract
 compute.reduce_surface: Surface
 surface.frame: frame
-surface.frame_row: Frame
-surface.follow: Follow playback
-surface.height: Height
-surface.raw: Raw values
-surface.display: Display (LUT)
 surface.grid: Grid
-surface.auto: Auto
-surface.grid_hint: "auto: 1/%{f}, %{w} × %{h} cells"
-surface.region: Region
-surface.whole: Whole image
-surface.zone: Stats zone
-surface.cell: Cell
-surface.cell_hover: "What each grid point shows: its block's mean, or its highest / lowest pixel (keeps a single-pixel anomaly at any grid size)"
 surface.mean: Mean
 surface.max: Max
 surface.min: Min

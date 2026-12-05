@@ -64,15 +64,6 @@ impl CellValue {
     }
 }
 
-/// What the height is: the raw sample value, or the 0–255 level the source's
-/// tone curve maps it to (exactly what the 2D pane shows).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum HeightFrom {
-    #[default]
-    Raw,
-    Display,
-}
-
 /// The grid resolution: [`auto_factor`], or one of [`FACTORS`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum GridSel {
@@ -89,15 +80,6 @@ impl GridSel {
             GridSel::Fixed(f) => f.max(1),
         }
     }
-}
-
-/// Which pixels the surface covers.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum RegionSel {
-    #[default]
-    Whole,
-    /// The statistics zone (falls back to the whole image while there is none).
-    Zone,
 }
 
 /// The view: orbit angles (degrees), Z scale, zoom about the pane centre and a
@@ -146,15 +128,13 @@ pub fn el_min(under: bool) -> f32 {
     }
 }
 
-/// A Surface pane's options: what the form sets, plus what the HUD changes.
-/// All of it rides the view command ([`SurfaceOpts::token`]).
+/// A Surface pane's options — all set from its HUD (the form only picks the
+/// source; the surface always covers the whole frame the source shows, its
+/// heights the raw values). All of it rides the view command
+/// ([`SurfaceOpts::token`]).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SurfaceOpts {
-    /// Show the frame the source pane shows; off pins the frame at compute time.
-    pub follow: bool,
-    pub height: HeightFrom,
     pub grid: GridSel,
-    pub region: RegionSel,
     pub cell: CellValue,
     /// Heights relative to the mean: the mean is the base plane (z = 0) and
     /// values below it go down — negative outliers show, and the camera may
@@ -166,10 +146,7 @@ pub struct SurfaceOpts {
 impl Default for SurfaceOpts {
     fn default() -> Self {
         Self {
-            follow: true,
-            height: HeightFrom::Raw,
             grid: GridSel::Auto,
-            region: RegionSel::Whole,
             cell: CellValue::Mean,
             centred: false,
             camera: Camera::default(),
@@ -180,10 +157,9 @@ impl Default for SurfaceOpts {
 impl SurfaceOpts {
     /// The options that differ from the defaults, as the comma-separated tail
     /// of a `compute:surface:<src>:<opts>` token (empty when all are default).
-    /// `pinned` is the frame a non-following surface holds. Words: `max` /
-    /// `min`, `centred`, `lut`, `g4` / `g8` / `g16`, `zone`, `fr<N>`, and the
-    /// camera's `az` / `el` / `z` / `zm` / `px` / `py` numbers.
-    pub fn token(&self, pinned: usize) -> String {
+    /// Words: `max` / `min`, `centred`, `g4` / `g8` / `g16`, and the camera's
+    /// `az` / `el` / `z` / `zm` / `px` / `py` numbers.
+    pub fn token(&self) -> String {
         let d = SurfaceOpts::default();
         let mut w: Vec<String> = Vec::new();
         match self.cell {
@@ -194,17 +170,8 @@ impl SurfaceOpts {
         if self.centred {
             w.push("centred".into());
         }
-        if self.height == HeightFrom::Display {
-            w.push("lut".into());
-        }
         if let GridSel::Fixed(f) = self.grid {
             w.push(format!("g{f}"));
-        }
-        if self.region == RegionSel::Zone {
-            w.push("zone".into());
-        }
-        if !self.follow {
-            w.push(format!("fr{pinned}"));
         }
         let (c, dc) = (self.camera, d.camera);
         let num = |v: f32| {
@@ -226,13 +193,13 @@ impl SurfaceOpts {
         w.join(",")
     }
 
-    /// Parse a [`token`](Self::token) tail → the options and, when `fr<N>` was
-    /// given, the pinned frame. Unknown or malformed words are ignored, so a
-    /// hand-edited command still replays what it can (an older command's
-    /// `wire` / `ridges` look included — the surface is always shaded now).
-    pub fn parse(s: &str) -> (SurfaceOpts, Option<usize>) {
+    /// Parse a [`token`](Self::token) tail. Unknown or malformed words are
+    /// ignored, so a hand-edited command still replays what it can — an older
+    /// command's `wire` / `ridges` look, `lut` heights, `zone` region and
+    /// `fr<N>` pinned frame included (the surface is always shaded, raw,
+    /// whole-frame and following now).
+    pub fn parse(s: &str) -> SurfaceOpts {
         let mut o = SurfaceOpts::default();
-        let mut pinned = None;
         for word in s.split(',').map(str::trim).filter(|w| !w.is_empty()) {
             let word = word.to_ascii_lowercase();
             let num = |p: &str| word.strip_prefix(p).and_then(|v| v.parse::<f32>().ok());
@@ -241,11 +208,6 @@ impl SurfaceOpts {
                 "max" => o.cell = CellValue::Max,
                 "min" => o.cell = CellValue::Min,
                 "centred" | "centered" => o.centred = true,
-                "lut" => o.height = HeightFrom::Display,
-                "raw" => o.height = HeightFrom::Raw,
-                "zone" => o.region = RegionSel::Zone,
-                "whole" => o.region = RegionSel::Whole,
-                "follow" => o.follow = true,
                 _ => {
                     if let Some(v) = num("zm") {
                         o.camera.zoom = v.clamp(0.05, 50.0);
@@ -259,9 +221,6 @@ impl SurfaceOpts {
                         o.camera.pan.x = v;
                     } else if let Some(v) = num("py") {
                         o.camera.pan.y = v;
-                    } else if let Some(f) = word.strip_prefix("fr").and_then(|v| v.parse().ok()) {
-                        o.follow = false;
-                        pinned = Some(f);
                     } else if let Some(f) = word.strip_prefix('g').and_then(|v| v.parse().ok()) {
                         if FACTORS.contains(&f) {
                             o.grid = GridSel::Fixed(f);
@@ -272,7 +231,7 @@ impl SurfaceOpts {
         }
         // Under the surface only when it is centred (words in any order).
         o.camera.el = o.camera.el.max(el_min(o.centred));
-        (o, pinned)
+        o
     }
 }
 
@@ -563,10 +522,9 @@ pub struct Cells {
 }
 
 /// Heights and base colours of `grid` under the source pane's tone `curve` (and
-/// `palette` when its Colormap tone applies). Raw heights are normalised to
-/// `extent` (`[lo, hi]` — the frame's, or the global one); a flat extent gives
-/// a flat plane at 0 rather than dividing by zero. Display heights are the
-/// curve's level over 255.
+/// `palette` when its Colormap tone applies). Heights are the raw values
+/// normalised to `extent` (`[lo, hi]` — the frame's, or the global one); a flat
+/// extent gives a flat plane at 0 rather than dividing by zero.
 ///
 /// `centred` measures from the footprint's mean instead: the mean is 0 and
 /// the farther side of the extent from it is ±1, so values above and below
@@ -575,22 +533,13 @@ pub fn tone_cells(
     grid: &Grid,
     curve: Curve,
     palette: Option<&[[u8; 3]; 256]>,
-    height: HeightFrom,
     extent: (f32, f32),
     centred: bool,
 ) -> Cells {
     let map = curve.map_u8();
-    // In the height's own units: native values, or display levels.
-    let unit = |v: f32| match height {
-        HeightFrom::Raw => v,
-        HeightFrom::Display => curve.level(v),
-    };
-    let (lo, hi) = match height {
-        HeightFrom::Raw => extent,
-        HeightFrom::Display => (0.0, 255.0),
-    };
+    let (lo, hi) = extent;
     let (base, span) = if centred {
-        let m = unit(grid.mean);
+        let m = grid.mean;
         (m, (hi - m).max(m - lo))
     } else {
         (lo, hi - lo)
@@ -604,7 +553,7 @@ pub fn tone_cells(
                 return f32::NAN;
             }
             if span > 0.0 && span.is_finite() {
-                ((unit(v) - base) / span).clamp(min_h, max_h)
+                ((v - base) / span).clamp(min_h, max_h)
             } else {
                 0.0
             }
@@ -1166,7 +1115,6 @@ mod tests {
             &g,
             Curve::linear(0.0, 1000.0),
             None,
-            HeightFrom::Raw,
             flat.value_extent(),
             false,
         );
@@ -1192,14 +1140,7 @@ mod tests {
         assert!(g.lum[g.geom.dims[0] + 3].is_nan());
         for cell in CellValue::ALL {
             let g = build_grid(&fr, [0, 0, 8, 4], 2, cell);
-            let c = tone_cells(
-                &g,
-                Curve::linear(0.0, 2.0),
-                None,
-                HeightFrom::Raw,
-                fr.value_extent(),
-                false,
-            );
+            let c = tone_cells(&g, Curve::linear(0.0, 2.0), None, fr.value_extent(), false);
             let proj = Projector::new(&Camera::default(), rect, g.geom.size, false);
             let pr = project_grid(&g.geom, &c, &proj, 35.0);
             let m = build_mesh(&g.geom, &c, &pr, &proj, 1);
@@ -1229,14 +1170,7 @@ mod tests {
         };
         let pal = crate::palette::Palette::Viridis;
         for palette in [None, Some(pal)] {
-            let c = tone_cells(
-                &g,
-                curve,
-                palette.map(|p| p.table()),
-                HeightFrom::Raw,
-                (0.0, 1.0),
-                false,
-            );
+            let c = tone_cells(&g, curve, palette.map(|p| p.table()), (0.0, 1.0), false);
             let px = render(palette);
             for (i, col) in c.base.iter().enumerate() {
                 let want = &px[i * 4..i * 4 + 3];
@@ -1246,12 +1180,6 @@ mod tests {
                     "pixel {i}"
                 );
             }
-        }
-        // Display heights are the same levels.
-        let c = tone_cells(&g, curve, None, HeightFrom::Display, (0.0, 1.0), false);
-        let px = render(None);
-        for (i, h) in c.h.iter().enumerate() {
-            assert!((h * 255.0 - px[i * 4] as f32).abs() <= 1.0);
         }
     }
 
@@ -1269,7 +1197,6 @@ mod tests {
             &g,
             Curve::linear(0.0, 2000.0),
             None,
-            HeightFrom::Raw,
             fr.value_extent(),
             false,
         );
@@ -1303,13 +1230,10 @@ mod tests {
     #[test]
     fn options_round_trip_through_the_token() {
         let d = SurfaceOpts::default();
-        assert_eq!(d.token(0), "");
-        assert_eq!(SurfaceOpts::parse(""), (d, None));
+        assert_eq!(d.token(), "");
+        assert_eq!(SurfaceOpts::parse(""), d);
         let o = SurfaceOpts {
-            follow: false,
-            height: HeightFrom::Display,
             grid: GridSel::Fixed(16),
-            region: RegionSel::Zone,
             cell: CellValue::Max,
             centred: true,
             camera: Camera {
@@ -1320,19 +1244,22 @@ mod tests {
                 pan: Vec2::new(-12.0, 30.0),
             },
         };
-        let tok = o.token(7);
+        let tok = o.token();
         assert!(!tok.contains(':') && !tok.contains(' '), "{tok}");
-        assert_eq!(SurfaceOpts::parse(&tok), (o, Some(7)));
-        // Junk is ignored, not fatal.
-        // Junk (and an older command's `wire` look) is ignored, not fatal.
+        assert_eq!(SurfaceOpts::parse(&tok), o);
+        // Junk — and an older command's `wire` look, `lut` heights, `zone`
+        // region and `fr<N>` pinned frame — is ignored, not fatal.
         assert_eq!(
-            SurfaceOpts::parse("bogus,g5,wire,min").0.cell,
-            CellValue::Min
+            SurfaceOpts::parse("bogus,g5,wire,lut,zone,fr3,min"),
+            SurfaceOpts {
+                cell: CellValue::Min,
+                ..d
+            }
         );
         // Under the surface only when centred.
-        assert_eq!(SurfaceOpts::parse("el-40").0.camera.el, EL_MIN);
-        assert_eq!(SurfaceOpts::parse("el-40,centred").0.camera.el, -40.0);
-        assert_eq!(SurfaceOpts::parse("g5").0.grid, GridSel::Auto);
+        assert_eq!(SurfaceOpts::parse("el-40").camera.el, EL_MIN);
+        assert_eq!(SurfaceOpts::parse("el-40,centred").camera.el, -40.0);
+        assert_eq!(SurfaceOpts::parse("g5").grid, GridSel::Auto);
     }
 
     /// A lone hot (or cold) pixel is diluted to nothing by a 1/8 block mean,
@@ -1368,7 +1295,6 @@ mod tests {
             &max,
             Curve::linear(0.0, 9000.0),
             None,
-            HeightFrom::Raw,
             fr.value_extent(),
             false,
         );
@@ -1388,7 +1314,6 @@ mod tests {
             &g,
             Curve::linear(0.0, 2000.0),
             None,
-            HeightFrom::Raw,
             fr.value_extent(),
             true,
         );
@@ -1426,7 +1351,6 @@ mod tests {
             &g,
             Curve::linear(0.0, 2000.0),
             None,
-            HeightFrom::Raw,
             fr.value_extent(),
             true,
         );
