@@ -186,39 +186,106 @@ impl CimApp {
         plot.shrink(4.0)
     }
 
-    /// Surface pane `idx` as it shows in pane `cell` now — background, plate,
-    /// axis, surface, labels, draped zone; no probe, indicator or HUD — drawn
-    /// at `k` pixels per point into an RGB frame covering `cell`: what the
-    /// export composites for it. The very shapes the pane paints, tessellated
-    /// by egui and rasterised on the CPU (`crate::raster`). Always the full
-    /// grid. `None` before the surface has cells.
-    pub(in crate::app) fn surface_raster(
+    /// Surface pane `idx` as it shows in pane `cell` — background, plate,
+    /// axis, surface, labels, draped zone; no probe, indicator or HUD — as a
+    /// drawing of any of its source's frames at `k` pixels per point into an
+    /// RGB frame covering `cell` (`[w, h]`): what the export composites for it,
+    /// frame by frame, so the surface moves in a video as it does live. The
+    /// very shapes the pane paints, tessellated by egui and rasterised on the
+    /// CPU (`crate::raster`), always on the full grid. Each frame's grid and
+    /// cells are built as `drive_surfaces` builds them, under the source's
+    /// tone as it is now (its manual or global window kept; a per-frame one
+    /// re-measured on each frame). What frames the surface is laid out once
+    /// here (it never depends on the heights). `None` before the surface has
+    /// cells.
+    pub(in crate::app) fn surface_draw(
         &self,
         ctx: &egui::Context,
         idx: usize,
         cell: Rect,
         k: f32,
-    ) -> Option<media::FrameData> {
+    ) -> Option<(crate::export::SurfaceDraw, [usize; 2])> {
         let sv = &self.panes[idx].compute.as_ref()?.surface;
         let geom = sv.geom()?;
-        let (_, cells) = sv.cells.as_ref()?;
+        sv.cells.as_ref()?;
+        let src = self.surface_source(idx)?;
+        let opts = sv.opts;
         let plot = self.surface_plot(cell);
-        let m = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 1, 0);
+        let proj = sf::Projector::new(&opts.camera, plot, geom.size, opts.centred);
         let w = ((cell.width() * k).round() as usize).max(1);
         let h = ((cell.height() * k).round() as usize).max(1);
-        // A painter only to lay the labels out (nothing is added to it).
-        let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), cell);
         let clip = plot.expand(4.0).intersect(cell);
-        let shapes = self
-            .surface_shapes(&laid_out(&painter), idx, &m)
-            .into_iter()
-            .map(|shape| egui::epaint::ClippedShape::new(clip, shape))
-            .collect();
-        let prims = ctx.tessellate(shapes, k);
+
+        // The surface's frame, tessellated once. A painter only to lay the
+        // labels out (nothing is added to it).
+        let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), cell);
+        let (under, over) = frame_shapes(&laid_out(&painter), &geom, &proj);
+        let tess = |shapes: Vec<egui::Shape>| {
+            let clipped = shapes
+                .into_iter()
+                .map(|shape| egui::epaint::ClippedShape::new(clip, shape))
+                .collect();
+            ctx.tessellate(clipped, k)
+        };
+        let (under, over) = (tess(under), tess(over));
         // After the layout: it is what puts the labels' glyphs in the atlas.
         let atlas = ctx.fonts(|f| f.image());
-        let rgb = crate::raster::rasterize(&prims, &atlas, cell.min, k, [w, h], EXPORT_BG);
-        Some(media::FrameData::new([w, h], 3, media::Samples::U8(rgb)))
+        let options = ctx.tessellation_options(|o| *o);
+
+        // The source's tone, as `drive_surfaces` reads it.
+        let src_vis = self.visual(src);
+        let shown = self.panes[src].media.resident(self.frame_disp(src));
+        let (window, clip_pct, region) = match (self.shares_control_tone(src), &shown) {
+            (true, Some(f)) => (Some(self.tone_curve(src, f)), None, None),
+            _ => match self.own_window(src) {
+                ToneWindow::Fixed(curve) => (Some(curve), None, None),
+                ToneWindow::Frame { clip, region } => (None, clip, region),
+            },
+        };
+        let contrast = src_vis.contrast;
+        let palette = Box::new(*src_vis.tone.palette.table());
+        let extent = src_vis
+            .tone
+            .global
+            .then(|| self.panes[src].media.resident_extent())
+            .flatten();
+        let zone = self.stats_region;
+
+        let draw = move |frame: &media::FrameData| {
+            let [fw, fh] = frame.size;
+            let factor = opts.grid.factor(fw, fh);
+            let (grid, curve) = crate::cpu::install(|| {
+                let grid = sf::build_grid(frame, [0, 0, fw, fh], factor, opts.cell);
+                let curve = window.unwrap_or_else(|| {
+                    let (lo, hi) = crate::tone::frame_bounds(frame, clip_pct, region);
+                    crate::curve::Curve::linear(lo, hi)
+                });
+                (grid, curve)
+            });
+            let palette = crate::tone::uses_colormap(contrast, frame).then_some(&*palette);
+            let extent = extent.unwrap_or_else(|| frame.value_extent());
+            let cells = sf::tone_cells(&grid, curve, palette, extent, opts.centred);
+            let m = mesh_cache(&grid.geom, &cells, &opts.camera, plot, opts.centred, 1, 0);
+            let mut prims = under.clone();
+            prims.push(egui::epaint::ClippedPrimitive {
+                clip_rect: clip,
+                primitive: egui::epaint::Primitive::Mesh(
+                    Arc::try_unwrap(m.mesh).unwrap_or_else(|m| (*m).clone()),
+                ),
+            });
+            prims.extend(over.iter().cloned());
+            if let Some(line) =
+                zone.and_then(|z| zone_line(sf::drape(&grid.geom, &cells, &m.proj, z)))
+            {
+                let mut t =
+                    egui::epaint::Tessellator::new(k, options, atlas.resolution(), Vec::new());
+                prims
+                    .extend(t.tessellate_shapes(vec![egui::epaint::ClippedShape::new(clip, line)]));
+            }
+            let rgb = crate::raster::rasterize(&prims, &atlas, cell.min, k, [w, h], EXPORT_BG);
+            media::FrameData::new([w, h], 3, media::Samples::U8(rgb))
+        };
+        Some((Box::new(draw), [w, h]))
     }
 
     /// Surface pane `idx` as the export draws it into `cell` — background
@@ -351,106 +418,21 @@ impl CimApp {
 
     /// The base plate, the value axis, the surface (`m`), the plate's front
     /// edges, the axis labels and the draped stats zone — back to front. Shared
-    /// by the pane, the export (`surface_raster`) and its bounds
+    /// by the pane, the export (`surface_draw`) and its bounds
     /// (`surface_content`); `text` makes a label's shape (`laid_out`, or a box
     /// of its size).
     fn surface_shapes(&self, text: &TextShape<'_>, idx: usize, m: &MeshCache) -> Vec<egui::Shape> {
-        let mut out = Vec::new();
         let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
         let (Some(geom), Some((_, cells))) = (sv.geom(), sv.cells.as_ref()) else {
-            return out;
+            return Vec::new();
         };
-        let proj = &m.proj;
-        let corners = sf::plate(&geom);
-        let base: Vec<Pos2> = corners
-            .iter()
-            .map(|c| proj.project(c[0], c[1], 0.0))
-            .collect();
-        let depth: Vec<f32> = corners.iter().map(|c| proj.depth(c[0], c[1])).collect();
-        let far = (0..4)
-            .min_by(|&a, &b| depth[a].total_cmp(&depth[b]))
-            .unwrap();
-        let near = (0..4)
-            .max_by(|&a, &b| depth[a].total_cmp(&depth[b]))
-            .unwrap();
-        let line = |pts: [Pos2; 2], c: Color32| egui::Shape::line_segment(pts, Stroke::new(1.0, c));
-
-        // The plate is the z = 0 plane: the minimum, or — centred — the mean,
-        // which the surface crosses. An outline only when centred (a fill
-        // would hide what lies below it) or seen from below (drawn first, a
-        // fill could not hide the surface above it, as it should).
-        let fill = if proj.h_min < 0.0 || proj.is_below() {
-            Color32::TRANSPARENT
-        } else {
-            PLATE_FILL
-        };
-        out.push(egui::Shape::convex_polygon(
-            base.clone(),
-            fill,
-            Stroke::new(1.0, PLATE_EDGE),
-        ));
-        // The value axis at the far corner, behind everything, over the whole
-        // height range (0 → 100 %, or −100 → 100 % centred), ticked by quarters.
-        let [fx, fy] = corners[far];
-        let (lo, hi) = (proj.h_min * proj.zw, proj.zw);
-        out.push(line(
-            [proj.project(fx, fy, lo), proj.project(fx, fy, hi)],
-            AXIS,
-        ));
-        let ticks = if proj.h_min < 0.0 { 8 } else { 4 };
-        for k in 1..=ticks {
-            let z = lo + (hi - lo) * k as f32 / ticks as f32;
-            let p = proj.project(fx, fy, z);
-            out.push(line([p, p + Vec2::new(14.0, 5.0)], AXIS));
-        }
-
+        let (mut out, over) = frame_shapes(text, &geom, &m.proj);
         out.push(egui::Shape::Mesh(m.mesh.clone()));
-
-        // The plate's two front edges, over the surface.
-        let (prev, next) = ((near + 3) % 4, (near + 1) % 4);
-        for k in [prev, next] {
-            out.push(line([base[near], base[k]], FRONT_EDGE));
-        }
-        // Edges 0-1 and 2-3 run along x; 1-2 and 3-0 along y.
-        let along_x = |a: usize, b: usize| {
-            let (lo, hi) = (a.min(b), a.max(b));
-            hi == lo + 1 && lo % 2 == 0
-        };
-        let (x_end, y_end) = if along_x(near, next) {
-            (next, prev)
-        } else {
-            (prev, next)
-        };
-        let font = FontId::monospace(10.0);
-        let mid = |k: usize| base[near] + (base[k] - base[near]) / 2.0;
-        let x_mid = mid(x_end);
-        out.push(text(
-            x_mid + Vec2::new(0.0, 8.0),
-            Align2::CENTER_TOP,
-            format!("x · {} px", sf::group(geom.size[0])),
-            font.clone(),
-        ));
-        let y_mid = mid(y_end);
-        let centre = base.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / 4.0;
-        let (off, align) = if y_mid.x >= centre.x {
-            (Vec2::new(8.0, 4.0), Align2::LEFT_TOP)
-        } else {
-            (Vec2::new(-8.0, 4.0), Align2::RIGHT_TOP)
-        };
-        out.push(text(
-            y_mid + off,
-            align,
-            format!("y · {} px", sf::group(geom.size[1])),
-            font,
-        ));
-
-        // The stats zone, draped over the surface.
-        if let Some(zone) = self.stats_region {
-            let pts = sf::drape(&geom, cells, proj, zone);
-            if pts.len() > 1 {
-                out.push(egui::Shape::line(pts, Stroke::new(1.4, ZONE)));
-            }
-        }
+        out.extend(over);
+        out.extend(
+            self.stats_region
+                .and_then(|zone| zone_line(sf::drape(&geom, cells, &m.proj, zone))),
+        );
         out
     }
 
@@ -675,6 +657,107 @@ fn hud(
                 });
         });
     grid_changed
+}
+
+/// What frames the surface (`proj` fitted to `geom`), without the surface or
+/// the zone: what goes under it — the base plate and the value axis — and what
+/// goes over it — the plate's front edges and the axis labels. It depends on
+/// the camera, the fit and the frame size, never on the heights.
+fn frame_shapes(
+    text: &TextShape<'_>,
+    geom: &sf::Geom,
+    proj: &sf::Projector,
+) -> (Vec<egui::Shape>, Vec<egui::Shape>) {
+    let mut out = Vec::new();
+    let corners = sf::plate(geom);
+    let base: Vec<Pos2> = corners
+        .iter()
+        .map(|c| proj.project(c[0], c[1], 0.0))
+        .collect();
+    let depth: Vec<f32> = corners.iter().map(|c| proj.depth(c[0], c[1])).collect();
+    let far = (0..4)
+        .min_by(|&a, &b| depth[a].total_cmp(&depth[b]))
+        .unwrap();
+    let near = (0..4)
+        .max_by(|&a, &b| depth[a].total_cmp(&depth[b]))
+        .unwrap();
+    let line = |pts: [Pos2; 2], c: Color32| egui::Shape::line_segment(pts, Stroke::new(1.0, c));
+
+    // The plate is the z = 0 plane: the minimum, or — centred — the mean,
+    // which the surface crosses. An outline only when centred (a fill
+    // would hide what lies below it) or seen from below (drawn first, a
+    // fill could not hide the surface above it, as it should).
+    let fill = if proj.h_min < 0.0 || proj.is_below() {
+        Color32::TRANSPARENT
+    } else {
+        PLATE_FILL
+    };
+    out.push(egui::Shape::convex_polygon(
+        base.clone(),
+        fill,
+        Stroke::new(1.0, PLATE_EDGE),
+    ));
+    // The value axis at the far corner, behind everything, over the whole
+    // height range (0 → 100 %, or −100 → 100 % centred), ticked by quarters.
+    let [fx, fy] = corners[far];
+    let (lo, hi) = (proj.h_min * proj.zw, proj.zw);
+    out.push(line(
+        [proj.project(fx, fy, lo), proj.project(fx, fy, hi)],
+        AXIS,
+    ));
+    let ticks = if proj.h_min < 0.0 { 8 } else { 4 };
+    for k in 1..=ticks {
+        let z = lo + (hi - lo) * k as f32 / ticks as f32;
+        let p = proj.project(fx, fy, z);
+        out.push(line([p, p + Vec2::new(14.0, 5.0)], AXIS));
+    }
+
+    let mut over = Vec::new();
+
+    // The plate's two front edges, over the surface.
+    let (prev, next) = ((near + 3) % 4, (near + 1) % 4);
+    for k in [prev, next] {
+        over.push(line([base[near], base[k]], FRONT_EDGE));
+    }
+    // Edges 0-1 and 2-3 run along x; 1-2 and 3-0 along y.
+    let along_x = |a: usize, b: usize| {
+        let (lo, hi) = (a.min(b), a.max(b));
+        hi == lo + 1 && lo % 2 == 0
+    };
+    let (x_end, y_end) = if along_x(near, next) {
+        (next, prev)
+    } else {
+        (prev, next)
+    };
+    let font = FontId::monospace(10.0);
+    let mid = |k: usize| base[near] + (base[k] - base[near]) / 2.0;
+    let x_mid = mid(x_end);
+    over.push(text(
+        x_mid + Vec2::new(0.0, 8.0),
+        Align2::CENTER_TOP,
+        format!("x · {} px", sf::group(geom.size[0])),
+        font.clone(),
+    ));
+    let y_mid = mid(y_end);
+    let centre = base.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / 4.0;
+    let (off, align) = if y_mid.x >= centre.x {
+        (Vec2::new(8.0, 4.0), Align2::LEFT_TOP)
+    } else {
+        (Vec2::new(-8.0, 4.0), Align2::RIGHT_TOP)
+    };
+    over.push(text(
+        y_mid + off,
+        align,
+        format!("y · {} px", sf::group(geom.size[1])),
+        font,
+    ));
+
+    (out, over)
+}
+
+/// The stats zone draped over the surface (`sf::drape`), as a line.
+fn zone_line(pts: Vec<Pos2>) -> Option<egui::Shape> {
+    (pts.len() > 1).then(|| egui::Shape::line(pts, Stroke::new(1.4, ZONE)))
 }
 
 /// Makes a label's shape: `(anchor, align, text, font)`.

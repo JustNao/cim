@@ -139,7 +139,18 @@ pub enum ExportSource {
         inner: Box<ExportSource>,
         size: [usize; 2],
     },
+    /// A **Surface pane**, redrawn per exported frame from the frame its source
+    /// shows then (`input`, mapped like a Compute pane's) — so the surface
+    /// moves in a video as it does live. `draw` turns a source frame into the
+    /// pane's drawing (built by the app, which owns the surface's look).
+    Surface {
+        input: Box<SourceInput>,
+        draw: SurfaceDraw,
+    },
 }
+
+/// A Surface pane's drawing of one source frame, as an RGB frame.
+pub type SurfaceDraw = Box<dyn FnMut(&FrameData) -> FrameData + Send>;
 
 /// One decodable input of a [`ExportSource::Computed`]: a source, the timeline
 /// mapping that decides which of its frames is showing at position `t` (the same
@@ -326,6 +337,11 @@ fn decode_source(
         ExportSource::Computed { kind, a, b } => {
             let (fa, fb) = (a.frame_at(idx)?, b.frame_at(idx)?);
             crate::media::combine_frames(&fa, &fb, *kind).map(Arc::new)
+        }
+        // `idx` is the timeline position, as for `Computed`.
+        ExportSource::Surface { input, draw } => {
+            let f = input.frame_at(idx)?;
+            Some(Arc::new(draw(&f)))
         }
         ExportSource::Scaled { inner, size } => {
             let f = decode_source(inner, idx, reader, cur_file)?;

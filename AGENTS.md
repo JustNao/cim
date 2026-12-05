@@ -2414,14 +2414,19 @@ over as `docs/design/surface-3d/` (not in the tree).
   `wire`/`ridges`, `lut`, `zone` and `fr<N>` too — are ignored on replay.
 - **Export = the current view** (§10): `surface_shapes` is the one list of shapes the
   pane paints (plate, axis, mesh, front edges, labels, draped zone — not the probe,
-  indicator or HUD); `surface_raster` fits a fresh full-grid mesh into the export's
+  indicator or HUD); `surface_draw` fits a fresh full-grid mesh into the export's
   cell exactly as the pane fits it (`surface_plot`: the cell less the chrome strips
   and the HUD's room), has egui tessellate the shapes at the output's pixels per
   point and `crate::raster` fill them over the **export's** background (0, not the
   pane's `#0e0e0e`). The Export panel's preview draws the same shapes, mapped into
-  its box.
-- **Not done:** a surface exports as a still of the frame shown (no per-frame surface
-  in an MP4); no "camera linked" sync between Surface panes yet.
+  its box. **Per exported frame**: `frame_shapes` (plate and axis under the surface,
+  front edges and labels over it) never depends on the heights, so it is laid out and
+  tessellated once; each frame builds its grid, cells and mesh from the source frame
+  then showing (`ExportSource::Surface`, its input mapped like a Compute pane's, the
+  source's tone as it is now — a manual / global window kept, a per-frame one
+  re-measured), drapes the zone and rasterises — the surface moves in an MP4 as it
+  does live.
+- **Not done:** no "camera linked" sync between Surface panes yet.
 
 **A sequence paired with a still** needs no special case: a still shows its only frame
 at every timeline position, so it is applied to each frame of the sequence.
@@ -2646,7 +2651,9 @@ in a video before). **The output format is validated** by extension
   view shows (and, being constant across the timeline, loses nothing).
 - **A Surface pane exports as its current view** (§9 "Surface"): there is no image
   to sample, so `export_pane_in` draws it — the pane's own shapes, rasterised on the
-  CPU (`surface_raster`, `crate::raster`) — into a still covering the cell the layout
+  CPU (`surface_draw`, `crate::raster`), **redrawn for each exported frame** from the
+  frame its source shows then (`ExportSource::Surface`; `export_timeline` spans it
+  like a Compute pane) — into a frame covering the cell the layout
   samples it through (packed grid cell, whole area, or crop cell), at the output's
   pixels per composition unit so it lands 1:1, with an identity tone (`window` =
   `Curve::linear(0, 255)`) and a view mapping that cell onto the still. A crop does

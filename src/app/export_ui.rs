@@ -376,7 +376,7 @@ impl CimApp {
         let Some(c) = p
             .compute
             .as_ref()
-            .filter(|c| c.computed && c.kind.is_binary())
+            .filter(|c| c.computed && (c.kind.is_binary() || c.kind.is_surface()))
         else {
             return (p.media.frame_count(), p.sync_temporal);
         };
@@ -470,19 +470,25 @@ impl CimApp {
 
     /// Pane `idx` snapshotted for an export that samples it through `area` (its
     /// view reference) at `k` output pixels per composition unit. A **Surface**
-    /// pane has no image to sample: it exports as its current view, drawn into
-    /// a still covering `area` (`surface_raster` — the pane's own shapes) and
+    /// pane has no image to sample: it exports as its current view, redrawn
+    /// for each exported frame from the frame its source shows then
+    /// (`surface_draw` — the pane's own shapes) into a frame covering `area`,
     /// passed through untouched (an identity tone), with a view that maps
     /// `area` onto it. Everything else is `export_pane`.
     fn export_pane_in(&self, ctx: &egui::Context, idx: usize, area: Rect, k: f32) -> ExportPane {
-        let still = self
+        let surface = self
             .is_surface(idx)
-            .then(|| self.surface_raster(ctx, idx, area, k))
+            .then(|| {
+                let c = self.panes[idx].compute.as_ref()?;
+                let input = self.export_input(c.source_id?)?;
+                let (draw, size) = self.surface_draw(ctx, idx, area, k)?;
+                Some((input, draw, size))
+            })
             .flatten();
-        let Some(frame) = still else {
+        let Some((input, draw, [w, h])) = surface else {
             return self.export_pane(idx);
         };
-        let [w, h] = frame.size;
+        let (count, sync) = self.export_timeline(idx);
         let view = ViewTransform {
             zoom: area.width() / w as f32,
             center: Vec2::new(w as f32, h as f32) / 2.0,
@@ -494,10 +500,13 @@ impl CimApp {
             ContrastMode::Linear,
             false,
             None,
-            1,
-            false,
+            count,
+            sync,
             0,
-            ExportSource::Still(Arc::new(frame)),
+            ExportSource::Surface {
+                input: Box::new(input),
+                draw,
+            },
         );
         pane.window = Some(crate::curve::Curve::linear(0.0, crate::curve::LEVEL_MAX));
         pane

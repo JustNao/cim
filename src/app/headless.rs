@@ -469,7 +469,18 @@ mod tests {
         use crate::surface::{grid_dims, SurfaceOpts};
         let dir = testutil::fixture_dir("surface");
         let tif = dir.join("stack.tif");
-        testutil::write_multipage_tiff_u16(&tif, &[[32, 16]; 4]);
+        // Pages of different shapes (not just offsets, which normalise away).
+        {
+            use tiff::encoder::{colortype::Gray16, TiffEncoder};
+            let mut file = std::fs::File::create(&tif).unwrap();
+            let mut enc = TiffEncoder::new(&mut file).unwrap();
+            for k in 0..4u32 {
+                let page: Vec<u16> = (0..32 * 16u32)
+                    .map(|i| (i * (97 + 300 * k) % 60_000) as u16)
+                    .collect();
+                enc.write_image::<Gray16>(32, 16, &page).unwrap();
+            }
+        }
         let opts = SurfaceOpts::parse("max,centred,g4,az120");
         let inputs = vec![
             cli::Input::Single(tif),
@@ -595,6 +606,18 @@ mod tests {
             }
         }
         assert!(n > 0 && hits == n, "{hits} of {n} surface points drawn");
+
+        // A video redraws the surface for each frame, from the frame its
+        // source shows then — not the one on screen, held.
+        let mut frames = Vec::new();
+        screen.pass(&mut app, |app, ctx| {
+            let mut plan = app.build_export_plan(ctx).expect("an export plan");
+            plan.start = 0;
+            plan.total = 4;
+            frames = (0..4).map(|t| plan.compose(t)).collect();
+        });
+        assert!(frames[2] == out, "the frame on screen exports as its still");
+        assert!(frames[0] != frames[2], "the surface moves with its source");
 
         // The source closes: the pane shows its form again.
         app.remove_media(0);
