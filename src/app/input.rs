@@ -176,9 +176,27 @@ impl CimApp {
         // keeps the one-step cap, and updates that waited don't feed
         // `present_secs`: a slow render still paces playback instead of being
         // skipped over.
+        //
+        // The monitor's refresh interval (when winit reports it) seeds the
+        // estimate, so skipping is right from the first commit rather than
+        // learnt over a dozen updates, and floors it: a presented frame never
+        // lasts less than one refresh. It is only a floor — over VNC the
+        // server's update rate, not the monitor's, is what the screen shows,
+        // and the measurement takes over from there.
+        let refresh = ctx
+            .input(|i| i.viewport().monitor_refresh_rate)
+            .filter(|hz| *hz > 1.0)
+            .map(|hz| 1.0 / hz);
         if !self.playback.waited && dt > 0.0 {
             let p = &mut self.playback.present_secs;
-            *p = if *p <= 0.0 { dt } else { *p + (dt - *p) / 8.0 };
+            *p = if *p <= 0.0 {
+                refresh.unwrap_or(dt)
+            } else {
+                *p + (dt - *p) / 8.0
+            };
+            if let Some(r) = refresh {
+                *p = p.max(r);
+            }
         }
         if self.playback.prefetch.is_some() {
             let cap = if self.playback.waited {
@@ -334,12 +352,14 @@ impl CimApp {
             return;
         }
 
-        // Don't fire shortcuts while the user is typing in a text field (e.g. the
-        // Compute pane's Save name, or the export name) — the keystrokes belong
-        // to that widget, not the view. Buttons never *hold* focus here (see the
-        // Tab handling below), so `wants_keyboard_input` is true only for genuine
-        // text editors.
-        if !ctx.egui_wants_keyboard_input() {
+        // While a text field is focused (the Compute pane's Save name, the export
+        // name, the zoom / frame fields) the keys that type or edit text belong
+        // to it, not the view: `Chord::yields_to_text_edit` holds those back,
+        // while Ctrl/Alt shortcuts that mean nothing to a field (Ctrl+R, …)
+        // still fire. Asked of the focused widget's *kind* — a focused button
+        // or slider doesn't count as typing.
+        let typing = ctx.text_edit_focused();
+        {
             // Exact modifier match, so `R` and `Ctrl+R` stay distinct. Once
             // per press, so presses queued behind a slow frame aren't merged
             // into one. Collected first (one input lock, nothing allocated on a
@@ -349,6 +369,7 @@ impl CimApp {
                     .keybindings
                     .bound()
                     .iter()
+                    .filter(|(_, c)| !(typing && c.yields_to_text_edit()))
                     .map(|&(a, c)| (a, c.presses(i)))
                     .filter(|&(_, n)| n > 0)
                     .collect()
@@ -369,9 +390,8 @@ impl CimApp {
 
         // Tab cycles the view mode (default `ToggleView`), but egui also treats
         // Tab as "focus the next widget". Left alone it parks on the first
-        // toolbar button and stays there, which both traps every shortcut (a
-        // focused widget makes `wants_keyboard_input` true) and turns further
-        // Tabs into focus-hopping instead of view cycling. On any Tab, drop
+        // toolbar button and stays there (drawing a focus ring) and turns
+        // further Tabs into focus-hopping instead of view cycling. On any Tab, drop
         // widget focus and absorb egui's pending focus move onto a throwaway id
         // so nothing lands on (or lingers over) a button. Runs unconditionally
         // so tabbing out of a text field can't re-trap us on a button.

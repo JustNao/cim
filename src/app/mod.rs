@@ -1561,9 +1561,15 @@ impl CimApp {
         // first maximized frame has actually been swapped.
         #[cfg(windows)]
         let cloaked_hwnd = {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            match cc.window_handle().map(|h| h.as_raw()) {
-                Ok(RawWindowHandle::Win32(h)) => {
+            // The root winit window eframe created (0.34+ hands it over), read
+            // through winit's own raw-window-handle re-export.
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let raw = cc
+                .winit_window()
+                .and_then(|w| w.window_handle().ok())
+                .map(|h| h.as_raw());
+            match raw {
+                Some(RawWindowHandle::Win32(h)) => {
                     let hwnd = h.hwnd.get();
                     set_window_cloak(hwnd, true);
                     Some(hwnd)

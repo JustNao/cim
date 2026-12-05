@@ -58,6 +58,7 @@ frame_bar.step_hover: Fast-forward stride
 frame_bar.frame: frame
 frame_bar.shown_hz: "(%{hz} Hz)"
 frame_bar.shown_hz_hover: Playback rate actually reached, measured — the fps slider on the left is the rate asked for. Past what the display can show, frames are skipped to keep it
+frame_bar.display_hz: "Display refresh: %{hz} Hz"
 
 # ---- central canvas --------------------------------------------------------
 canvas.empty: Open images or drop files here
@@ -338,8 +339,6 @@ export.select_hint: "Right-click and drag on the image to select the export regi
 export.region_size_hover: Region size in image pixels — the top-left corner stays put. Drag the edges on the image to resize.
 export.frames: Frames
 export.frames_all: all
-export.frames_from: from
-export.frames_to: to
 export.use_loop: Use loop range
 export.use_loop_hover: >-
   Set the frame range to the playback loop window (end exclusive: [20, 40] gives

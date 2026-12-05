@@ -86,6 +86,16 @@ impl CimApp {
         }
 
         self.region_overlay(ui, ctx, area);
+
+        // A precise crosshair while a right-drag shape is being drawn: a stats
+        // zone, a new profile line, or the export crop (whose selection mode
+        // shows it over the image before the press, too).
+        let drawing = self.region_sel.pane.is_some()
+            || matches!(self.line_sel.grab, Some(LineGrab::New(_)))
+            || (self.export.selecting && hover.is_some_and(|p| area.contains(p)));
+        if drawing {
+            ctx.set_cursor_image(Some(precise_cursor()));
+        }
     }
 
     /// Draw / edit the export region rectangle over the view.
@@ -398,7 +408,9 @@ impl CimApp {
         // per-pane popup, so nothing pane-anchored is drawn here.
         if self.show_chrome {
             self.draw_header(ui, idx, header_strip);
-            self.draw_footer(ui, idx, footer_strip);
+            // A footer flush on the frame bar leaves the dividing line to the
+            // bar's own border (see `draw_footer`).
+            self.draw_footer(ui, idx, footer_strip, bot_in == 0.0);
         }
 
         // The ctrl-drag reorder border is drawn in a separate pass over all

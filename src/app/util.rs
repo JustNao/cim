@@ -230,3 +230,63 @@ mod tests {
         assert_eq!(with_parent_dirs(Path::new("a.tif"), "a.tif", 3), "a.tif");
     }
 }
+
+/// The cursor for the precise right-drag gestures (stats zone, line profile,
+/// export crop): a thin crosshair whose centre is left open, so the pixel the
+/// hotspot sits on stays visible — the OS crosshair paints right over it. White
+/// arms with a dark outline read on any image. Built once; egui dedupes the
+/// image by its `Arc`, so handing the same one over every frame is free.
+pub(super) fn precise_cursor() -> egui::CustomCursorImage {
+    static RGBA: std::sync::OnceLock<std::sync::Arc<[u8]>> = std::sync::OnceLock::new();
+    const N: usize = 23; // odd, so the hotspot is a pixel
+    const C: usize = N / 2;
+    const GAP: usize = 3; // open radius round the hotspot
+    let rgba = RGBA.get_or_init(|| {
+        let arm = |x: usize, y: usize| {
+            let (dx, dy) = (x.abs_diff(C), y.abs_diff(C));
+            (dx == 0 && dy > GAP) || (dy == 0 && dx > GAP)
+        };
+        let mut px = vec![0u8; N * N * 4];
+        for y in 0..N {
+            for x in 0..N {
+                let near = |r: usize| {
+                    (y.saturating_sub(r)..=(y + r).min(N - 1))
+                        .any(|yy| (x.saturating_sub(r)..=(x + r).min(N - 1)).any(|xx| arm(xx, yy)))
+                };
+                let c = if arm(x, y) {
+                    [255, 255, 255, 255]
+                } else if near(1) {
+                    [0, 0, 0, 200]
+                } else {
+                    continue;
+                };
+                px[(y * N + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        px.into()
+    });
+    egui::CustomCursorImage {
+        rgba: rgba.clone(),
+        size: [N as u16; 2],
+        hotspot: [C as u16; 2],
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::precise_cursor;
+
+    /// The hotspot is the open centre, and the arms start just past the gap.
+    #[test]
+    fn precise_cursor_leaves_the_hotspot_pixel_clear() {
+        let c = precise_cursor();
+        let [w, h] = c.size.map(usize::from);
+        let [hx, hy] = c.hotspot.map(usize::from);
+        assert_eq!((hx, hy), (w / 2, h / 2));
+        let px = |x: usize, y: usize| &c.rgba[(y * w + x) * 4..][..4];
+        assert_eq!(px(hx, hy)[3], 0, "hotspot covered");
+        assert_eq!(px(hx + 4, hy), [255, 255, 255, 255]);
+        assert_eq!(px(hx, hy - 4), [255, 255, 255, 255]);
+        assert_eq!(px(0, 0)[3], 0);
+    }
+}

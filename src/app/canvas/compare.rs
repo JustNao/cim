@@ -148,6 +148,7 @@ fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> 
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
     let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let elided = galley.elided;
     p.galley(
         Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
         galley,
@@ -166,7 +167,12 @@ fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> 
             },
         );
     }
-    resp
+    // A name cut to fit its column shows whole on hover.
+    if elided {
+        resp.on_hover_text(&row.name)
+    } else {
+        resp
+    }
 }
 
 /// The positions' labels under the line plot (the values' column on its left

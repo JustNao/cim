@@ -4,6 +4,10 @@
 
 use crate::app::*;
 
+/// Narrowest room (points) the pane header still shows an elided filename in;
+/// below it the name goes and only the index and frame info remain.
+const MIN_NAME_W: f32 = 28.0;
+
 impl CimApp {
     pub(super) fn draw_header(&mut self, ui: &mut egui::Ui, idx: usize, header: Rect) {
         let hp = ui.painter_at(header);
@@ -64,10 +68,10 @@ impl CimApp {
 
         let count = self.panes[idx].media.frame_count();
         let name = self.pane_name(idx);
-        // The index number is the one part that must always show; the filename is
-        // dropped below if the cell is too narrow for the full title.
+        // The index number and the frame info are the parts that must always
+        // show; the filename is elided below if the cell is too narrow for it.
         let idx_str = format!("{}", idx + 1);
-        let (title_full, title_short) = if count > 1 {
+        let tail = if count > 1 {
             let resident = self.panes[idx].media.resident_count();
             let sync = match (self.panes[idx].sync_spatial, self.panes[idx].sync_temporal) {
                 (true, true) => String::new(),
@@ -84,40 +88,41 @@ impl CimApp {
             } else {
                 format!("{count}+")
             };
-            let tail = format!(
+            format!(
                 "   {}/{}  ({}){}",
                 self.frame_disp(idx) + 1,
                 count_str,
                 t!("pane.in_memory", n = resident),
                 sync
-            );
-            (
-                format!("{idx_str}  {name}{tail}"),
-                format!("{idx_str}{tail}"),
             )
         } else {
-            (format!("{idx_str}  {name}"), idx_str.clone())
+            String::new()
         };
 
-        // Title from the left edge, up to the Hide button. When the full title
-        // (with the filename) doesn't fit that span, fall back to the name-less
-        // form so the index/frame info stays readable in small cells.
+        // Title from the left edge, up to the Hide button: "N  name  tail".
+        // When it doesn't fit, the name is elided ("…") to the room the index
+        // and the frame info leave it, so all three stay readable; in a cell
+        // too narrow for even a few letters of it, the name goes entirely.
         let title_x = header.min.x + 8.0;
         let title_right = header.max.x - close_w - hide_w - reload_w - watch_w - 6.0;
         let font = FontId::proportional(13.0);
-        let fits = |ui: &egui::Ui, s: &str| {
-            let w = ui.fonts_mut(|f| {
-                f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
-                    .rect
-                    .width()
-            });
-            w <= (title_right - title_x)
-        };
-        let title = if fits(ui, &title_full) {
-            title_full
-        } else {
-            title_short
-        };
+        let (head_g, tail_g) = ui.fonts_mut(|f| {
+            (
+                f.layout_no_wrap(format!("{idx_str}  "), font.clone(), TEXT_DEFAULT),
+                f.layout_no_wrap(tail.clone(), font.clone(), TEXT_DEFAULT),
+            )
+        });
+        let name_room = title_right - title_x - head_g.size().x - tail_g.size().x;
+        let name_g = (name_room >= MIN_NAME_W).then(|| {
+            let mut job = egui::text::LayoutJob::single_section(
+                name.clone(),
+                egui::TextFormat::simple(font.clone(), TEXT_DEFAULT),
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_room);
+            ui.fonts_mut(|f| f.layout_job(job))
+        });
+        // Whether the shown title lacks part of the name, for the tooltip.
+        let name_cut = name_g.as_ref().is_none_or(|g| g.elided);
         let title_rect = Rect::from_min_max(
             Pos2::new(title_x, header.min.y),
             Pos2::new(title_right, header.max.y),
@@ -153,13 +158,30 @@ impl CimApp {
             );
             self.draw_rename_field(ui, idx, text_rect, header, font);
         } else {
-            hp.text(
-                Pos2::new(title_x, header.min.y + HEADER_H / 2.0),
-                Align2::LEFT_CENTER,
-                title,
-                font,
-                TEXT_DEFAULT,
-            );
+            // The pieces side by side on the header's centre line; without a
+            // name the index is followed straight by the frame info.
+            let mid = header.min.y + HEADER_H / 2.0;
+            let mut x = title_x;
+            let mut put = |g: std::sync::Arc<egui::Galley>| {
+                hp.galley(
+                    Pos2::new(x, mid - g.size().y / 2.0),
+                    g.clone(),
+                    TEXT_DEFAULT,
+                );
+                x += g.size().x;
+            };
+            match name_g {
+                Some(n) => {
+                    put(head_g);
+                    put(n);
+                }
+                None => {
+                    put(ui.fonts_mut(|f| {
+                        f.layout_no_wrap(idx_str.clone(), font.clone(), TEXT_DEFAULT)
+                    }))
+                }
+            }
+            put(tail_g);
         }
 
         // A hover tooltip on the title reports the absolute path of the file the
@@ -178,6 +200,10 @@ impl CimApp {
             let title_resp = ui
                 .interact(title_rect, Id::unique(("title", idx)), Sense::click())
                 .on_hover_ui(|ui| {
+                    // The title cut the name short: the whole of it first.
+                    if name_cut {
+                        ui.label(egui::RichText::new(&name).strong());
+                    }
                     if let Some(path) = &cur_path {
                         ui.add(egui::Label::new(path.display().to_string()).selectable(true));
                     }
@@ -491,7 +517,12 @@ impl CimApp {
 
     /// Bottom status strip: resolution (h×w), the shared cursor pixel, and this
     /// pane's native value there.
-    pub(super) fn draw_footer(&self, ui: &egui::Ui, idx: usize, footer: Rect) {
+    ///
+    /// `bottom_border` draws the hairline under it, which divides it from the
+    /// next grid row's header. Off when the frame bar sits right below: the
+    /// bar's `Frame` border is drawn inside the bar (egui ≥ 0.31), so a line of
+    /// our own would double the divider to 2 px.
+    pub(super) fn draw_footer(&self, ui: &egui::Ui, idx: usize, footer: Rect, bottom_border: bool) {
         let fp = ui.painter_at(footer);
         fp.rect_filled(footer, 0.0, BAR_FILL);
         // Top border: the footer floats over the image, so a hairline separates
@@ -534,11 +565,13 @@ impl CimApp {
             TEXT_DEFAULT,
         );
 
-        fp.hline(
-            footer.x_range(),
-            footer.max.y - 0.5,
-            Stroke::new(1.0_f32, CHROME_BORDER),
-        );
+        if bottom_border {
+            fp.hline(
+                footer.x_range(),
+                footer.max.y - 0.5,
+                Stroke::new(1.0_f32, CHROME_BORDER),
+            );
+        }
     }
 
     /// If this sequence failed to decode, paint its message centred over `rect`.

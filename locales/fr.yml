@@ -57,6 +57,7 @@ frame_bar.step_hover: Pas d'avance rapide
 frame_bar.frame: image
 frame_bar.shown_hz: "(%{hz} Hz)"
 frame_bar.shown_hz_hover: Cadence de lecture réellement atteinte, mesurée — le curseur fps à gauche est la cadence demandée. Au-delà de ce que l'écran peut afficher, des images sont sautées pour la tenir
+frame_bar.display_hz: "Rafraîchissement de l'écran : %{hz} Hz"
 
 # ---- zone centrale ---------------------------------------------------------
 canvas.empty: Ouvrez des images ou déposez des fichiers ici
@@ -349,8 +350,6 @@ export.select_hint: "Clic droit et glisser sur l'image pour sélectionner la ré
 export.region_size_hover: Taille de la région en pixels de l'image — le coin supérieur gauche reste fixe. Glisser les bords sur l'image pour redimensionner.
 export.frames: Images
 export.frames_all: toutes
-export.frames_from: de
-export.frames_to: à
 export.use_loop: Utiliser la boucle
 export.use_loop_hover: >-
   Caler la plage d'images sur la fenêtre de boucle (fin exclue : [20, 40] donne

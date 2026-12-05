@@ -1666,22 +1666,19 @@ impl CimApp {
                                 }
                                 if let Some((s, e)) = self.export.range {
                                     // 0-based inclusive (matches the transport bar).
-                                    let (mut s0, mut e0) = (s, e);
-                                    ui.add(
-                                        egui::DragValue::new(&mut s0)
-                                            .range(0..=e0)
-                                            .prefix(format!("{} ", t!("export.frames_from"))),
-                                    );
-                                    // The bound admits an end beyond the discovered
+                                    // Start and end on one rail, each also
+                                    // typeable / draggable in its box. The bound
+                                    // admits an end beyond the discovered
                                     // timeline rather than clamping it there: a
                                     // range given on the command line (or kept
                                     // while frames load) must survive being shown,
                                     // and `export_frames` clamps at export time.
-                                    ui.add(
-                                        egui::DragValue::new(&mut e0)
-                                            .range(s0..=(tl - 1).max(e))
-                                            .prefix(format!("{} ", t!("export.frames_to"))),
-                                    );
+                                    let (mut s0, mut e0) = (s, e);
+                                    ui.add(egui::RangeSlider::new(
+                                        &mut s0,
+                                        &mut e0,
+                                        0..=(tl - 1).max(e),
+                                    ));
                                     self.export.range = Some((s0, e0));
                                 }
                                 // Adopt the current playback loop window, but with

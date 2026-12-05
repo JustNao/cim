@@ -1653,7 +1653,9 @@ proprietary operator still **paces** playback instead of the frame counter racin
 the image. The cap is **one step when the step in flight had to wait** for its frame
 (`playback.waited`) — at most one frame fires the moment a long gate lands, never a burst —
 and otherwise **one presented frame plus one step**: `present_secs`, the time between updates
-whose frame didn't wait (an EMA; waiting updates don't feed it), plus the carry. That
+whose frame didn't wait (an EMA; waiting updates don't feed it, and the monitor's
+refresh interval — `ViewportInfo::monitor_refresh_rate`, when known — seeds it and
+floors it), plus the carry. That
 distinction matters since a step is in flight nearly always (below): a flat one-step cap
 meant one frame per update, so asking for more fps than the screen shows could never skip
 and every late update lost time — 120 fps on a 60 Hz screen played at ~45–55 Hz, unsteadily
@@ -1799,12 +1801,16 @@ shortcut still works while hidden (old configs' `toggle_headers` binding is migr
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
 `draw_header` (buttons,
-index, name, `frame/known(+)`, `in mem`, sync markers, close ×; the **filename is
-dropped** when the header is too narrow to fit the full title — measured against the
-Hide/Close span — leaving the index number and frame info so small grid cells stay
-readable), `draw_footer`
+index, name, `frame/known(+)`, `in mem`, sync markers, close ×; when the title is too
+wide for the span left of the buttons the **filename is elided** ("…") to the room the
+index and frame info leave it — gone entirely below `MIN_NAME_W` — so small grid cells
+stay readable, and the title's tooltip then leads with the whole name), `draw_footer`
 (`h×w`, native format `uint8`/`uint16`/`float32` via `FrameData::kind_label`, cursor
-`x y`, native value). Borders show **only during ctrl-drag**; focus is
+`x y`, native value; its bottom hairline is left out when the frame bar sits right
+below, whose own `Frame` border — drawn inside the bar since egui 0.31 — divides them).
+While a right-drag shape is drawn (stats zone, new profile line) or the export crop is
+being selected, the cursor is `util::precise_cursor`: a custom-bitmap crosshair with an
+open centre, so the pixel under the hotspot stays visible. Borders show **only during ctrl-drag**; focus is
 the header tint. While `selecting_region` (export crop) the left button still pans and
 the wheel zooms; the **right** button draws the crop (so reorder/click-focus/stats-region
 are suppressed).
@@ -2556,7 +2562,7 @@ reads the right pixels. Any still is additionally `crop_to_content`-trimmed, and
   non-full-range pane's tone over the crop (`tone_region`, §7), live and in the export;
   Global keeps the whole-image tone, so the crop exports with the contrast the full view
   shows.
-- **Frame range:** "all", else inclusive `from/to`; **"Use loop range"** adopts the
+- **Frame range:** "all", else an inclusive start–end `RangeSlider` (both ends on one rail, each typeable); **"Use loop range"** adopts the
   playback window but with the **end exclusive** (the loop's `[lo, hi]` plays through
   `hi`, but exporting it yields `lo..hi` — e.g. loop `[20, 40]` → 20 frames, not 21).
   A warning appears only when the **selected range** isn't fully discovered yet
@@ -2925,12 +2931,13 @@ for a bare modifier). Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide
 The defaults skip `set`'s uniqueness, so `default_bindings_are_unique` guards them.
 The pane header also has a **Reload** button (left of Hide). New default bindings do
 **not** retroactively apply to a saved config (shows `—` until rebound).
-`handle_input` skips the shortcut scan while `ctx.wants_keyboard_input()` (a text
-field has focus), so typing doesn't trigger views. **Tab** (default `ToggleView`)
-would otherwise be stolen by egui's built-in focus navigation, which lands on the
-first toolbar button and traps every shortcut (a focused widget makes
-`wants_keyboard_input` true); `handle_input` absorbs that focus move onto a throwaway
-id each frame so Tab cleanly cycles the view and no button ever holds focus.
+While a text field has focus (`ctx.text_edit_focused()` — a focused button or
+slider doesn't count), `handle_input` holds back the chords that type or edit text
+(`Chord::yields_to_text_edit`: bare / Shift keys, Space, arrows, Home/End, Ctrl+A/C/V/X/Z/Y),
+so typing doesn't trigger views while other Ctrl/Alt shortcuts stay live. **Tab**
+(default `ToggleView`) would otherwise be stolen by egui's built-in focus navigation,
+which lands on the first toolbar button; `handle_input` absorbs that focus move onto
+a throwaway id each frame so Tab cleanly cycles the view and no button ever holds focus.
 
 ---
 

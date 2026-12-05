@@ -226,6 +226,28 @@ impl Chord {
             0
         }
     }
+
+    /// Whether a focused text field owns this chord, so the shortcut must not
+    /// fire while one is being typed in: a bare key or Shift+key types a
+    /// character, Space / arrows / Home / End move the caret (egui's
+    /// `conflicts_with_text_editing`), and Ctrl+A/C/V/X/Z/Y select, copy,
+    /// paste and undo. Everything else — Ctrl+R, Alt+F, F5 … — stays live.
+    pub fn yields_to_text_edit(&self) -> bool {
+        let mods = egui::Modifiers {
+            alt: self.alt,
+            ctrl: self.ctrl,
+            shift: self.shift,
+            command: self.ctrl,
+            ..Default::default()
+        };
+        let editing = matches!(
+            self.key,
+            Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y
+        );
+        egui::KeyboardShortcut::new(mods, self.key).conflicts_with_text_editing()
+            || (!self.ctrl && !self.alt)
+            || (self.ctrl && !self.alt && editing)
+    }
 }
 
 /// Maps action ids -> chord strings (`Ctrl+Shift+Key`). Serialized as a plain
@@ -742,6 +764,21 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A focused text field keeps the keys that type or edit in it; other
+    /// modified shortcuts stay live.
+    #[test]
+    fn text_fields_keep_the_typing_keys() {
+        let c = |s: &str| Chord::from_name(s).unwrap();
+        for owned in [
+            "R", "Shift+R", "Space", "Left", "Home", "Ctrl+C", "Ctrl+Z", "Ctrl+A",
+        ] {
+            assert!(c(owned).yields_to_text_edit(), "{owned}");
+        }
+        for live in ["Ctrl+R", "Alt+F", "Ctrl+Shift+S", "Ctrl+Alt+C"] {
+            assert!(!c(live).yields_to_text_edit(), "{live}");
+        }
+    }
 
     /// The export settings survive a save/load, a config from before they were
     /// persisted loads with the defaults, and a partial block keeps what it has.

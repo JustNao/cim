@@ -737,7 +737,6 @@ dependencies = [
  "image",
  "libloading",
  "pollster 0.3.0",
- "raw-window-handle",
  "rayon",
  "rfd",
  "rust-i18n",

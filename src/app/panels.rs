@@ -407,8 +407,18 @@ impl CimApp {
                 // the left — they part when decoding or rendering can't keep up.
                 let now = ui.input(|i| i.time);
                 let hz = self.playback.shown.hz(now);
+                // The monitor's refresh, when known: the ceiling on what can show.
+                let display = ui.input(|i| i.viewport().monitor_refresh_rate);
+                let hover = match display {
+                    Some(d) => format!(
+                        "{}\n{}",
+                        t!("frame_bar.shown_hz_hover"),
+                        t!("frame_bar.display_hz", hz = format!("{d:.0}"))
+                    ),
+                    None => t!("frame_bar.shown_hz_hover").into_owned(),
+                };
                 ui.monospace(t!("frame_bar.shown_hz", hz = format!("{hz:.0}")))
-                    .on_hover_text(t!("frame_bar.shown_hz_hover"));
+                    .on_hover_text(hover);
                 if hz > 0.0 {
                     // Nothing else repaints once playback stops; let it fall to 0.
                     ui.ctx()

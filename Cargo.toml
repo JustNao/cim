@@ -20,14 +20,13 @@ eframe = { version = "0.38", default-features = false, features = [
     "accesskit", "clipboard", "default_fonts", "links", "wayland", "x11",
     "glow", "wgpu_no_default_features",
 ] }
-# Not used directly: eframe's defaults also turn on `winit/default` (on Linux,
-# `wayland-dlopen` — no libwayland link at build time — and client-side
-# decorations), which `default-features = false` above drops. Naming winit here
-# with its defaults restores them. Already in the tree via eframe.
+# eframe's defaults also turn on `winit/default` (on Linux, `wayland-dlopen` —
+# no libwayland link at build time — and client-side decorations), which
+# `default-features = false` above drops; naming winit here with its defaults
+# restores them. Also how the startup DWM cloak reaches the Win32 HWND, through
+# winit's raw-window-handle re-export (app/mod.rs::set_window_cloak). Already
+# in the tree via eframe.
 winit = "0.30"
-# Already in the tree via winit; used to reach the Win32 HWND for the
-# startup DWM cloak (no white flash — see app/mod.rs::set_window_cloak).
-raw-window-handle = "0.6"
 # Only the still formats cim opens (TIFF and JPEG 2000 have their own
 # decoders) and PNG/JPEG for the image export: the default feature set adds an
 # AV1 encoder, OpenEXR, GIF, … that nothing here uses.
