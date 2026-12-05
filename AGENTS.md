@@ -156,6 +156,10 @@ src/
                  through the source's Curve), the orthographic Projector,
                  back-to-front cell_order, build_mesh (shaded quads),
                  pick, drape (the stats zone over the surface).
+  fft.rs         The FFT Compute mode's maths (§9 "FFT"), pure and unit-tested:
+                 a forward DFT Plan (radix-2, Bluestein's chirp-z for any other
+                 length; f64), the 2D transform (rows then columns, rayon) and
+                 fft_frame (centred log10(1+|F|) of the frame's intensity).
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
   raster.rs      CPU rasteriser for tessellated egui output (ClippedPrimitives:
                  filled triangles, top-left rule, font-atlas texture, src-over
@@ -2303,6 +2307,24 @@ as they land. `media::Reduce` modes:
   Sources may be stills; reductions need ≥2 frames (`compute_sources`) — which an
   Add/Sub result spanning a sequence has, so **Mean/Median/Std can read an Add/Sub pane** like
   any sequence (its resident frames).
+- **FFT** (`Reduce::Fft`) — a generated sequence like Add/Sub's, over **one** source:
+  result frame `k` is the **2D Fourier spectrum** of the frame the source shows at `k`.
+  `Reduce::is_generated` (Add, Sub, FFT) is what the sequence machinery keys on —
+  `compute_binary` builds it, `binary_inputs` returns `(kind, a, Option<b>)` (`None` for
+  FFT) and every pass above walks `once(a).chain(b)`; `is_binary` still means *two
+  sources* (the form's B picker, the `A,B` token, the `A ± B` name). The frame maths is
+  `media::generate_frame` → `crate::fft::fft_frame`: the frame's intensity (mean of
+  R/G/B, the line profile's rule; a non-finite pixel counts as the mean of the finite
+  ones), its unnormalised DFT in `f64` (radix-2 for power-of-two lengths, Bluestein's
+  chirp-z over a power-of-two convolution for any other — no FFT crate), shown as
+  **`log10(1 + |F|)`**, one `f32` channel at the source's size, **centred**
+  (`fftshift`: zero frequency at pixel `(w/2, h/2)`). No window is applied, so a frame
+  whose edges don't match shows the usual axis cross. The shown frame is computed on
+  the UI thread like Add/Sub's (measured ~80 / ~135 ms for 2048² / 2560×1706 in a dev build — the release one is faster); the rest
+  fills within `FILL_BUDGET`. Sources: any pane that isn't a mask. View command
+  `compute:fft:<src>`. Export replays it per frame (`ExportSource::Computed` with no `b`).
+  A `B` left over from the form is dropped when a one-source mode computes
+  (`recompute_pane`).
 - **Surface** (`Reduce::is_surface`) — not an image at all: an interactive **3D height
   field of one source pane's current frame** (x/y = pixel, height = value), ImageJ's
   *Surface Plot* adapted to cim. Described below.

@@ -1,9 +1,10 @@
 //! Compute panes: generated media derived from other panes (mean / median / std of a
-//! stack, per-pixel add / subtract of two). Holds the recompute engine and the
+//! stack, per-pixel add / subtract of two, the FFT spectrum of one). Holds the recompute engine and the
 //! auto-refresh signature check; the in-pane form is canvas/compute_ui.rs.
 //!
-//! A reduction is a still. A binary op is a **generated sequence**
-//! (`Media::Computed`): one `A ± B` frame per timeline position, computed from
+//! A reduction is a still. A binary op or an FFT is a **generated sequence**
+//! (`Media::Computed`): one `A ± B` (or spectrum-of-A) frame per timeline
+//! position, computed from
 //! whatever input frames are in memory — the shown frame first, synchronously,
 //! then the rest a slice per update (`drive_binary_compute`). Its frames sit in
 //! the shared frame cache like any decoded frame, so they count against the
@@ -37,8 +38,8 @@ impl CimApp {
     /// on it, since that would close a recompute cycle. The binary ops accept
     /// stills — a mean/median/std result among them — while the reductions need a
     /// real stack, so they also require ≥2 frames; an add/sub result is a
-    /// sequence, so it feeds either. A Surface takes any single frame that
-    /// isn't a mask; a Surface pane (no image of its own) is never a source.
+    /// sequence, so it feeds either. A Surface or an FFT takes any single frame
+    /// that isn't a mask; a Surface pane (no image of its own) is never a source.
     pub(super) fn compute_sources(&self, idx: usize, kind: Reduce) -> Vec<(u64, String)> {
         let me = self.panes[idx].id;
         self.panes
@@ -47,7 +48,7 @@ impl CimApp {
             .filter(|(_, p)| p.id != me && !self.depends_on(p.id, me))
             .filter(|(_, p)| !p.compute.as_ref().is_some_and(|c| c.kind.is_surface()))
             .filter(|(_, p)| match kind {
-                Reduce::Surface => !p.media.is_mask(),
+                Reduce::Surface | Reduce::Fft => !p.media.is_mask(),
                 k if k.is_binary() => true,
                 _ => p.media.frame_count() > 1,
             })
@@ -234,9 +235,9 @@ impl CimApp {
         Ok((fr, name, status))
     }
 
-    /// A fresh, empty generated sequence for an add / subtract of two sources →
-    /// (media, status). Its frames are filled in afterwards by
-    /// `drive_binary_compute`, the shown one first.
+    /// A fresh, empty generated sequence for an add / subtract of two sources
+    /// or the FFT of one → (media, status). Its frames are filled in afterwards
+    /// by `drive_binary_compute`, the shown one first.
     ///
     /// Result frame `k` combines the frame each input shows at timeline
     /// position `k` (`binary_input_frame`), so a **still** (one frame — a loaded
@@ -247,30 +248,38 @@ impl CimApp {
         a_id: Option<u64>,
         b_id: Option<u64>,
     ) -> Result<(media::Media, String), String> {
-        let a_id = a_id.ok_or_else(|| t!("compute.err_pick", slot = "A").into_owned())?;
-        let b_id = b_id.ok_or_else(|| t!("compute.err_pick", slot = "B").into_owned())?;
-        let ia = self
-            .pane_idx(a_id)
-            .ok_or_else(|| t!("compute.err_slot_gone", slot = "A").into_owned())?;
-        let ib = self
-            .pane_idx(b_id)
-            .ok_or_else(|| t!("compute.err_slot_gone", slot = "B").into_owned())?;
-        let name = format!(
-            "{} · {} {} {}",
-            kind.label(),
-            self.panes[ia].media.name(),
-            kind.sign(),
-            self.panes[ib].media.name()
-        );
+        let slot = |id: Option<u64>, slot: &str| -> Result<usize, String> {
+            let id = id.ok_or_else(|| t!("compute.err_pick", slot = slot).into_owned())?;
+            self.pane_idx(id)
+                .ok_or_else(|| t!("compute.err_slot_gone", slot = slot).into_owned())
+        };
+        let ia = slot(a_id, "A")?;
+        let (name, ib) = if kind.is_binary() {
+            let ib = slot(b_id, "B")?;
+            let name = format!(
+                "{} · {} {} {}",
+                kind.label(),
+                self.panes[ia].media.name(),
+                kind.sign(),
+                self.panes[ib].media.name()
+            );
+            (name, Some(ib))
+        } else {
+            (
+                format!("{} · {}", kind.label(), self.panes[ia].media.name()),
+                None,
+            )
+        };
         let len = self.binary_span(ia, ib);
         let media = media::Media::computed(name, self.panes[ia].media.size(), len);
         Ok((media, String::new()))
     }
 
-    /// How many timeline positions a binary op over panes `a` and `b` spans: the
-    /// longer input's length, where a temporally unsynced input (pinned to its
-    /// own frame) counts as one — the live mirror of the export's timeline.
-    fn binary_span(&self, a: usize, b: usize) -> usize {
+    /// How many timeline positions a generated sequence over panes `a` (and
+    /// `b`) spans: the longer input's length, where a temporally unsynced input
+    /// (pinned to its own frame) counts as one — the live mirror of the
+    /// export's timeline.
+    fn binary_span(&self, a: usize, b: Option<usize>) -> usize {
         let span = |j: usize| {
             let p = &self.panes[j];
             if p.sync_temporal {
@@ -279,7 +288,7 @@ impl CimApp {
                 1
             }
         };
-        span(a).max(span(b)).max(1)
+        span(a).max(b.map_or(1, span)).max(1)
     }
 
     /// The frame input pane `j` contributes to result frame `k`: what it shows
@@ -306,7 +315,7 @@ impl CimApp {
             Some((_, a, b)) => {
                 depth <= self.panes.len()
                     && self.binary_input_reaches(a, k, depth + 1)
-                    && self.binary_input_reaches(b, k, depth + 1)
+                    && b.is_none_or(|b| self.binary_input_reaches(b, k, depth + 1))
             }
             None => p.media.at_end(),
         }
@@ -321,47 +330,53 @@ impl CimApp {
         }
         match self.binary_inputs(j) {
             Some((_, a, b)) => {
-                self.discover_binary_input(a, k, depth + 1);
-                self.discover_binary_input(b, k, depth + 1);
+                for j in std::iter::once(a).chain(b) {
+                    self.discover_binary_input(j, k, depth + 1);
+                }
             }
             None => self.probe_ahead(j, FRONTIER_PROBES),
         }
     }
 
-    /// `(kind, A pane, B pane)` of pane `i` when it is a binary Compute pane
-    /// whose generated sequence exists and whose sources are both open.
-    fn binary_inputs(&self, i: usize) -> Option<(Reduce, usize, usize)> {
+    /// `(kind, A pane, B pane)` of pane `i` when it is a generated-sequence
+    /// Compute pane (add / subtract / FFT) whose sequence exists and whose
+    /// sources are open. `B` is `None` for FFT, which reads only `A`.
+    fn binary_inputs(&self, i: usize) -> Option<(Reduce, usize, Option<usize>)> {
         let c = self.panes[i].compute.as_ref()?;
-        if !c.kind.is_binary() || !c.armed || !self.panes[i].media.is_computed() {
+        if !c.kind.is_generated() || !c.armed || !self.panes[i].media.is_computed() {
             return None;
         }
-        Some((
-            c.kind,
-            self.pane_idx(c.source_id?)?,
-            self.pane_idx(c.source_b?)?,
-        ))
+        let b = if c.kind.is_binary() {
+            Some(self.pane_idx(c.source_b?)?)
+        } else {
+            None
+        };
+        Some((c.kind, self.pane_idx(c.source_id?)?, b))
     }
 
-    /// Compute frame `k` of binary pane `i` from its inputs' resident frames and
-    /// store it (touched now, so the LRU keeps it over older frames). `false`
-    /// when an input frame isn't resident or the two don't combine (size /
-    /// channel mismatch — reported on the pane).
+    /// Compute frame `k` of generated pane `i` from its inputs' resident frames
+    /// and store it (touched now, so the LRU keeps it over older frames).
+    /// `false` when an input frame isn't resident or the two don't combine
+    /// (size / channel mismatch — reported on the pane).
     fn compute_binary_frame(
         &mut self,
         i: usize,
         k: usize,
         kind: Reduce,
         a: usize,
-        b: usize,
+        b: Option<usize>,
     ) -> bool {
-        let (fa, fb) = (self.binary_input_frame(a, k), self.binary_input_frame(b, k));
-        let (Some(x), Some(y)) = (
-            self.panes[a].media.resident(fa),
-            self.panes[b].media.resident(fb),
-        ) else {
+        let Some(x) = self.panes[a].media.resident(self.binary_input_frame(a, k)) else {
             return false;
         };
-        match media::combine_frames(&x, &y, kind) {
+        let y = match b {
+            Some(b) => match self.panes[b].media.resident(self.binary_input_frame(b, k)) {
+                Some(y) => Some(y),
+                None => return false,
+            },
+            None => None,
+        };
+        match media::generate_frame(kind, &x, y.as_deref()) {
             Some(fr) => {
                 let clock = self.clock;
                 self.panes[i].media.insert(k, Arc::new(fr));
@@ -391,7 +406,7 @@ impl CimApp {
             return false;
         }
         let mut ready = true;
-        for j in [a, b] {
+        for j in std::iter::once(a).chain(b) {
             if !self.binary_input_reaches(j, k, 0) {
                 self.discover_binary_input(j, k, 0);
                 ready = false;
@@ -422,7 +437,7 @@ impl CimApp {
             return false;
         }
         let mut missing = false;
-        for j in [a, b] {
+        for j in std::iter::once(a).chain(b) {
             if !self.binary_input_reaches(j, k, 0) {
                 // Still discovering toward `k` (unless that stopped on an error).
                 if self.panes[j].error.is_some() {
@@ -504,17 +519,17 @@ impl CimApp {
             }
             let start = self.frame_disp(i).min(len - 1);
             let mut out_of_time = false;
+            let inputs = || std::iter::once(a).chain(b);
             for k in (start..len).chain((0..start).rev()) {
                 if self.panes[i].media.computed_done(k)
-                    || !self.binary_input_reaches(a, k, 0)
-                    || !self.binary_input_reaches(b, k, 0)
+                    || !inputs().all(|j| self.binary_input_reaches(j, k, 0))
                 {
                     continue;
                 }
-                let (fa, fb) = (self.binary_input_frame(a, k), self.binary_input_frame(b, k));
-                if self.panes[a].media.resident(fa).is_none()
-                    || self.panes[b].media.resident(fb).is_none()
-                {
+                if !inputs().all(|j| {
+                    let f = self.binary_input_frame(j, k);
+                    self.panes[j].media.resident(f).is_some()
+                }) {
                     continue; // only what's already in memory
                 }
                 if Instant::now() >= deadline {
@@ -544,9 +559,10 @@ impl CimApp {
     /// What a binary pane's fill depends on (see `Compute::fill_seen`): the
     /// data generation and residency of both inputs and of the pane, and its
     /// length. Equal snapshots mean the same frames in memory on every side.
-    fn fill_state(&self, i: usize, a: usize, b: usize) -> [u64; 7] {
+    /// (FFT's missing `B` reads as `A` again.)
+    fn fill_state(&self, i: usize, a: usize, b: Option<usize>) -> [u64; 7] {
         let part = |p: usize| [self.panes[p].render_gen, self.panes[p].media.residency()];
-        let ([ga, ra], [gb, rb], [gi, ri]) = (part(a), part(b), part(i));
+        let ([ga, ra], [gb, rb], [gi, ri]) = (part(a), part(b.unwrap_or(a)), part(i));
         let len = self.panes[i].media.frame_count() as u64;
         [ga, ra, gb, rb, gi, ri, len]
     }
@@ -557,9 +573,15 @@ impl CimApp {
     /// clobbers a look the user has since dialled in. The input signature is
     /// recorded either way, so auto-refresh doesn't spin on failure.
     pub(super) fn recompute_pane(&mut self, idx: usize) {
-        let Some(c) = self.panes[idx].compute.as_ref() else {
+        let Some(c) = self.panes[idx].compute.as_mut() else {
             return;
         };
+        // A `B` picked earlier in the form under Add / Sub means nothing to a
+        // one-source mode: drop it, so no export span, signature or dependency
+        // walk counts it.
+        if !c.kind.is_binary() {
+            c.source_b = None;
+        }
         let (kind, a, b) = (c.kind, c.source_id, c.source_b);
         if kind.is_surface() {
             self.recompute_surface(idx);
@@ -569,7 +591,7 @@ impl CimApp {
             }
             return;
         }
-        let result = if kind.is_binary() {
+        let result = if kind.is_generated() {
             self.compute_binary(kind, a, b)
         } else {
             self.compute_reduce(a, kind)
@@ -593,7 +615,7 @@ impl CimApp {
                     c.computed = true; // switch from the config form to the result
                                        // A new generated sequence is empty: hold a downstream
                                        // reduction until the fill has had its go at it.
-                    c.filling = kind.is_binary();
+                    c.filling = kind.is_generated();
                 }
                 self.set_compute_status(idx, status);
             }
@@ -629,7 +651,7 @@ impl CimApp {
             };
             p.render_gen.hash(&mut h);
             p.media.scale_to().hash(&mut h);
-            if c.kind.is_binary() {
+            if c.kind.is_generated() {
                 p.sync_temporal.hash(&mut h);
                 if !p.sync_temporal {
                     p.frame.hash(&mut h);
@@ -650,7 +672,7 @@ impl CimApp {
         let Some(c) = self.panes[idx].compute.as_ref() else {
             return false;
         };
-        !c.kind.is_binary()
+        !c.kind.is_generated()
             && !c.kind.is_surface()
             && c.source_id
                 .and_then(|id| self.pane_idx(id))

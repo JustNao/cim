@@ -8,6 +8,7 @@ mod dai;
 mod debug;
 mod decoder;
 mod export;
+mod fft;
 mod gpu;
 mod histo;
 mod imageproc;

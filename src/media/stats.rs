@@ -61,7 +61,9 @@ impl ZoneAcc {
 /// source (see [`reduce_frames`]); `Add`/`Sub` are binary per-pixel operations
 /// on two sources' current frames (see [`combine_frames`]). `Surface` reduces
 /// nothing: it shows one source's current frame as a 3D height field
-/// (`crate::surface`, §9).
+/// (`crate::surface`, §9). `Fft` is a per-frame operation on one source: each
+/// result frame is the centred log-magnitude spectrum of the source frame
+/// (`crate::fft`), a generated sequence like `Add`/`Sub`'s.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reduce {
     Mean,
@@ -70,6 +72,7 @@ pub enum Reduce {
     Add,
     Sub,
     Surface,
+    Fft,
 }
 
 impl Reduce {
@@ -84,14 +87,22 @@ impl Reduce {
         self == Reduce::Surface
     }
 
+    /// Whether the result is a **generated sequence**: one frame per timeline
+    /// position, computed from the frame(s) its source(s) show there
+    /// ([`generate_frame`]) — the binary ops and FFT.
+    pub fn is_generated(self) -> bool {
+        self.is_binary() || self == Reduce::Fft
+    }
+
     /// Every operation, in picker order.
-    pub const ALL: [Reduce; 6] = [
+    pub const ALL: [Reduce; 7] = [
         Reduce::Mean,
         Reduce::Median,
         Reduce::Std,
         Reduce::Add,
         Reduce::Sub,
         Reduce::Surface,
+        Reduce::Fft,
     ];
 
     /// The operator sign shown in a binary result's media name (`A + B` /
@@ -119,6 +130,7 @@ impl Reduce {
             Reduce::Add => "add",
             Reduce::Sub => "sub",
             Reduce::Surface => "surface",
+            Reduce::Fft => "fft",
         }
     }
 
@@ -133,6 +145,7 @@ impl Reduce {
             // older view command still replays.
             "sub" | "diff" => Some(Reduce::Sub),
             "surface" => Some(Reduce::Surface),
+            "fft" => Some(Reduce::Fft),
             _ => None,
         }
     }
@@ -258,6 +271,17 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
         (0..n).map(sample).collect()
     };
     Some(FrameData::new(a.size, a.channels, Samples::F32(out)))
+}
+
+/// One frame of a generated sequence ([`Reduce::is_generated`]): `a ± b` for
+/// the binary ops (`b` required), the spectrum of `a` for FFT. `None` when the
+/// inputs don't combine (see [`combine_frames`]) or `kind` generates nothing.
+pub fn generate_frame(kind: Reduce, a: &FrameData, b: Option<&FrameData>) -> Option<FrameData> {
+    match kind {
+        Reduce::Fft => Some(crate::fft::fft_frame(a)),
+        k if k.is_binary() => combine_frames(a, b?, k),
+        _ => None,
+    }
 }
 
 /// Fold every pixel of the typed sample slice `v` (`w` pixels a row,

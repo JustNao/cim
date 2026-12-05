@@ -460,6 +460,56 @@ mod tests {
         assert_eq!(app.panes[2].media.frame_count(), 6);
     }
 
+    /// An FFT pane is a generated sequence like Sub's: every frame of its
+    /// source gets its spectrum (`fft::fft_frame`, the same frame bit for bit),
+    /// one channel at the source's size, and the view command round-trips it.
+    #[test]
+    fn an_fft_pane_fills_with_each_frames_spectrum() {
+        let dir = testutil::fixture_dir("fft_fill");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[12, 6]; 4]);
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Fft,
+                a: 0,
+                b: None,
+                surface: None,
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[1].media.resident_count() < 4 {
+            assert!(from.elapsed() < Duration::from_secs(10), "the fill stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.panes[1].media.frame_count(), 4);
+        for k in 0..4 {
+            let src = app.panes[0].media.resident(k).expect("source frame");
+            let got = app.panes[1].media.resident(k).expect("fft frame");
+            let want = crate::fft::fft_frame(&src);
+            assert_eq!((got.size, got.channels), ([12, 6], 1));
+            let (crate::media::Samples::F32(g), crate::media::Samples::F32(w)) =
+                (&got.samples, &want.samples)
+            else {
+                panic!("an FFT frame is f32");
+            };
+            assert!(g.iter().zip(w).all(|(x, y)| x.to_bits() == y.to_bits()));
+        }
+        let token = app.compute_token(&app.panes[1]).expect("token");
+        assert_eq!(token, "compute:fft:0");
+    }
+
     /// A Surface pane (replayed from a view command) builds its surface from
     /// the frame its source shows and follows it along the timeline, paints a
     /// mesh whose probe is the shared cursor, round-trips its options through

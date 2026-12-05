@@ -996,8 +996,8 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
 }
 
 /// Parse a `compute:<kind>:<srcs>` token into an `Input::Compute`, or `None`
-/// when `arg` isn't such a token. `<kind>` is `mean`/`median`/`std`/`add`/`sub`;
-/// `<srcs>` is one pane index for the reductions or `A,B` for the binary ops.
+/// when `arg` isn't such a token. `<kind>` is `mean`/`median`/`std`/`add`/`sub`/
+/// `surface`/`fft`; `<srcs>` is `A,B` for the binary ops, else one pane index.
 /// Indices are 0-based over the pane list and resolved to panes once they all
 /// exist. A trailing `:auto` from an older view command is accepted and ignored
 /// — Compute panes now always refresh automatically. `surface` takes one source
@@ -1581,6 +1581,16 @@ mod tests {
                 a: 1,
                 b: Some(0),
                 surface: None,
+            }
+        ));
+        let (inputs, _) = run("a.tif compute:FFT:0");
+        assert!(matches!(
+            inputs[1],
+            Input::Compute {
+                kind: Reduce::Fft,
+                a: 0,
+                b: None,
+                surface: None
             }
         ));
         // A Surface pane: one source, its options in a third segment.

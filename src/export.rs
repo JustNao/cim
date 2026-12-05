@@ -114,13 +114,13 @@ pub enum ExportSource {
     Video {
         path: std::path::PathBuf,
     },
-    /// A **binary Compute pane** (`Add`/`Sub`), recomputed per exported frame
-    /// from its two inputs — so a Compute pane animates in the video exactly as
+    /// A **generated Compute pane** (`Add`/`Sub`, or `Fft` with no `b`),
+    /// recomputed per exported frame from its inputs — so a Compute pane animates in the video exactly as
     /// it does live, instead of freezing on the result that happened to be on
     /// screen. Each input carries its own timeline mapping and reader, and is an
     /// `ExportSource` in its own right, so Compute panes chained onto Compute
-    /// panes nest here too. The per-pixel maths is `media::combine_frames` — the
-    /// same function the live pane calls.
+    /// panes nest here too. The maths is `media::generate_frame` — the same
+    /// function the live pane calls.
     ///
     /// The **reductions** (mean/median/std) never appear here: they reduce whatever
     /// frames are *resident*, which is a property of the live cache, so the plan
@@ -129,7 +129,7 @@ pub enum ExportSource {
     Computed {
         kind: crate::media::Reduce,
         a: Box<SourceInput>,
-        b: Box<SourceInput>,
+        b: Option<Box<SourceInput>>,
     },
     /// A pane under the media manager's **Scale** toggle: `inner`'s frames,
     /// nearest-resampled to `size` (the Control media's) exactly as the live
@@ -335,8 +335,12 @@ fn decode_source(
         // `idx` is the timeline position here (a Compute pane is set up to pass
         // `t` straight through); each input maps it to its own frame.
         ExportSource::Computed { kind, a, b } => {
-            let (fa, fb) = (a.frame_at(idx)?, b.frame_at(idx)?);
-            crate::media::combine_frames(&fa, &fb, *kind).map(Arc::new)
+            let fa = a.frame_at(idx)?;
+            let fb = match b {
+                Some(b) => Some(b.frame_at(idx)?),
+                None => None,
+            };
+            crate::media::generate_frame(*kind, &fa, fb.as_deref()).map(Arc::new)
         }
         // `idx` is the timeline position, as for `Computed`.
         ExportSource::Surface { input, draw } => {
@@ -2324,12 +2328,12 @@ mod tests {
                 0,
             )),
             // A still spans one frame, so it pairs with every frame of A.
-            b: Box::new(SourceInput::new(
+            b: Some(Box::new(SourceInput::new(
                 ExportSource::Still(still.clone()),
                 1,
                 true,
                 0,
-            )),
+            ))),
         };
         // The Compute pane itself passes `t` through (count = its input span).
         let p = ExportPane::new(
@@ -2350,7 +2354,7 @@ mod tests {
             assert_eq!(buf.len(), 8 * 4 * 4);
             // Ground truth: this page minus the still, rendered the same way.
             let page = Arc::new(reader.decode(t).expect("decode").expect("page"));
-            let want = crate::media::combine_frames(&page, &still, crate::media::Reduce::Sub)
+            let want = crate::media::generate_frame(crate::media::Reduce::Sub, &page, Some(&still))
                 .expect("combine");
             let rgba = want.render_rgba(false); // full range, matching `clip: None`
             for i in 0..8 * 4 {

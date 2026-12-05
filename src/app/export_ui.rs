@@ -281,8 +281,8 @@ impl CimApp {
 
     /// The export source for pane `idx` (how its frames are decoded at export).
     ///
-    /// A **binary Compute pane** becomes an `ExportSource::Computed` over its two
-    /// inputs' own export sources, so the export recomputes it per frame exactly
+    /// A **generated Compute pane** (add / subtract / FFT) becomes an
+    /// `ExportSource::Computed` over its inputs' own export sources, so the export recomputes it per frame exactly
     /// as the live pane does (§ the export/view parity rule). The reductions
     /// can't be replayed that way — they reduce whatever is *resident* — so they
     /// fall through to the `Still` snapshot of the result now on screen, which is
@@ -306,17 +306,19 @@ impl CimApp {
         if let Some(c) = p
             .compute
             .as_ref()
-            .filter(|c| c.computed && c.kind.is_binary())
+            .filter(|c| c.computed && c.kind.is_generated())
         {
-            if let (Some(a), Some(b)) = (
-                c.source_id.and_then(|id| self.export_input(id)),
-                c.source_b.and_then(|id| self.export_input(id)),
-            ) {
-                return ExportSource::Computed {
-                    kind: c.kind,
-                    a: Box::new(a),
-                    b: Box::new(b),
-                };
+            let a = c.source_id.and_then(|id| self.export_input(id));
+            let b = c.source_b.and_then(|id| self.export_input(id));
+            if let Some(a) = a {
+                if !c.kind.is_binary() || b.is_some() {
+                    return ExportSource::Computed {
+                        kind: c.kind,
+                        a: Box::new(a),
+                        // FFT reads A only (its `source_b` is never set).
+                        b: b.filter(|_| c.kind.is_binary()).map(Box::new),
+                    };
+                }
             }
         }
         if let Some((files, map)) = p.media.concat_layout() {
@@ -376,7 +378,7 @@ impl CimApp {
         let Some(c) = p
             .compute
             .as_ref()
-            .filter(|c| c.computed && (c.kind.is_binary() || c.kind.is_surface()))
+            .filter(|c| c.computed && (c.kind.is_generated() || c.kind.is_surface()))
         else {
             return (p.media.frame_count(), p.sync_temporal);
         };
@@ -392,7 +394,9 @@ impl CimApp {
                 1
             }
         };
-        (span(c.source_id).max(span(c.source_b)).max(1), true)
+        // (A B left over from the form doesn't count for FFT, which reads A.)
+        let b = c.source_b.filter(|_| c.kind.is_binary());
+        (span(c.source_id).max(span(b)).max(1), true)
     }
 
     /// Snapshot a participating pane for the export plan, including its mask

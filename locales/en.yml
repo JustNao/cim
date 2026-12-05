@@ -316,6 +316,7 @@ compute.reduce_std: Std
 compute.reduce_add: Add
 compute.reduce_sub: Subtract
 compute.reduce_surface: Surface
+compute.reduce_fft: FFT
 surface.frame: frame
 surface.grid: Grid
 surface.grid_hover: "Grid resolution: 1/1 is every pixel, 1/32 one point per 32 × 32 block (limited to ~4 M points on large images)"
