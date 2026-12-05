@@ -5,14 +5,15 @@
 //! camera is already correct, so nothing is ever sorted.
 //!
 //! Everything here is pure (no app state), so it is unit-tested directly:
-//! - [`build_grid`] — block means of the frame (or of the stats zone) on a coarse
-//!   grid ([`auto_factor`] keeps it under [`CELL_CAP`] points);
-//! - [`tone_cells`] — per-point heights (`0..=1`) and base colours through the
-//!   source pane's own tone curve;
+//! - [`build_grid`] — one value per block of the frame (or of the stats zone) on a
+//!   coarse grid ([`auto_factor`] keeps it under [`CELL_CAP`] points): the block's
+//!   mean, or its max / min pixel (so a single-pixel anomaly survives the grid);
+//! - [`tone_cells`] — per-point heights (`0..=1`, or `-1..=1` centred on the
+//!   mean) and base colours through the source pane's own tone curve;
 //! - [`Projector`] — the camera (azimuth / elevation / Z scale / zoom / pan)
 //!   fitted to the pane;
 //! - [`project_grid`], [`build_mesh`], [`pick`] — screen points, the painted
-//!   mesh (Shaded / Wire / Ridges), and the front-most cell under the cursor.
+//!   (lit) mesh, and the front-most cell under the cursor.
 
 use eframe::egui::epaint::{Mesh, Vertex, WHITE_UV};
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
@@ -29,39 +30,36 @@ pub const CELL_CAP: usize = 80_000;
 /// The fixed grid factors the form and the HUD offer (`1/4`, `1/8`, `1/16`).
 pub const FACTORS: [usize; 3] = [4, 8, 16];
 
-/// Elevation limits (degrees): never edge-on, never past straight down.
+/// Elevation limits (degrees): never edge-on, never past straight down — or
+/// straight up: a surface centred on its mean can be looked at from below
+/// (down to `-EL_MAX`), to see the outliers under the mean plane.
 pub const EL_MIN: f32 = 5.0;
 pub const EL_MAX: f32 = 89.0;
 
 /// Z scale slider range.
 pub const Z_RANGE: std::ops::RangeInclusive<f32> = 0.05..=2.0;
 
-/// Lines a Wire or Ridges view draws across the longer side, at most: the
-/// lattice is thinned to this so lines stay a few pixels apart on any grid.
-const LINES_MAX: usize = 64;
-
-/// How the surface is painted (the HUD's `Shaded | Wire | Ridges`).
+/// What one grid point stands for: its block's mean (smooth, but a lone pixel
+/// is diluted by the block's area), or its most extreme pixel — the max or the
+/// min — so a single-pixel anomaly keeps its full height at any grid size, and
+/// the probe lands on that very pixel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Look {
-    /// Filled cells, lit (Lambert, a fixed light from the upper-left).
+pub enum CellValue {
     #[default]
-    Shaded,
-    /// Hidden-line wireframe: cells filled with the pane background and
-    /// stroked in their colour along a thinned lattice.
-    Wire,
-    /// Stacked profiles across the view, each occluding the ones behind.
-    Ridges,
+    Mean,
+    Max,
+    Min,
 }
 
-impl Look {
-    pub const ALL: [Look; 3] = [Look::Shaded, Look::Wire, Look::Ridges];
+impl CellValue {
+    pub const ALL: [CellValue; 3] = [CellValue::Mean, CellValue::Max, CellValue::Min];
 
-    /// Locale key of the HUD label.
+    /// Locale key of its label.
     pub fn label_key(self) -> &'static str {
         match self {
-            Look::Shaded => "surface.shaded",
-            Look::Wire => "surface.wire",
-            Look::Ridges => "surface.ridges",
+            CellValue::Mean => "surface.mean",
+            CellValue::Max => "surface.max",
+            CellValue::Min => "surface.min",
         }
     }
 }
@@ -127,15 +125,24 @@ impl Default for Camera {
 
 impl Camera {
     /// A drag of `d` points: horizontal turns the azimuth (wrapping), vertical
-    /// tilts the elevation (clamped).
-    pub fn orbit(&mut self, d: Vec2) {
+    /// tilts the elevation (clamped — below the surface too when `under`).
+    pub fn orbit(&mut self, d: Vec2, under: bool) {
         self.az = (self.az - d.x * 0.4).rem_euclid(360.0);
-        self.el = (self.el + d.y * 0.3).clamp(EL_MIN, EL_MAX);
+        self.el = (self.el + d.y * 0.3).clamp(el_min(under), EL_MAX);
     }
 
     /// Back to the default angles, Z and a fitted view.
     pub fn reset(&mut self) {
         *self = Camera::default();
+    }
+}
+
+/// The lowest elevation allowed: under the surface only when it is centred.
+pub fn el_min(under: bool) -> f32 {
+    if under {
+        -EL_MAX
+    } else {
+        EL_MIN
     }
 }
 
@@ -148,7 +155,11 @@ pub struct SurfaceOpts {
     pub height: HeightFrom,
     pub grid: GridSel,
     pub region: RegionSel,
-    pub look: Look,
+    pub cell: CellValue,
+    /// Heights relative to the mean: the mean is the base plane (z = 0) and
+    /// values below it go down — negative outliers show, and the camera may
+    /// go under.
+    pub centred: bool,
     pub camera: Camera,
 }
 
@@ -159,7 +170,8 @@ impl Default for SurfaceOpts {
             height: HeightFrom::Raw,
             grid: GridSel::Auto,
             region: RegionSel::Whole,
-            look: Look::Shaded,
+            cell: CellValue::Mean,
+            centred: false,
             camera: Camera::default(),
         }
     }
@@ -168,16 +180,19 @@ impl Default for SurfaceOpts {
 impl SurfaceOpts {
     /// The options that differ from the defaults, as the comma-separated tail
     /// of a `compute:surface:<src>:<opts>` token (empty when all are default).
-    /// `pinned` is the frame a non-following surface holds. Words: `wire` /
-    /// `ridges`, `lut`, `g4` / `g8` / `g16`, `zone`, `fr<N>`, and the camera's
-    /// `az` / `el` / `z` / `zm` / `px` / `py` numbers.
+    /// `pinned` is the frame a non-following surface holds. Words: `max` /
+    /// `min`, `centred`, `lut`, `g4` / `g8` / `g16`, `zone`, `fr<N>`, and the
+    /// camera's `az` / `el` / `z` / `zm` / `px` / `py` numbers.
     pub fn token(&self, pinned: usize) -> String {
         let d = SurfaceOpts::default();
         let mut w: Vec<String> = Vec::new();
-        match self.look {
-            Look::Shaded => {}
-            Look::Wire => w.push("wire".into()),
-            Look::Ridges => w.push("ridges".into()),
+        match self.cell {
+            CellValue::Mean => {}
+            CellValue::Max => w.push("max".into()),
+            CellValue::Min => w.push("min".into()),
+        }
+        if self.centred {
+            w.push("centred".into());
         }
         if self.height == HeightFrom::Display {
             w.push("lut".into());
@@ -213,7 +228,8 @@ impl SurfaceOpts {
 
     /// Parse a [`token`](Self::token) tail → the options and, when `fr<N>` was
     /// given, the pinned frame. Unknown or malformed words are ignored, so a
-    /// hand-edited command still replays what it can.
+    /// hand-edited command still replays what it can (an older command's
+    /// `wire` / `ridges` look included — the surface is always shaded now).
     pub fn parse(s: &str) -> (SurfaceOpts, Option<usize>) {
         let mut o = SurfaceOpts::default();
         let mut pinned = None;
@@ -221,9 +237,10 @@ impl SurfaceOpts {
             let word = word.to_ascii_lowercase();
             let num = |p: &str| word.strip_prefix(p).and_then(|v| v.parse::<f32>().ok());
             match word.as_str() {
-                "shaded" => o.look = Look::Shaded,
-                "wire" => o.look = Look::Wire,
-                "ridges" => o.look = Look::Ridges,
+                "mean" => o.cell = CellValue::Mean,
+                "max" => o.cell = CellValue::Max,
+                "min" => o.cell = CellValue::Min,
+                "centred" | "centered" => o.centred = true,
                 "lut" => o.height = HeightFrom::Display,
                 "raw" => o.height = HeightFrom::Raw,
                 "zone" => o.region = RegionSel::Zone,
@@ -235,7 +252,7 @@ impl SurfaceOpts {
                     } else if let Some(v) = num("az") {
                         o.camera.az = v.rem_euclid(360.0);
                     } else if let Some(v) = num("el") {
-                        o.camera.el = v.clamp(EL_MIN, EL_MAX);
+                        o.camera.el = v.clamp(-EL_MAX, EL_MAX);
                     } else if let Some(v) = num("z") {
                         o.camera.z = v.clamp(*Z_RANGE.start(), *Z_RANGE.end());
                     } else if let Some(v) = num("px") {
@@ -253,6 +270,8 @@ impl SurfaceOpts {
                 }
             }
         }
+        // Under the surface only when it is centred (words in any order).
+        o.camera.el = o.camera.el.max(el_min(o.centred));
         (o, pinned)
     }
 }
@@ -351,21 +370,67 @@ impl Geom {
     }
 }
 
-/// A frame reduced to block means: what the heights and colours are built from.
+/// A frame reduced to one value per block: what the heights and colours are
+/// built from.
 pub struct Grid {
     pub geom: Geom,
-    /// Per grid point (row-major): the block's mean — luminance for an RGB
-    /// source — over its finite samples; NaN when it has none (a hole).
+    /// Per grid point (row-major): the block's value — its mean, max or min
+    /// ([`CellValue`]); luminance for an RGB source — over its finite pixels;
+    /// NaN when it has none (a hole).
     pub lum: Vec<f32>,
-    /// Per-channel block means of an RGB source (for its colours); `None` for
-    /// a single-channel one.
+    /// Per-channel values of an RGB source (for its colours): the block's
+    /// channel means, or the extreme pixel's own channels. `None` for a
+    /// single-channel source.
     pub rgb: Option<Vec<[f32; 3]>>,
+    /// Under Max / Min, the source pixel each point's value came from — what
+    /// the probe reports, so it lands on the anomaly itself. `None` for Mean.
+    pub at: Option<Vec<[u32; 2]>>,
+    /// The mean over every finite pixel of the footprint (luminance for RGB):
+    /// the base plane of a centred surface.
+    pub mean: f32,
 }
 
-/// Block-mean `frame` over `region` (`[x, y, w, h]`, clamped to the frame) at
-/// block size `factor`. NaN and ±∞ samples are left out of a block's mean; a
-/// block with none left is a hole (NaN). Rows run in parallel.
-pub fn build_grid(frame: &FrameData, region: [usize; 4], factor: usize) -> Grid {
+impl Grid {
+    /// The source pixel the probe reports at fractional grid coordinate
+    /// `(gx, gy)`, and the grid position its dot sits at: under Mean the pixel
+    /// right there; under Max / Min the extreme pixel of the nearest point,
+    /// with the dot snapped onto that point.
+    pub fn probe(&self, gx: f32, gy: f32) -> ([usize; 2], [f32; 2]) {
+        match &self.at {
+            Some(at) => {
+                let [gw, gh] = self.geom.dims;
+                let (x, y) = (
+                    (gx.round().max(0.0) as usize).min(gw - 1),
+                    (gy.round().max(0.0) as usize).min(gh - 1),
+                );
+                let [px, py] = at[y * gw + x];
+                ([px as usize, py as usize], [x as f32, y as f32])
+            }
+            None => (self.geom.pixel(gx, gy), [gx, gy]),
+        }
+    }
+}
+
+/// One block's reduction: what [`build_grid`] keeps of it.
+#[derive(Clone, Copy)]
+struct Block {
+    /// Channel means (only `[0]` for a single-channel frame) and their luminance.
+    mean: [f32; 3],
+    lum: f32,
+    /// The extreme pixel's luminance, channels and position (Max / Min only).
+    ext: f32,
+    ext_ch: [f32; 3],
+    ext_at: [u32; 2],
+    /// Luminance sum and count, for the footprint's mean.
+    sum: f64,
+    n: u32,
+}
+
+/// Reduce `frame` over `region` (`[x, y, w, h]`, clamped to the frame) to one
+/// value per `factor`-square block — its `cell` value. A pixel with a NaN or
+/// ±∞ sample is left out; a block with none left is a hole (NaN). Rows run in
+/// parallel.
+pub fn build_grid(frame: &FrameData, region: [usize; 4], factor: usize, cell: CellValue) -> Grid {
     let [fw, fh] = frame.size;
     let x = region[0].min(fw.saturating_sub(1));
     let y = region[1].min(fh.saturating_sub(1));
@@ -379,34 +444,46 @@ pub fn build_grid(frame: &FrameData, region: [usize; 4], factor: usize) -> Grid 
         size: [w, h],
     };
     let cc = frame.color_channels();
-    let means = match &frame.samples {
-        Samples::U8(v) => block_means(v, frame, &geom),
-        Samples::U16(v) => block_means(v, frame, &geom),
-        Samples::F32(v) => block_means(v, frame, &geom),
+    let max = cell == CellValue::Max;
+    let blocks = match &frame.samples {
+        Samples::U8(v) => blocks(v, frame, &geom, max),
+        Samples::U16(v) => blocks(v, frame, &geom, max),
+        Samples::F32(v) => blocks(v, frame, &geom, max),
     };
-    let lum = means
+    let (sum, n) = blocks
         .iter()
-        .map(|m| {
-            if cc == 3 {
-                0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]
-            } else {
-                m[0]
-            }
-        })
-        .collect();
+        .fold((0f64, 0u64), |(s, n), b| (s + b.sum, n + b.n as u64));
+    let mean = if n > 0 { (sum / n as f64) as f32 } else { 0.0 };
+    let extreme = cell != CellValue::Mean;
     Grid {
         geom,
-        lum,
-        rgb: (cc == 3).then_some(means),
+        lum: blocks
+            .iter()
+            .map(|b| if extreme { b.ext } else { b.lum })
+            .collect(),
+        rgb: (cc == 3).then(|| {
+            blocks
+                .iter()
+                .map(|b| if extreme { b.ext_ch } else { b.mean })
+                .collect()
+        }),
+        at: extreme.then(|| blocks.iter().map(|b| b.ext_at).collect()),
+        mean,
     }
 }
 
-/// Per-channel block means (only `[0]` used for a single-channel frame).
-fn block_means<T: Copy + Into<f32> + Sync>(v: &[T], frame: &FrameData, g: &Geom) -> Vec<[f32; 3]> {
+/// Every block's [`Block`]; the extreme tracked is the max when `max`, else
+/// the min.
+fn blocks<T: Copy + Into<f32> + Sync>(
+    v: &[T],
+    frame: &FrameData,
+    g: &Geom,
+    max: bool,
+) -> Vec<Block> {
     let (stride, ch, cc) = (frame.size[0], frame.channels, frame.color_channels());
     let [gw, gh] = g.dims;
     let f = g.factor;
-    let rows: Vec<Vec<[f32; 3]>> = (0..gh)
+    let rows: Vec<Vec<Block>> = (0..gh)
         .into_par_iter()
         .map(|gy| {
             let y0 = g.origin[1] + gy * f;
@@ -416,28 +493,60 @@ fn block_means<T: Copy + Into<f32> + Sync>(v: &[T], frame: &FrameData, g: &Geom)
                     let x0 = g.origin[0] + gx * f;
                     let x1 = (g.origin[0] + ((gx + 1) * f).min(g.size[0])).max(x0 + 1);
                     let mut sum = [0f64; 3];
-                    let mut n = [0u32; 3];
+                    let mut lsum = 0f64;
+                    let mut n = 0u32;
+                    let mut ext = f32::NAN;
+                    let mut ext_ch = [f32::NAN; 3];
+                    let mut ext_at = [x0 as u32, y0 as u32];
                     for yy in y0..y1 {
                         let row = yy * stride;
                         for xx in x0..x1 {
                             let base = (row + xx) * ch;
+                            let mut px = [0f32; 3];
+                            for (c, p) in px.iter_mut().enumerate().take(cc) {
+                                *p = v[base + c].into();
+                            }
+                            if !px[..cc].iter().all(|s| s.is_finite()) {
+                                continue;
+                            }
+                            let l = if cc == 3 {
+                                0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]
+                            } else {
+                                px[0]
+                            };
                             for c in 0..cc {
-                                let s: f32 = v[base + c].into();
-                                if s.is_finite() {
-                                    sum[c] += s as f64;
-                                    n[c] += 1;
-                                }
+                                sum[c] += px[c] as f64;
+                            }
+                            lsum += l as f64;
+                            n += 1;
+                            let better = if max { l > ext } else { l < ext };
+                            if ext.is_nan() || better {
+                                ext = l;
+                                ext_ch = px;
+                                ext_at = [xx as u32, yy as u32];
                             }
                         }
                     }
                     let m = |c: usize| {
-                        if n[c] > 0 {
-                            (sum[c] / n[c] as f64) as f32
+                        if n > 0 {
+                            (sum[c] / n as f64) as f32
                         } else {
                             f32::NAN
                         }
                     };
-                    [m(0), m(1), m(2)]
+                    Block {
+                        mean: [m(0), m(1), m(2)],
+                        lum: if n > 0 {
+                            (lsum / n as f64) as f32
+                        } else {
+                            f32::NAN
+                        },
+                        ext,
+                        ext_ch,
+                        ext_at,
+                        sum: lsum,
+                        n,
+                    }
                 })
                 .collect()
         })
@@ -445,8 +554,9 @@ fn block_means<T: Copy + Into<f32> + Sync>(v: &[T], frame: &FrameData, g: &Geom)
     rows.into_iter().flatten().collect()
 }
 
-/// A grid toned for display: per point, its height (`0..=1`, NaN = hole) and
-/// its base colour (the source's tone, before lighting).
+/// A grid toned for display: per point, its height (`0..=1`; `-1..=1` when
+/// centred; NaN = hole) and its base colour (the source's tone, before
+/// lighting).
 pub struct Cells {
     pub h: Vec<f32>,
     pub base: Vec<Color32>,
@@ -457,16 +567,35 @@ pub struct Cells {
 /// `extent` (`[lo, hi]` — the frame's, or the global one); a flat extent gives
 /// a flat plane at 0 rather than dividing by zero. Display heights are the
 /// curve's level over 255.
+///
+/// `centred` measures from the footprint's mean instead: the mean is 0 and
+/// the farther side of the extent from it is ±1, so values above and below
+/// the mean keep one scale.
 pub fn tone_cells(
     grid: &Grid,
     curve: Curve,
     palette: Option<&[[u8; 3]; 256]>,
     height: HeightFrom,
     extent: (f32, f32),
+    centred: bool,
 ) -> Cells {
     let map = curve.map_u8();
-    let (lo, hi) = extent;
-    let span = hi - lo;
+    // In the height's own units: native values, or display levels.
+    let unit = |v: f32| match height {
+        HeightFrom::Raw => v,
+        HeightFrom::Display => curve.level(v),
+    };
+    let (lo, hi) = match height {
+        HeightFrom::Raw => extent,
+        HeightFrom::Display => (0.0, 255.0),
+    };
+    let (base, span) = if centred {
+        let m = unit(grid.mean);
+        (m, (hi - m).max(m - lo))
+    } else {
+        (lo, hi - lo)
+    };
+    let (min_h, max_h) = if centred { (-1.0, 1.0) } else { (0.0, 1.0) };
     let h = grid
         .lum
         .iter()
@@ -474,12 +603,10 @@ pub fn tone_cells(
             if !v.is_finite() {
                 return f32::NAN;
             }
-            match height {
-                HeightFrom::Raw if span > 0.0 && span.is_finite() => {
-                    ((v - lo) / span).clamp(0.0, 1.0)
-                }
-                HeightFrom::Raw => 0.0,
-                HeightFrom::Display => curve.level(v) / 255.0,
+            if span > 0.0 && span.is_finite() {
+                ((unit(v) - base) / span).clamp(min_h, max_h)
+            } else {
+                0.0
             }
         })
         .collect();
@@ -522,6 +649,8 @@ pub struct Projector {
     origin: Pos2,
     /// World height of a full-scale (`h = 1`) point.
     pub zw: f32,
+    /// The lowest height (`h`) the surface reaches: 0, or −1 when centred.
+    pub h_min: f32,
 }
 
 impl Projector {
@@ -529,21 +658,25 @@ impl Projector {
     /// The fit reads only the footprint's half-diagonal and the elevation, never
     /// the azimuth: turning the surface never resizes it (it spans at most the
     /// diagonal across, whatever the angle), and only a tilt refits it.
-    pub fn new(cam: &Camera, rect: Rect, size: [usize; 2]) -> Self {
+    /// `centred` makes room for heights down to −1 (and for looking from
+    /// below, where the elevation is negative).
+    pub fn new(cam: &Camera, rect: Rect, size: [usize; 2], centred: bool) -> Self {
         let (sa, ca) = cam.az.to_radians().sin_cos();
         let (se, ce) = cam.el.to_radians().sin_cos();
         let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
         let zw = cam.z * 0.5 * w.max(h);
         let half_diag = ((w / 2.0).powi(2) + (h / 2.0).powi(2)).sqrt();
+        let h_min = if centred { -1.0 } else { 0.0 };
         // Across: the diagonal. Down: the diagonal foreshortened by the tilt,
-        // plus the full height seen at it.
+        // plus the full height range seen at it.
         let across = 2.0 * half_diag;
-        let down = 2.0 * half_diag * se + zw * ce;
+        let down = 2.0 * half_diag * se.abs() + (1.0 - h_min) * zw * ce;
         let fit = (rect.width().max(1.0) / across).min(rect.height().max(1.0) / down);
         let scale = 0.92 * fit * cam.zoom;
         let c = rect.center() + cam.pan;
-        // Centre the box's middle (half height) on the pane.
-        let origin = Pos2::new(c.x, c.y + scale * zw / 2.0 * ce);
+        // Centre the box's middle (half its height range) on the pane.
+        let mid = (1.0 + h_min) / 2.0 * zw;
+        let origin = Pos2::new(c.x, c.y + scale * mid * ce);
         Self {
             ca,
             sa,
@@ -552,6 +685,7 @@ impl Projector {
             scale,
             origin,
             zw,
+            h_min,
         }
     }
 
@@ -594,6 +728,13 @@ impl Projector {
         let y = -xr * self.sa + yr * self.ca;
         let n = (x * x + y * y + z * z).sqrt();
         [x / n, y / n, z / n]
+    }
+
+    /// Unit vector toward the viewer, world frame — whose side of a cell is
+    /// seen (from below, its underside).
+    fn toward_viewer(&self) -> [f32; 3] {
+        // (0, cos el, sin el) in the rotated frame.
+        [self.ce * self.sa, self.ce * self.ca, self.se]
     }
 }
 
@@ -658,13 +799,6 @@ fn shade(col: Color32, s: f32) -> Color32 {
     Color32::from_rgb(m(col.r()), m(col.g()), m(col.b()))
 }
 
-/// A line colour that stays visible on the dark background: the tone lifted
-/// off black.
-fn lift(col: Color32) -> Color32 {
-    let m = |c: u8| (60.0 + c as f32 * 0.76) as u8;
-    Color32::from_rgb(m(col.r()), m(col.g()), m(col.b()))
-}
-
 fn quad(mesh: &mut Mesh, p: [Pos2; 4], col: [Color32; 4]) {
     let i = mesh.vertices.len() as u32;
     for k in 0..4 {
@@ -678,18 +812,6 @@ fn quad(mesh: &mut Mesh, p: [Pos2; 4], col: [Color32; 4]) {
         .extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
 }
 
-/// A `width`-point line from `a` to `b`, as a quad in the mesh (so it keeps
-/// its place in the painter's order).
-fn segment(mesh: &mut Mesh, a: Pos2, b: Pos2, width: f32, col: Color32) {
-    let d = b - a;
-    let len = d.length();
-    if len.is_nan() || len <= 0.0 {
-        return;
-    }
-    let n = Vec2::new(-d.y, d.x) / len * (width / 2.0);
-    quad(mesh, [a + n, b + n, b - n, a - n], [col; 4]);
-}
-
 /// Grid indices `0..n` every `step`, always ending on the last.
 fn lattice(n: usize, step: usize) -> Vec<usize> {
     let mut v: Vec<usize> = (0..n).step_by(step.max(1)).collect();
@@ -699,25 +821,16 @@ fn lattice(n: usize, step: usize) -> Vec<usize> {
     v
 }
 
-/// Lattice step that keeps a Wire / Ridges view to about [`LINES_MAX`] lines.
-pub fn line_step(dims: [usize; 2]) -> usize {
-    dims[0].max(dims[1]).div_ceil(LINES_MAX).max(1)
-}
-
-/// The painted surface, back to front, as one mesh.
+/// The painted surface, back to front, as one mesh: every cell a lit quad.
 ///
 /// `stride` > 1 draws a coarser grid (every `stride`-th point) — the lighter
-/// mesh a drag falls back to when a full one would miss the frame budget.
-/// `bg` is the pane background (Wire / Ridges fill with it to hide what's
-/// behind).
+/// mesh an orbit falls back to when a full one would miss the frame budget.
 pub fn build_mesh(
-    look: Look,
     geom: &Geom,
     cells: &Cells,
     projected: &Projected,
     proj: &Projector,
     stride: usize,
-    bg: Color32,
 ) -> Mesh {
     let [gw, gh] = geom.dims;
     let mut mesh = Mesh::default();
@@ -727,138 +840,52 @@ pub fn build_mesh(
     let at = |gx: usize, gy: usize| gy * gw + gx;
     let pt = |gx: usize, gy: usize| projected.pts[at(gx, gy)];
     let ok = |gx: usize, gy: usize| cells.h[at(gx, gy)].is_finite();
-    match look {
-        Look::Shaded | Look::Wire => {
-            let xs = lattice(gw, stride);
-            let ys = lattice(gh, stride);
-            let light = proj.light();
-            let step = if look == Look::Wire {
-                line_step(geom.dims).div_ceil(stride.max(1)).max(1)
-            } else {
-                0
-            };
-            let (cols, rows) = (xs.len() - 1, ys.len() - 1);
-            mesh.reserve_vertices(cols * rows * if step > 0 { 12 } else { 4 });
-            for (cx, cy) in cell_order(cols, rows, projected.az) {
-                let (x0, x1, y0, y1) = (xs[cx], xs[cx + 1], ys[cy], ys[cy + 1]);
-                if !(ok(x0, y0) && ok(x1, y0) && ok(x1, y1) && ok(x0, y1)) {
-                    continue; // a hole: not drawn
-                }
-                let p = [pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)];
-                if step == 0 {
-                    // Lambert on the cell's normal (from its diagonals).
-                    let w = |gx: usize, gy: usize| {
-                        let [x, y] = geom.world(gx as f32, gy as f32);
-                        [x, y, cells.h[at(gx, gy)] * proj.zw]
-                    };
-                    let (a, b, c, d) = (w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1));
-                    let d1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-                    let d2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
-                    let n = [
-                        d1[1] * d2[2] - d1[2] * d2[1],
-                        d1[2] * d2[0] - d1[0] * d2[2],
-                        d1[0] * d2[1] - d1[1] * d2[0],
-                    ];
-                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                    let dot = if len > 0.0 {
-                        (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len
-                    } else {
-                        light[2]
-                    };
-                    let s = 0.4 + 0.6 * dot.max(0.0);
-                    let col = |gx, gy| shade(cells.base[at(gx, gy)], s);
-                    quad(
-                        &mut mesh,
-                        p,
-                        [col(x0, y0), col(x1, y0), col(x1, y1), col(x0, y1)],
-                    );
-                } else {
-                    quad(&mut mesh, p, [bg; 4]);
-                    let col = lift(cells.base[at(x0, y0)]);
-                    // Every edge on the lattice, so silhouettes close; the
-                    // fill of nearer cells hides what's behind.
-                    let on_x = |i: usize| {
-                        (xs[i] / stride.max(1)).is_multiple_of(step) || i + 1 == xs.len()
-                    };
-                    let on_y = |j: usize| {
-                        (ys[j] / stride.max(1)).is_multiple_of(step) || j + 1 == ys.len()
-                    };
-                    if on_x(cx) {
-                        segment(&mut mesh, p[0], p[3], 1.0, col);
-                    }
-                    if on_x(cx + 1) {
-                        segment(&mut mesh, p[1], p[2], 1.0, col);
-                    }
-                    if on_y(cy) {
-                        segment(&mut mesh, p[0], p[1], 1.0, col);
-                    }
-                    if on_y(cy + 1) {
-                        segment(&mut mesh, p[3], p[2], 1.0, col);
-                    }
-                }
-            }
+    let xs = lattice(gw, stride);
+    let ys = lattice(gh, stride);
+    let light = proj.light();
+    let eye = proj.toward_viewer();
+    let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (cols, rows) = (xs.len() - 1, ys.len() - 1);
+    mesh.reserve_vertices(cols * rows * 4);
+    mesh.reserve_triangles(cols * rows * 2);
+    for (cx, cy) in cell_order(cols, rows, projected.az) {
+        let (x0, x1, y0, y1) = (xs[cx], xs[cx + 1], ys[cy], ys[cy + 1]);
+        if !(ok(x0, y0) && ok(x1, y0) && ok(x1, y1) && ok(x0, y1)) {
+            continue; // a hole: not drawn
         }
-        Look::Ridges => ridges(&mut mesh, geom, cells, projected, proj, bg),
+        let p = [pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)];
+        // Lambert on the cell's normal (from its diagonals), turned to the
+        // side the viewer sees — the underside, from below.
+        let w = |gx: usize, gy: usize| {
+            let [x, y] = geom.world(gx as f32, gy as f32);
+            [x, y, cells.h[at(gx, gy)] * proj.zw]
+        };
+        let (a, b, c, d) = (w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1));
+        let d1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let d2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+        let mut n = [
+            d1[1] * d2[2] - d1[2] * d2[1],
+            d1[2] * d2[0] - d1[0] * d2[2],
+            d1[0] * d2[1] - d1[1] * d2[0],
+        ];
+        if dot3(n, eye) < 0.0 {
+            n = [-n[0], -n[1], -n[2]];
+        }
+        let len = dot3(n, n).sqrt();
+        let dot = if len > 0.0 {
+            dot3(n, light) / len
+        } else {
+            light[2]
+        };
+        let s = 0.4 + 0.6 * dot.max(0.0);
+        let col = |gx, gy| shade(cells.base[at(gx, gy)], s);
+        quad(
+            &mut mesh,
+            p,
+            [col(x0, y0), col(x1, y0), col(x1, y1), col(x0, y1)],
+        );
     }
     mesh
-}
-
-/// Stacked profiles across the view direction, back to front: each one fills
-/// down to the base with the background (hiding the profiles behind it), then
-/// draws its line in the tone.
-fn ridges(
-    mesh: &mut Mesh,
-    geom: &Geom,
-    cells: &Cells,
-    projected: &Projected,
-    proj: &Projector,
-    bg: Color32,
-) {
-    let [gw, gh] = geom.dims;
-    let (xa, ya) = far_first(projected.az);
-    let (sa, ca) = projected.az.to_radians().sin_cos();
-    // Profiles run along the axis most across the view, so they never
-    // collapse edge-on.
-    let along_x = ca.abs() >= sa.abs();
-    let (n_lines, n_pts, lines_asc, pts_asc) = if along_x {
-        (gh, gw, ya, xa)
-    } else {
-        (gw, gh, xa, ya)
-    };
-    let step = line_step(geom.dims);
-    let picks: Vec<usize> = lattice(n_lines, step);
-    let ordered: Vec<usize> = if lines_asc {
-        picks
-    } else {
-        picks.into_iter().rev().collect()
-    };
-    for line in ordered {
-        let idx = |k: usize| {
-            if along_x {
-                (k, line)
-            } else {
-                (line, k)
-            }
-        };
-        let seg_order: Vec<usize> = run(n_pts.saturating_sub(1), pts_asc).collect();
-        let mut strokes = Vec::with_capacity(seg_order.len());
-        for &k in &seg_order {
-            let ((ax, ay), (bx, by)) = (idx(k), idx(k + 1));
-            let (ha, hb) = (cells.h[ay * gw + ax], cells.h[by * gw + bx]);
-            if !(ha.is_finite() && hb.is_finite()) {
-                continue;
-            }
-            let (pa, pb) = (projected.pts[ay * gw + ax], projected.pts[by * gw + bx]);
-            let [wax, way] = geom.world(ax as f32, ay as f32);
-            let [wbx, wby] = geom.world(bx as f32, by as f32);
-            let (ba, bb) = (proj.project(wax, way, 0.0), proj.project(wbx, wby, 0.0));
-            quad(mesh, [pa, pb, bb, ba], [bg; 4]);
-            strokes.push((pa, pb, lift(cells.base[ay * gw + ax])));
-        }
-        for (a, b, col) in strokes {
-            segment(mesh, a, b, 1.2, col);
-        }
-    }
 }
 
 /// The surface point under `pos`, front-most first: `(gx, gy)` fractional grid
@@ -915,7 +942,7 @@ fn bary(a: Pos2, b: Pos2, c: Pos2, p: Pos2) -> Option<(f32, f32)> {
     (beta >= E && gamma >= E && beta + gamma <= 1.0 - E).then_some((beta.max(0.0), gamma.max(0.0)))
 }
 
-/// Height (`0..=1`) at fractional grid coordinate `(gx, gy)`, interpolated on
+/// Height (`h`, as [`Cells`]) at fractional grid coordinate `(gx, gy)`, interpolated on
 /// the same two triangles per cell the mesh draws (so a probe sits exactly on
 /// the painted surface). `None` on a hole.
 pub fn height_at(geom: &Geom, cells: &Cells, gx: f32, gy: f32) -> Option<f32> {
@@ -1046,7 +1073,7 @@ mod tests {
         for az in [
             10.0, 35.0, 100.0, 170.0, 200.0, 260.0, 300.0, 350.0, 0.0, 90.0, 180.0, 270.0,
         ] {
-            let proj = Projector::new(&cam(az, 40.0), rect, geom.size);
+            let proj = Projector::new(&cam(az, 40.0), rect, geom.size, false);
             let (cols, rows) = (geom.dims[0] - 1, geom.dims[1] - 1);
             let depth = |(cx, cy): (usize, usize)| {
                 let [x, y] = geom.world(cx as f32 + 0.5, cy as f32 + 0.5);
@@ -1128,19 +1155,20 @@ mod tests {
     #[test]
     fn constant_and_non_finite_frames_build() {
         let flat = mono_u16(10, 6, |_, _| 500);
-        let g = build_grid(&flat, [0, 0, 10, 6], 2);
+        let g = build_grid(&flat, [0, 0, 10, 6], 2, CellValue::Mean);
         let c = tone_cells(
             &g,
             Curve::linear(0.0, 1000.0),
             None,
             HeightFrom::Raw,
             flat.value_extent(),
+            false,
         );
         assert!(c.h.iter().all(|&h| h == 0.0));
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
-        let proj = Projector::new(&Camera::default(), rect, g.geom.size);
+        let proj = Projector::new(&Camera::default(), rect, g.geom.size, false);
         let pr = project_grid(&g.geom, &c, &proj, 35.0);
-        assert!(!build_mesh(Look::Shaded, &g.geom, &c, &pr, &proj, 1, Color32::BLACK).is_empty());
+        assert!(!build_mesh(&g.geom, &c, &pr, &proj, 1).is_empty());
         assert!(
             pick(&pr, rect.center()).is_some(),
             "the probe still works on a flat plane"
@@ -1153,20 +1181,22 @@ mod tests {
             v[y * 8 + x] = f32::NAN; // block (3,1): nothing finite
         }
         let fr = FrameData::new([8, 4], 1, Samples::F32(v));
-        let g = build_grid(&fr, [0, 0, 8, 4], 2);
+        let g = build_grid(&fr, [0, 0, 8, 4], 2, CellValue::Mean);
         assert_eq!(g.lum[0], 1.0);
         assert!(g.lum[g.geom.dims[0] + 3].is_nan());
-        for look in Look::ALL {
+        for cell in CellValue::ALL {
+            let g = build_grid(&fr, [0, 0, 8, 4], 2, cell);
             let c = tone_cells(
                 &g,
                 Curve::linear(0.0, 2.0),
                 None,
                 HeightFrom::Raw,
                 fr.value_extent(),
+                false,
             );
-            let proj = Projector::new(&Camera::default(), rect, g.geom.size);
+            let proj = Projector::new(&Camera::default(), rect, g.geom.size, false);
             let pr = project_grid(&g.geom, &c, &proj, 35.0);
-            let m = build_mesh(look, &g.geom, &c, &pr, &proj, 1, Color32::BLACK);
+            let m = build_mesh(&g.geom, &c, &pr, &proj, 1);
             assert!(m
                 .vertices
                 .iter()
@@ -1179,7 +1209,7 @@ mod tests {
     #[test]
     fn base_colour_is_the_tone_lut_output() {
         let fr = mono_u16(8, 8, |x, y| (x * 900 + y * 3000) as u16);
-        let g = build_grid(&fr, [0, 0, 8, 8], 1);
+        let g = build_grid(&fr, [0, 0, 8, 8], 1, CellValue::Mean);
         let curve = Curve::from_points(&[[100.0, 0.0], [5000.0, 90.0], [20000.0, 255.0]]);
         let render = |palette: Option<crate::palette::Palette>| {
             let mut lut = crate::media::ToneLut::default();
@@ -1199,6 +1229,7 @@ mod tests {
                 palette.map(|p| p.table()),
                 HeightFrom::Raw,
                 (0.0, 1.0),
+                false,
             );
             let px = render(palette);
             for (i, col) in c.base.iter().enumerate() {
@@ -1211,7 +1242,7 @@ mod tests {
             }
         }
         // Display heights are the same levels.
-        let c = tone_cells(&g, curve, None, HeightFrom::Display, (0.0, 1.0));
+        let c = tone_cells(&g, curve, None, HeightFrom::Display, (0.0, 1.0), false);
         let px = render(None);
         for (i, h) in c.h.iter().enumerate() {
             assert!((h * 255.0 - px[i * 4] as f32).abs() <= 1.0);
@@ -1227,19 +1258,20 @@ mod tests {
             let (dx, dy) = (x as f32 - 30.0, y as f32 - 20.0);
             (1000.0 + 800.0 * (-(dx * dx + dy * dy) / 300.0).exp()) as u16
         });
-        let g = build_grid(&fr, [0, 0, 64, 48], 4);
+        let g = build_grid(&fr, [0, 0, 64, 48], 4, CellValue::Mean);
         let c = tone_cells(
             &g,
             Curve::linear(0.0, 2000.0),
             None,
             HeightFrom::Raw,
             fr.value_extent(),
+            false,
         );
         let rect = Rect::from_min_size(Pos2::new(50.0, 20.0), Vec2::new(500.0, 400.0));
         for (az, el) in [(35.0, 32.0), (120.0, 60.0), (210.0, 20.0), (300.0, 80.0)] {
             let mut cm = cam(az, el);
             cm.z = 0.2;
-            let proj = Projector::new(&cm, rect, g.geom.size);
+            let proj = Projector::new(&cm, rect, g.geom.size, false);
             let pr = project_grid(&g.geom, &c, &proj, az);
             for (x, y) in [(10, 10), (30, 20), (50, 40), (5, 40), (60, 3)] {
                 let [gx, gy] = g.geom.grid_of_pixel(x as f32, y as f32).unwrap();
@@ -1255,7 +1287,7 @@ mod tests {
     #[test]
     fn a_zone_grid_covers_only_the_zone() {
         let fr = Arc::new(mono_u16(40, 30, |x, _| x as u16));
-        let g = build_grid(&fr, [10, 5, 8, 6], 2);
+        let g = build_grid(&fr, [10, 5, 8, 6], 2, CellValue::Mean);
         assert_eq!(g.geom.dims, [4, 3]);
         assert_eq!(g.lum[0], 10.5); // mean of columns 10 and 11
         assert_eq!(g.geom.pixel(0.0, 0.0), [11, 6]);
@@ -1272,10 +1304,11 @@ mod tests {
             height: HeightFrom::Display,
             grid: GridSel::Fixed(16),
             region: RegionSel::Zone,
-            look: Look::Ridges,
+            cell: CellValue::Max,
+            centred: true,
             camera: Camera {
                 az: 210.5,
-                el: 60.0,
+                el: -60.0,
                 z: 1.25,
                 zoom: 2.0,
                 pan: Vec2::new(-12.0, 30.0),
@@ -1285,8 +1318,103 @@ mod tests {
         assert!(!tok.contains(':') && !tok.contains(' '), "{tok}");
         assert_eq!(SurfaceOpts::parse(&tok), (o, Some(7)));
         // Junk is ignored, not fatal.
-        assert_eq!(SurfaceOpts::parse("bogus,g5,wire").0.look, Look::Wire);
+        // Junk (and an older command's `wire` look) is ignored, not fatal.
+        assert_eq!(
+            SurfaceOpts::parse("bogus,g5,wire,min").0.cell,
+            CellValue::Min
+        );
+        // Under the surface only when centred.
+        assert_eq!(SurfaceOpts::parse("el-40").0.camera.el, EL_MIN);
+        assert_eq!(SurfaceOpts::parse("el-40,centred").0.camera.el, -40.0);
         assert_eq!(SurfaceOpts::parse("g5").0.grid, GridSel::Auto);
+    }
+
+    /// A lone hot (or cold) pixel is diluted to nothing by a 1/8 block mean,
+    /// but Max (Min) keeps its full height — and the probe, anywhere near that
+    /// grid point, reports the pixel itself.
+    #[test]
+    fn max_and_min_keep_a_single_pixel_anomaly() {
+        let fr = mono_u16(64, 40, |x, y| match (x, y) {
+            (21, 13) => 9000,
+            (50, 30) => 0,
+            _ => 1000,
+        });
+        let mean = build_grid(&fr, [0, 0, 64, 40], 8, CellValue::Mean);
+        let max = build_grid(&fr, [0, 0, 64, 40], 8, CellValue::Max);
+        let min = build_grid(&fr, [0, 0, 64, 40], 8, CellValue::Min);
+        let gw = max.geom.dims[0];
+        let (hot, cold) = (gw + 2, 3 * gw + 6); // blocks (2,1) and (6,3)
+        assert!(
+            mean.lum[hot] < 1200.0,
+            "the mean dilutes it: {}",
+            mean.lum[hot]
+        );
+        assert_eq!(max.lum[hot], 9000.0);
+        assert_eq!(min.lum[cold], 0.0);
+        assert_eq!(max.probe(2.3, 0.8).0, [21, 13]);
+        assert_eq!(min.probe(5.6, 3.2).0, [50, 30]);
+        assert_eq!(
+            max.probe(2.3, 0.8).1,
+            [2.0, 1.0],
+            "the dot snaps to the point"
+        );
+        let c = tone_cells(
+            &max,
+            Curve::linear(0.0, 9000.0),
+            None,
+            HeightFrom::Raw,
+            fr.value_extent(),
+            false,
+        );
+        assert_eq!(c.h[hot], 1.0);
+        // The footprint's mean counts every pixel, whatever the cell value.
+        assert_eq!(max.mean, mean.mean);
+        assert!(mean.at.is_none() && max.at.is_some());
+    }
+
+    /// Centred on the mean, values below it go negative on the same scale as
+    /// those above, the mean itself sits at 0 — and the surface can be picked
+    /// from below.
+    #[test]
+    fn a_centred_surface_goes_below_the_mean() {
+        let fr = mono_u16(32, 32, |x, y| match (x, y) {
+            (8, 8) => 500,
+            (24, 24) => 1300,
+            _ => 1000,
+        });
+        let g = build_grid(&fr, [0, 0, 32, 32], 1, CellValue::Mean);
+        let c = tone_cells(
+            &g,
+            Curve::linear(0.0, 2000.0),
+            None,
+            HeightFrom::Raw,
+            fr.value_extent(),
+            true,
+        );
+        let at = |x: usize, y: usize| c.h[y * 32 + x];
+        assert!(
+            (at(8, 8) + 1.0).abs() < 0.01,
+            "the farthest side is -1: {}",
+            at(8, 8)
+        );
+        assert!(at(24, 24) > 0.55 && at(24, 24) < 0.65, "{}", at(24, 24));
+        assert!(at(0, 0).abs() < 0.01);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
+        for el in [-30.0, -70.0, 40.0] {
+            let mut cm = cam(80.0, el);
+            cm.z = 0.1;
+            let proj = Projector::new(&cm, rect, g.geom.size, true);
+            let pr = project_grid(&g.geom, &c, &proj, cm.az);
+            // From below the pit faces the camera, from above the peak (the
+            // other one is hidden behind the sheet, as it should be).
+            let spike = if el < 0.0 { (8, 8) } else { (24, 24) };
+            for (x, y) in [spike, (3, 20)] {
+                let [gx, gy] = g.geom.grid_of_pixel(x as f32, y as f32).unwrap();
+                let sp = surface_point(&g.geom, &c, &proj, gx, gy).unwrap();
+                let [hx, hy] = pick(&pr, sp).expect("on the surface");
+                assert_eq!(g.geom.pixel(hx, hy), [x, y], "el {el}");
+            }
+        }
     }
 
     #[test]

@@ -54,6 +54,13 @@ impl SurfaceView {
         self.grid.as_ref().map(|(_, g)| g.geom)
     }
 
+    /// The probe at fractional grid coordinate `(gx, gy)`: the source pixel it
+    /// reports and the grid position its dot sits at (`Grid::probe` — under
+    /// Max / Min, the extreme pixel of the nearest point).
+    pub(super) fn probe(&self, gx: f32, gy: f32) -> Option<([usize; 2], [f32; 2])> {
+        self.grid.as_ref().map(|(_, g)| g.probe(gx, gy))
+    }
+
     /// Drop every cache (the source changed or closed).
     fn clear(&mut self) {
         self.grid = None;
@@ -186,7 +193,7 @@ impl CimApp {
             let opts = self.panes[i].compute.as_ref().unwrap().surface.opts;
             let region = self.surface_region(&opts, frame.size);
             let factor = opts.grid.factor(region[2], region[3]);
-            let grid_key = hash_of(|h| (frame.uid(), region, factor).hash(h));
+            let grid_key = hash_of(|h| (frame.uid(), region, factor, opts.cell as u8).hash(h));
 
             // Level 2's inputs: the source's tone exactly as its 2D pane draws.
             let src_vis = self.visual(src);
@@ -207,18 +214,25 @@ impl CimApp {
                 palette.map(|p| p.id()).hash(h);
                 (opts.height == sf::HeightFrom::Display).hash(h);
                 (extent.0.to_bits(), extent.1.to_bits()).hash(h);
+                opts.centred.hash(h);
             });
 
             let c = self.panes[i].compute.as_mut().unwrap();
             let sv = &mut c.surface;
             if sv.grid.as_ref().map(|g| g.0) != Some(grid_key) {
-                let g = crate::cpu::install(|| sf::build_grid(&frame, region, factor));
+                let g = crate::cpu::install(|| sf::build_grid(&frame, region, factor, opts.cell));
                 sv.grid = Some((grid_key, g));
             }
             if sv.cells.as_ref().map(|c| c.0) != Some(cells_key) {
                 let g = &sv.grid.as_ref().unwrap().1;
-                let cells =
-                    sf::tone_cells(g, curve, palette.map(|p| p.table()), opts.height, extent);
+                let cells = sf::tone_cells(
+                    g,
+                    curve,
+                    palette.map(|p| p.table()),
+                    opts.height,
+                    extent,
+                    opts.centred,
+                );
                 sv.cells = Some((cells_key, cells));
             }
             sv.shown = Some(f);
@@ -233,7 +247,7 @@ impl CimApp {
         let sv = &self.panes[idx].compute.as_ref()?.surface;
         let m = sv.mesh.as_ref()?;
         let [gx, gy] = sf::pick(&m.projected, pos)?;
-        let [x, y] = sv.geom()?.pixel(gx, gy);
+        let ([x, y], _) = sv.probe(gx, gy)?;
         Some(Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
     }
 }

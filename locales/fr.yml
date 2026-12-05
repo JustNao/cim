@@ -338,9 +338,13 @@ surface.grid_hint: "auto : 1/%{f}, %{w} × %{h} cellules"
 surface.region: Région
 surface.whole: Image entière
 surface.zone: Zone de statistiques
-surface.shaded: Ombré
-surface.wire: Filaire
-surface.ridges: Crêtes
+surface.cell: Cellule
+surface.cell_hover: "Ce que montre chaque point de la grille : la moyenne de son bloc, ou son pixel le plus haut / le plus bas (garde une anomalie d'un seul pixel quelle que soit la grille)"
+surface.mean: Moyenne
+surface.max: Max
+surface.min: Min
+surface.centre: Centrer sur la moyenne
+surface.centre_hover: Hauteurs depuis la moyenne (le plan de base) ; les valeurs inférieures passent dessous, et la vue peut passer sous la surface
 surface.reset: Réinitialiser
 surface.value: valeur
 surface.waiting: En attente de l'image source

@@ -154,7 +154,7 @@ src/
                  unit-tested: SurfaceOpts (+ its view-command token), the block-mean
                  Grid (auto_factor / CELL_CAP), tone_cells (heights + base colours
                  through the source's Curve), the orthographic Projector,
-                 back-to-front cell_order, build_mesh (Shaded / Wire / Ridges),
+                 back-to-front cell_order, build_mesh (shaded quads),
                  pick, drape (the stats zone over the surface).
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
@@ -2311,10 +2311,15 @@ over as `docs/design/surface-3d/` (not in the tree).
 - **State.** Every `Compute` carries a boxed `SurfaceView` (so the form keeps its
   Surface choices across mode switches): `opts: SurfaceOpts` (form + HUD + `Camera`),
   `pinned`, and three caches, each rebuilt only when its own key moves:
-  1. **grid** — `surface::build_grid`: per-block means of the frame (or the stats zone,
-     clipped; whole image when there is none) at the grid factor, NaN/±∞ left out of a
-     block (a block of nothing else is a hole), RGB as luminance (+ per-channel means
-     for colour). Key: frame `uid`, region, factor. `GridSel::Auto` = `auto_factor`:
+  1. **grid** — `surface::build_grid`: one value per block of the frame (or the stats
+     zone, clipped; whole image when there is none) at the grid factor, NaN/±∞ left out
+     of a block (a block of nothing else is a hole), RGB as luminance (+ per-channel
+     means for colour). The **cell value** (`CellValue`, form + HUD) picks it: **Mean**,
+     or **Max** / **Min** — the block's extreme pixel (its colour too), so a
+     single-pixel anomaly keeps its full height at any grid factor instead of being
+     diluted factor²-fold; the grid then records each point's extreme pixel (`at`) and
+     the probe snaps to it (`Grid::probe`). `Grid::mean` is the footprint's luminance
+     mean (for centring). Key: frame `uid`, region, factor, cell value. `GridSel::Auto` = `auto_factor`:
      the smallest power of two keeping ≤ `CELL_CAP` (80 k) points.
   2. **cells** — `surface::tone_cells`: per-point height `0..=1` and base colour. The
      colour is the **source pane's own tone** — `tone_curve(src, frame)` (Share clip,
@@ -2322,12 +2327,15 @@ over as `docs/design/surface-3d/` (not in the tree).
      the very map the 2D `ToneLut` tabulates, and the palette under Colormap — so a
      point is the gray the 2D pane shows. Raw heights normalise to the frame's
      `value_extent` (the media's `resident_extent` under Global statistics); a flat
-     extent is a flat plane at 0. Key: grid key, curve, palette, height mode, extent.
+     extent is a flat plane at 0. **Centre on mean** (HUD) instead measures heights from
+     the footprint mean, `−1..=1` over the larger of its distances to the extent's ends,
+     so values below the mean go below the base plane. Key: grid key, curve, palette,
+     height mode, extent, centred.
      (An operator tone — LUT_ALPHA / Boost — is spatial, so the surface shows its
      linear window instead.)
   3. **mesh** (`MeshCache`, built at draw time when the rect is known) — the projected
      points, the `Projector` and one `epaint::Mesh` behind an `Arc` (re-added each frame
-     for free). Key: cells key, camera, look, plot rect, drag stride.
+     for free). Key: cells key, camera, centred, plot rect, drag stride.
   `drive_surfaces` (end of `refresh_auto_compute`, before `refresh_textures`) refreshes
   levels 1–2 for every armed, computed Surface pane from `surface_frame` — the source's
   `frame_disp` when following (the rule Add/Sub read with), else the pinned frame. A
@@ -2344,39 +2352,42 @@ over as `docs/design/surface-3d/` (not in the tree).
   only hide cells behind it along both axes (`cell_order`; the test checks it against
   an explicit depth sort in every quadrant). The fit reads only the footprint's
   half-diagonal and the elevation — never the azimuth — so turning never resizes it.
-  Looks (`build_mesh`): **Shaded** — 4 vertices per cell, the base colours times flat
-  Lambert `0.4 + 0.6·max(0, n·l)` with a light fixed in the view at the upper-left;
-  **Wire** — each cell filled with the pane background and its edges on a thinned
-  lattice (≤ 64 lines a side, `line_step`) stroked as thin quads, so hidden lines stay
-  hidden and the whole thing is still one mesh in painter's order; **Ridges** — profiles
-  across the view direction (rows or columns, whichever is more face-on), back to front,
-  each filling down to the base with the background before its line. Holes are not
-  drawn. **Drag budget**: while a drag's frames run over 40 ms the mesh drops to every
-  n-th point (≈20 k), restored on release (`SurfaceView::coarse`).
+  The order holds from below too (negative elevation: the horizontal view direction is
+  the same). `build_mesh`: 4 vertices per cell, the base colours times flat Lambert
+  `0.4 + 0.6·max(0, n·l)` with a light fixed in the view at the upper-left, the normal
+  turned toward the viewer (so the underside is lit from below). Holes are not drawn.
+  Centred, the `Projector` fits the height range `h_min..1` (`h_min` = −1). (The
+  earlier Wire / Ridges looks were dropped; their token words are ignored.)
+  **Drag budget**: while an **orbit**'s frames run over 40 ms the mesh drops to every
+  n-th point (≈20 k), restored on release (`SurfaceView::coarse`). A pan never does:
+  it only moves the projection origin, the same full mesh slides.
 - **Pane** (`draw_surface_pane`, the Surface branch at the top of `draw_pane`):
-  background `#0e0e0e`; base plate (z = 0) under the surface, its two front edges over
-  it; the value axis at the far corner (ticks 25/50/75/100 %, no labels); `x · 2 560 px`
+  background `#0e0e0e`; base plate (z = 0) under the surface — an outline only when
+  centred, as the surface crosses it — its two front edges over it; the value axis at
+  the far corner over the height range (ticks by quarters, no labels); `x · 2 560 px`
   / `y · 1 706 px` monospace labels on the front edges; the stats zone **draped** over
   the surface in its cyan (`surface::drape`); the **orbit indicator** (top-right,
-  read-only axes + `az · el`); the **HUD** (bottom-left `Area`: Shaded / Wire / Ridges,
-  Z slider + readout, grid 1/4 / 1/8 / 1/16, Reset — just Reset below 360 pt, where the
+  read-only axes + `az · el`); the **HUD** (bottom-left `Area`: Z slider + readout,
+  grid 1/4 / 1/8 / 1/16, Mean / Max / Min, *Centre on mean*, Reset — just Reset below 360 pt, where the
   indicator goes too). Header: `Surface · <source>` + `frame k/n`; footer: the
   **source's** size and value under the cursor.
 - **Probe = shared cursor.** `hover_img_pos` answers for a Surface pane with
   `surface_hover`: `surface::pick` walks the last-painted cells front to back (reverse
   painter's order), each as the two triangles the mesh draws, and the barycentric hit
-  maps back to the source pixel (`Geom::pixel`). So hovering the surface drives the red
+  maps back to the source pixel (`Grid::probe`: `Geom::pixel`, or under Max / Min the
+  nearest point's extreme pixel, the probe dot snapping to that point). So hovering the surface drives the red
   cursor dot in every 2D pane, and the probe (dot, stem, `x · y` / `value` readout) sits
   exactly on the painted surface (`height_at` interpolates on the same triangles).
   Hovering a 2D pane shows the cursor's pixel on the surface the other way round.
-- **Input.** Drag orbits (azimuth wraps, elevation 5°–89°), Shift-drag pans, the wheel
+- **Input.** Drag orbits (azimuth wraps, elevation 5°–89°, or −89°–89° when centred —
+  the camera can go under the surface; turning centring off lifts it back to 5°), Shift-drag pans, the wheel
   zooms about the pane centre, double-click off the surface (or Reset) → az 35°, el 32°,
   Z ×0.55, fitted. Ctrl-drag still reorders and Ctrl+wheel still steps the frame. The
   2D pan/zoom sync does not apply.
 - **View command.** `compute:surface:<src>[:<opts>]`, `<opts>` the comma-separated
-  non-default words of `SurfaceOpts::token` (`wire`/`ridges`, `lut`, `g4`/`g8`/`g16`,
+  non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `lut`, `g4`/`g8`/`g16`,
   `zone`, `fr<N>` = not following, pinned at frame N, and the camera's `az`/`el`/`z`/
-  `zm`/`px`/`py`). Unknown words are ignored on replay.
+  `zm`/`px`/`py`). Unknown words (the old `wire`/`ridges` too) are ignored on replay.
 - **Not done:** the export does not rasterise a Surface pane (it composites the
   pane's placeholder still); no "camera linked" sync between Surface panes yet.
 

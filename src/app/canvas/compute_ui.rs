@@ -214,14 +214,14 @@ fn compute_config_rows(
 }
 
 /// The Surface options of the form (one row each): follow playback, height
-/// source, grid (with what Auto resolves to for the chosen source) and region.
-/// The look and the camera are the result's HUD's.
+/// source, grid (with what Auto resolves to for the chosen source), cell value
+/// and region. Centring and the camera are the result's HUD's.
 fn surface_rows(
     ui: &mut egui::Ui,
     opts: &mut crate::surface::SurfaceOpts,
     src_size: Option<[usize; 2]>,
 ) {
-    use crate::surface::{grid_dims, GridSel, HeightFrom, RegionSel, FACTORS};
+    use crate::surface::{grid_dims, CellValue, GridSel, HeightFrom, RegionSel, FACTORS};
     ui.horizontal(|ui| {
         ui.label(t!("surface.frame_row"));
         ui.checkbox(&mut opts.follow, t!("surface.follow"));
@@ -244,6 +244,13 @@ fn surface_rows(
         let hint = t!("surface.grid_hint", f = f, w = gw, h = gh);
         ui.label(egui::RichText::new(hint).monospace().weak().small());
     }
+    ui.horizontal(|ui| {
+        ui.label(t!("surface.cell"));
+        for v in CellValue::ALL {
+            ui.selectable_value(&mut opts.cell, v, t!(v.label_key()))
+                .on_hover_text(t!("surface.cell_hover"));
+        }
+    });
     ui.horizontal(|ui| {
         ui.label(t!("surface.region"));
         ui.selectable_value(&mut opts.region, RegionSel::Whole, t!("surface.whole"));

@@ -1584,7 +1584,7 @@ mod tests {
             }
         ));
         // A Surface pane: one source, its options in a third segment.
-        let (inputs, _) = run("a.tif compute:surface:0 compute:surface:0:wire,g8,fr3");
+        let (inputs, _) = run("a.tif compute:surface:0 compute:surface:0:max,g8,fr3");
         assert!(matches!(
             inputs[1],
             Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some((o, None)) }
@@ -1595,7 +1595,7 @@ mod tests {
                 surface: Some((o, pin)),
                 ..
             } => {
-                assert_eq!(o.look, crate::surface::Look::Wire);
+                assert_eq!(o.cell, crate::surface::CellValue::Max);
                 assert_eq!(o.grid, crate::surface::GridSel::Fixed(8));
                 assert!(!o.follow);
                 assert_eq!(*pin, Some(3));

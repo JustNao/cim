@@ -1,9 +1,10 @@
 //! A computed **Surface** pane (§9 "Surface"): the source frame as a lit 3D
 //! height field, painted from the cached mesh (`app/surface.rs`), with its
 //! base plate, value axis, axis labels, the stats zone draped over it, the
-//! hover probe, the orbit indicator and the floating HUD (look, Z, grid,
-//! reset). Input: drag orbits, Shift-drag pans, the wheel zooms about the pane
-//! centre, a double-click off the surface resets the view; Ctrl-drag still
+//! hover probe, the orbit indicator and the floating HUD (Z, grid, cell value,
+//! centre on mean, reset). Input: drag orbits (under the surface too when it
+//! is centred), Shift-drag pans, the wheel zooms about the pane centre, a
+//! double-click off the surface resets the view; Ctrl-drag still
 //! reorders the pane and Ctrl+wheel still steps the frame, as on every pane.
 
 use std::hash::{Hash, Hasher};
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use crate::app::surface::MeshCache;
 use crate::app::*;
-use crate::surface::{self as sf, GridSel, Look};
+use crate::surface::{self as sf, CellValue, GridSel};
 
 /// The pane's background (darker than an image pane's, so the lit surface
 /// stands out).
@@ -104,12 +105,12 @@ impl CimApp {
         if dragging {
             let d = resp.drag_delta();
             if shift {
-                cam.pan += d;
+                cam.pan += d; // a pan only slides the picture: never coarse
             } else {
-                cam.orbit(d);
-            }
-            if ctx.input(|i| i.unstable_dt) > DRAG_BUDGET {
-                coarse = true;
+                cam.orbit(d, opts.centred);
+                if ctx.input(|i| i.unstable_dt) > DRAG_BUDGET {
+                    coarse = true;
+                }
             }
         } else {
             coarse = false; // released: the full grid again
@@ -119,7 +120,7 @@ impl CimApp {
         }
 
         // ---- the mesh (rebuilt only when its key moves) ---------------------
-        let have = self.surface_mesh(idx, plot, &cam, opts.look, coarse && dragging);
+        let have = self.surface_mesh(idx, plot, &cam, opts.centred, coarse && dragging);
 
         // Double-click on the background (off the surface) resets the view.
         if resp.double_clicked()
@@ -159,6 +160,8 @@ impl CimApp {
             ) {
                 ctx.request_repaint(); // a new grid is built next update
             }
+            // Leaving the centred view brings the camera back above.
+            cam.el = cam.el.max(sf::el_min(opts.centred));
         }
         opts.camera = cam;
         {
@@ -177,15 +180,15 @@ impl CimApp {
         self.panes[idx].compute.as_ref()?.surface.mesh.as_ref()
     }
 
-    /// Make pane `idx`'s mesh current for `cam` / `look` in `plot` (cache level
-    /// 3): rebuilt only when the cells, the camera, the look, the rect or the
+    /// Make pane `idx`'s mesh current for `cam` in `plot` (cache level 3):
+    /// rebuilt only when the cells, the camera, centring, the rect or the
     /// drag fallback changed. `false` while there are no cells yet.
     fn surface_mesh(
         &mut self,
         idx: usize,
         plot: Rect,
         cam: &sf::Camera,
-        look: Look,
+        centred: bool,
         coarse: bool,
     ) -> bool {
         let sv = &mut self.panes[idx].compute.as_mut().unwrap().surface;
@@ -210,13 +213,13 @@ impl CimApp {
             for v in [plot.min.x, plot.min.y, plot.max.x, plot.max.y] {
                 v.to_bits().hash(&mut h);
             }
-            (look as u8, stride).hash(&mut h);
+            (centred, stride).hash(&mut h);
             h.finish()
         };
         if sv.mesh.as_ref().map(|m| m.key) != Some(key) {
-            let proj = sf::Projector::new(cam, plot, geom.size);
+            let proj = sf::Projector::new(cam, plot, geom.size, centred);
             let projected = sf::project_grid(&geom, cells, &proj, cam.az);
-            let mesh = sf::build_mesh(look, &geom, cells, &projected, &proj, stride, SURFACE_BG);
+            let mesh = sf::build_mesh(&geom, cells, &projected, &proj, stride);
             sv.mesh = Some(MeshCache {
                 key,
                 mesh: Arc::new(mesh),
@@ -251,19 +254,31 @@ impl CimApp {
             .unwrap();
         let clip = painter.with_clip_rect(plot.expand(4.0).intersect(painter.clip_rect()));
 
+        // The plate is the z = 0 plane: the minimum, or — centred — the mean,
+        // which the surface crosses; then it is an outline only, as a fill
+        // would hide what lies below it.
+        let fill = if proj.h_min < 0.0 {
+            Color32::TRANSPARENT
+        } else {
+            PLATE_FILL
+        };
         clip.add(egui::Shape::convex_polygon(
             base.clone(),
-            PLATE_FILL,
+            fill,
             Stroke::new(1.0, PLATE_EDGE),
         ));
-        // The value axis at the far corner, behind everything: 0 → full
-        // height, ticks at 25 / 50 / 75 / 100 %.
+        // The value axis at the far corner, behind everything, over the whole
+        // height range (0 → 100 %, or −100 → 100 % centred), ticked by quarters.
         let [fx, fy] = corners[far];
-        let foot = base[far];
-        let top = proj.project(fx, fy, proj.zw);
-        clip.line_segment([foot, top], Stroke::new(1.0, AXIS));
-        for q in [0.25, 0.5, 0.75, 1.0] {
-            let p = proj.project(fx, fy, proj.zw * q);
+        let (lo, hi) = (proj.h_min * proj.zw, proj.zw);
+        clip.line_segment(
+            [proj.project(fx, fy, lo), proj.project(fx, fy, hi)],
+            Stroke::new(1.0, AXIS),
+        );
+        let ticks = if proj.h_min < 0.0 { 8 } else { 4 };
+        for k in 1..=ticks {
+            let z = lo + (hi - lo) * k as f32 / ticks as f32;
+            let p = proj.project(fx, fy, z);
             clip.line_segment([p, p + Vec2::new(14.0, 5.0)], Stroke::new(1.0, AXIS));
         }
 
@@ -338,10 +353,13 @@ impl CimApp {
             let Some([gx, gy]) = sf::pick(&m.projected, pos) else {
                 return;
             };
+            // Under Max / Min the probe snaps to the point's extreme pixel.
+            let Some(([x, y], [gx, gy])) = sv.probe(gx, gy) else {
+                return;
+            };
             let Some(sp) = sf::surface_point(&geom, cells, &m.proj, gx, gy) else {
                 return;
             };
-            let [x, y] = geom.pixel(gx, gy);
             stem(sp);
             painter.circle_filled(sp, 3.0, white);
             let value = self
@@ -445,9 +463,10 @@ fn orbit_indicator(
     );
 }
 
-/// The floating HUD (bottom-left): `Shaded | Wire | Ridges`, the Z slider and
-/// readout, the grid factor and Reset — just Reset in a narrow pane. Returns
-/// whether the grid changed (the next update rebuilds it).
+/// The floating HUD (bottom-left): the Z slider and readout, the grid factor,
+/// the cell value (`Mean | Max | Min`), *Centre on mean* and Reset — just
+/// Reset in a narrow pane. Returns whether the grid or cells changed (the
+/// next update rebuilds them).
 #[allow(clippy::too_many_arguments)]
 fn hud(
     ctx: &egui::Context,
@@ -482,10 +501,6 @@ fn hud(
                         };
                         if !narrow {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            for look in Look::ALL {
-                                ui.selectable_value(&mut opts.look, look, t!(look.label_key()));
-                            }
-                            sep(ui);
                             ui.label("Z");
                             ui.spacing_mut().slider_width = 90.0;
                             ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
@@ -498,6 +513,22 @@ fn hud(
                                     opts.grid = GridSel::Fixed(f);
                                     grid_changed = true;
                                 }
+                            }
+                            sep(ui);
+                            for v in CellValue::ALL {
+                                let r = ui.selectable_value(&mut opts.cell, v, t!(v.label_key()));
+                                if r.changed() {
+                                    grid_changed = true;
+                                }
+                            }
+                            sep(ui);
+                            if ui
+                                .selectable_label(opts.centred, t!("surface.centre"))
+                                .on_hover_text(t!("surface.centre_hover"))
+                                .clicked()
+                            {
+                                opts.centred = !opts.centred;
+                                grid_changed = true;
                             }
                             sep(ui);
                         }

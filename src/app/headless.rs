@@ -468,7 +468,7 @@ mod tests {
         let dir = testutil::fixture_dir("surface");
         let tif = dir.join("stack.tif");
         testutil::write_multipage_tiff_u16(&tif, &[[32, 16]; 4]);
-        let opts = SurfaceOpts::parse("wire,g4,az120");
+        let opts = SurfaceOpts::parse("max,centred,g4,az120");
         let inputs = vec![
             cli::Input::Single(tif),
             cli::Input::Compute {
@@ -529,7 +529,10 @@ mod tests {
 
         // The view command carries the options back.
         let cmd = app.view_command();
-        assert!(cmd.contains("compute:surface:0:wire,g4,az120"), "{cmd}");
+        assert!(
+            cmd.contains("compute:surface:0:max,centred,g4,az120"),
+            "{cmd}"
+        );
         let args = cli::split_command(&cmd).into_iter().skip(1).collect();
         let cli::Cli::Run { inputs, .. } = cli::parse(args) else {
             panic!("the command parses: {cmd}");

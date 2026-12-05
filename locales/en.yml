@@ -328,9 +328,13 @@ surface.grid_hint: "auto: 1/%{f}, %{w} × %{h} cells"
 surface.region: Region
 surface.whole: Whole image
 surface.zone: Stats zone
-surface.shaded: Shaded
-surface.wire: Wire
-surface.ridges: Ridges
+surface.cell: Cell
+surface.cell_hover: "What each grid point shows: its block's mean, or its highest / lowest pixel (keeps a single-pixel anomaly at any grid size)"
+surface.mean: Mean
+surface.max: Max
+surface.min: Min
+surface.centre: Centre on mean
+surface.centre_hover: Heights from the mean (the base plane); lower values go below it, and the view can go under the surface
 surface.reset: Reset
 surface.value: value
 surface.waiting: Waiting for the source frame
