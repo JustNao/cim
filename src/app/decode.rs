@@ -662,7 +662,7 @@ impl CimApp {
                 self.work.uploads.pop_front();
                 continue;
             }
-            let bytes = d.image.size[0] * d.image.size[1] * 4;
+            let bytes = d.image.resolution()[0] * d.image.resolution()[1] * 4;
             if self.uploaded_now > 0 && self.uploaded_now + bytes > budget {
                 break;
             }
@@ -704,7 +704,7 @@ impl CimApp {
         // can only differ if the limit shrank mid-flight; drop it rather than
         // assert inside the upload, and the next update re-plans.
         let side = max_side(ctx);
-        if d.image.size[0] > side || d.image.size[1] > side {
+        if d.image.resolution()[0] > side || d.image.resolution()[1] > side {
             return;
         }
         self.upload_region(ctx, key, d.image);
@@ -1406,10 +1406,7 @@ impl CimApp {
                 self.metrics.lut.record(t.elapsed());
             }
             let t = debug.then(std::time::Instant::now);
-            let img = ColorImage {
-                size: region.out,
-                pixels,
-            };
+            let img = ColorImage::new(region.out, pixels);
             self.uploaded_now += region.texels() * 4;
             let name = format!("m{}", self.panes[idx].id);
             let native = frame.size; // `region.out` above is the decimated texel count
@@ -1434,12 +1431,12 @@ impl CimApp {
         // A frame that outgrew the backend between the request and its landing
         // is dropped here rather than uploaded (see `stage`).
         let max_side = max_side(ctx);
-        if d.image.size[0] > max_side || d.image.size[1] > max_side {
-            self.panes[idx].tex_error = Some(too_large_msg(d.image.size, max_side));
+        if d.image.resolution()[0] > max_side || d.image.resolution()[1] > max_side {
+            self.panes[idx].tex_error = Some(too_large_msg(d.image.resolution(), max_side));
             return;
         }
         let t = crate::debug::enabled().then(std::time::Instant::now);
-        self.uploaded_now += d.image.size[0] * d.image.size[1] * 4;
+        self.uploaded_now += d.image.resolution()[0] * d.image.resolution()[1] * 4;
         let name = format!("m{}", self.panes[idx].id);
         let clock = self.clock;
         let tex = &mut self.panes[idx].tex;
@@ -1927,7 +1924,7 @@ enum Staged {
 /// write, and the paint after an update that uploaded a mere 2.3 MiB took ~10 ms
 /// against ~4 ms after none. A size change still re-specifies it.
 pub(super) fn write_texture(handle: &mut TextureHandle, img: ColorImage, opts: TextureOptions) {
-    if handle.size() == img.size {
+    if handle.resolution() == img.resolution() {
         handle.set_partial([0, 0], img, opts);
     } else {
         handle.set(img, opts);
@@ -1985,19 +1982,27 @@ mod tests {
     #[test]
     fn a_same_size_write_updates_the_texture_in_place() {
         let ctx = egui::Context::default();
-        let img = |w, h| egui::ColorImage::new([w, h], egui::Color32::WHITE);
+        let img = |w, h| egui::ColorImage::filled([w, h], egui::Color32::WHITE);
         let opts = egui::TextureOptions::NEAREST;
         let mut h = ctx.load_texture("t", img(4, 3), opts);
-        let deltas = |ctx: &egui::Context| ctx.tex_manager().write().take_delta().set;
+        let deltas = |ctx: &egui::Context| {
+            let mut d = ctx.tex_manager().write().take_delta();
+            d.free.clear();
+            std::mem::take(&mut d.set)
+        };
         deltas(&ctx);
         write_texture(&mut h, img(4, 3), opts);
         let d = deltas(&ctx);
         assert_eq!(d.len(), 1);
-        assert_eq!(d[0].1.pos, Some([0, 0]), "re-specified instead of updated");
+        assert_eq!(
+            d.values().next().unwrap()[0].pos,
+            Some([0, 0]),
+            "re-specified instead of updated"
+        );
         write_texture(&mut h, img(5, 3), opts);
         let d = deltas(&ctx);
-        assert_eq!(d[0].1.pos, None);
-        assert_eq!(h.size(), [5, 3]);
+        assert_eq!(d.values().next().unwrap()[0].pos, None);
+        assert_eq!(h.resolution(), [5, 3]);
     }
 
     /// An operator pane whose `roi_plan` declined must fall back to the classic

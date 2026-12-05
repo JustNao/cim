@@ -48,11 +48,15 @@ impl CimApp {
             // all so a level can be typed straight over, committed on Enter /
             // focus loss about the view centre. Mirrors the live zoom otherwise.
             let field = egui::TextEdit::singleline(&mut self.zoom_edit)
-                .id(egui::Id::new("toolbar_zoom"))
+                .id(egui::Id::unique("toolbar_zoom"))
                 .desired_width(48.0)
-                .horizontal_align(egui::Align::Center);
+                .align(egui::Align2::CENTER_CENTER);
             let mut out = field.show(ui);
-            let resp = out.response.on_hover_text(t!("toolbar.zoom_hover"));
+            let resp = out
+                .response
+                .response
+                .clone()
+                .on_hover_text(t!("toolbar.zoom_hover"));
             if resp.gained_focus() {
                 let end = self.zoom_edit.chars().count();
                 out.state
@@ -380,7 +384,7 @@ impl CimApp {
                 // intermediate frames drawn) via `pending_seek`/`drive_seek`.
                 let field = egui::TextEdit::singleline(&mut self.frame_edit)
                     .desired_width(52.0)
-                    .horizontal_align(egui::Align::Max)
+                    .align(egui::Align2::RIGHT_CENTER)
                     .font(egui::TextStyle::Monospace);
                 let resp = ui.add(field);
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -791,7 +795,7 @@ impl CimApp {
         let mut rows: Vec<(usize, egui::Rangef)> = Vec::new();
         let mut do_move: Option<(usize, usize)> = None;
 
-        egui::Window::new(format!("☰ {}", t!("manager.title")))
+        egui::Window::new(t!("manager.title"))
             .default_pos(window_pos(ctx, 560.0))
             // Width stays user-resizable, but let the height auto-size so the
             // window grows to include every media row (the inner ScrollArea only
@@ -807,7 +811,7 @@ impl CimApp {
                 // Cap at ~the screen height so an auto-sizing window doesn't grow
                 // off-screen; below that the ScrollArea shrinks to content so every
                 // row shows without scrolling.
-                let max_h = ctx.screen_rect().height() * 0.85;
+                let max_h = ctx.content_rect().height() * 0.85;
                 // A solid (not floating) bar: once the list overflows it takes
                 // its own strip instead of covering the rows' close "✖" column.
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
@@ -929,7 +933,7 @@ impl CimApp {
                                         if ui
                                             .add_enabled(
                                                 any_other,
-                                                egui::SelectableLabel::new(
+                                                egui::Button::selectable(
                                                     all_scale,
                                                     t!("manager.scale"),
                                                 ),
@@ -949,7 +953,7 @@ impl CimApp {
                                         }
                                     });
                                     if ui
-                                        .small_button("⟳")
+                                        .small_button(t!("manager.reload"))
                                         .on_hover_text(self.hover_for(
                                             Action::ReloadAll,
                                             &t!("manager.reload_all_hover"),
@@ -1074,7 +1078,7 @@ impl CimApp {
                                         if ui
                                             .add_enabled(
                                                 !is_control,
-                                                egui::SelectableLabel::new(
+                                                egui::Button::selectable(
                                                     scale_on,
                                                     t!("manager.scale"),
                                                 ),
@@ -1207,7 +1211,7 @@ impl CimApp {
 
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
-        egui::Window::new(format!("⚙ {}", t!("settings.title")))
+        egui::Window::new(t!("settings.title"))
             .default_pos(window_pos(ctx, 240.0))
             .resizable(true)
             // Start narrow and let the content widen it, like the Export panel:
@@ -1382,32 +1386,28 @@ impl CimApp {
                             .desired_width(f32::INFINITY),
                     );
                 });
-                // Live found/not-found indicator for the operator libraries: green
-                // ✔ all present, orange ✔ some, red ✖ none. A pure filesystem
+                // Live found/not-found indicator for the operator libraries, by colour:
+                // green all present, orange some, red none. A pure filesystem
                 // check on the configured folder — it doesn't load anything.
                 let dir = super::cpp_lib_dir(&self.config);
                 let found = crate::imageproc::libs_present(dir.as_deref());
                 ui.horizontal(|ui| {
-                    let (icon, color, msg) = if found.all() {
+                    let (color, msg) = if found.all() {
                         (
-                            "✔",
                             Color32::from_rgb(120, 210, 120),
                             t!("settings.libs_all").into_owned(),
                         )
                     } else if found.none() {
                         (
-                            "✖",
                             Color32::from_rgb(230, 120, 120),
                             t!("settings.libs_none").into_owned(),
                         )
                     } else {
                         (
-                            "✔",
                             Color32::from_rgb(240, 180, 90),
                             t!("settings.libs_some", libs = found.names()).into_owned(),
                         )
                     };
-                    ui.colored_label(color, egui::RichText::new(icon).strong());
                     ui.colored_label(color, msg);
                 });
 

@@ -286,7 +286,7 @@ impl CimApp {
         // (the crop itself is a right-drag, handled in `region_overlay`).
         // Ctrl-drag reorder, click-to-focus and the right-drag stats region are
         // suppressed during crop selection (the right button drives the crop).
-        let resp = ui.interact(img_area, Id::new(("pane", idx)), Sense::click_and_drag());
+        let resp = ui.interact(img_area, Id::unique(("pane", idx)), Sense::click_and_drag());
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let alt = ctx.input(|i| i.modifiers.alt);
         // The header and footer bars float over the cell's top/bottom strips —
@@ -482,8 +482,12 @@ impl CimApp {
             // Inset by a full stroke width so the outline sits clear of the cell
             // edges (and the screen edge for the outermost panes).
             let border = cell.shrink(bw);
-            ui.painter()
-                .rect_stroke(border, 0.0, Stroke::new(bw, color));
+            ui.painter().rect_stroke(
+                border,
+                0.0,
+                Stroke::new(bw, color),
+                egui::StrokeKind::Middle,
+            );
         }
     }
     // ---- compute pane controls -------------------------------------------

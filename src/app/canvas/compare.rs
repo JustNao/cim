@@ -98,7 +98,7 @@ pub(in crate::app) fn media_table(
 }
 
 fn table_hover_id(ui: &egui::Ui) -> Id {
-    ui.id().with("cim_media_table_hover")
+    ui.scope_id().with("cim_media_table_hover")
 }
 
 /// The media whose row of this window's [`media_table`] the pointer is on
@@ -147,7 +147,7 @@ fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> 
         egui::TextFormat::simple(FontId::proportional(12.0), TABLE_TEXT),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
-    let galley = ui.fonts(|f| f.layout_job(job));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
     p.galley(
         Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
         galley,
@@ -217,7 +217,7 @@ pub(in crate::app) fn draw_line_plot(
 
     // The values' column: as wide as its widest label, so none is cut.
     let label_w =
-        |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), MUTED).size().x);
+        |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), MUTED).size().x);
     let mut y_labels_w = yt
         .values
         .iter()

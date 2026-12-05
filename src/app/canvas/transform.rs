@@ -231,6 +231,7 @@ pub(super) fn dim_outside(painter: &egui::Painter, area: Rect, r: Rect) {
         r,
         0.0,
         Stroke::new(2.0_f32, Color32::from_rgb(240, 200, 80)),
+        egui::StrokeKind::Middle,
     );
 }
 

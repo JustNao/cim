@@ -36,7 +36,7 @@
   generic. CI has none, so its artifacts are generic.
 - **CI:** `.github/workflows/build.yml` builds Windows + Linux (glibc 2.28 via
   Debian buster) release artifacts on `v*` tags.
-- **Deps (`Cargo.toml`):** `eframe` 0.29, `image` 0.25 (only the `png`/`jpeg`/`bmp`/`webp`
+- **Deps (`Cargo.toml`):** `eframe` 0.38 (glow + wgpu, default features off — see the comments there), `wgpu` 30, `image` 0.25 (only the `png`/`jpeg`/`bmp`/`webp`
   features — TIFF and JPEG 2000 have their own decoders), `tiff` 0.11, `rfd` 0.14,
   `serde`/`serde_json`, `directories` 5, `anyhow`, `libloading` 0.8 (runtime load
   of the optional proprietary C++ operators — **no** C++ compiler needed to build
@@ -45,7 +45,7 @@
   **`ffprobe`/`ffmpeg`** the same way (§3). `hayro-jpeg2000` 0.4 decodes JPEG 2000
   in-process (§3) — pure Rust, no transitive deps, so no C toolchain is needed.
 - **Embedded assets** (`assets/`, baked in via `include_bytes!`): `icon.png` (window
-  icon) and `cimicons.ttf` (a Braille-block subset of DejaVu Sans, registered in
+  icon) and `cimicons.ttf` (a subset of DejaVu Sans — the Braille block and `⚙` U+2699 — registered in
   `new` as a **fallback** font so glyphs the bundled faces lack — e.g. the `⠿`
   drag-handle grip — render instead of tofu).
 - **Translations** (`locales/en.yml`, `locales/fr.yml`) are baked in by the
@@ -1228,7 +1228,7 @@ Transformations panel, and DETAILS_ENHANCED one under the Details toggle while i
 click), and the **⚙** right of it opens a panel docked to its right (one panel, open for
 the tone operator or for Details — `OpPanel.open: Option<PanelFor>`; `PanelFor::Tone`
 follows a LUT_ALPHA ↔ Boost switch) (`util::dock_beside`, shared with the export
-preview): a preset dropdown — the library's, then the user's own with ✏ rename / 🗑 delete,
+preview): a preset dropdown — the library's, then the user's own with Rename / Delete buttons,
 plus Save as / Reset — and every parameter below it. The pane's choice is
 `ToneOptions::op_params` (`OpParamSel`, one selection per operator — a pane runs a tone
 operator and Details together — so it rides the Visualization sync); `None` per
@@ -1786,7 +1786,7 @@ used as typed.
 **Wheel:** over a pane the wheel **zooms** (about the cursor), but with **Ctrl held it
 scrubs the sequence** a frame at a time (up = next, down = previous) — routed through
 `apply_action(NextFrame/PrevFrame)`, so it steps the shared timeline exactly like the
-next/prev-frame keys (same frontier-hold / wrap-at-end). Reads `raw_scroll_delta` (always
+next/prev-frame keys (same frontier-hold / wrap-at-end). Reads the raw wheel events (`util::raw_scroll`, always
 populated even under Ctrl); egui's own Ctrl-scroll UI-zoom is never applied (the app pins
 `zoom_factor` to `config.ui_scale` each frame). Works in Grid/Single and both A/B sides.
 
@@ -2281,7 +2281,7 @@ timeline (synced, or pinned to which frame) — **not** the shown frame: moving 
 timeline only computes more of the existing sequence, while a changed signature rebuilds
 it from scratch. A reduction reading a generated sequence that is still `filling` waits
 (`waits_on_fill`) rather than re-reducing a growing stack every update.
-Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's ⟳ recompute.
+Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute.
 
 **No black flash on recompute.** `recompute_pane` swaps in the new result media but
 does **not** null `tex`; instead it bumps a per-pane data generation
@@ -2589,7 +2589,7 @@ reads the right pixels. Any still is additionally `crop_to_content`-trimmed, and
   `--export` and runs `app::headless::run` **instead of a window**: `CimApp` is
   built on a bare `egui::Context` (`with_context` — `new` only adds the GPU state
   and the startup cloak), chrome hidden so `last_area` is the canvas, and driven
-  through the same `CimApp::frame` the window's `update` calls — open, discover the
+  through the same `CimApp::frame` the window's `App::ui` calls — open, discover the
   range (`load_offsets`), settle (`headless_settled`: no seek, pools idle, every
   exported pane's shown frame resident), then `start_export` inside a pass (labels
   need the pass's fonts). `headless` also stops config autosave and auto-confirms

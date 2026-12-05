@@ -10,7 +10,21 @@ description = "Compare Images & Sequences — lossless side-by-side viewer for i
 # default and the only backend a CPU-mode or GPU-less machine ever touches, while
 # GPU mode takes **wgpu** so the tone map can write straight into a texture egui
 # samples — no readback, no re-upload (see src/gpu).
-eframe = { version = "0.29", default-features = true, features = ["wgpu"] }
+#
+# Default features are off because eframe's `wgpu` feature takes wgpu's *default*
+# backends (DX12, Metal, WebGPU …); `wgpu_no_default_features` lets the direct
+# `wgpu` dependency below pick them instead. The rest is the default set minus
+# `system_fonts` (cim bundles its fonts; that feature pulls a font-discovery
+# stack) and `web_screen_reader` (web only). `glow` is no longer a default.
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit", "clipboard", "default_fonts", "links", "wayland", "x11",
+    "glow", "wgpu_no_default_features",
+] }
+# Not used directly: eframe's defaults also turn on `winit/default` (on Linux,
+# `wayland-dlopen` — no libwayland link at build time — and client-side
+# decorations), which `default-features = false` above drops. Naming winit here
+# with its defaults restores them. Already in the tree via eframe.
+winit = "0.30"
 # Already in the tree via winit; used to reach the Win32 HWND for the
 # startup DWM cloak (no white flash — see app/mod.rs::set_window_cloak).
 raw-window-handle = "0.6"
@@ -54,10 +68,10 @@ rust-i18n = "4"
 # The feature set matches `egui-wgpu`'s own (`default-features = false` +
 # `wgsl`) on purpose: the compute pipelines share eframe's device, so the two
 # must agree, and taking wgpu's defaults would additionally pull the DX12
-# backend — a package the tree doesn't otherwise carry. Vulkan and GLES are
-# enabled per-target rather than by feature, so Windows and Linux both keep a
-# hardware backend (Vulkan on NVIDIA) without it.
-wgpu = { version = "22.1", default-features = false, features = ["wgsl"] }
+# backend — a package the tree doesn't otherwise carry. Backends are features
+# since wgpu 24: only Vulkan (the hardware path, e.g. NVIDIA) is named, which is
+# all `gpu::BACKENDS` lets either side use (GL is excluded on purpose there).
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
 pollster = "0.3" # blocking adapter/device init and test readback (no async runtime)
 bytemuck = { version = "1", features = ["derive"] } # sample buffers -> GPU bytes without a copy
 

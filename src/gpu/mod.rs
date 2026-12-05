@@ -129,10 +129,9 @@ pub const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY;
 
 /// An instance limited to [`BACKENDS`].
 fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: BACKENDS,
-        ..Default::default()
-    })
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = BACKENDS;
+    wgpu::Instance::new(desc)
 }
 
 /// Human-readable adapter summary for the Settings readout, e.g.
@@ -167,8 +166,8 @@ impl GpuContext {
     /// app uses; a texture written through it can be handed straight to egui.
     pub fn from_render_state(rs: &eframe::egui_wgpu::RenderState) -> Arc<Self> {
         Arc::new(Self::wrap(
-            rs.device.clone(),
-            rs.queue.clone(),
+            Arc::new(rs.device.clone()),
+            Arc::new(rs.queue.clone()),
             rs.adapter.get_info(),
             rs.device.limits(),
         ))
@@ -188,13 +187,15 @@ impl GpuContext {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
-        }))?;
+            ..Default::default()
+        }))
+        .ok()?;
         let info = adapter.get_info();
         if !accept_software && info.device_type == wgpu::DeviceType::Cpu {
             return None;
         }
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&device_descriptor(&adapter), None)).ok()?;
+            pollster::block_on(adapter.request_device(&device_descriptor(&adapter))).ok()?;
         let limits = device.limits();
         Some(Arc::new(Self::wrap(
             Arc::new(device),
@@ -248,7 +249,7 @@ impl GpuContext {
     /// Reject a buffer this device can't bind, before wgpu would raise it as an
     /// uncaptured error (which is fatal by default).
     pub fn check_binding(&self, bytes: u64) -> Result<(), GpuError> {
-        let limit: u64 = self.limits.max_storage_buffer_binding_size.into();
+        let limit: u64 = self.limits.max_storage_buffer_binding_size;
         if bytes > limit || bytes > self.limits.max_buffer_size {
             return Err(GpuError::TooLarge {
                 bytes,
@@ -379,7 +380,7 @@ pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'sta
         label: Some("cim gpu device"),
         required_features: wgpu::Features::default(),
         required_limits: adapter.limits(),
-        memory_hints: wgpu::MemoryHints::default(),
+        ..Default::default()
     }
 }
 
@@ -453,7 +454,9 @@ pub fn adapter_summary() -> Option<String> {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
         compatible_surface: None,
-    }))?;
+        ..Default::default()
+    }))
+    .ok()?;
     let info = adapter.get_info();
     (info.device_type != wgpu::DeviceType::Cpu).then(|| describe(&info))
 }

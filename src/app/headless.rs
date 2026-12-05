@@ -119,12 +119,18 @@ impl Screen {
         // egui may rerun the closure within one pass (a discarded pass);
         // `then` runs once, on the first.
         let mut then = Some(then);
-        let _ = self.ctx.run(raw, |ctx| {
-            app.frame(ctx);
-            if let Some(then) = then.take() {
-                then(app, ctx);
-            }
-        });
+        // Nothing is painted, so the pass's texture uploads are dropped on
+        // purpose: egui debug-asserts that a `TexturesDelta` is never dropped
+        // unapplied unless it was cleared.
+        self.ctx
+            .run_ui(raw, |ui| {
+                app.frame(ui);
+                if let Some(then) = then.take() {
+                    then(app, ui.ctx());
+                }
+            })
+            .textures_delta
+            .clear();
     }
 
     /// Drive `app` until it is ready to export: its inputs open (the command's

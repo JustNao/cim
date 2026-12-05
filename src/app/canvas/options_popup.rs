@@ -186,10 +186,7 @@ impl CimApp {
                                                 Some(why) => {
                                                     ui.add_enabled(
                                                         false,
-                                                        egui::SelectableLabel::new(
-                                                            false,
-                                                            m.label(),
-                                                        ),
+                                                        egui::Button::selectable(false, m.label()),
                                                     )
                                                     .on_disabled_hover_text(why);
                                                 }
@@ -361,7 +358,7 @@ impl CimApp {
                             self.rotation_edit = fmt_angle(rotation);
                         }
                         let mut out = egui::TextEdit::singleline(&mut self.rotation_edit)
-                            .id(Id::new(("rot_edit", pane_id)))
+                            .id(Id::unique(("rot_edit", pane_id)))
                             .desired_width(30.0)
                             .show(ui);
                         if out.response.gained_focus() {

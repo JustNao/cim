@@ -72,14 +72,14 @@ impl CimApp {
             None => t!("toolbar.dai").into_owned(),
         };
         egui::Window::new(title)
-            .id(egui::Id::new("dai_panel"))
+            .id(egui::Id::unique("dai_panel"))
             .resizable(true)
             // Opened from the top like the other tool windows, and no taller
             // than the screen leaves room for: centred, it overflowed the bottom.
             .default_pos(window_pos(ctx, 900.0))
             .default_size(Vec2::new(
                 900.0,
-                (ctx.screen_rect().height() * 0.6).min(480.0),
+                (ctx.content_rect().height() * 0.6).min(480.0),
             ))
             .show_closable(ctx, &mut open, |ui| {
                 let Some(i) = idx else {
@@ -295,7 +295,10 @@ impl CimApp {
         let shift = ui.input(|i| i.modifiers.shift);
         let hover = resp.hover_pos().filter(|p| plot.x_range().contains(p.x));
         if let Some(p) = hover {
-            let d = ui.input(|i| i.raw_scroll_delta.y + i.raw_scroll_delta.x);
+            let d = ui.input(|i| {
+                let s = raw_scroll(i);
+                s.y + s.x
+            });
             if d != 0.0 {
                 // Following, the zoom is about the playhead it stays centred on.
                 let anchor = if self.dai_panel.follow {
@@ -548,7 +551,7 @@ impl CimApp {
     ) -> Option<usize> {
         let row_h = ui.text_style_height(&egui::TextStyle::Body).max(18.0);
         let mono = egui::TextStyle::Monospace.resolve(ui.style());
-        let frame_w = ui.fonts(|f| {
+        let frame_w = ui.fonts_mut(|f| {
             f.layout_no_wrap("0000000".into(), mono.clone(), Color32::WHITE)
                 .size()
                 .x
@@ -560,7 +563,7 @@ impl CimApp {
             .iter()
             .map(|&c| {
                 let name = &dai.columns[c].name;
-                let w = ui.fonts(|f| {
+                let w = ui.fonts_mut(|f| {
                     f.layout_no_wrap(name.clone(), body.clone(), Color32::WHITE)
                         .size()
                         .x
@@ -612,7 +615,7 @@ impl CimApp {
                             if ui
                                 .add_sized(
                                     [frame_w, row_h],
-                                    egui::SelectableLabel::new(f == current, label),
+                                    egui::Button::selectable(f == current, label),
                                 )
                                 .on_hover_text(t!("dai.jump_hover"))
                                 .clicked()
@@ -636,7 +639,7 @@ impl CimApp {
                 });
                 // The wheel over the rows hands the scrollbar back to the user.
                 user_scrolled = ui.rect_contains_pointer(out.inner_rect)
-                    && ui.input(|i| i.raw_scroll_delta.y != 0.0);
+                    && ui.input(|i| raw_scroll(i).y != 0.0);
             });
         if user_scrolled {
             self.dai_panel.follow = false;

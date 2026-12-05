@@ -60,7 +60,7 @@ frame_bar.shown_hz_hover: Cadence de lecture réellement atteinte, mesurée — 
 
 # ---- zone centrale ---------------------------------------------------------
 canvas.empty: Ouvrez des images ou déposez des fichiers ici
-canvas.all_hidden: Tous les médias sont masqués — réactivez-en dans ☰ Médias
+canvas.all_hidden: Tous les médias sont masqués — réactivez-en dans Médias
 
 # ---- en-tête / pied de panneau ---------------------------------------------
 pane.reload: Reload
@@ -226,7 +226,9 @@ op_params.modified: "%{name} (modifié)"
 op_params.reset: Réinit.
 op_params.reset_hover: Revenir au préréglage par défaut de la bibliothèque
 op_params.rename: Nom
+op_params.rename_button: Renommer
 op_params.rename_hover: Renommer ce préréglage
+op_params.delete: Supprimer
 op_params.delete_hover: Supprimer ce préréglage
 op_params.save_as: Enregistrer sous…
 op_params.save_as_hover: Enregistrer ces valeurs comme un de vos préréglages
@@ -375,7 +377,7 @@ export.anchor_bottom_left: En bas à gauche
 export.anchor_bottom_center: En bas au centre
 export.anchor_bottom_right: En bas à droite
 export.warn_incomplete: >-
-  ⚠ Certains médias ne sont pas entièrement chargés — le nombre d'images peut
+  Certains médias ne sont pas entièrement chargés — le nombre d'images peut
   être incomplet.
 export.load_frames: Charger les images
 export.load_frames_hover: >-
@@ -400,7 +402,7 @@ export.done_video: "%{n} images exportées dans %{path}"
 export.failed: "Échec de l'export : %{err}"
 export.err_no_media: Aucun média à exporter
 export.err_view_not_ready: Vue pas encore prête
-export.err_no_visible: Aucun média visible (réactivez-en dans ☰ Médias)
+export.err_no_visible: Aucun média visible (réactivez-en dans Médias)
 export.err_no_name: Saisissez d'abord un nom de fichier de sortie
 export.err_all_background: Rien à exporter (tout est en arrière-plan)
 export.err_panicked: Le fil d'export a échoué
@@ -531,7 +533,7 @@ settings.library_folder_hover: >-
   l'exécutable cim. Les bibliothèques se chargent automatiquement quand ce
   dossier change.
 settings.library_folder_hint: (utilise <cim>/LIBS)
-settings.browse: 📂 Parcourir…
+settings.browse: Parcourir…
 settings.libs_all: Toutes les bibliothèques d'opérateurs ont été trouvées
 settings.libs_none: Aucune bibliothèque d'opérateur trouvée dans ce dossier
 settings.libs_some: "Trouvées seulement : %{libs}"

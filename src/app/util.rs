@@ -35,24 +35,23 @@ impl ShowClosable for egui::Window<'_> {
         // egui's title bar: one row inside the window margin, as tall as the
         // (Heading) title or an interactive widget; its close button sits at
         // the row's right end, inset so the icon is on the diagonal.
-        let style = ctx.style();
+        let style = ctx.global_style();
         let margin = style.spacing.window_margin;
         let font = egui::TextStyle::Heading.resolve(&style);
         let row_h = ctx
-            .fonts(|f| f.row_height(&font))
+            .fonts_mut(|f| f.row_height(&font))
             .max(style.spacing.interact_size.y);
         let icon = style.spacing.icon_width;
         let pad = (row_h - icon) / 2.0;
         let center = Pos2::new(
-            win.rect.right() - margin.right - pad - icon / 2.0,
-            win.rect.top() + margin.top + row_h / 2.0,
+            win.rect.right() - f32::from(margin.right) - pad - icon / 2.0,
+            win.rect.top() + f32::from(margin.top) + row_h / 2.0,
         );
         let rect = Rect::from_center_size(center, Vec2::splat(20.0));
         let mut ui = egui::Ui::new(
             ctx.clone(),
-            win.layer_id,
             win.id.with("cim_close"),
-            egui::UiBuilder::new().max_rect(rect),
+            egui::UiBuilder::new().layer_id(win.layer_id).max_rect(rect),
         );
         if canvas::close_button(&mut ui)
             .on_hover_text(t!("window.close"))
@@ -110,12 +109,31 @@ pub(super) fn zoom_speed(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// This frame's mouse-wheel movement in points, unsmoothed and before egui's
+/// Shift / Alt axis remapping — what `InputState::raw_scroll_delta` was until
+/// egui dropped it (0.3x). Summed from the wheel events: line steps scaled by
+/// egui's default line speed (cim never changes it), pages by the window height.
+pub(super) fn raw_scroll(i: &egui::InputState) -> Vec2 {
+    let line = egui::InputOptions::default().line_scroll_speed;
+    i.events
+        .iter()
+        .filter_map(|e| match e {
+            egui::Event::MouseWheel { unit, delta, .. } => Some(match unit {
+                egui::MouseWheelUnit::Point => *delta,
+                egui::MouseWheelUnit::Line => *delta * line,
+                egui::MouseWheelUnit::Page => *delta * i.content_rect().height(),
+            }),
+            _ => None,
+        })
+        .fold(Vec2::ZERO, |a, d| a + d)
+}
+
 /// Effective wheel delta for zooming. While Shift is held the platform remaps
-/// the mouse wheel to the horizontal axis, leaving `raw_scroll_delta.y` at 0 —
+/// the mouse wheel to the horizontal axis, leaving the raw `y` at 0 —
 /// so fall back to the `x` component when `y` is zero.
 pub(super) fn wheel_delta(ctx: &egui::Context) -> f32 {
     ctx.input(|i| {
-        let s = i.raw_scroll_delta;
+        let s = raw_scroll(i);
         if s.y != 0.0 {
             s.y
         } else {
@@ -169,7 +187,7 @@ pub(super) fn ellipsize(s: &str, max: usize) -> String {
 /// its top edge — the Transformations panel jumped whenever a group opened or a
 /// tone's options changed.
 pub(super) fn window_pos(ctx: &egui::Context, width: f32) -> Pos2 {
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     Pos2::new(
         (screen.center().x - width / 2.0).max(screen.left()),
         screen.top() + (screen.height() * 0.12).min(120.0),
@@ -181,7 +199,7 @@ pub(super) fn window_pos(ctx: &egui::Context, width: f32) -> Pos2 {
 /// by the export preview and the operator-parameters panel.
 pub(super) fn dock_beside(ctx: &egui::Context, panel: Rect, width: f32) -> Pos2 {
     const GAP: f32 = 4.0;
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let x = if panel.right() + GAP + width <= screen.right() {
         panel.right() + GAP
     } else {

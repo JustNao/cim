@@ -268,7 +268,7 @@ impl CimApp {
         let op = self.panel_op(idx)?;
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
-        let r = egui::Area::new(Id::new("op_params_panel"))
+        let r = egui::Area::new(Id::unique("op_params_panel"))
             .fixed_pos(dock_beside(ctx, panel, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
@@ -362,14 +362,14 @@ impl CimApp {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .small_button("🗑")
+                                        .small_button(t!("op_params.delete"))
                                         .on_hover_text(t!("op_params.delete_hover"))
                                         .clicked()
                                     {
                                         delete = Some(p.id);
                                     }
                                     if ui
-                                        .small_button("✏")
+                                        .small_button(t!("op_params.rename_button"))
                                         .on_hover_text(t!("op_params.rename_hover"))
                                         .clicked()
                                     {

@@ -54,8 +54,12 @@ impl CimApp {
         if self.region_sel.pane == Some(idx) {
             if let (Some(s), Some(n)) = (self.region_sel.start, self.region_sel.now) {
                 let r = Rect::from_two_pos(s, n).intersect(clip_rect);
-                ui.painter_at(clip_rect)
-                    .rect_stroke(r, 0.0, Stroke::new(1.5_f32, REGION_COL));
+                ui.painter_at(clip_rect).rect_stroke(
+                    r,
+                    0.0,
+                    Stroke::new(1.5_f32, REGION_COL),
+                    egui::StrokeKind::Middle,
+                );
             }
             return;
         }
@@ -77,8 +81,12 @@ impl CimApp {
         if !r.is_positive() {
             return;
         }
-        ui.painter_at(clip_rect)
-            .rect_stroke(r, 0.0, Stroke::new(1.5_f32, REGION_COL));
+        ui.painter_at(clip_rect).rect_stroke(
+            r,
+            0.0,
+            Stroke::new(1.5_f32, REGION_COL),
+            egui::StrokeKind::Middle,
+        );
 
         // Resize / move handles, and the size box + Global / Local switch.
         let full = Rect::from_two_pos(
@@ -207,7 +215,7 @@ impl CimApp {
         let resp = ui
             .interact(
                 chip,
-                Id::new(("zone_chip", self.panes[idx].id)),
+                Id::unique(("zone_chip", self.panes[idx].id)),
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -383,7 +391,7 @@ impl CimApp {
         // Resizable both ways: the width goes to the names (ellipsized to fit)
         // and the plot, extra height to the plot.
         egui::Window::new(t!("zone.title"))
-            .id(Id::new("zone_stats"))
+            .id(Id::unique("zone_stats"))
             .default_pos(window_pos(ctx, ZONE_W))
             .scroll(false)
             .resizable(true)

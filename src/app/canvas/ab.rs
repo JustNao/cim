@@ -84,7 +84,7 @@ impl CimApp {
         } else {
             Sense::click_and_drag()
         };
-        let resp = ui.interact(img, Id::new("ab_area"), sense);
+        let resp = ui.interact(img, Id::unique("ab_area"), sense);
         let ptr = ctx.input(|i| i.pointer.interact_pos());
         if !self.export.selecting {
             if resp.drag_started_by(PointerButton::Primary) {

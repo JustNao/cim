@@ -157,10 +157,7 @@ fn render(job: &ThumbJob, lut: &mut ToneLut) -> egui::ColorImage {
             Some(pal) => job.data.render_cmap(curve, region, pal, lut, &mut pixels),
             None => job.data.render_lut(curve, region, lut, &mut pixels),
         }
-        egui::ColorImage {
-            size: region.out,
-            pixels,
-        }
+        egui::ColorImage::new(region.out, pixels)
     })
 }
 
@@ -250,8 +247,8 @@ mod tests {
             &mut ToneLut::default(),
             &mut want,
         );
-        assert_eq!(got.size, region.out);
-        assert_eq!(got.pixels, want);
+        assert_eq!(got.resolution(), region.out);
+        assert_eq!(got.pixels(), want);
     }
 
     /// The step brings every size under the thumbnail target, and the hover

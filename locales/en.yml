@@ -61,7 +61,7 @@ frame_bar.shown_hz_hover: Playback rate actually reached, measured — the fps s
 
 # ---- central canvas --------------------------------------------------------
 canvas.empty: Open images or drop files here
-canvas.all_hidden: All media hidden — enable some in ☰ Media
+canvas.all_hidden: All media hidden — enable some in Media
 
 # ---- pane header / footer --------------------------------------------------
 pane.reload: Reload
@@ -216,7 +216,9 @@ op_params.modified: "%{name} (modified)"
 op_params.reset: Reset
 op_params.reset_hover: Back to the library's default preset
 op_params.rename: Name
+op_params.rename_button: Rename
 op_params.rename_hover: Rename this preset
+op_params.delete: Delete
 op_params.delete_hover: Delete this preset
 op_params.save_as: Save as…
 op_params.save_as_hover: Save these values as one of your presets
@@ -363,7 +365,7 @@ export.anchor_mid_right: Middle right
 export.anchor_bottom_left: Bottom left
 export.anchor_bottom_center: Bottom centre
 export.anchor_bottom_right: Bottom right
-export.warn_incomplete: "⚠ Some media aren't fully loaded — frame counts may be incomplete."
+export.warn_incomplete: "Some media aren't fully loaded — frame counts may be incomplete."
 export.load_frames: Load frames
 export.load_frames_hover: >-
   Discover the full length via headers only — enough for the export range, with
@@ -383,7 +385,7 @@ export.done_video: Exported %{n} frames at %{path}
 export.failed: "Export failed: %{err}"
 export.err_no_media: No media to export
 export.err_view_not_ready: View not ready yet
-export.err_no_visible: No visible media (enable some in ☰ Media)
+export.err_no_visible: No visible media (enable some in Media)
 export.err_no_name: Enter an output file name first
 export.err_all_background: Nothing to export (all background)
 export.err_panicked: Export thread panicked
@@ -512,7 +514,7 @@ settings.library_folder_hover: >-
   Leave empty to use the LIBS folder next to the cim executable. Libraries load
   automatically when this folder changes.
 settings.library_folder_hint: (uses <cim>/LIBS)
-settings.browse: 📂 Browse…
+settings.browse: Browse…
 settings.libs_all: All operator libraries found
 settings.libs_none: No operator libraries found in this folder
 settings.libs_some: "Only found: %{libs}"

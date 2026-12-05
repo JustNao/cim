@@ -55,15 +55,15 @@ impl GpuOutput {
     /// bytes and the encoding only decides how the sampler reads them.
     fn copy_to_texture(&self, enc: &mut wgpu::CommandEncoder, tex: &wgpu::Texture) {
         enc.copy_buffer_to_texture(
-            wgpu::ImageCopyBuffer {
+            wgpu::TexelCopyBufferInfo {
                 buffer: &self.buf,
-                layout: wgpu::ImageDataLayout {
+                layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.row_bytes()),
                     rows_per_image: None,
                 },
             },
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
@@ -105,10 +105,10 @@ impl GpuOutput {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        gpu.device.poll(wgpu::Maintain::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let _ = rx.recv();
 
-        let view = slice.get_mapped_range();
+        let view = slice.get_mapped_range().expect("staging buffer mapped");
         let stride = self.row_bytes() as usize;
         let mut out = Vec::with_capacity(w * h);
         for y in 0..h {
@@ -259,8 +259,8 @@ impl GpuToneMapper {
         });
         let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cim tone map"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let mut pipelines = HashMap::new();
         for (kernel, entry_point) in [
@@ -274,7 +274,7 @@ impl GpuToneMapper {
                     label: Some(entry_point),
                     layout: Some(&pipe_layout),
                     module: &module,
-                    entry_point,
+                    entry_point: Some(entry_point),
                     compilation_options: Default::default(),
                     cache: None,
                 }),
@@ -901,15 +901,15 @@ mod tests {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_texture_to_buffer(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: &tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            wgpu::ImageCopyBuffer {
+            wgpu::TexelCopyBufferInfo {
                 buffer: &staging,
-                layout: wgpu::ImageDataLayout {
+                layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(stride),
                     rows_per_image: None,
@@ -927,9 +927,9 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        gpu.device.poll(wgpu::Maintain::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let _ = rx.recv();
-        let view = slice.get_mapped_range();
+        let view = slice.get_mapped_range().expect("staging buffer mapped");
         let got: Vec<[u8; 4]> = (0..h)
             .flat_map(|y| {
                 view[y * stride as usize..y * stride as usize + w * 4]

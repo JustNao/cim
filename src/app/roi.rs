@@ -512,8 +512,8 @@ impl RegionCache<TextureHandle> {
         // keeps at most its current frame's regions while playing.
         let stale = self.retire_stale(&key, protect, clock);
         let recycled = existing
-            .filter(|h| h.size() == img.size)
-            .or_else(|| stale.filter(|h| h.size() == img.size));
+            .filter(|h| h.resolution() == img.resolution())
+            .or_else(|| stale.filter(|h| h.resolution() == img.resolution()));
         match recycled {
             Some(mut h) => {
                 super::decode::write_texture(&mut h, img, TextureOptions::NEAREST);
@@ -795,10 +795,7 @@ impl CimApp {
         if let Some(t) = t {
             self.metrics.lut.record(t.elapsed());
         }
-        let img = ColorImage {
-            size: region.out,
-            pixels,
-        };
+        let img = ColorImage::new(region.out, pixels);
         self.upload_region(ctx, key, img);
         true
     }
@@ -810,7 +807,7 @@ impl CimApp {
     /// path's own handle reuse (`set_cached_tex`) exists to avoid.
     pub(super) fn upload_region(&mut self, ctx: &egui::Context, key: RegionKey, img: ColorImage) {
         let t = crate::debug::enabled().then(std::time::Instant::now);
-        self.uploaded_now += img.size[0] * img.size[1] * 4;
+        self.uploaded_now += img.resolution()[0] * img.resolution()[1] * 4;
         let protect = self.live_regions();
         self.work
             .regions

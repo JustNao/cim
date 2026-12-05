@@ -229,10 +229,7 @@ impl Worker {
         let times =
             self.ops
                 .render_display(&job.data, job.tone, job.region, &mut self.lut, &mut pixels);
-        let image = eframe::egui::ColorImage {
-            size: job.region.out,
-            pixels,
-        };
+        let image = eframe::egui::ColorImage::new(job.region.out, pixels);
         RenderDone {
             id: job.id,
             tag: job.tag,
@@ -300,7 +297,7 @@ mod tests {
                 },
                 region: Region::whole([8, 4], 1),
             });
-            assert_eq!(done.image.size, [8, 4]);
+            assert_eq!(done.image.resolution(), [8, 4]);
             assert_eq!(done.image, reference, "{ops:?}");
         }
     }
@@ -343,7 +340,7 @@ mod tests {
             },
             region,
         });
-        assert_eq!(done.image.size, [3, 2]);
+        assert_eq!(done.image.resolution(), [3, 2]);
         assert_eq!(done.native, [9, 6]);
         assert_eq!(done.region, region);
 
@@ -354,7 +351,7 @@ mod tests {
             &mut ToneLut::default(),
             &mut reference,
         );
-        assert_eq!(done.image.pixels, reference);
+        assert_eq!(done.image.pixels(), reference);
 
         // A decimated whole-image job (an adaptive base) sizes to the decimated
         // grid.
@@ -372,7 +369,7 @@ mod tests {
             },
             region: base,
         });
-        assert_eq!(done.image.size, [5, 3]);
+        assert_eq!(done.image.resolution(), [5, 3]);
         assert_eq!((done.native, done.region.step), ([9, 6], 2));
     }
 
@@ -439,7 +436,7 @@ mod tests {
                 &mut ToneLut::default(),
                 &mut want,
             );
-            assert_eq!(done.image.pixels, want, "{region:?}");
+            assert_eq!(done.image.pixels(), want, "{region:?}");
 
             // And it is genuinely not the grey render — otherwise this test
             // would pass on the very bug it exists for.
@@ -450,7 +447,7 @@ mod tests {
                 &mut ToneLut::default(),
                 &mut grey,
             );
-            assert_ne!(done.image.pixels, grey, "{region:?} rendered grey");
+            assert_ne!(done.image.pixels(), grey, "{region:?} rendered grey");
         }
     }
 

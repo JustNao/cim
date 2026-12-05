@@ -296,9 +296,9 @@ impl CimApp {
             .lut
             .readout
             .filter(|r| r.0 == v.pane_id && v.hist.is_some());
-        egui::Frame::none()
+        egui::Frame::NONE
             .stroke(Stroke::new(1.0_f32, CHIP_BORDER))
-            .inner_margin(egui::Margin::symmetric(6.0, 3.0))
+            .inner_margin(egui::Margin::symmetric(6, 3))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -326,7 +326,7 @@ impl CimApp {
     /// The LUT editor, docked beside `anchor` (the Transformations panel, or
     /// the operator-parameters panel already docked to it), for pane `idx`.
     pub(crate) fn draw_lut_editor_window(&mut self, ctx: &egui::Context, anchor: Rect, idx: usize) {
-        let id = Id::new("lut_editor");
+        let id = Id::unique("lut_editor");
         // The frame's stroke makes the window a little wider than its content;
         // dock by the width it really had, so on the left it keeps the gap.
         let width = ctx
@@ -352,8 +352,8 @@ impl CimApp {
         let integer = v.integer();
 
         // ---- Header: title, close --------------------------------------------
-        egui::Frame::none()
-            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(6, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(t!("lut.title"));
@@ -365,12 +365,12 @@ impl CimApp {
                 });
             });
 
-        egui::Frame::none()
+        egui::Frame::NONE
             .inner_margin(egui::Margin {
-                left: 10.0,
-                right: 10.0,
-                top: 4.0,
-                bottom: 10.0,
+                left: 10,
+                right: 10,
+                top: 4,
+                bottom: 10,
             })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -524,13 +524,13 @@ impl CimApp {
                     for i in 0..n {
                         let [x0, y0] = c.points()[i];
                         let selected = self.lut.selected == Some((pane, i));
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(if selected {
                                 ROW_SELECTED
                             } else {
                                 Color32::TRANSPARENT
                             })
-                            .inner_margin(egui::Margin::symmetric(4.0, 2.0))
+                            .inner_margin(egui::Margin::symmetric(4, 2))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.add_sized(
@@ -858,8 +858,12 @@ fn draw_plot(
             }
         }
         ui.data_mut(|d| match dragging {
-            Some(i) => d.insert_temp(drag_id, i),
-            None => d.remove::<usize>(drag_id),
+            Some(i) => {
+                d.insert_temp(drag_id, i);
+            }
+            None => {
+                d.remove::<usize>(drag_id);
+            }
         });
         active = dragging.or_else(|| pointer.filter(|_| resp.hovered()).and_then(|p| hit(c, p)));
         if resp.hovered() || dragging.is_some() {
@@ -971,6 +975,7 @@ fn draw_plot(
                 0.0,
                 Color32::from_rgb(0x22, 0x22, 0x22),
                 Stroke::new(1.0_f32, CHIP_BORDER),
+                egui::StrokeKind::Middle,
             );
             tp.galley(tip.min + Vec2::splat(6.0), galley, Color32::WHITE);
         }
@@ -1127,7 +1132,13 @@ pub(super) fn paint_series_tip(ui: &egui::Ui, plot: Rect, dot: Pos2, col: Color3
     let layer = egui::LayerId::new(parent.order, parent.id.with("series_tip"));
     ui.ctx().set_sublayer(parent, layer);
     let tp = ui.ctx().layer_painter(layer);
-    tp.rect(tip, 0.0, TIP_BG, Stroke::new(1.0_f32, TIP_BORDER));
+    tp.rect(
+        tip,
+        0.0,
+        TIP_BG,
+        Stroke::new(1.0_f32, TIP_BORDER),
+        egui::StrokeKind::Middle,
+    );
     let inner = tip.shrink2(pad);
     tp.rect_filled(
         Rect::from_center_size(
@@ -1247,10 +1258,10 @@ fn stat_chips(ui: &mut egui::Ui, v: &HistView) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (label, value, peak) in chips {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(CHIP_BG)
                 .stroke(Stroke::new(1.0_f32, CHIP_BORDER))
-                .inner_margin(egui::Margin::symmetric(margin, 3.0))
+                .inner_margin(egui::Margin::symmetric(margin as i8, 3))
                 .show(ui, |ui| {
                     ui.set_width(chip_w - 2.0 * margin);
                     ui.spacing_mut().item_spacing.y = 1.0;
@@ -1388,7 +1399,8 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, opts: &[(T, 
         // right edge: paint its border again, over all of them.
         if let Some(r) = hovered {
             let stroke = ui.visuals().widgets.hovered.bg_stroke;
-            ui.painter().rect_stroke(r, 0.0, stroke);
+            ui.painter()
+                .rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
         }
     });
     changed
@@ -1450,7 +1462,13 @@ fn icon_button(
     };
     let p = ui.painter();
     if !matches!(icon, Icon::Close) || hovered {
-        p.rect(rect, 0.0, fill, Stroke::new(1.0_f32, border));
+        p.rect(
+            rect,
+            0.0,
+            fill,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Middle,
+        );
     }
     let ink = if !enabled {
         Color32::from_gray(90)

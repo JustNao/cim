@@ -53,7 +53,7 @@ pub(super) fn load() -> Result<String, String> {
 impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new(format!("❓ {}", t!("help.title")))
+        egui::Window::new(t!("help.title"))
             .default_pos(window_pos(ctx, 620.0))
             .resizable(true)
             .default_width(620.0)
@@ -154,7 +154,7 @@ fn heading(ui: &mut egui::Ui, text: &str, size: f32, space_above: f32) {
 }
 
 fn code_block(ui: &mut egui::Ui, code: &str) {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(BAR_FILL)
         .inner_margin(6.0)
         .show(ui, |ui| {
@@ -243,13 +243,15 @@ mod tests {
     #[test]
     fn inline_spans_cover_the_whole_line() {
         let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |ctx| {
-            egui::Area::new(egui::Id::new("t")).show(ctx, |ui| {
+        ctx.run_pass(Default::default(), |ctx| {
+            egui::Area::new(egui::Id::unique("t")).show(ctx, |ui| {
                 let job = inline(ui, "a **b** c `d` *e*", 14.0);
                 assert_eq!(job.text, "a b c d e");
                 let job = inline(ui, "unterminated **bold", 14.0);
                 assert_eq!(job.text, "unterminated **bold");
             });
-        });
+        })
+        .textures_delta
+        .clear();
     }
 }

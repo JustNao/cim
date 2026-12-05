@@ -1091,7 +1091,7 @@ pub(super) enum ToneWindow {
 /// it is dismissed.
 fn notice(ctx: &egui::Context, title: &str, msg: &str) -> bool {
     let mut dismiss = false;
-    egui::Window::new(format!("⚠ {title}"))
+    egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1593,7 +1593,7 @@ impl CimApp {
         preload: lifecycle::Preload,
         view: cli::ViewState,
     ) -> Self {
-        let mut style = (*ctx.style()).clone();
+        let mut style = (*ctx.global_style()).clone();
         style.visuals = egui::Visuals::dark();
         // The chrome bars (toolbar / frame bar) fill with `panel_fill`, and every
         // selectable button/tab (mode tabs, Media/Transformations/Export/… toggles)
@@ -1614,9 +1614,9 @@ impl CimApp {
         style.visuals.widgets.hovered.weak_bg_fill = BUTTON_HOVER_FILL;
         style.visuals.widgets.hovered.bg_fill = BUTTON_HOVER_FILL;
         // Square corners everywhere: windows, menus, and every widget state.
-        let sq = egui::Rounding::ZERO;
-        style.visuals.window_rounding = sq;
-        style.visuals.menu_rounding = sq;
+        let sq = egui::CornerRadius::ZERO;
+        style.visuals.window_corner_radius = sq;
+        style.visuals.menu_corner_radius = sq;
         for w in [
             &mut style.visuals.widgets.noninteractive,
             &mut style.visuals.widgets.inactive,
@@ -1624,12 +1624,12 @@ impl CimApp {
             &mut style.visuals.widgets.active,
             &mut style.visuals.widgets.open,
         ] {
-            w.rounding = sq;
+            w.corner_radius = sq;
         }
         // No drop shadows under windows / popups (e.g. the Compute pane form).
         style.visuals.window_shadow = egui::epaint::Shadow::NONE;
         style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
-        ctx.set_style(style);
+        ctx.set_global_style(style);
 
         ctx.set_fonts(app_fonts());
 
@@ -2784,7 +2784,7 @@ impl CimApp {
                 .unwrap_or(0);
             let total = existing + opening;
             let mut decision: Option<bool> = None; // Some(true)=open, Some(false)=quit
-            egui::Window::new(format!("⚠ {}", t!("modal.many_sequences")))
+            egui::Window::new(t!("modal.many_sequences"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -2835,7 +2835,7 @@ impl eframe::App for CimApp {
         false
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // The previous frame's eframe CPU time covers its update *and* the
         // paint after it (tessellation, texture uploads, draw — not the swap
         // that waits for the display), so the difference is the paint.
@@ -2852,15 +2852,18 @@ impl eframe::App for CimApp {
                 }
             }
         }
-        self.frame(ctx);
+        self.frame(ui);
     }
 }
 
 impl CimApp {
     /// One update of the whole app: tick, draw, deferred actions, export
-    /// polling, repaint pacing. Shared by the window (`update`) and the
+    /// polling, repaint pacing. Shared by the window (`ui`) and the
     /// windowless export (`headless`), which drives it on a bare context.
-    pub(super) fn frame(&mut self, ctx: &egui::Context) {
+    /// Most of the app draws through the context (Areas, Windows); only the
+    /// central panel goes into the root `Ui`.
+    pub(super) fn frame(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
         // Whole-update CPU cost (CIM_DEBUG profiler); recorded at the end.
         let frame_start = crate::debug::enabled().then(std::time::Instant::now);
 
@@ -2893,12 +2896,12 @@ impl CimApp {
         if self.show_chrome {
             // A hairline border round the bar; since each bar spans the full
             // width and is flush to a window edge, only its inner edge shows.
-            let frame = egui::Frame::side_top_panel(&ctx.style())
+            let frame = egui::Frame::side_top_panel(&ctx.global_style())
                 .stroke(Stroke::new(1.0_f32, CHROME_BORDER));
             let m = frame.inner_margin;
-            let full_w = ctx.screen_rect().width() - m.left - m.right;
+            let full_w = ctx.content_rect().width() - m.sum().x;
             // Toolbar, floating over the top edge.
-            let tb = egui::Area::new(egui::Id::new("toolbar_overlay"))
+            let tb = egui::Area::new(egui::Id::unique("toolbar_overlay"))
                 .anchor(Align2::LEFT_TOP, Vec2::ZERO)
                 .show(ctx, |ui| {
                     frame.show(ui, |ui| {
@@ -2920,7 +2923,7 @@ impl CimApp {
             // one), so selecting a still doesn't drop the bar. It follows the
             // `control` sequence.
             if self.any_sequence() {
-                let fb = egui::Area::new(egui::Id::new("framebar_overlay"))
+                let fb = egui::Area::new(egui::Id::unique("framebar_overlay"))
                     .anchor(Align2::LEFT_BOTTOM, Vec2::ZERO)
                     .show(ctx, |ui| {
                         frame.show(ui, |ui| {
@@ -2942,8 +2945,8 @@ impl CimApp {
         // The image area always spans the whole window; the bars above overlay
         // its top/bottom edges.
         egui::CentralPanel::default()
-            .frame(egui::Frame::none())
-            .show(ctx, |ui| {
+            .frame(egui::Frame::NONE)
+            .show(root, |ui| {
                 self.draw_central(ui, ctx);
             });
 
@@ -3130,9 +3133,9 @@ fn set_window_cloak(hwnd: isize, cloak: bool) {
 }
 
 /// The fonts the UI draws with: egui's defaults plus a small embedded font (a
-/// subset of DejaVu Sans covering the Braille block) so glyphs the bundled
-/// fonts lack — notably the ⠿ drag-handle grip — render instead of showing
-/// tofu. Appended as a *fallback*, so the default proportional/monospace faces
+/// subset of DejaVu Sans: the Braille block and ⚙ U+2699) so glyphs the bundled
+/// fonts lack — the ⠿ drag-handle grip, the operator-parameters ⚙ — render
+/// instead of showing tofu. Appended as a *fallback*, so the default proportional/monospace faces
 /// are still preferred. **Not every symbol is covered** (no `→` in the
 /// proportional face, no `✕`, `↺`, `↗`, `🗑`): check before using one (§18,
 /// `locale_text_has_glyphs`), or paint the icon.
@@ -3140,7 +3143,9 @@ pub(crate) fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "cimicons".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../assets/cimicons.ttf")),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/cimicons.ttf"
+        ))),
     );
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts
@@ -3210,20 +3215,22 @@ mod tests {
         ctx.set_fonts(super::app_fonts());
         let font = egui::FontId::proportional(14.0);
         let mut missing = Vec::new();
-        let _ = ctx.run(Default::default(), |ctx| {
+        ctx.run_pass(Default::default(), |ctx| {
             for (lang, text) in [
                 ("en", include_str!("../../locales/en.yml")),
                 ("fr", include_str!("../../locales/fr.yml")),
             ] {
                 for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
                     for ch in line.chars().filter(|c| !c.is_ascii()) {
-                        if !ctx.fonts(|f| f.has_glyph(&font, ch)) {
+                        if !ctx.fonts_mut(|f| f.has_glyph(&font, ch)) {
                             missing.push(format!("{lang}: {ch:?} in {line:?}"));
                         }
                     }
                 }
             }
-        });
+        })
+        .textures_delta
+        .clear();
         assert!(
             missing.is_empty(),
             "glyphs the UI font lacks:\n{}",
@@ -3261,7 +3268,7 @@ mod tests {
             }
         }
         let mut missing = Vec::new();
-        let _ = ctx.run(Default::default(), |ctx| {
+        ctx.run_pass(Default::default(), |ctx| {
             for (path, text) in &sources {
                 for (n, line) in text.lines().enumerate() {
                     if line.trim_start().starts_with("//") {
@@ -3272,7 +3279,7 @@ mod tests {
                     for lit in line.split('"').skip(1).step_by(2) {
                         for ch in lit.chars().filter(|c| !c.is_ascii()) {
                             let has =
-                                ctx.fonts(|f| f.has_glyph(&prop, ch) || f.has_glyph(&mono, ch));
+                                ctx.fonts_mut(|f| f.has_glyph(&prop, ch) || f.has_glyph(&mono, ch));
                             if !has && !TERMINAL_ONLY.contains(&ch) {
                                 missing.push(format!("{}:{}: {ch:?}", path.display(), n + 1));
                             }
@@ -3280,7 +3287,9 @@ mod tests {
                     }
                 }
             }
-        });
+        })
+        .textures_delta
+        .clear();
         assert!(
             missing.is_empty(),
             "glyphs the UI fonts lack:\n{}",
@@ -3322,7 +3331,7 @@ mod tests {
             step: 1,
         };
         let tex = |frame| {
-            let img = egui::ColorImage::new([2, 2], egui::Color32::BLACK);
+            let img = egui::ColorImage::filled([2, 2], egui::Color32::BLACK);
             CachedTex {
                 image: TexImage::Managed(ctx.load_texture("t", img, Default::default())),
                 shown: frame,

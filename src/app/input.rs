@@ -339,7 +339,7 @@ impl CimApp {
         // to that widget, not the view. Buttons never *hold* focus here (see the
         // Tab handling below), so `wants_keyboard_input` is true only for genuine
         // text editors.
-        if !ctx.wants_keyboard_input() {
+        if !ctx.egui_wants_keyboard_input() {
             // Exact modifier match, so `R` and `Ctrl+R` stay distinct. Once
             // per press, so presses queued behind a slow frame aren't merged
             // into one. Collected first (one input lock, nothing allocated on a
@@ -378,7 +378,10 @@ impl CimApp {
         if ctx.input(|i| i.key_pressed(Key::Tab)) {
             ctx.memory_mut(|m| {
                 m.stop_text_input();
-                m.interested_in_focus(Id::new("cim_tab_focus_sink"));
+                m.interested_in_focus(
+                    Id::unique("cim_tab_focus_sink"),
+                    egui::LayerId::background(),
+                );
             });
         }
 
@@ -386,7 +389,7 @@ impl CimApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect()
         });
         if !dropped.is_empty() {

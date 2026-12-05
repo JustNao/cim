@@ -21,7 +21,7 @@ impl CimApp {
         // Reload re-reads from disk; Hide sets visible = false (keeps the pane);
         // Close removes it.
         let text_w = |ui: &egui::Ui, s: &str| {
-            ui.fonts(|f| {
+            ui.fonts_mut(|f| {
                 f.layout_no_wrap(s.to_owned(), FontId::proportional(12.0), Color32::WHITE)
                     .rect
                     .width()
@@ -32,7 +32,7 @@ impl CimApp {
         let watch_label = t!("pane.auto_reload").into_owned();
         let hide_label = t!("pane.hide").into_owned();
         let close_label = t!("pane.close").into_owned();
-        let reload_w = ui.fonts(|f| {
+        let reload_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 reload_label.clone(),
                 FontId::proportional(12.0),
@@ -48,7 +48,7 @@ impl CimApp {
         // a labelled "Auto-reload" button; size it to its text so it never clips.
         let watchable = !matches!(self.panes[idx].source, Source::Computed);
         let watch_w = if watchable {
-            let w = ui.fonts(|f| {
+            let w = ui.fonts_mut(|f| {
                 f.layout_no_wrap(
                     watch_label.clone(),
                     FontId::proportional(12.0),
@@ -106,7 +106,7 @@ impl CimApp {
         let title_right = header.max.x - close_w - hide_w - reload_w - watch_w - 6.0;
         let font = FontId::proportional(13.0);
         let fits = |ui: &egui::Ui, s: &str| {
-            let w = ui.fonts(|f| {
+            let w = ui.fonts_mut(|f| {
                 f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
                     .rect
                     .width()
@@ -128,8 +128,8 @@ impl CimApp {
             // whose text sits exactly where the title's name is drawn — same
             // font, same left edge (the width of the "N  " before the name),
             // same vertically centred row.
-            let (name_x, row_h) = ui.fonts(|f| {
-                let w = |s: String| {
+            let (name_x, row_h) = ui.fonts_mut(|f| {
+                let mut w = |s: String| {
                     f.layout_no_wrap(s, font.clone(), Color32::WHITE)
                         .rect
                         .width()
@@ -176,7 +176,7 @@ impl CimApp {
         let renaming = self.renaming.as_ref().is_some_and(|(id, _)| *id == pane_id);
         if !renaming {
             let title_resp = ui
-                .interact(title_rect, Id::new(("title", idx)), Sense::click())
+                .interact(title_rect, Id::unique(("title", idx)), Sense::click())
                 .on_hover_ui(|ui| {
                     if let Some(path) = &cur_path {
                         ui.add(egui::Label::new(path.display().to_string()).selectable(true));
@@ -204,7 +204,7 @@ impl CimApp {
             Vec2::new(reload_w, HEADER_H),
         );
         let reload_resp = ui
-            .interact(reload, Id::new(("reload", idx)), Sense::click())
+            .interact(reload, Id::unique(("reload", idx)), Sense::click())
             .on_hover_text(self.hover_for(Action::ReloadMedia, &t!("pane.reload_hover")));
         if reload_resp.hovered() {
             hp.rect_filled(reload, 0.0, BUTTON_HOVER_FILL);
@@ -234,7 +234,7 @@ impl CimApp {
             );
             let watching = self.panes[idx].watch.on;
             let watch_resp = ui
-                .interact(watch, Id::new(("watch", idx)), Sense::click())
+                .interact(watch, Id::unique(("watch", idx)), Sense::click())
                 .on_hover_text(if watching {
                     t!("pane.auto_reload_on_hover")
                 } else {
@@ -273,7 +273,7 @@ impl CimApp {
         }
 
         let hide_resp = ui
-            .interact(hide, Id::new(("hide", idx)), Sense::click())
+            .interact(hide, Id::unique(("hide", idx)), Sense::click())
             .on_hover_text(self.hover_for(Action::HideMedia, ""));
         if hide_resp.hovered() {
             hp.rect_filled(hide, 0.0, BUTTON_HOVER_FILL);
@@ -294,7 +294,7 @@ impl CimApp {
             self.reselect_if_hidden();
         }
 
-        let close_resp = ui.interact(close, Id::new(("close", idx)), Sense::click());
+        let close_resp = ui.interact(close, Id::unique(("close", idx)), Sense::click());
         if close_resp.hovered() {
             hp.rect_filled(close, 0.0, BUTTON_HOVER_FILL);
         }
@@ -402,7 +402,7 @@ impl CimApp {
     /// folder prefix included — and all of it selected, so typing replaces it.
     fn start_rename(&mut self, ctx: &egui::Context, idx: usize) {
         let text = self.pane_name(idx);
-        let id = Id::new(("rename", self.panes[idx].id));
+        let id = Id::unique(("rename", self.panes[idx].id));
         let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         state
             .cursor
@@ -435,7 +435,7 @@ impl CimApp {
         let Some((_, text)) = self.renaming.as_mut() else {
             return;
         };
-        let edit_id = Id::new(("rename", self.panes[idx].id));
+        let edit_id = Id::unique(("rename", self.panes[idx].id));
         let bg = Rect::from_min_max(
             Pos2::new(text_rect.min.x - 4.0, header.min.y + 3.0),
             Pos2::new(text_rect.max.x, header.max.y - 3.0),
@@ -452,7 +452,7 @@ impl CimApp {
                         .id(edit_id)
                         .font(font)
                         .text_color(Color32::BLACK)
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .margin(Vec2::ZERO),
                 )
             })
@@ -551,7 +551,7 @@ impl CimApp {
         painter.rect_filled(rect, 0.0, Color32::from_black_alpha(150));
         let col = Color32::from_rgb(240, 130, 130);
         let galley = painter.layout(
-            format!("⚠  {msg}"),
+            msg.to_owned(),
             FontId::proportional(15.0),
             col,
             (rect.width() - 32.0).max(48.0),

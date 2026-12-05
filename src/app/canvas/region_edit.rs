@@ -170,7 +170,7 @@ impl CimApp {
         // where the two meet; elsewhere it takes the press from the pane's pan.
         let inside = full.shrink(GRIP).intersect(clip);
         if inside.is_positive() {
-            let id = egui::Id::new(("region_move", t, idx));
+            let id = egui::Id::unique(("region_move", t, idx));
             let resp = ui.interact(inside, id, egui::Sense::drag());
             let left = egui::PointerButton::Primary;
             let resp = if resp.dragged_by(left) {
@@ -205,7 +205,7 @@ impl CimApp {
             if !hit.is_positive() {
                 continue;
             }
-            let id = egui::Id::new(("region_edge", t, idx, k));
+            let id = egui::Id::unique(("region_edge", t, idx, k));
             let resp = ui
                 .interact(hit, id, egui::Sense::drag())
                 .on_hover_cursor(cursor);
@@ -290,7 +290,7 @@ impl CimApp {
         let mut changed = false;
         // A child ui needs its rect up front: anchor last pass's size (an
         // estimate on the first) at the pivot.
-        let size_id = egui::Id::new(("region_size", t));
+        let size_id = egui::Id::unique(("region_size", t));
         let size = ui
             .data(|d| d.get_temp::<Vec2>(size_id))
             .unwrap_or(Vec2::new(240.0, 26.0));

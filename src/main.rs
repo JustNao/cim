@@ -104,17 +104,21 @@ fn run(
     let native_options = eframe::NativeOptions {
         renderer,
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
-            // Ask for the adapter's real limits, not wgpu's portable defaults —
-            // a 4096² RGBA 16-bit frame needs a storage binding four times the
-            // default ceiling (see `gpu::device_descriptor`).
-            device_descriptor: std::sync::Arc::new(gpu::device_descriptor),
-            // The **same** backend set the probe resolved against. egui-wgpu
-            // would otherwise default to `PRIMARY | GL`, so a machine whose
-            // Vulkan device can't drive the surface would fall through to wgpu's
-            // GLES backend, which panics on `eglMakeCurrent` rather than
-            // declining — a crash instead of the fallback above. See
-            // `gpu::BACKENDS` for why GL has no business being here.
-            supported_backends: gpu::BACKENDS,
+            wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew({
+                let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+                // Ask for the adapter's real limits, not wgpu's portable defaults —
+                // a 4096² RGBA 16-bit frame needs a storage binding four times the
+                // default ceiling (see `gpu::device_descriptor`).
+                setup.device_descriptor = std::sync::Arc::new(gpu::device_descriptor);
+                // The **same** backend set the probe resolved against. egui-wgpu
+                // would otherwise default to `PRIMARY | GL`, so a machine whose
+                // Vulkan device can't drive the surface would fall through to wgpu's
+                // GLES backend, which panics on `eglMakeCurrent` rather than
+                // declining — a crash instead of the fallback above. See
+                // `gpu::BACKENDS` for why GL has no business being here.
+                setup.instance_descriptor.backends = gpu::BACKENDS;
+                setup
+            }),
             ..Default::default()
         },
         viewport: egui::ViewportBuilder::default()

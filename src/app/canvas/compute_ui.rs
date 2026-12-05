@@ -49,7 +49,7 @@ impl CimApp {
         // computed, the status line moves to the top-left of the cell, just under
         // the header strip, off the result. Constrained to the cell either way so
         // it can't spill into a neighbour.
-        let area = egui::Area::new(Id::new(("compute_ctrl", pane_id)))
+        let area = egui::Area::new(Id::unique(("compute_ctrl", pane_id)))
             .order(egui::Order::Foreground)
             .movable(false)
             .constrain_to(img_area);

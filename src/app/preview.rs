@@ -220,10 +220,10 @@ impl CimApp {
         let size = self.preview_plate(idx);
         // A landed thumbnail of a different shape (a mixed-size sequence) is
         // fitted inside the plate instead of resizing it.
-        let shown = tex.as_ref().map(|t| fit_in(t.size_vec2(), size));
+        let shown = tex.as_ref().map(|t| fit_in(t.resolution_vec2(), size));
 
         // Sit just above the scrubber, centred on the cursor, and stay on screen.
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let pad = 6.0;
         let box_w = size.x + pad * 2.0;
         let x = (anchor.x - box_w / 2.0).clamp(screen.left() + 4.0, screen.right() - box_w - 4.0);
@@ -237,12 +237,12 @@ impl CimApp {
         let h = self.preview.box_h.max(est);
         let pos = Pos2::new(x, anchor.y - h - PREVIEW_GAP);
 
-        let area = egui::Area::new(egui::Id::new("timeline_preview"))
+        let area = egui::Area::new(egui::Id::unique("timeline_preview"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .interactable(false)
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(BAR_FILL)
                     .stroke(Stroke::new(1.0_f32, CHROME_BORDER))
                     .inner_margin(pad)

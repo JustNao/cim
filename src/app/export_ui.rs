@@ -140,15 +140,15 @@ fn rasterize_label(ctx: &egui::Context, text: &str, size_px: f32) -> Option<Labe
     }
     let ppp = ctx.pixels_per_point().max(0.1);
     let size = size_px.clamp(LabelStyle::MIN_SIZE, LabelStyle::MAX_SIZE) / ppp;
-    let galley = ctx.fonts(|f| {
+    let galley = ctx.fonts_mut(|f| {
         f.layout_no_wrap(
             text.to_owned(),
             FontId::proportional(size),
             Color32::WHITE, // colour is applied when blending, not here
         )
     });
-    let atlas = ctx.fonts(|f| f.image());
-    let (aw, ah) = (atlas.size[0], atlas.size[1]);
+    let atlas = ctx.fonts_mut(|f| f.image());
+    let (aw, ah) = (atlas.resolution()[0], atlas.resolution()[1]);
     let (w, h) = (
         (galley.size().x * ppp).ceil() as usize + 2,
         (galley.size().y * ppp).ceil() as usize + 2,
@@ -181,7 +181,7 @@ fn rasterize_label(ctx: &egui::Context, text: &str, size_px: f32) -> Option<Labe
                     if ax >= aw || tx < 0 || tx >= w as i64 {
                         continue;
                     }
-                    let cov = (atlas.pixels[ay * aw + ax].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let cov = atlas.pixels()[ay * aw + ax].a();
                     // Glyph boxes can touch; keep the strongest coverage.
                     let d = &mut alpha[ty as usize * w + tx as usize];
                     *d = (*d).max(cov);
@@ -1314,7 +1314,7 @@ impl CimApp {
                             // media as a header rename does. While focused it edits
                             // its own buffer, so clearing the text on the way to
                             // a new name doesn't snap back to the default.
-                            let edit_id = Id::new(("exp_label", id));
+                            let edit_id = Id::unique(("exp_label", id));
                             let focused = ui.memory(|m| m.has_focus(edit_id));
                             let mut text = focused
                                 .then(|| ui.data(|d| d.get_temp::<String>(edit_id)))
@@ -1408,7 +1408,7 @@ impl CimApp {
     /// when there's no room on the right), top-aligned with it, and framed with
     /// no margin so the image runs to its edges.
     fn draw_export_preview_window(&mut self, ctx: &egui::Context, panel: Rect) {
-        egui::Area::new(Id::new("export_preview"))
+        egui::Area::new(Id::unique("export_preview"))
             .fixed_pos(dock_beside(ctx, panel, PREVIEW_W))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style())
@@ -1422,7 +1422,7 @@ impl CimApp {
     }
 
     fn draw_export_preview(&mut self, ui: &mut egui::Ui) {
-        let header = egui::Frame::none().inner_margin(egui::Margin::symmetric(6.0, 4.0));
+        let header = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 4));
         // Only the media that actually end up in the output, in output order.
         let rows: Vec<(usize, u64)> = self
             .export_participants()
@@ -1936,7 +1936,9 @@ mod tests {
     fn rasterizes_text_from_the_font_atlas() {
         let ctx = egui::Context::default();
         // One frame so the fonts exist (they're built on the first pass).
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        ctx.run_pass(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         let lb = rasterize_label(&ctx, "Reference", 32.0).expect("no bitmap");
         assert!(lb.w > 0 && lb.h > 0);
         assert_eq!(lb.alpha.len(), lb.w * lb.h);

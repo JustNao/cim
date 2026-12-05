@@ -94,7 +94,7 @@ impl CimApp {
         let mut clear = false;
         let mut hover = None;
         egui::Window::new(t!("profile.title"))
-            .id(Id::new("line_profile"))
+            .id(Id::unique("line_profile"))
             .default_pos(window_pos(ctx, 560.0))
             .scroll(false)
             .resizable(true)
