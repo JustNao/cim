@@ -1105,7 +1105,11 @@ impl CimApp {
     /// placeholder frame, and the pane shows just its config form until then.
     pub(super) fn pane_texture(&self, idx: usize) -> Option<TextureId> {
         let p = &self.panes[idx];
-        if p.compute.as_ref().is_some_and(|c| !c.computed) {
+        // (A Surface pane draws its surface instead, never an image.)
+        if p.compute
+            .as_ref()
+            .is_some_and(|c| !c.computed || c.kind.is_surface())
+        {
             return None;
         }
         p.tex.id()

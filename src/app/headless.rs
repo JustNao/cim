@@ -434,6 +434,7 @@ mod tests {
                 kind: crate::media::Reduce::Sub,
                 a: 0,
                 b: Some(1),
+                surface: None,
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -455,6 +456,95 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(app.panes[2].media.frame_count(), 6);
+    }
+
+    /// A Surface pane (replayed from a view command) builds its surface from
+    /// the frame its source shows and follows it along the timeline, paints a
+    /// mesh whose probe is the shared cursor, round-trips its options through
+    /// the view command, and falls back to its form when the source closes.
+    #[test]
+    fn a_surface_pane_follows_its_source_and_round_trips() {
+        use crate::surface::{grid_dims, SurfaceOpts};
+        let dir = testutil::fixture_dir("surface");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[32, 16]; 4]);
+        let opts = SurfaceOpts::parse("wire,g4,az120");
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Surface,
+                a: 0,
+                b: None,
+                surface: Some(opts),
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let until = |app: &mut CimApp, what: &str, done: &dyn Fn(&CimApp) -> bool| {
+            let from = Instant::now();
+            while !done(app) {
+                assert!(from.elapsed() < Duration::from_secs(10), "{what}");
+                screen.pass(app, |_, _| {});
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        fn sv(app: &CimApp) -> &super::super::surface::SurfaceView {
+            &app.panes[1].compute.as_ref().unwrap().surface
+        }
+        until(&mut app, "the surface was built", &|a| sv(a).mesh.is_some());
+        assert!(app.is_surface(1));
+        assert_eq!(sv(&app).shown, Some(0));
+        assert_eq!(sv(&app).geom().unwrap().dims, grid_dims(32, 16, 4));
+        assert!(!sv(&app).mesh.as_ref().unwrap().mesh.is_empty());
+        assert!(
+            app.pane_texture(1).is_none(),
+            "a surface is never a texture"
+        );
+
+        // Follow playback: the timeline moves, the surface follows.
+        app.shared_frame = 2;
+        until(&mut app, "the surface followed", &|a| {
+            sv(a).shown == Some(2)
+        });
+
+        // The probe is the shared cursor: a point on the surface maps to a
+        // source pixel, the same one the pane hands the other panes.
+        let m = sv(&app).mesh.as_ref().unwrap();
+        let pos = m.projected.pts[m.projected.pts.len() / 2 + 3];
+        let ci = app.surface_hover(1, pos).expect("on the surface");
+        assert!(ci.x > 0.0 && ci.x < 32.0 && ci.y > 0.0 && ci.y < 16.0);
+        let cell = app.panes[1].cell;
+        assert_eq!(app.hover_img_pos(1, cell, cell, pos), Some(ci));
+        assert_eq!(
+            app.hover_img_pos(1, cell, cell, Pos2::new(-9.0, -9.0)),
+            None
+        );
+
+        // The view command carries the options back.
+        let cmd = app.view_command();
+        assert!(cmd.contains("compute:surface:0:wire,g4,az120"), "{cmd}");
+        let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+        let cli::Cli::Run { inputs, .. } = cli::parse(args) else {
+            panic!("the command parses: {cmd}");
+        };
+        assert!(inputs.iter().any(|i| matches!(
+            i,
+            cli::Input::Compute { surface: Some(o), .. } if *o == opts
+        )));
+
+        // The source closes: the pane shows its form again.
+        app.remove_media(0);
+        screen.pass(&mut app, |_, _| {});
+        let c = app.panes[0].compute.as_ref().unwrap();
+        assert!(!c.computed && c.source_id.is_none());
+        assert!(!app.is_surface(0));
     }
 
     /// Every table-driven per-pane flag round-trips through the view command:

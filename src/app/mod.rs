@@ -17,6 +17,7 @@ mod compute;
 mod dai;
 mod dai_panel;
 mod lifecycle;
+mod surface;
 pub use lifecycle::Preload;
 mod util;
 mod watch;
@@ -1027,6 +1028,8 @@ enum OpenItem {
         kind: Reduce,
         a: usize,
         b: Option<usize>,
+        /// A Surface pane's options and pinned frame (see `cli::Input::Compute`).
+        surface: Option<(crate::surface::SurfaceOpts, Option<usize>)>,
     },
 }
 
@@ -1072,6 +1075,10 @@ struct Compute {
     fill_seen: Option<[u64; 7]>,
     /// Short result / error line shown in the controls.
     status: String,
+    /// The Surface operation's options, camera and caches (`app/surface.rs`).
+    /// Held by every Compute pane so the form keeps its Surface choices while
+    /// the mode is switched back and forth; unused by the other operations.
+    surface: Box<surface::SurfaceView>,
 }
 
 /// How a pane's tone window is found (`CimApp::own_window`): one curve for

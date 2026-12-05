@@ -9,6 +9,10 @@
 //! the shared frame cache like any decoded frame, so they count against the
 //! cache budget and are evicted by the same LRU.
 //!
+//! A **Surface** pane is the odd one out: it derives no image, but shows one
+//! source's current frame as a 3D height field — its state and refresh live in
+//! `app/surface.rs`, its drawing in canvas/surface_ui.rs.
+//!
 //! A Compute result is itself a valid source, so panes chain: reduce a sequence
 //! to its mean, subtract that mean from the sequence, then take the std of the
 //! difference. Chains recompute in dependency order (`refresh_auto_compute`)
@@ -33,20 +37,26 @@ impl CimApp {
     /// on it, since that would close a recompute cycle. The binary ops accept
     /// stills — a mean/median/std result among them — while the reductions need a
     /// real stack, so they also require ≥2 frames; an add/sub result is a
-    /// sequence, so it feeds either.
+    /// sequence, so it feeds either. A Surface takes any single frame that
+    /// isn't a mask; a Surface pane (no image of its own) is never a source.
     pub(super) fn compute_sources(&self, idx: usize, kind: Reduce) -> Vec<(u64, String)> {
         let me = self.panes[idx].id;
         self.panes
             .iter()
             .enumerate()
             .filter(|(_, p)| p.id != me && !self.depends_on(p.id, me))
-            .filter(|(_, p)| kind.is_binary() || p.media.frame_count() > 1)
+            .filter(|(_, p)| !p.compute.as_ref().is_some_and(|c| c.kind.is_surface()))
+            .filter(|(_, p)| match kind {
+                Reduce::Surface => !p.media.is_mask(),
+                k if k.is_binary() => true,
+                _ => p.media.frame_count() > 1,
+            })
             .map(|(i, p)| (p.id, self.pane_name(i)))
             .collect()
     }
 
     // ---- compute panes ---------------------------------------------------
-    fn pane_idx(&self, id: u64) -> Option<usize> {
+    pub(super) fn pane_idx(&self, id: u64) -> Option<usize> {
         self.panes.iter().position(|p| p.id == id)
     }
 
@@ -96,6 +106,12 @@ impl CimApp {
         } else {
             a.to_string()
         };
+        if c.kind.is_surface() {
+            let opts = c.surface.opts.token(c.surface.pinned.unwrap_or(0));
+            if !opts.is_empty() {
+                return Some(format!("compute:surface:{srcs}:{opts}"));
+            }
+        }
         Some(format!("compute:{}:{}", c.kind.token(), srcs))
     }
 
@@ -127,6 +143,7 @@ impl CimApp {
             filling: false,
             fill_seen: None,
             status: String::new(),
+            surface: Box::default(),
         });
         self.set_compute_tone_defaults(i);
         self.current = i;
@@ -156,6 +173,7 @@ impl CimApp {
             filling: false,
             fill_seen: None,
             status: String::new(),
+            surface: Box::default(),
         });
         self.set_compute_tone_defaults(i);
         i
@@ -533,6 +551,14 @@ impl CimApp {
             return;
         };
         let (kind, a, b) = (c.kind, c.source_id, c.source_b);
+        if kind.is_surface() {
+            self.recompute_surface(idx);
+            let sig = self.compute_sig(idx);
+            if let Some(c) = self.panes[idx].compute.as_mut() {
+                c.last_sig = sig;
+            }
+            return;
+        }
         let result = if kind.is_binary() {
             self.compute_binary(kind, a, b)
         } else {
@@ -598,7 +624,9 @@ impl CimApp {
                 if !p.sync_temporal {
                     p.frame.hash(&mut h);
                 }
-            } else {
+            } else if !c.kind.is_surface() {
+                // (A Surface follows its source's frames itself, keyed on the
+                // frame shown — `drive_surfaces` — so residency is no input.)
                 p.media.resident_count().hash(&mut h);
             }
         }
@@ -613,6 +641,7 @@ impl CimApp {
             return false;
         };
         !c.kind.is_binary()
+            && !c.kind.is_surface()
             && c.source_id
                 .and_then(|id| self.pane_idx(id))
                 .and_then(|i| self.panes[i].compute.as_ref())
@@ -646,6 +675,7 @@ impl CimApp {
                 break;
             }
         }
+        self.drive_surfaces();
         self.drive_binary_compute()
     }
 

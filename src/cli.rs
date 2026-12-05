@@ -61,6 +61,9 @@ pub enum Input {
         kind: crate::media::Reduce,
         a: usize,
         b: Option<usize>,
+        /// A Surface pane's options (and pinned frame), from the token's
+        /// `:<opts>` tail; `None` for the other operations.
+        surface: Option<(crate::surface::SurfaceOpts, Option<usize>)>,
     },
 }
 
@@ -997,7 +1000,8 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
 /// `<srcs>` is one pane index for the reductions or `A,B` for the binary ops.
 /// Indices are 0-based over the pane list and resolved to panes once they all
 /// exist. A trailing `:auto` from an older view command is accepted and ignored
-/// — Compute panes now always refresh automatically.
+/// — Compute panes now always refresh automatically. `surface` takes one source
+/// and an optional `:<opts>` tail (`crate::surface::SurfaceOpts::token`).
 fn parse_compute_token(arg: &str) -> Option<Input> {
     let rest = arg.strip_prefix("compute:")?;
     let mut segs = rest.split(':');
@@ -1009,7 +1013,15 @@ fn parse_compute_token(arg: &str) -> Option<Input> {
     } else {
         (srcs.trim().parse().ok()?, None)
     };
-    Some(Input::Compute { kind, a, b })
+    let surface = kind
+        .is_surface()
+        .then(|| crate::surface::SurfaceOpts::parse(segs.next().unwrap_or("")));
+    Some(Input::Compute {
+        kind,
+        a,
+        b,
+        surface,
+    })
 }
 
 /// Parse an **offset token** — a multi-page TIFF entered at a page whose IFD
@@ -1550,6 +1562,7 @@ mod tests {
                 kind: Reduce::Sub,
                 a: 0,
                 b: Some(1),
+                surface: None,
             }
         ));
         assert!(matches!(
@@ -1558,6 +1571,7 @@ mod tests {
                 kind: Reduce::Mean,
                 a: 0,
                 b: None,
+                surface: None,
             }
         ));
         assert!(matches!(
@@ -1566,8 +1580,28 @@ mod tests {
                 kind: Reduce::Add,
                 a: 1,
                 b: Some(0),
+                surface: None,
             }
         ));
+        // A Surface pane: one source, its options in a third segment.
+        let (inputs, _) = run("a.tif compute:surface:0 compute:surface:0:wire,g8,fr3");
+        assert!(matches!(
+            inputs[1],
+            Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some((o, None)) }
+                if o == crate::surface::SurfaceOpts::default()
+        ));
+        match &inputs[2] {
+            Input::Compute {
+                surface: Some((o, pin)),
+                ..
+            } => {
+                assert_eq!(o.look, crate::surface::Look::Wire);
+                assert_eq!(o.grid, crate::surface::GridSel::Fixed(8));
+                assert!(!o.follow);
+                assert_eq!(*pin, Some(3));
+            }
+            _ => panic!("not a surface"),
+        }
         // A malformed token isn't silently turned into a phantom pane — it just
         // falls through to a (non-existent) path Single, like any other arg.
         assert!(matches!(run("compute:bogus:0").0[0], Input::Single(_)));

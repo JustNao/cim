@@ -325,6 +325,25 @@ compute.reduce_median: Médiane
 compute.reduce_std: Écart-type
 compute.reduce_add: Addition
 compute.reduce_sub: Soustraction
+compute.reduce_surface: Surface
+surface.frame: image
+surface.frame_row: Image
+surface.follow: Suivre la lecture
+surface.height: Hauteur
+surface.raw: Valeurs brutes
+surface.display: Affichage (LUT)
+surface.grid: Grille
+surface.auto: Auto
+surface.grid_hint: "auto : 1/%{f}, %{w} × %{h} cellules"
+surface.region: Région
+surface.whole: Image entière
+surface.zone: Zone de statistiques
+surface.shaded: Ombré
+surface.wire: Filaire
+surface.ridges: Crêtes
+surface.reset: Réinitialiser
+surface.value: valeur
+surface.waiting: En attente de l'image source
 compute.status_reduce: "%{kind} de %{n} image(s) en mémoire"
 compute.status_binary: "%{n} image(s) calculée(s) en mémoire"
 compute.err_source_gone: Source indisponible
@@ -703,7 +722,7 @@ cli.help: |
           lit la page PAGE directement à OFFSET et s'y place ; FICHIER@OFFSET
           fait de la page à OFFSET l'image 0 et lit le fichier à partir d'elle
           (la boucle y revient). OFFSET est décimal ou hexadécimal en 0x.
-          Un jeton compute:<type>:<sources> (type = mean|std|add|sub ;
+          Un jeton compute:<type>:<sources> (type = mean|std|add|sub|surface ;
           sources = un indice de panneau, ou A,B pour add/sub) recrée un panneau
           de calcul ; il est normalement généré par le panneau « Cmd vue », pas
           saisi à la main.

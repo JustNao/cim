@@ -1,0 +1,511 @@
+//! A computed **Surface** pane (§9 "Surface"): the source frame as a lit 3D
+//! height field, painted from the cached mesh (`app/surface.rs`), with its
+//! base plate, value axis, axis labels, the stats zone draped over it, the
+//! hover probe, the orbit indicator and the floating HUD (look, Z, grid,
+//! reset). Input: drag orbits, Shift-drag pans, the wheel zooms about the pane
+//! centre, a double-click off the surface resets the view; Ctrl-drag still
+//! reorders the pane and Ctrl+wheel still steps the frame, as on every pane.
+
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use crate::app::surface::MeshCache;
+use crate::app::*;
+use crate::surface::{self as sf, GridSel, Look};
+
+/// The pane's background (darker than an image pane's, so the lit surface
+/// stands out).
+const SURFACE_BG: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
+const PLATE_FILL: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
+const PLATE_EDGE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
+const FRONT_EDGE: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
+const AXIS: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
+const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
+/// The stats zone's cyan, as its 2D outline.
+const ZONE: Color32 = Color32::from_rgb(0x3f, 0xd0, 0xe0);
+/// Below this width the orbit indicator goes and the HUD keeps only Reset.
+const NARROW: f32 = 360.0;
+/// Room kept under the surface for the HUD.
+const HUD_H: f32 = 34.0;
+/// A drag whose frames take longer than this falls back to a coarser mesh
+/// until release (seconds).
+const DRAG_BUDGET: f32 = 0.040;
+/// Grid points a coarse (dragging) mesh keeps, about.
+const COARSE_CELLS: usize = 20_000;
+
+impl CimApp {
+    /// Draw computed Surface pane `idx` in `cell` and handle its input — the
+    /// Surface branch of `draw_pane`.
+    pub(super) fn draw_surface_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        idx: usize,
+        cell: Rect,
+    ) {
+        let pane_id = self.panes[idx].id;
+        let area = self.bleed(cell);
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, SURFACE_BG);
+
+        // The same floating chrome strips as an image pane (`draw_pane`).
+        let (top_in, bot_in) = self.chrome_insets(cell);
+        let header_strip = Rect::from_min_size(
+            Pos2::new(cell.min.x, cell.min.y + top_in),
+            Vec2::new(cell.width(), HEADER_H),
+        );
+        let footer_strip = Rect::from_min_max(
+            Pos2::new(cell.min.x, cell.max.y - bot_in - FOOTER_H),
+            Pos2::new(cell.max.x, cell.max.y - bot_in),
+        );
+        let chrome = self.show_chrome;
+        let narrow = cell.width() < NARROW;
+        let mut plot = cell;
+        if chrome {
+            plot.min.y = header_strip.bottom();
+            plot.max.y = footer_strip.top() - HUD_H;
+        }
+        let plot = plot.shrink(4.0);
+
+        // ---- input -------------------------------------------------------
+        let resp = ui.interact(area, Id::unique(("pane", idx)), Sense::click_and_drag());
+        let hover = ctx.input(|i| i.pointer.hover_pos());
+        let over_chrome =
+            chrome && hover.is_some_and(|p| header_strip.contains(p) || footer_strip.contains(p));
+        let (ctrl, shift) = ctx.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+        let (mut opts, mut coarse) = {
+            let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
+            (sv.opts, sv.coarse)
+        };
+        let mut cam = opts.camera;
+        if resp.hovered() && !over_chrome {
+            let scroll = wheel_delta(ctx);
+            if scroll != 0.0 {
+                if ctrl {
+                    let step = if scroll > 0.0 {
+                        Action::NextFrame
+                    } else {
+                        Action::PrevFrame
+                    };
+                    self.apply_action(step, ctx);
+                } else {
+                    // About the pane centre: the pan scales with the zoom.
+                    let k = (scroll * zoom_speed(ctx)).exp();
+                    let z = (cam.zoom * k).clamp(0.05, 50.0);
+                    cam.pan *= z / cam.zoom;
+                    cam.zoom = z;
+                }
+            }
+        }
+        if !over_chrome && ctrl && resp.drag_started_by(PointerButton::Primary) {
+            self.drag_src = Some(idx); // Ctrl-drag reorders, as on any pane
+        }
+        let dragging = resp.dragged_by(PointerButton::Primary) && self.drag_src.is_none();
+        if dragging {
+            let d = resp.drag_delta();
+            if shift {
+                cam.pan += d;
+            } else {
+                cam.orbit(d);
+            }
+            if ctx.input(|i| i.unstable_dt) > DRAG_BUDGET {
+                coarse = true;
+            }
+        } else {
+            coarse = false; // released: the full grid again
+        }
+        if !over_chrome && resp.clicked() {
+            self.current = idx;
+        }
+
+        // ---- the mesh (rebuilt only when its key moves) ---------------------
+        let have = self.surface_mesh(idx, plot, &cam, opts.look, coarse && dragging);
+
+        // Double-click on the background (off the surface) resets the view.
+        if resp.double_clicked()
+            && !over_chrome
+            && hover.is_none_or(|p| self.surface_hover(idx, p).is_none())
+        {
+            cam.reset();
+        }
+
+        if have {
+            self.paint_surface(&painter, idx, plot);
+            let probe =
+                hover.filter(|p| resp.hovered() && !over_chrome && !dragging && plot.contains(*p));
+            self.paint_probe(&painter, idx, probe);
+        }
+
+        // ---- overlays: orbit indicator, HUD, status, chrome -----------------
+        let header_bottom = if chrome {
+            header_strip.bottom()
+        } else {
+            cell.top()
+        };
+        if chrome && !narrow {
+            if let Some(m) = self.surface_cache(idx) {
+                orbit_indicator(&painter, &m.proj, &cam, cell, header_bottom);
+            }
+        }
+        if chrome {
+            let factor = self.panes[idx]
+                .compute
+                .as_ref()
+                .and_then(|c| c.surface.geom())
+                .map(|g| g.factor);
+            let hud_pos = Pos2::new(cell.left() + 10.0, footer_strip.top() - 6.0);
+            if hud(
+                ctx, pane_id, hud_pos, cell, narrow, &mut opts, &mut cam, factor,
+            ) {
+                ctx.request_repaint(); // a new grid is built next update
+            }
+        }
+        opts.camera = cam;
+        {
+            let sv = &mut self.panes[idx].compute.as_mut().unwrap().surface;
+            sv.opts = opts;
+            sv.coarse = coarse;
+        }
+        if chrome {
+            self.draw_compute_ui(ctx, idx, cell, header_bottom - cell.top());
+            self.draw_header(ui, idx, header_strip);
+            self.draw_footer(ui, idx, footer_strip, bot_in == 0.0);
+        }
+    }
+
+    fn surface_cache(&self, idx: usize) -> Option<&MeshCache> {
+        self.panes[idx].compute.as_ref()?.surface.mesh.as_ref()
+    }
+
+    /// Make pane `idx`'s mesh current for `cam` / `look` in `plot` (cache level
+    /// 3): rebuilt only when the cells, the camera, the look, the rect or the
+    /// drag fallback changed. `false` while there are no cells yet.
+    fn surface_mesh(
+        &mut self,
+        idx: usize,
+        plot: Rect,
+        cam: &sf::Camera,
+        look: Look,
+        coarse: bool,
+    ) -> bool {
+        let sv = &mut self.panes[idx].compute.as_mut().unwrap().surface;
+        let Some(geom) = sv.geom() else {
+            return false;
+        };
+        let Some((cells_key, cells)) = sv.cells.as_ref() else {
+            return false;
+        };
+        let stride = if coarse {
+            let n = geom.dims[0] * geom.dims[1];
+            ((n as f32 / COARSE_CELLS as f32).sqrt().ceil() as usize).max(1)
+        } else {
+            1
+        };
+        let key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            cells_key.hash(&mut h);
+            for v in [cam.az, cam.el, cam.z, cam.zoom, cam.pan.x, cam.pan.y] {
+                v.to_bits().hash(&mut h);
+            }
+            for v in [plot.min.x, plot.min.y, plot.max.x, plot.max.y] {
+                v.to_bits().hash(&mut h);
+            }
+            (look as u8, stride).hash(&mut h);
+            h.finish()
+        };
+        if sv.mesh.as_ref().map(|m| m.key) != Some(key) {
+            let proj = sf::Projector::new(cam, plot, geom.size);
+            let projected = sf::project_grid(&geom, cells, &proj, cam.az);
+            let mesh = sf::build_mesh(look, &geom, cells, &projected, &proj, stride, SURFACE_BG);
+            sv.mesh = Some(MeshCache {
+                key,
+                mesh: Arc::new(mesh),
+                projected,
+                proj,
+            });
+        }
+        true
+    }
+
+    /// The base plate, the value axis, the surface, the plate's front edges,
+    /// the axis labels and the draped stats zone — back to front.
+    fn paint_surface(&self, painter: &egui::Painter, idx: usize, plot: Rect) {
+        let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
+        let (Some(m), Some(geom), Some((_, cells))) =
+            (sv.mesh.as_ref(), sv.geom(), sv.cells.as_ref())
+        else {
+            return;
+        };
+        let proj = &m.proj;
+        let corners = sf::plate(&geom);
+        let base: Vec<Pos2> = corners
+            .iter()
+            .map(|c| proj.project(c[0], c[1], 0.0))
+            .collect();
+        let depth: Vec<f32> = corners.iter().map(|c| proj.depth(c[0], c[1])).collect();
+        let far = (0..4)
+            .min_by(|&a, &b| depth[a].total_cmp(&depth[b]))
+            .unwrap();
+        let near = (0..4)
+            .max_by(|&a, &b| depth[a].total_cmp(&depth[b]))
+            .unwrap();
+        let clip = painter.with_clip_rect(plot.expand(4.0).intersect(painter.clip_rect()));
+
+        clip.add(egui::Shape::convex_polygon(
+            base.clone(),
+            PLATE_FILL,
+            Stroke::new(1.0, PLATE_EDGE),
+        ));
+        // The value axis at the far corner, behind everything: 0 → full
+        // height, ticks at 25 / 50 / 75 / 100 %.
+        let [fx, fy] = corners[far];
+        let foot = base[far];
+        let top = proj.project(fx, fy, proj.zw);
+        clip.line_segment([foot, top], Stroke::new(1.0, AXIS));
+        for q in [0.25, 0.5, 0.75, 1.0] {
+            let p = proj.project(fx, fy, proj.zw * q);
+            clip.line_segment([p, p + Vec2::new(14.0, 5.0)], Stroke::new(1.0, AXIS));
+        }
+
+        clip.add(egui::Shape::Mesh(m.mesh.clone()));
+
+        // The plate's two front edges, over the surface.
+        let (prev, next) = ((near + 3) % 4, (near + 1) % 4);
+        for k in [prev, next] {
+            clip.line_segment([base[near], base[k]], Stroke::new(1.0, FRONT_EDGE));
+        }
+        // Edges 0-1 and 2-3 run along x; 1-2 and 3-0 along y.
+        let along_x = |a: usize, b: usize| {
+            let (lo, hi) = (a.min(b), a.max(b));
+            hi == lo + 1 && lo % 2 == 0
+        };
+        let (x_end, y_end) = if along_x(near, next) {
+            (next, prev)
+        } else {
+            (prev, next)
+        };
+        let font = FontId::monospace(10.0);
+        let mid = |k: usize| base[near] + (base[k] - base[near]) / 2.0;
+        let x_mid = mid(x_end);
+        clip.text(
+            x_mid + Vec2::new(0.0, 8.0),
+            Align2::CENTER_TOP,
+            format!("x · {} px", sf::group(geom.size[0])),
+            font.clone(),
+            MUTED,
+        );
+        let y_mid = mid(y_end);
+        let centre = base.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / 4.0;
+        let (off, align) = if y_mid.x >= centre.x {
+            (Vec2::new(8.0, 4.0), Align2::LEFT_TOP)
+        } else {
+            (Vec2::new(-8.0, 4.0), Align2::RIGHT_TOP)
+        };
+        clip.text(
+            y_mid + off,
+            align,
+            format!("y · {} px", sf::group(geom.size[1])),
+            font,
+            MUTED,
+        );
+
+        // The stats zone, draped over the surface.
+        if let Some(zone) = self.stats_region {
+            let pts = sf::drape(&geom, cells, proj, zone);
+            if pts.len() > 1 {
+                clip.add(egui::Shape::line(pts, Stroke::new(1.4, ZONE)));
+            }
+        }
+    }
+
+    /// The probe at `hover` (front-most surface point: dot, stem, readout), or
+    /// — when another pane has the cursor — the dot where that pixel is.
+    fn paint_probe(&self, painter: &egui::Painter, idx: usize, hover: Option<Pos2>) {
+        let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
+        let (Some(m), Some(geom), Some((_, cells))) =
+            (sv.mesh.as_ref(), sv.geom(), sv.cells.as_ref())
+        else {
+            return;
+        };
+        let white = Color32::WHITE;
+        let stem = |p: Pos2| {
+            painter.line_segment(
+                [p, p - Vec2::new(0.0, 34.0)],
+                Stroke::new(1.0, Color32::from_white_alpha(178)),
+            );
+        };
+        if let Some(pos) = hover {
+            let Some([gx, gy]) = sf::pick(&m.projected, pos) else {
+                return;
+            };
+            let Some(sp) = sf::surface_point(&geom, cells, &m.proj, gx, gy) else {
+                return;
+            };
+            let [x, y] = geom.pixel(gx, gy);
+            stem(sp);
+            painter.circle_filled(sp, 3.0, white);
+            let value = self
+                .surface_frame(idx)
+                .and_then(|(src, f)| self.panes[src].media.resident(f))
+                .map(|fr| {
+                    let s = fr.pixel_string(x, y);
+                    s.parse::<usize>().map(sf::group).unwrap_or(s)
+                })
+                .unwrap_or_else(|| "…".into());
+            let text = format!(
+                "x {} · y {}\n{} {}",
+                sf::group(x),
+                sf::group(y),
+                t!("surface.value"),
+                value
+            );
+            let galley =
+                painter.layout_no_wrap(text, FontId::monospace(11.0), Color32::from_gray(0xe8));
+            let at = sp + Vec2::new(8.0, -34.0 - galley.size().y - 6.0);
+            let bg = Rect::from_min_size(at, galley.size()).expand2(Vec2::new(8.0, 4.0));
+            // Kept inside the pane.
+            let shift = Vec2::new(
+                (painter.clip_rect().right() - 2.0 - bg.right()).min(0.0),
+                (painter.clip_rect().top() + 2.0 - bg.top()).max(0.0),
+            );
+            let bg = bg.translate(shift);
+            painter.rect(
+                bg,
+                3.0,
+                Color32::from_gray(0x11),
+                Stroke::new(1.0, Color32::from_gray(0x4a)),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(at + shift, galley, Color32::from_gray(0xe8));
+        } else if self.config.cursor_dot && self.cursor_pane != Some(idx) {
+            // Another pane's cursor, at the same source pixel here.
+            let Some(ci) = self.cursor_img else {
+                return;
+            };
+            let Some([gx, gy]) = geom.grid_of_pixel(ci.x, ci.y) else {
+                return;
+            };
+            if let Some(sp) = sf::surface_point(&geom, cells, &m.proj, gx, gy) {
+                stem(sp);
+                painter.circle(
+                    sp,
+                    3.5,
+                    Color32::from_rgb(235, 40, 40),
+                    Stroke::new(1.0, Color32::from_black_alpha(160)),
+                );
+            }
+        }
+    }
+}
+
+/// The read-only orbit indicator, top-right: the projected x / y / z axes in a
+/// circle, the angles under it.
+fn orbit_indicator(
+    painter: &egui::Painter,
+    proj: &sf::Projector,
+    cam: &sf::Camera,
+    cell: Rect,
+    header_bottom: f32,
+) {
+    let c = Pos2::new(cell.right() - 10.0 - 32.0, header_bottom + 8.0 + 32.0);
+    painter.circle(
+        c,
+        29.0,
+        Color32::from_black_alpha(89),
+        Stroke::new(1.0, Color32::from_gray(0x44)),
+    );
+    let font = FontId::monospace(9.0);
+    let [ax, ay, az] = proj.axes();
+    for (dir, name, col) in [
+        (ax, "x", Color32::from_gray(0xbd)),
+        (ay, "y", Color32::from_gray(0x8a)),
+        (az, "z", Color32::from_gray(0xe8)),
+    ] {
+        let end = c + dir * 22.0;
+        painter.line_segment([c, end], Stroke::new(1.5, col));
+        let n = if dir.length() > 0.01 {
+            dir.normalized()
+        } else {
+            Vec2::new(1.0, 0.0)
+        };
+        painter.text(
+            end + n * 6.0,
+            Align2::CENTER_CENTER,
+            name,
+            font.clone(),
+            col,
+        );
+    }
+    painter.text(
+        Pos2::new(c.x, c.y + 33.0),
+        Align2::CENTER_TOP,
+        format!("az {:.0}° · el {:.0}°", cam.az, cam.el),
+        FontId::monospace(10.0),
+        MUTED,
+    );
+}
+
+/// The floating HUD (bottom-left): `Shaded | Wire | Ridges`, the Z slider and
+/// readout, the grid factor and Reset — just Reset in a narrow pane. Returns
+/// whether the grid changed (the next update rebuilds it).
+#[allow(clippy::too_many_arguments)]
+fn hud(
+    ctx: &egui::Context,
+    pane_id: u64,
+    pos: Pos2,
+    cell: Rect,
+    narrow: bool,
+    opts: &mut sf::SurfaceOpts,
+    cam: &mut sf::Camera,
+    factor: Option<usize>,
+) -> bool {
+    let mut grid_changed = false;
+    egui::Area::new(Id::unique(("surface_hud", pane_id)))
+        .fade_in(false)
+        .order(egui::Order::Foreground)
+        .movable(false)
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(pos)
+        .constrain_to(cell)
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(Color32::from_rgba_unmultiplied(20, 20, 20, 224))
+                .stroke(Stroke::new(1.0, Color32::from_gray(0x3a)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let sep = |ui: &mut egui::Ui| {
+                            ui.add_space(2.0);
+                            ui.separator();
+                            ui.add_space(2.0);
+                        };
+                        if !narrow {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for look in Look::ALL {
+                                ui.selectable_value(&mut opts.look, look, t!(look.label_key()));
+                            }
+                            sep(ui);
+                            ui.label("Z");
+                            ui.spacing_mut().slider_width = 90.0;
+                            ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
+                            ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
+                            sep(ui);
+                            ui.label(t!("surface.grid"));
+                            for f in sf::FACTORS {
+                                let on = factor == Some(f);
+                                if ui.selectable_label(on, format!("1/{f}")).clicked() && !on {
+                                    opts.grid = GridSel::Fixed(f);
+                                    grid_changed = true;
+                                }
+                            }
+                            sep(ui);
+                        }
+                        if ui.button(t!("surface.reset")).clicked() {
+                            cam.reset();
+                        }
+                    });
+                });
+        });
+    grid_changed
+}

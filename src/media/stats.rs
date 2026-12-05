@@ -59,7 +59,9 @@ impl ZoneAcc {
 
 /// A Compute-panel operation. `Mean`/`Median`/`Std` reduce a stack of frames from one
 /// source (see [`reduce_frames`]); `Add`/`Sub` are binary per-pixel operations
-/// on two sources' current frames (see [`combine_frames`]).
+/// on two sources' current frames (see [`combine_frames`]). `Surface` reduces
+/// nothing: it shows one source's current frame as a 3D height field
+/// (`crate::surface`, §9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reduce {
     Mean,
@@ -67,6 +69,7 @@ pub enum Reduce {
     Std,
     Add,
     Sub,
+    Surface,
 }
 
 impl Reduce {
@@ -75,6 +78,21 @@ impl Reduce {
     pub fn is_binary(self) -> bool {
         matches!(self, Reduce::Add | Reduce::Sub)
     }
+
+    /// The 3D surface view of one source's frame (no image of its own).
+    pub fn is_surface(self) -> bool {
+        self == Reduce::Surface
+    }
+
+    /// Every operation, in picker order.
+    pub const ALL: [Reduce; 6] = [
+        Reduce::Mean,
+        Reduce::Median,
+        Reduce::Std,
+        Reduce::Add,
+        Reduce::Sub,
+        Reduce::Surface,
+    ];
 
     /// The operator sign shown in a binary result's media name (`A + B` /
     /// `A − B`); meaningless for the reductions, which never use it.
@@ -100,6 +118,7 @@ impl Reduce {
             Reduce::Std => "std",
             Reduce::Add => "add",
             Reduce::Sub => "sub",
+            Reduce::Surface => "surface",
         }
     }
 
@@ -113,6 +132,7 @@ impl Reduce {
             // `diff` is the old name of the (signed) subtraction, kept so an
             // older view command still replays.
             "sub" | "diff" => Some(Reduce::Sub),
+            "surface" => Some(Reduce::Surface),
             _ => None,
         }
     }

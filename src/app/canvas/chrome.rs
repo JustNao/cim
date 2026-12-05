@@ -71,7 +71,15 @@ impl CimApp {
         // The index number and the frame info are the parts that must always
         // show; the filename is elided below if the cell is too narrow for it.
         let idx_str = format!("{}", idx + 1);
-        let tail = if count > 1 {
+        let tail = if let Some((src, f)) = self.surface_frame(idx) {
+            // A Surface shows one frame of its source: which one.
+            format!(
+                "   {} {}/{}",
+                t!("surface.frame"),
+                f + 1,
+                self.panes[src].media.frame_count()
+            )
+        } else if count > 1 {
             let resident = self.panes[idx].media.resident_count();
             let sync = match (self.panes[idx].sync_spatial, self.panes[idx].sync_temporal) {
                 (true, true) => String::new(),
@@ -523,6 +531,9 @@ impl CimApp {
     /// bar's `Frame` border is drawn inside the bar (egui ≥ 0.31), so a line of
     /// our own would double the divider to 2 px.
     pub(super) fn draw_footer(&self, ui: &egui::Ui, idx: usize, footer: Rect, bottom_border: bool) {
+        // A Surface pane reads out its source: its size, and its value under
+        // the (probe-driven) cursor.
+        let idx = self.surface_source(idx).unwrap_or(idx);
         let fp = ui.painter_at(footer);
         fp.rect_filled(footer, 0.0, BAR_FILL);
         // Top border: the footer floats over the image, so a hairline separates

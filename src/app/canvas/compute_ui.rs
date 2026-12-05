@@ -1,5 +1,5 @@
 //! The in-pane Compute controls: the config form (mode + source pickers +
-//! Compute) while unconfigured, then just the status line over the result (a
+//! Compute, plus the Surface options for that mode) while unconfigured, then just the status line over the result (a
 //! computed pane always refreshes itself when its inputs change, so there is
 //! no toggle). The compute engine itself is in app (recompute_pane).
 
@@ -23,7 +23,7 @@ impl CimApp {
         header_bottom: f32,
     ) {
         let pane_id = self.panes[idx].id;
-        let (mut kind, mut source_id, mut source_b, computed, status) = {
+        let (mut kind, mut source_id, mut source_b, computed, status, mut sopts) = {
             let c = self.panes[idx].compute.as_ref().unwrap();
             (
                 c.kind,
@@ -31,8 +31,13 @@ impl CimApp {
                 c.source_b,
                 c.computed,
                 c.status.clone(),
+                c.surface.opts,
             )
         };
+        // The Surface grid hint needs the source's size (as of this frame).
+        let src_size = source_id
+            .and_then(|id| self.pane_idx(id))
+            .map(|j| self.panes[j].media.size());
         // A computed pane shows only its status line; with nothing to say there
         // is no panel at all, so it doesn't sit over the result for nothing.
         if computed && status.is_empty() {
@@ -64,7 +69,9 @@ impl CimApp {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 // Narrower in a small pane, so a long media name is elided by
                 // the pickers instead of pushing the form past the cell.
-                ui.set_max_width(240f32.min(img_area.width() - 24.0).max(80.0));
+                // (The Surface options' rows of choices need more room.)
+                let max_w = if kind.is_surface() { 320.0 } else { 240f32 };
+                ui.set_max_width(max_w.min(img_area.width() - 24.0).max(80.0));
                 if !computed {
                     // Config form: pick the mode + source(s), then Compute.
                     ui.label(egui::RichText::new(t!("compute.new")).strong());
@@ -76,6 +83,9 @@ impl CimApp {
                         &mut source_id,
                         &mut source_b,
                     );
+                    if kind.is_surface() {
+                        surface_rows(ui, &mut sopts, src_size);
+                    }
                     let ready = source_id.is_some() && (!kind.is_binary() || source_b.is_some());
                     if ui
                         .add_enabled(ready, egui::Button::new(t!("compute.compute")))
@@ -96,6 +106,11 @@ impl CimApp {
             c.kind = kind;
             c.source_id = source_id;
             c.source_b = source_b;
+            c.surface.opts = sopts;
+            if recompute {
+                // A surface not following playback holds the frame shown now.
+                c.surface.pinned = None;
+            }
             // Pressing Compute is what arms the pane's automatic refresh; from
             // here on it recomputes itself whenever its inputs change.
             c.armed |= recompute;
@@ -130,13 +145,7 @@ fn compute_config_rows(
         egui::ComboBox::from_id_salt(("ckind", salt))
             .selected_text(kind.label())
             .show_ui(ui, |ui| {
-                for k in [
-                    Reduce::Mean,
-                    Reduce::Median,
-                    Reduce::Std,
-                    Reduce::Add,
-                    Reduce::Sub,
-                ] {
+                for k in Reduce::ALL {
                     if ui.selectable_value(kind, k, k.label()).clicked() {
                         changed = true;
                     }
@@ -202,4 +211,42 @@ fn compute_config_rows(
         pick(ui, "B ", "csrcb", source_b);
     }
     changed
+}
+
+/// The Surface options of the form (one row each): follow playback, height
+/// source, grid (with what Auto resolves to for the chosen source) and region.
+/// The look and the camera are the result's HUD's.
+fn surface_rows(
+    ui: &mut egui::Ui,
+    opts: &mut crate::surface::SurfaceOpts,
+    src_size: Option<[usize; 2]>,
+) {
+    use crate::surface::{grid_dims, GridSel, HeightFrom, RegionSel, FACTORS};
+    ui.horizontal(|ui| {
+        ui.label(t!("surface.frame_row"));
+        ui.checkbox(&mut opts.follow, t!("surface.follow"));
+    });
+    ui.horizontal(|ui| {
+        ui.label(t!("surface.height"));
+        ui.selectable_value(&mut opts.height, HeightFrom::Raw, t!("surface.raw"));
+        ui.selectable_value(&mut opts.height, HeightFrom::Display, t!("surface.display"));
+    });
+    ui.horizontal(|ui| {
+        ui.label(t!("surface.grid"));
+        ui.selectable_value(&mut opts.grid, GridSel::Auto, t!("surface.auto"));
+        for f in FACTORS {
+            ui.selectable_value(&mut opts.grid, GridSel::Fixed(f), format!("1/{f}"));
+        }
+    });
+    if let Some([w, h]) = src_size {
+        let f = opts.grid.factor(w, h);
+        let [gw, gh] = grid_dims(w, h, f);
+        let hint = t!("surface.grid_hint", f = f, w = gw, h = gh);
+        ui.label(egui::RichText::new(hint).monospace().weak().small());
+    }
+    ui.horizontal(|ui| {
+        ui.label(t!("surface.region"));
+        ui.selectable_value(&mut opts.region, RegionSel::Whole, t!("surface.whole"));
+        ui.selectable_value(&mut opts.region, RegionSel::Zone, t!("surface.zone"));
+    });
 }

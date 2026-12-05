@@ -18,6 +18,7 @@ mod palette;
 mod proprietary;
 mod renderer;
 mod settings;
+mod surface;
 #[cfg(test)]
 mod testutil;
 mod thumbs;

@@ -46,7 +46,7 @@ impl CimApp {
     /// when it lands on a real pixel of that pane (so the shared cursor tracks an
     /// actual source sample). `coord_area` maps screen↔image; `clip` bounds where
     /// the pointer counts as being over this pane.
-    pub(super) fn hover_img_pos(
+    pub(in crate::app) fn hover_img_pos(
         &self,
         idx: usize,
         coord_area: Rect,
@@ -55,6 +55,12 @@ impl CimApp {
     ) -> Option<Vec2> {
         if !clip.contains(pos) {
             return None;
+        }
+        // A Surface pane has no 2D view: the cursor is the source pixel its
+        // probe picks, in the source's image space — which the other panes'
+        // cursor dot then follows.
+        if self.is_surface(idx) {
+            return self.surface_hover(idx, pos);
         }
         let p = self.rot_screen_to_img(idx, pos, coord_area);
         let [w, h] = self.disp_size(idx);

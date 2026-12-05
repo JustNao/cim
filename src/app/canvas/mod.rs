@@ -18,6 +18,7 @@ mod options_popup;
 pub(super) use options_popup::TRANSFORM_WINDOW;
 mod region_edit;
 mod region_stats;
+mod surface_ui;
 mod transform;
 
 pub(in crate::app) use region_edit::EditTarget;
@@ -293,6 +294,12 @@ impl CimApp {
         // Layout is authoritative here; the adaptive-render staging reads it a
         // frame later (see `Pane::cell`) to size its region against the viewport.
         self.panes[idx].cell = img_area;
+        // A computed Surface pane is a 3D view, not an image: it has its own
+        // drawing and input (canvas/surface_ui.rs).
+        if self.is_surface(idx) {
+            self.draw_surface_pane(ui, ctx, idx, cell);
+            return;
+        }
 
         // Place this pane's effective view on first draw (x1) / after a Fit —
         // within the part of the cell the toolbar, the pane header and the

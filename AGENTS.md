@@ -150,6 +150,12 @@ src/
                  empty span), plot columns, peak/spike, the 8-bit output
                  histogram, curve presets, number formatting. Pure, unit-tested.
   settings.rs    Config, keybindings, ContrastMode/ToneOptions; JSON persist.
+  surface.rs     The Surface Compute pane's maths (§9 "Surface"), pure and
+                 unit-tested: SurfaceOpts (+ its view-command token), the block-mean
+                 Grid (auto_factor / CELL_CAP), tone_cells (heights + base colours
+                 through the source's Curve), the orthographic Projector,
+                 back-to-front cell_order, build_mesh (Shaded / Wire / Ridges),
+                 pick, drape (the stats zone over the surface).
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
                  runs, bilevel-mask TIFF) so fixture-driven tests run anywhere.
@@ -165,6 +171,10 @@ src/
     compute.rs   Compute panes: reduce/add/sub (add/sub as a generated,
                  cache-pooled sequence), source graph (chaining +
                  cycle guard), recompute/auto-refresh/save.
+    surface.rs   The Surface pane's state (SurfaceView: options, pinned frame,
+                 grid / cells / mesh caches) and drive_surfaces (which source
+                 frame, rebuilt only when its keys move); surface_hover (the probe
+                 as the shared cursor).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel.rs The DAI window: fuzzy column search, graph / table of a column,
@@ -191,7 +201,10 @@ src/
       compare.rs        The media-comparison table + line plot (Zone statistics,
                         Line profile).
       line_profile.rs   Shift+right-drag profile line overlay.
-      compute_ui.rs     In-pane Compute controls.
+      compute_ui.rs     In-pane Compute controls (+ the Surface form rows).
+      surface_ui.rs     A computed Surface pane: painting (plate, value axis,
+                        mesh, labels, draped zone, probe), orbit indicator, HUD,
+                        camera input.
     preview.rs   Timeline hover preview: which pane/frame, the substituted tone,
                  the cold-frame dwell policy, and the box above the scrubber (§8.1).
     panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows via
@@ -2280,6 +2293,92 @@ as they land. `media::Reduce` modes:
   Sources may be stills; reductions need ≥2 frames (`compute_sources`) — which an
   Add/Sub result spanning a sequence has, so **Mean/Median/Std can read an Add/Sub pane** like
   any sequence (its resident frames).
+- **Surface** (`Reduce::is_surface`) — not an image at all: an interactive **3D height
+  field of one source pane's current frame** (x/y = pixel, height = value), ImageJ's
+  *Surface Plot* adapted to cim. Described below.
+
+**Surface** (`crate::surface` maths, `app/surface.rs` state + refresh,
+`canvas/surface_ui.rs` drawing). The design spec and mockups this follows were handed
+over as `docs/design/surface-3d/` (not in the tree).
+- **Form.** *Surface* is one more entry of the Mode picker; its rows
+  (`compute_ui::surface_rows`): **Frame** (*Follow playback*, default on — else the
+  frame shown when Compute was pressed is pinned), **Height** (*Raw values* | *Display
+  (LUT)*: the 0–255 level the source's tone maps it to), **Grid** (*Auto* | 1/4 | 1/8 |
+  1/16, with what Auto resolves to for the chosen source), **Region** (*Whole image* |
+  *Stats zone*). Sources: any pane that isn't a mask (`compute_sources`). A Surface pane
+  is **never a source** of anything (its media is only the placeholder) — excluded from
+  every operation's list.
+- **State.** Every `Compute` carries a boxed `SurfaceView` (so the form keeps its
+  Surface choices across mode switches): `opts: SurfaceOpts` (form + HUD + `Camera`),
+  `pinned`, and three caches, each rebuilt only when its own key moves:
+  1. **grid** — `surface::build_grid`: per-block means of the frame (or the stats zone,
+     clipped; whole image when there is none) at the grid factor, NaN/±∞ left out of a
+     block (a block of nothing else is a hole), RGB as luminance (+ per-channel means
+     for colour). Key: frame `uid`, region, factor. `GridSel::Auto` = `auto_factor`:
+     the smallest power of two keeping ≤ `CELL_CAP` (80 k) points.
+  2. **cells** — `surface::tone_cells`: per-point height `0..=1` and base colour. The
+     colour is the **source pane's own tone** — `tone_curve(src, frame)` (Share clip,
+     manual curve, global statistics, region tone all included) through `Curve::map_u8`,
+     the very map the 2D `ToneLut` tabulates, and the palette under Colormap — so a
+     point is the gray the 2D pane shows. Raw heights normalise to the frame's
+     `value_extent` (the media's `resident_extent` under Global statistics); a flat
+     extent is a flat plane at 0. Key: grid key, curve, palette, height mode, extent.
+     (An operator tone — LUT_ALPHA / Boost — is spatial, so the surface shows its
+     linear window instead.)
+  3. **mesh** (`MeshCache`, built at draw time when the rect is known) — the projected
+     points, the `Projector` and one `epaint::Mesh` behind an `Arc` (re-added each frame
+     for free). Key: cells key, camera, look, plot rect, drag stride.
+  `drive_surfaces` (end of `refresh_auto_compute`, before `refresh_textures`) refreshes
+  levels 1–2 for every armed, computed Surface pane from `surface_frame` — the source's
+  `frame_disp` when following (the rule Add/Sub read with), else the pinned frame. A
+  frame not resident is `request`ed and **the last surface stays up** (a status line
+  only while there is none yet). A closed source sends the pane back to its **form**
+  (`computed`/`armed` off, source cleared). `recompute_pane` for a Surface
+  (`recompute_surface`) only checks the source and pins the frame: nothing to compute,
+  and `compute_sig` leaves the source's residency out (the frame key covers it).
+- **Rendering — CPU, no 3D API.** Orthographic: rotate by the azimuth about z, tilt by
+  the elevation — `sx = xr`, `sy = yr·sin el − z·cos el`, depth `yr` (`Projector`).
+  **Painter's order without sorting**: on a height field seen orthographically, cells
+  drawn row by row from the corner farthest from the camera (`far_first`: which corner
+  depends only on the azimuth's quadrant) are already back to front, because a cell can
+  only hide cells behind it along both axes (`cell_order`; the test checks it against
+  an explicit depth sort in every quadrant). The fit reads only the footprint's
+  half-diagonal and the elevation — never the azimuth — so turning never resizes it.
+  Looks (`build_mesh`): **Shaded** — 4 vertices per cell, the base colours times flat
+  Lambert `0.4 + 0.6·max(0, n·l)` with a light fixed in the view at the upper-left;
+  **Wire** — each cell filled with the pane background and its edges on a thinned
+  lattice (≤ 64 lines a side, `line_step`) stroked as thin quads, so hidden lines stay
+  hidden and the whole thing is still one mesh in painter's order; **Ridges** — profiles
+  across the view direction (rows or columns, whichever is more face-on), back to front,
+  each filling down to the base with the background before its line. Holes are not
+  drawn. **Drag budget**: while a drag's frames run over 40 ms the mesh drops to every
+  n-th point (≈20 k), restored on release (`SurfaceView::coarse`).
+- **Pane** (`draw_surface_pane`, the Surface branch at the top of `draw_pane`):
+  background `#0e0e0e`; base plate (z = 0) under the surface, its two front edges over
+  it; the value axis at the far corner (ticks 25/50/75/100 %, no labels); `x · 2 560 px`
+  / `y · 1 706 px` monospace labels on the front edges; the stats zone **draped** over
+  the surface in its cyan (`surface::drape`); the **orbit indicator** (top-right,
+  read-only axes + `az · el`); the **HUD** (bottom-left `Area`: Shaded / Wire / Ridges,
+  Z slider + readout, grid 1/4 / 1/8 / 1/16, Reset — just Reset below 360 pt, where the
+  indicator goes too). Header: `Surface · <source>` + `frame k/n`; footer: the
+  **source's** size and value under the cursor.
+- **Probe = shared cursor.** `hover_img_pos` answers for a Surface pane with
+  `surface_hover`: `surface::pick` walks the last-painted cells front to back (reverse
+  painter's order), each as the two triangles the mesh draws, and the barycentric hit
+  maps back to the source pixel (`Geom::pixel`). So hovering the surface drives the red
+  cursor dot in every 2D pane, and the probe (dot, stem, `x · y` / `value` readout) sits
+  exactly on the painted surface (`height_at` interpolates on the same triangles).
+  Hovering a 2D pane shows the cursor's pixel on the surface the other way round.
+- **Input.** Drag orbits (azimuth wraps, elevation 5°–89°), Shift-drag pans, the wheel
+  zooms about the pane centre, double-click off the surface (or Reset) → az 35°, el 32°,
+  Z ×0.55, fitted. Ctrl-drag still reorders and Ctrl+wheel still steps the frame. The
+  2D pan/zoom sync does not apply.
+- **View command.** `compute:surface:<src>[:<opts>]`, `<opts>` the comma-separated
+  non-default words of `SurfaceOpts::token` (`wire`/`ridges`, `lut`, `g4`/`g8`/`g16`,
+  `zone`, `fr<N>` = not following, pinned at frame N, and the camera's `az`/`el`/`z`/
+  `zm`/`px`/`py`). Unknown words are ignored on replay.
+- **Not done:** the export does not rasterise a Surface pane (it composites the
+  pane's placeholder still); no "camera linked" sync between Surface panes yet.
 
 **A sequence paired with a still** needs no special case: a still shows its only frame
 at every timeline position, so it is applied to each frame of the sequence.
@@ -2761,8 +2860,9 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   unquoted (a comma-separated arg joins back into one string for a native command);
   `,@…` would not — PowerShell reads it as splatting — hence no comma in the
   page-less form.
-- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub`;
-  `srcs` = one pane index for the reductions or `A,B` for the binary ops) →
+- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub|surface`;
+  `srcs` = one pane index for the reductions and Surface or `A,B` for the binary ops;
+  Surface takes an optional `:<opts>` tail, §9) →
   `Input::Compute`, recreating a **Compute pane** from a
   view command (`view_command` emits it for a `Source::Computed` pane; §9). Normally
   generated for you, not typed by hand.

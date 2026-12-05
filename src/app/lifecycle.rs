@@ -103,7 +103,19 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
         ),
         // No media to load: its sources are wired by `commit_open` once every
         // pane exists.
-        cli::Input::Compute { kind, a, b } => return Ok(OpenItem::Compute { kind, a, b }),
+        cli::Input::Compute {
+            kind,
+            a,
+            b,
+            surface,
+        } => {
+            return Ok(OpenItem::Compute {
+                kind,
+                a,
+                b,
+                surface,
+            })
+        }
     };
     res.map(|m| OpenItem::Media(m, source))
         .map_err(|e| t!("error.open_failed", err = e).into_owned())
@@ -669,8 +681,19 @@ impl CimApp {
         for item in loaded {
             match item {
                 OpenItem::Media(m, source) => self.add_pane(m, source),
-                OpenItem::Compute { kind, a, b } => {
+                OpenItem::Compute {
+                    kind,
+                    a,
+                    b,
+                    surface,
+                } => {
                     let i = self.add_configured_compute_pane(kind);
+                    if let (Some((opts, pinned)), Some(c)) =
+                        (surface, self.panes[i].compute.as_mut())
+                    {
+                        c.surface.opts = opts;
+                        c.surface.pinned = pinned;
+                    }
                     computes.push((i, a, b));
                 }
             }
