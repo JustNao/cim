@@ -2375,12 +2375,16 @@ over as `docs/design/surface-3d/` (not in the tree).
   it only moves the projection origin, the same full mesh slides.
 - **Pane** (`draw_surface_pane`, the Surface branch at the top of `draw_pane`):
   background `#0e0e0e`; base plate (z = 0) under the surface — an outline only when
-  centred, as the surface crosses it — its two front edges over it; the value axis at
+  centred (the surface crosses it) or seen from below (drawn first, a fill could not
+  hide the surface above it) — its two front edges over it; the value axis at
   the far corner over the height range (ticks by quarters, no labels); `x · 2 560 px`
   / `y · 1 706 px` monospace labels on the front edges; the stats zone **draped** over
   the surface in its cyan (`surface::drape`); the **orbit indicator** (top-right,
   read-only axes + `az · el`); the **HUD** (bottom-left `Area`: Z slider + readout,
-  grid 1/4 / 1/8 / 1/16, Mean / Max / Min, *Centre on mean*, Reset — just Reset below 360 pt, where the
+  the grid **slider** (1/1 → 1/32 by powers of two over `FACTORS`, showing the grid in
+  use — Auto's too — until moved; steps finer than `finest_factor` allows are cut off:
+  a fixed grid never exceeds `POINTS_MAX` = 2048² points, past which the mesh alone takes
+  hundreds of MB and seconds to rebuild), Mean / Max / Min, *Centre on mean*, Reset — just Reset below 360 pt, where the
   indicator goes too). Header: `Surface · <source>` + `frame k/n`; footer: the
   **source's** size and value under the cursor.
 - **Probe = shared cursor.** `hover_img_pos` answers for a Surface pane with
@@ -2391,13 +2395,13 @@ over as `docs/design/surface-3d/` (not in the tree).
   cursor dot in every 2D pane, and the probe (dot, stem, `x · y` / `value` readout) sits
   exactly on the painted surface (`height_at` interpolates on the same triangles).
   Hovering a 2D pane shows the cursor's pixel on the surface the other way round.
-- **Input.** Drag orbits (azimuth wraps, elevation 5°–89°, or −89°–89° when centred —
-  the camera can go under the surface; turning centring off lifts it back to 5°), Shift-drag pans, the wheel
+- **Input.** Drag orbits (azimuth wraps, elevation −89°–89°: the camera can go under
+  any surface, centred or not), Shift-drag pans, the wheel
   zooms about the pane centre, double-click off the surface (or Reset) → az 35°, el 32°,
   Z ×0.55, fitted. Ctrl-drag still reorders and Ctrl+wheel still steps the frame. The
   2D pan/zoom sync does not apply.
 - **View command.** `compute:surface:<src>[:<opts>]`, `<opts>` the comma-separated
-  non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `g4`/`g8`/`g16`,
+  non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `g1`…`g32`,
   and the camera's `az`/`el`/`z`/`zm`/`px`/`py`). Unknown words — an older command's
   `wire`/`ridges`, `lut`, `zone` and `fr<N>` too — are ignored on replay.
 - **Export = the current view** (§10): `surface_shapes` is the one list of shapes the

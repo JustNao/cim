@@ -27,13 +27,18 @@ use crate::media::{FrameData, Samples};
 /// included.
 pub const CELL_CAP: usize = 80_000;
 
-/// The fixed grid factors the form and the HUD offer (`1/4`, `1/8`, `1/16`).
-pub const FACTORS: [usize; 3] = [4, 8, 16];
+/// The fixed grid factors the HUD's slider steps through: `1/1` (every
+/// pixel a point) to `1/32`, by powers of two.
+pub const FACTORS: [usize; 6] = [1, 2, 4, 8, 16, 32];
 
-/// Elevation limits (degrees): never edge-on, never past straight down — or
-/// straight up: a surface centred on its mean can be looked at from below
-/// (down to `-EL_MAX`), to see the outliers under the mean plane.
-pub const EL_MIN: f32 = 5.0;
+/// Most grid points a *fixed* grid may hold (2048²): past it the mesh alone
+/// would take hundreds of MB and seconds to rebuild, so a factor too fine for
+/// a large frame is raised to the finest that fits ([`finest_factor`]).
+pub const POINTS_MAX: usize = 2048 * 2048;
+
+/// Elevation limit (degrees): `-EL_MAX..=EL_MAX`, never past straight down or
+/// straight up. Below 0 the surface is seen from underneath — the outliers
+/// under the mean plane of a centred surface, or any surface's underside.
 pub const EL_MAX: f32 = 89.0;
 
 /// Z scale slider range.
@@ -77,9 +82,21 @@ impl GridSel {
     pub fn factor(self, w: usize, h: usize) -> usize {
         match self {
             GridSel::Auto => auto_factor(w, h, CELL_CAP),
-            GridSel::Fixed(f) => f.max(1),
+            GridSel::Fixed(f) => f.max(finest_factor(w, h)),
         }
     }
+}
+
+/// The finest of [`FACTORS`] whose grid over a `w × h` footprint stays within
+/// [`POINTS_MAX`] points (the coarsest when none does).
+pub fn finest_factor(w: usize, h: usize) -> usize {
+    FACTORS
+        .into_iter()
+        .find(|&f| {
+            let [gw, gh] = grid_dims(w, h, f);
+            gw * gh <= POINTS_MAX
+        })
+        .unwrap_or(FACTORS[FACTORS.len() - 1])
 }
 
 /// The view: orbit angles (degrees), Z scale, zoom about the pane centre and a
@@ -107,24 +124,15 @@ impl Default for Camera {
 
 impl Camera {
     /// A drag of `d` points: horizontal turns the azimuth (wrapping), vertical
-    /// tilts the elevation (clamped — below the surface too when `under`).
-    pub fn orbit(&mut self, d: Vec2, under: bool) {
+    /// tilts the elevation (clamped to `±EL_MAX`: under the surface too).
+    pub fn orbit(&mut self, d: Vec2) {
         self.az = (self.az - d.x * 0.4).rem_euclid(360.0);
-        self.el = (self.el + d.y * 0.3).clamp(el_min(under), EL_MAX);
+        self.el = (self.el + d.y * 0.3).clamp(-EL_MAX, EL_MAX);
     }
 
     /// Back to the default angles, Z and a fitted view.
     pub fn reset(&mut self) {
         *self = Camera::default();
-    }
-}
-
-/// The lowest elevation allowed: under the surface only when it is centred.
-pub fn el_min(under: bool) -> f32 {
-    if under {
-        -EL_MAX
-    } else {
-        EL_MIN
     }
 }
 
@@ -137,8 +145,8 @@ pub struct SurfaceOpts {
     pub grid: GridSel,
     pub cell: CellValue,
     /// Heights relative to the mean: the mean is the base plane (z = 0) and
-    /// values below it go down — negative outliers show, and the camera may
-    /// go under.
+    /// values below it go down — negative outliers show (best seen from
+    /// under the surface).
     pub centred: bool,
     pub camera: Camera,
 }
@@ -229,8 +237,6 @@ impl SurfaceOpts {
                 }
             }
         }
-        // Under the surface only when it is centred (words in any order).
-        o.camera.el = o.camera.el.max(el_min(o.centred));
         o
     }
 }
@@ -647,6 +653,11 @@ impl Projector {
             self.origin.x + self.scale * xr,
             self.origin.y + self.scale * (yr * self.se - z * self.ce),
         )
+    }
+
+    /// Whether the camera is under the base plane (negative elevation).
+    pub fn is_below(&self) -> bool {
+        self.se < 0.0
     }
 
     /// View depth of world `(x, y)`: larger is nearer the viewer.
@@ -1227,6 +1238,23 @@ mod tests {
         assert_eq!(g.geom.grid_of_pixel(9.0, 6.0), None);
     }
 
+    /// The fixed grid runs 1/1 → 1/32 by powers of two, and a factor too fine
+    /// for a large frame is raised to the finest within `POINTS_MAX`.
+    #[test]
+    fn a_fixed_grid_spans_1_to_32_within_the_point_cap() {
+        assert_eq!(FACTORS, [1, 2, 4, 8, 16, 32]);
+        for f in FACTORS {
+            assert_eq!(SurfaceOpts::parse(&format!("g{f}")).grid, GridSel::Fixed(f));
+        }
+        assert_eq!(finest_factor(2048, 1536), 1);
+        assert_eq!(GridSel::Fixed(1).factor(2048, 1536), 1);
+        // 4096 × 3072 = 12.6 M pixels: 1/2 is 3.1 M points, within the cap.
+        assert_eq!(finest_factor(4096, 3072), 2);
+        assert_eq!(GridSel::Fixed(1).factor(4096, 3072), 2);
+        assert_eq!(GridSel::Fixed(8).factor(4096, 3072), 8);
+        assert_eq!(finest_factor(20_000, 20_000), 16);
+    }
+
     #[test]
     fn options_round_trip_through_the_token() {
         let d = SurfaceOpts::default();
@@ -1257,8 +1285,9 @@ mod tests {
             }
         );
         // Under the surface only when centred.
-        assert_eq!(SurfaceOpts::parse("el-40").camera.el, EL_MIN);
-        assert_eq!(SurfaceOpts::parse("el-40,centred").camera.el, -40.0);
+        // Under the surface, centred or not.
+        assert_eq!(SurfaceOpts::parse("el-40").camera.el, -40.0);
+        assert_eq!(SurfaceOpts::parse("el-95").camera.el, -EL_MAX);
         assert_eq!(SurfaceOpts::parse("g5").grid, GridSel::Auto);
     }
 

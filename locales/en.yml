@@ -318,6 +318,7 @@ compute.reduce_sub: Subtract
 compute.reduce_surface: Surface
 surface.frame: frame
 surface.grid: Grid
+surface.grid_hover: "Grid resolution: 1/1 is every pixel, 1/32 one point per 32 × 32 block (limited to ~4 M points on large images)"
 surface.mean: Mean
 surface.max: Max
 surface.min: Min

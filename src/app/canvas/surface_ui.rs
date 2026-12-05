@@ -2,8 +2,8 @@
 //! height field, painted from the cached mesh (`app/surface.rs`), with its
 //! base plate, value axis, axis labels, the stats zone draped over it, the
 //! hover probe, the orbit indicator and the floating HUD (Z, grid, cell value,
-//! centre on mean, reset). Input: drag orbits (under the surface too when it
-//! is centred), Shift-drag pans, the wheel zooms about the pane centre, a
+//! centre on mean, reset). Input: drag orbits (under the surface too),
+//! Shift-drag pans, the wheel zooms about the pane centre, a
 //! double-click off the surface resets the view; Ctrl-drag still
 //! reorders the pane and Ctrl+wheel still steps the frame, as on every pane.
 
@@ -106,7 +106,7 @@ impl CimApp {
             if shift {
                 cam.pan += d; // a pan only slides the picture: never coarse
             } else {
-                cam.orbit(d, opts.centred);
+                cam.orbit(d);
                 if ctx.input(|i| i.unstable_dt) > DRAG_BUDGET {
                     coarse = true;
                 }
@@ -152,15 +152,13 @@ impl CimApp {
                 .compute
                 .as_ref()
                 .and_then(|c| c.surface.geom())
-                .map(|g| g.factor);
+                .map(|g| (g.factor, sf::finest_factor(g.size[0], g.size[1])));
             let hud_pos = Pos2::new(cell.left() + 10.0, footer_strip.top() - 6.0);
             if hud(
                 ctx, pane_id, hud_pos, cell, narrow, &mut opts, &mut cam, factor,
             ) {
                 ctx.request_repaint(); // a new grid is built next update
             }
-            // Leaving the centred view brings the camera back above.
-            cam.el = cam.el.max(sf::el_min(opts.centred));
         }
         opts.camera = cam;
         {
@@ -378,9 +376,10 @@ impl CimApp {
         let line = |pts: [Pos2; 2], c: Color32| egui::Shape::line_segment(pts, Stroke::new(1.0, c));
 
         // The plate is the z = 0 plane: the minimum, or — centred — the mean,
-        // which the surface crosses; then it is an outline only, as a fill
-        // would hide what lies below it.
-        let fill = if proj.h_min < 0.0 {
+        // which the surface crosses. An outline only when centred (a fill
+        // would hide what lies below it) or seen from below (drawn first, a
+        // fill could not hide the surface above it, as it should).
+        let fill = if proj.h_min < 0.0 || proj.is_below() {
             Color32::TRANSPARENT
         } else {
             PLATE_FILL
@@ -598,7 +597,7 @@ fn hud(
     narrow: bool,
     opts: &mut sf::SurfaceOpts,
     cam: &mut sf::Camera,
-    factor: Option<usize>,
+    factor: Option<(usize, usize)>,
 ) -> bool {
     let mut grid_changed = false;
     egui::Area::new(Id::unique(("surface_hud", pane_id)))
@@ -629,12 +628,27 @@ fn hud(
                             ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
                             sep(ui);
                             ui.label(t!("surface.grid"));
-                            for f in sf::FACTORS {
-                                let on = factor == Some(f);
-                                if ui.selectable_label(on, format!("1/{f}")).clicked() && !on {
-                                    opts.grid = GridSel::Fixed(f);
+                            // A slider over the powers of two, 1/1 → 1/32: the
+                            // grid shown (Auto's too) until it is moved. Steps
+                            // finer than the frame allows are cut off.
+                            if let Some((f, finest)) = factor {
+                                let at = |f: usize| sf::FACTORS.iter().position(|&x| x == f);
+                                let lo = at(finest).unwrap_or(0);
+                                let hi = sf::FACTORS.len() - 1;
+                                let mut k = at(f).unwrap_or(hi).clamp(lo, hi);
+                                ui.spacing_mut().slider_width = 80.0;
+                                let r = ui
+                                    .add_enabled(
+                                        lo < hi,
+                                        egui::Slider::new(&mut k, lo..=hi).show_value(false),
+                                    )
+                                    .on_hover_text(t!("surface.grid_hover"));
+                                if r.changed() {
+                                    opts.grid = GridSel::Fixed(sf::FACTORS[k]);
                                     grid_changed = true;
                                 }
+                                let shown = sf::FACTORS[k];
+                                ui.label(egui::RichText::new(format!("1/{shown}")).monospace());
                             }
                             sep(ui);
                             for v in CellValue::ALL {
