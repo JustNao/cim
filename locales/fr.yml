@@ -327,6 +327,7 @@ compute.reduce_add: Addition
 compute.reduce_sub: Soustraction
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
+compute.computing: Calcul en cours…
 surface.frame: image
 surface.grid: Grille
 surface.grid_hover: "Résolution de la grille : 1/1 = chaque pixel, 1/32 = un point par bloc de 32 × 32 (limité à ~4 M points sur les grandes images)"

@@ -44,9 +44,13 @@ pub(super) struct Workers {
     /// per-pane renderer's results gate the lock-step commit.
     pub thumbs: crate::thumbs::ThumbPool,
     pub thumb_cache: crate::thumbs::ThumbCache,
-    /// Surface grids and cells (cache levels 1–2), built off the UI thread.
-    pub surface:
-        crate::worker::KeyedWorker<super::surface::SurfaceJob, super::surface::SurfaceBuilt>,
+    /// Every Compute result — reductions, generated frames, Surface grids and
+    /// cells — computed off the UI thread, by `(pane id, job)`.
+    pub compute: crate::worker::KeyedWorker<
+        super::compute::ComputeJob,
+        super::compute::ComputeDone,
+        (u64, super::compute::JobKey),
+    >,
 }
 
 impl Workers {
@@ -65,7 +69,7 @@ impl Workers {
             dai: crate::dai::loader(ctx.clone()),
             thumbs: crate::thumbs::ThumbPool::new(ctx.clone()),
             thumb_cache: crate::thumbs::ThumbCache::default(),
-            surface: crate::worker::KeyedWorker::new(ctx.clone(), super::surface::build_surface),
+            compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
         }
     }
 
@@ -97,7 +101,7 @@ impl Workers {
         self.scanner.cancel(id);
         self.watcher.cancel(id);
         self.dai.cancel(id);
-        self.surface.cancel(id);
+        self.compute.cancel_where(|&(p, _)| p == id);
     }
 
     /// Forget every render queued, in flight or waiting to upload: their

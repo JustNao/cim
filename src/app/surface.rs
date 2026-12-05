@@ -12,9 +12,10 @@
 //! 3. the **mesh** (projected and painted, in `SurfaceView::mesh`) — the cells,
 //!    the camera, the look and the pane rect.
 //!
-//! Levels 1–2 are built off the UI thread (`Workers::surface`, one job per
-//! pane at a time): `drive_surfaces`, from `refresh_auto_compute`, installs
-//! what landed and asks for the newest frame's — frames that came and went
+//! Levels 1–2 are built off the UI thread (a `JobKey::Surface` job on the
+//! Compute worker, one per pane at a time): `install_surface` takes what
+//! landed and `drive_surfaces`, from `refresh_auto_compute`, asks for the
+//! newest frame's — frames that came and went
 //! meanwhile are skipped, and the last surface stays up until the next lands,
 //! so input stays responsive while a sequence plays. Level 3 is built at draw
 //! time, when the rect is known (row-parallel).
@@ -23,6 +24,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::surface::{self as sf, SurfaceOpts};
+
+use super::compute::{ComputeJob, JobKey};
 
 use super::*;
 
@@ -78,7 +81,7 @@ impl SurfaceView {
     }
 }
 
-/// A build of cache levels 1–2 for one Surface pane, run by `Workers::surface`.
+/// A build of cache levels 1–2 for one Surface pane, run on the Compute worker.
 pub(super) struct SurfaceJob {
     frame: Arc<media::FrameData>,
     /// The source frame index, handed back as `shown`.
@@ -103,12 +106,11 @@ pub(super) struct SurfaceBuilt {
     cells: sf::Cells,
 }
 
-/// Run a [`SurfaceJob`] (on the surface worker; the grid on the CPU pool).
+/// Run a [`SurfaceJob`] (on the Compute worker, inside the CPU pool).
 pub(super) fn build_surface(j: SurfaceJob) -> SurfaceBuilt {
     let grid = j.grid.unwrap_or_else(|| {
         let [w, h] = j.frame.size;
-        let g = crate::cpu::install(|| sf::build_grid(&j.frame, [0, 0, w, h], j.factor, j.cell));
-        Arc::new(g)
+        Arc::new(sf::build_grid(&j.frame, [0, 0, w, h], j.factor, j.cell))
     });
     let cells = sf::tone_cells(&grid, j.curve, j.palette.as_deref(), j.extent, j.centred);
     SurfaceBuilt {
@@ -182,20 +184,6 @@ impl CimApp {
     /// memory yet is requested and the last surface stays up meanwhile — never
     /// a blank pane. A closed source sends the pane back to its form.
     pub(super) fn drive_surfaces(&mut self) {
-        for (id, built) in self.work.surface.drain() {
-            let Some(c) = self
-                .pane_idx(id)
-                .and_then(|i| self.panes[i].compute.as_mut())
-                .filter(|c| c.kind.is_surface() && c.computed)
-            else {
-                continue;
-            };
-            let sv = &mut c.surface;
-            sv.grid = Some((built.grid_key, built.grid));
-            sv.cells = Some((built.cells_key, built.cells));
-            sv.shown = Some(built.f);
-            c.status.clear();
-        }
         for i in 0..self.panes.len() {
             let Some(c) = self.panes[i].compute.as_ref() else {
                 continue;
@@ -206,7 +194,7 @@ impl CimApp {
             let id = self.panes[i].id;
             let Some((src, f)) = self.surface_frame(i) else {
                 // The source closed: back to the form, as an unconfigured pane.
-                self.work.surface.cancel(id);
+                self.work.compute.cancel((id, JobKey::Surface));
                 if let Some(c) = self.panes[i].compute.as_mut() {
                     c.computed = false;
                     c.armed = false;
@@ -261,10 +249,10 @@ impl CimApp {
             }
             // One build per pane at a time: the newest frame's is asked for
             // once the one on its way lands.
-            if !self.work.surface.in_flight(id) {
-                self.work.surface.request(
-                    id,
-                    SurfaceJob {
+            if !self.work.compute.in_flight((id, JobKey::Surface)) {
+                self.work.compute.request_urgent(
+                    (id, JobKey::Surface),
+                    ComputeJob::Surface(SurfaceJob {
                         frame,
                         f,
                         factor,
@@ -276,11 +264,27 @@ impl CimApp {
                         palette: palette.map(|p| Box::new(*p.table())),
                         extent,
                         centred: opts.centred,
-                    },
+                    }),
                 );
             }
             self.mark_surface_stale(i);
         }
+    }
+
+    /// Install a Surface build that landed on the Compute worker.
+    pub(super) fn install_surface(&mut self, idx: usize, built: SurfaceBuilt) {
+        let Some(c) = self.panes[idx]
+            .compute
+            .as_mut()
+            .filter(|c| c.kind.is_surface() && c.computed)
+        else {
+            return;
+        };
+        let sv = &mut c.surface;
+        sv.grid = Some((built.grid_key, built.grid));
+        sv.cells = Some((built.cells_key, built.cells));
+        sv.shown = Some(built.f);
+        c.status.clear();
     }
 
     /// Surface pane `idx` waits for its source frame or its build: flagged

@@ -10,6 +10,14 @@
 //! the shared frame cache like any decoded frame, so they count against the
 //! cache budget and are evicted by the same LRU.
 //!
+//! **Nothing is computed on the UI thread** (§17): every result — a
+//! reduction, one frame of a generated sequence, a Surface build — is a job on
+//! the one Compute worker (`Workers::compute`, a `KeyedWorker` keyed by pane
+//! and [`JobKey`]). The UI thread gathers the input frames (`Arc`s), queues the
+//! job and installs what lands (`drain_compute`, at the top of
+//! `refresh_auto_compute`); the last result stays up meanwhile. The shown
+//! frame's job jumps the queue, so the fill never delays what is on screen.
+//!
 //! A **Surface** pane is the odd one out: it derives no image, but shows one
 //! source's current frame as a 3D height field — its state and refresh live in
 //! `app/surface.rs`, its drawing in canvas/surface_ui.rs.
@@ -22,15 +30,86 @@
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use super::*;
 
-/// UI-thread time a single update may spend filling generated sequences beyond
-/// their shown frames. The shown (and about-to-show) frames are computed
-/// regardless; this only paces the background fill, so a long sequence fills
-/// over a few dozen updates instead of freezing one.
-const FILL_BUDGET: Duration = Duration::from_millis(12);
+/// How many fill frames one generated sequence may have queued on the Compute
+/// worker at a time. Small, so a pane closing or rebuilt leaves little queued
+/// work behind and other panes' jobs interleave; the shown frame never waits on
+/// them (it is queued urgent).
+const FILL_QUEUE: usize = 4;
+
+/// Which of a pane's Compute jobs a result answers (the worker's key is
+/// `(pane id, JobKey)`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum JobKey {
+    /// A Mean / Median / Std of the source's resident frames.
+    Reduce,
+    /// Frame `k` of a generated sequence (Add / Sub / FFT).
+    Frame(usize),
+    /// A Surface pane's grid and cells.
+    Surface,
+}
+
+/// One job of the Compute worker. It owns its inputs (`Arc`ed frames), so the
+/// UI thread can go on while it runs.
+pub(super) enum ComputeJob {
+    Reduce {
+        kind: Reduce,
+        frames: Vec<Arc<media::FrameData>>,
+        /// The result's media name and status line, set when it was asked for.
+        name: String,
+        status: String,
+    },
+    Frame {
+        kind: Reduce,
+        a: Arc<media::FrameData>,
+        b: Option<Arc<media::FrameData>>,
+    },
+    Surface(super::surface::SurfaceJob),
+}
+
+pub(super) enum ComputeDone {
+    Reduce {
+        frame: Option<media::FrameData>,
+        name: String,
+        status: String,
+    },
+    Frame(Option<media::FrameData>),
+    Surface(super::surface::SurfaceBuilt),
+}
+
+/// Run one [`ComputeJob`] (on the Compute worker's thread, its parallel parts
+/// on the CPU pool).
+pub(super) fn run_compute(job: ComputeJob) -> ComputeDone {
+    crate::cpu::install(|| match job {
+        ComputeJob::Reduce {
+            kind,
+            frames,
+            name,
+            status,
+        } => ComputeDone::Reduce {
+            frame: media::reduce_frames(&frames, kind),
+            name,
+            status,
+        },
+        ComputeJob::Frame { kind, a, b } => {
+            ComputeDone::Frame(media::generate_frame(kind, &a, b.as_deref()))
+        }
+        ComputeJob::Surface(j) => ComputeDone::Surface(super::surface::build_surface(j)),
+    })
+}
+
+/// Whether a generated frame of `kind` can be made from `a` (and `b`): the
+/// binary ops need two frames of one shape. Checked before queuing, so a
+/// mismatch is reported at once instead of queuing jobs that fail.
+fn combines(kind: Reduce, a: &media::FrameData, b: Option<&media::FrameData>) -> bool {
+    match b {
+        Some(b) if kind.is_binary() => a.size == b.size && a.channels == b.channels,
+        None => !kind.is_binary(),
+        Some(_) => true,
+    }
+}
 
 impl CimApp {
     /// Panes usable as a Compute source for pane `idx` under `kind`: any pane
@@ -211,12 +290,8 @@ impl CimApp {
         v.tone.share_clip = false;
     }
 
-    /// Mean/median/std reduction of a source's resident frames → (frame, name, status).
-    fn compute_reduce(
-        &self,
-        source_id: Option<u64>,
-        kind: Reduce,
-    ) -> Result<(media::FrameData, String, String), String> {
+    /// The Compute job for a mean/median/std of a source's resident frames.
+    fn reduce_job(&self, source_id: Option<u64>, kind: Reduce) -> Result<ComputeJob, String> {
         let src_id = source_id.ok_or_else(|| "Pick a source sequence".to_string())?;
         let src = self
             .panes
@@ -228,11 +303,17 @@ impl CimApp {
         let frames: Vec<std::sync::Arc<media::FrameData>> =
             (0..cnt).filter_map(|f| src.media.resident(f)).collect();
         let used = frames.len();
-        let fr = media::reduce_frames(&frames, kind)
-            .ok_or_else(|| t!("compute.err_no_frames").into_owned())?;
+        if used == 0 {
+            return Err(t!("compute.err_no_frames").into_owned());
+        }
         let name = format!("{} · {}", kind.label(), base);
         let status = t!("compute.status_reduce", kind = kind.label(), n = used).into_owned();
-        Ok((fr, name, status))
+        Ok(ComputeJob::Reduce {
+            kind,
+            frames,
+            name,
+            status,
+        })
     }
 
     /// A fresh, empty generated sequence for an add / subtract of two sources
@@ -354,18 +435,25 @@ impl CimApp {
         Some((c.kind, self.pane_idx(c.source_id?)?, b))
     }
 
-    /// Compute frame `k` of generated pane `i` from its inputs' resident frames
-    /// and store it (touched now, so the LRU keeps it over older frames).
+    /// Queue frame `k` of generated pane `i` on the Compute worker from its
+    /// inputs' resident frames (`urgent`: ahead of the fill — it is on screen,
+    /// or about to be). Already queued, it is only moved up when urgent.
     /// `false` when an input frame isn't resident or the two don't combine
     /// (size / channel mismatch — reported on the pane).
-    fn compute_binary_frame(
+    fn request_binary_frame(
         &mut self,
         i: usize,
         k: usize,
-        kind: Reduce,
-        a: usize,
-        b: Option<usize>,
+        (kind, a, b): (Reduce, usize, Option<usize>),
+        urgent: bool,
     ) -> bool {
+        let key = (self.panes[i].id, JobKey::Frame(k));
+        if self.work.compute.in_flight(key) {
+            if urgent {
+                self.work.compute.promote(key);
+            }
+            return true;
+        }
         let Some(x) = self.panes[a].media.resident(self.binary_input_frame(a, k)) else {
             return false;
         };
@@ -376,29 +464,29 @@ impl CimApp {
             },
             None => None,
         };
-        match media::generate_frame(kind, &x, y.as_deref()) {
-            Some(fr) => {
-                let clock = self.clock;
-                self.panes[i].media.insert(k, Arc::new(fr));
-                self.panes[i].media.touch(k, clock);
-                true
-            }
-            None => {
-                self.set_compute_status(i, t!("compute.err_shape_mismatch").into_owned());
-                false
-            }
+        if !combines(kind, &x, y.as_deref()) {
+            self.set_compute_status(i, t!("compute.err_shape_mismatch").into_owned());
+            return false;
         }
+        let job = ComputeJob::Frame { kind, a: x, b: y };
+        if urgent {
+            self.work.compute.request_urgent(key, job);
+        } else {
+            self.work.compute.request(key, job);
+        }
+        true
     }
 
-    /// Make frame `k` of binary pane `i` resident if it can be: compute it when
-    /// both inputs are in memory, else ask for what's missing — a decode for a
-    /// file-backed input, the same treatment (recursively) for an upstream
-    /// generated sequence. Returns whether the frame is resident afterwards.
+    /// Make frame `k` of generated pane `i` resident if it can be: queue it
+    /// (urgent) when its inputs are in memory, else ask for what's missing — a
+    /// decode for a file-backed input, the same treatment (recursively) for an
+    /// upstream generated sequence. Returns whether the frame is resident now
+    /// (a queued one lands on a later update).
     fn ensure_binary_frame(&mut self, i: usize, k: usize, depth: usize) -> bool {
         if self.panes[i].media.resident(k).is_some() {
             return true;
         }
-        let Some((kind, a, b)) = self.binary_inputs(i) else {
+        let Some(inputs @ (_, a, b)) = self.binary_inputs(i) else {
             return false;
         };
         // A chain is at most `panes.len()` deep (no cycles), which bounds this.
@@ -422,13 +510,17 @@ impl CimApp {
                 };
             ready &= have;
         }
-        ready && self.compute_binary_frame(i, k, kind, a, b)
+        if ready {
+            self.request_binary_frame(i, k, inputs, true);
+        }
+        false
     }
 
-    /// Whether frame `k` of generated pane `i` is still on its way — every
-    /// missing input frame is being decoded (or, upstream, generated) — so the
-    /// lock-step commit should wait for it. `false` once it can't arrive: an
-    /// input errored or is gone, or both inputs are resident yet don't combine.
+    /// Whether frame `k` of generated pane `i` is still on its way — queued on
+    /// the Compute worker, or every missing input frame being decoded (or,
+    /// upstream, generated) — so the lock-step commit should wait for it.
+    /// `false` once it can't arrive: an input errored or is gone, or both
+    /// inputs are resident yet don't combine (so nothing was queued).
     pub(super) fn binary_frame_expected(&self, i: usize, k: usize, depth: usize) -> bool {
         let Some((_, a, b)) = self.binary_inputs(i) else {
             return false;
@@ -463,28 +555,31 @@ impl CimApp {
             }
         }
         missing
+            || self
+                .work
+                .compute
+                .in_flight((self.panes[i].id, JobKey::Frame(k)))
     }
 
-    /// Advance every binary Compute pane's generated sequence, in two passes:
+    /// Advance every generated Compute pane's sequence, in two passes, both
+    /// queuing jobs on the Compute worker:
     ///
-    /// 1. **The shown frame** (and the one playback is about to show) is made
-    ///    resident right away — computed if its inputs are in memory, their
-    ///    decode requested if not — so the pane is instant wherever the timeline
-    ///    is, without working through the frames before it.
+    /// 1. **The shown frame** (and the one playback is about to show) is queued
+    ///    urgent — or its inputs' decode requested if they aren't in memory —
+    ///    so the pane catches up wherever the timeline is, without working
+    ///    through the frames before it.
     /// 2. **The fill**: every other frame whose inputs are already in memory,
     ///    walking forward from the shown frame (the way playback goes), then
-    ///    back, within [`FILL_BUDGET`]. Only frames not yet computed since the
-    ///    sequence was built — one the budget evicted comes back when shown, not
-    ///    by the fill, or the two would chase each other.
-    ///
-    /// Returns whether fill work was left over, so the caller asks for another
-    /// update rather than waiting for input.
-    fn drive_binary_compute(&mut self) -> bool {
+    ///    back, at most [`FILL_QUEUE`] queued per pane (each landing wakes the
+    ///    UI for the next). Only frames not yet computed since the sequence was
+    ///    built — one the cache evicted comes back when shown, not by the
+    ///    fill, or the two would chase each other.
+    fn drive_binary_compute(&mut self) {
         let panes: Vec<usize> = (0..self.panes.len())
             .filter(|&i| self.binary_inputs(i).is_some())
             .collect();
         if panes.is_empty() {
-            return false;
+            return;
         }
         // Keep each sequence as long as its inputs' (lazily discovered) timeline.
         for &i in &panes {
@@ -505,55 +600,69 @@ impl CimApp {
             }
         }
 
-        let deadline = Instant::now() + FILL_BUDGET;
-        let mut busy = false;
         for &i in &panes {
-            let Some((kind, a, b)) = self.binary_inputs(i) else {
+            let Some(gen @ (_, a, b)) = self.binary_inputs(i) else {
                 continue;
             };
+            let id = self.panes[i].id;
             let len = self.panes[i].media.frame_count();
+            let mut full = false;
             if self.panes[i].compute.as_ref().and_then(|c| c.fill_seen)
-                == Some(self.fill_state(i, a, b))
+                != Some(self.fill_state(i, a, b))
             {
+                let start = self.frame_disp(i).min(len - 1);
+                let mut n = self.frames_queued(id);
+                let inputs = || std::iter::once(a).chain(b);
+                for k in (start..len).chain((0..start).rev()) {
+                    if self.panes[i].media.computed_done(k)
+                        || self.work.compute.in_flight((id, JobKey::Frame(k)))
+                        || !inputs().all(|j| self.binary_input_reaches(j, k, 0))
+                    {
+                        continue;
+                    }
+                    if !inputs().all(|j| {
+                        let f = self.binary_input_frame(j, k);
+                        self.panes[j].media.resident(f).is_some()
+                    }) {
+                        continue; // only what's already in memory
+                    }
+                    if n >= FILL_QUEUE {
+                        full = true;
+                        break;
+                    }
+                    if !self.request_binary_frame(i, k, gen, false) {
+                        break; // a mismatch fails every frame alike; it's on the pane
+                    }
+                    n += 1;
+                }
+            } else if self.panes[i].compute.as_ref().is_some_and(|c| !c.filling) {
                 continue; // nothing in memory moved since a complete pass
             }
-            let start = self.frame_disp(i).min(len - 1);
-            let mut out_of_time = false;
-            let inputs = || std::iter::once(a).chain(b);
-            for k in (start..len).chain((0..start).rev()) {
-                if self.panes[i].media.computed_done(k)
-                    || !inputs().all(|j| self.binary_input_reaches(j, k, 0))
-                {
-                    continue;
-                }
-                if !inputs().all(|j| {
-                    let f = self.binary_input_frame(j, k);
-                    self.panes[j].media.resident(f).is_some()
-                }) {
-                    continue; // only what's already in memory
-                }
-                if Instant::now() >= deadline {
-                    out_of_time = true;
-                    break;
-                }
-                if !self.compute_binary_frame(i, k, kind, a, b) {
-                    break; // a mismatch fails every frame alike; it's on the pane
-                }
-            }
-            busy |= out_of_time;
-            // Taken after the pass: computing frames moved this pane's residency.
             let seen = self.fill_state(i, a, b);
             let n = self.panes[i].media.resident_count();
+            let pending = self.frames_queued(id) > 0;
             if let Some(c) = self.panes[i].compute.as_mut() {
-                c.fill_seen = (!out_of_time).then_some(seen);
-                c.filling = out_of_time;
+                // A pass that queued everything is complete: the next is due
+                // only once something in memory moves (a landing does).
+                if !full {
+                    c.fill_seen = Some(seen);
+                } else {
+                    c.fill_seen = None;
+                }
+                c.filling = full || pending;
                 // Keep a mismatch report up; otherwise say how much is in memory.
                 if c.status != t!("compute.err_shape_mismatch") {
                     c.status = t!("compute.status_binary", n = n).into_owned();
                 }
             }
         }
-        busy
+    }
+
+    /// How many frames of generated pane `id` are queued on the Compute worker.
+    fn frames_queued(&self, id: u64) -> usize {
+        self.work
+            .compute
+            .in_flight_where(|&(p, k)| p == id && matches!(k, JobKey::Frame(_)))
     }
 
     /// What a binary pane's fill depends on (see `Compute::fill_seen`): the
@@ -567,11 +676,15 @@ impl CimApp {
         [ga, ra, gb, rb, gi, ri, len]
     }
 
-    /// Recompute a Compute pane from current memory, replacing its displayed
-    /// still. The pane keeps its own (un-synced) tone — Linear LUT, no clip, no
-    /// share clip by default (see `add_compute_pane`) — so a recompute never
-    /// clobbers a look the user has since dialled in. The input signature is
-    /// recorded either way, so auto-refresh doesn't spin on failure.
+    /// Recompute a Compute pane from current memory. A reduction queues its
+    /// job (one at a time: while one runs this does nothing, and the next is
+    /// asked for once it lands, from the inputs then — `refresh_auto_compute`);
+    /// a generated sequence is rebuilt empty at once (cheap) and its frames
+    /// queued by `drive_binary_compute`. The pane keeps its own (un-synced)
+    /// tone — Linear LUT, no clip, no share clip by default (see
+    /// `add_compute_pane`) — so a recompute never clobbers a look the user has
+    /// since dialled in. The input signature is recorded when the work is
+    /// asked for, or on failure, so auto-refresh doesn't spin.
     pub(super) fn recompute_pane(&mut self, idx: usize) {
         let Some(c) = self.panes[idx].compute.as_mut() else {
             return;
@@ -591,39 +704,103 @@ impl CimApp {
             }
             return;
         }
-        let result = if kind.is_generated() {
-            self.compute_binary(kind, a, b)
-        } else {
-            self.compute_reduce(a, kind)
-                .map(|(fr, name, status)| (media::Media::still(name, fr), status))
-        };
-        match result {
-            Ok((mut m, status)) => {
-                // Carry the Scale target over, so a scaled Compute pane's fresh
-                // result isn't treated as a Scale change (which drops `tex`).
-                let fit = self.panes[idx].media.scale_to();
-                m.set_scale_to(fit);
-                self.panes[idx].media = m;
-                // Keep `tex`: `stage` re-renders the new result into `pending`
-                // while the last frame keeps showing, so an auto-refreshing pane
-                // never flashes black (nulling `tex` would blank a
-                // large/off-thread render until it lands). The commit swaps in
-                // the fresh frame once it's ready.
-                self.frames_changed(idx, true);
-
-                if let Some(c) = self.panes[idx].compute.as_mut() {
-                    c.computed = true; // switch from the config form to the result
-                                       // A new generated sequence is empty: hold a downstream
-                                       // reduction until the fill has had its go at it.
-                    c.filling = kind.is_generated();
-                }
-                self.set_compute_status(idx, status);
+        // An upstream result still on its way: computing now would read its
+        // placeholder. The signature is left stale, so the refresh comes back.
+        if self.waits_on_source(idx) {
+            return;
+        }
+        let id = self.panes[idx].id;
+        if kind.is_generated() {
+            // The old sequence's frames still queued would land in the new one.
+            self.work
+                .compute
+                .cancel_where(|&(p, k)| p == id && matches!(k, JobKey::Frame(_)));
+            match self.compute_binary(kind, a, b) {
+                Ok((m, status)) => self.install_result(idx, m, status, true),
+                Err(msg) => self.set_compute_status(idx, msg),
             }
-            Err(msg) => self.set_compute_status(idx, msg),
+        } else {
+            if self.work.compute.in_flight((id, JobKey::Reduce)) {
+                return; // asked again once this one lands
+            }
+            match self.reduce_job(a, kind) {
+                Ok(job) => {
+                    self.work.compute.request((id, JobKey::Reduce), job);
+                    if !self.panes[idx].compute.as_ref().is_some_and(|c| c.computed) {
+                        self.set_compute_status(idx, t!("compute.computing").into_owned());
+                    }
+                }
+                Err(msg) => self.set_compute_status(idx, msg),
+            }
         }
         let sig = self.compute_sig(idx);
         if let Some(c) = self.panes[idx].compute.as_mut() {
             c.last_sig = sig;
+        }
+    }
+
+    /// Show Compute pane `idx`'s new result `m` (a reduction's still that
+    /// landed, or a fresh, empty generated sequence).
+    fn install_result(&mut self, idx: usize, mut m: media::Media, status: String, generated: bool) {
+        // Carry the Scale target over, so a scaled Compute pane's fresh
+        // result isn't treated as a Scale change (which drops `tex`).
+        let fit = self.panes[idx].media.scale_to();
+        m.set_scale_to(fit);
+        self.panes[idx].media = m;
+        // Keep `tex`: `stage` re-renders the new result into `pending`
+        // while the last frame keeps showing, so an auto-refreshing pane
+        // never flashes black (nulling `tex` would blank a
+        // large/off-thread render until it lands). The commit swaps in
+        // the fresh frame once it's ready.
+        self.frames_changed(idx, true);
+        if let Some(c) = self.panes[idx].compute.as_mut() {
+            c.computed = true; // switch from the config form to the result
+                               // A new generated sequence is empty: hold a downstream reduction
+                               // until the fill has had its go at it.
+            c.filling = generated;
+            c.fill_seen = None;
+        }
+        self.set_compute_status(idx, status);
+    }
+
+    /// Install every Compute job that landed, by pane id — a pane closed or
+    /// rebuilt since had its jobs cancelled, so what is drained is current.
+    fn drain_compute(&mut self) {
+        for ((id, key), done) in self.work.compute.drain() {
+            let Some(i) = self.pane_idx(id) else {
+                continue;
+            };
+            match (key, done) {
+                (
+                    JobKey::Reduce,
+                    ComputeDone::Reduce {
+                        frame,
+                        name,
+                        status,
+                    },
+                ) => match frame {
+                    Some(fr) => {
+                        self.install_result(i, media::Media::still(name, fr), status, false)
+                    }
+                    None => self.set_compute_status(i, t!("compute.err_no_frames").into_owned()),
+                },
+                (JobKey::Frame(k), ComputeDone::Frame(fr)) => {
+                    if !self.panes[i].media.is_computed() {
+                        continue;
+                    }
+                    match fr {
+                        Some(fr) => {
+                            let clock = self.clock;
+                            self.panes[i].media.insert(k, Arc::new(fr));
+                            self.panes[i].media.touch(k, clock);
+                        }
+                        None => self
+                            .set_compute_status(i, t!("compute.err_shape_mismatch").into_owned()),
+                    }
+                }
+                (JobKey::Surface, ComputeDone::Surface(built)) => self.install_surface(i, built),
+                _ => {}
+            }
         }
     }
 
@@ -665,31 +842,53 @@ impl CimApp {
         h.finish()
     }
 
-    /// A reduction reading a generated sequence that is still filling: it waits,
-    /// rather than re-reducing an ever-growing stack every update, and runs once
-    /// the fill settles (its source's resident count then says so).
-    fn waits_on_fill(&self, idx: usize) -> bool {
+    /// Whether Compute pane `idx` should hold its recompute for an upstream
+    /// Compute pane: one whose result hasn't landed yet (not computed, or a
+    /// reduction on its way) — computing now would read its placeholder or the
+    /// result about to be replaced — or, for a reduction, a generated sequence
+    /// still filling, rather than re-reducing an ever-growing stack every
+    /// update (it runs once the fill settles; the resident count then says so).
+    fn waits_on_source(&self, idx: usize) -> bool {
         let Some(c) = self.panes[idx].compute.as_ref() else {
             return false;
         };
-        !c.kind.is_generated()
-            && !c.kind.is_surface()
-            && c.source_id
-                .and_then(|id| self.pane_idx(id))
-                .and_then(|i| self.panes[i].compute.as_ref())
-                .is_some_and(|src| src.filling)
+        let reduction = !c.kind.is_generated() && !c.kind.is_surface();
+        [c.source_id, c.source_b]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.pane_idx(id))
+            .any(|i| {
+                let Some(src) = self.panes[i].compute.as_ref() else {
+                    return false;
+                };
+                (src.armed && !src.computed)
+                    || self
+                        .work
+                        .compute
+                        .in_flight((self.panes[i].id, JobKey::Reduce))
+                    || (reduction && src.filling)
+            })
     }
 
-    /// Recompute every Compute pane whose inputs changed this frame (they all
-    /// refresh automatically — there is no per-pane toggle), then advance the
-    /// generated sequences (`drive_binary_compute`). Returns whether a sequence
-    /// still has frames to fill, so the caller schedules another update.
+    /// Whether a Compute job is still to land for pane `idx` — the Compute
+    /// form keeps its button disabled meanwhile.
+    pub(super) fn computing(&self, idx: usize) -> bool {
+        let id = self.panes[idx].id;
+        self.work.compute.in_flight_where(|&(p, _)| p == id) > 0
+    }
+
+    /// Install the Compute jobs that landed, recompute every Compute pane whose
+    /// inputs changed this frame (they all refresh automatically — there is no
+    /// per-pane toggle), then advance the Surfaces and the generated sequences
+    /// (`drive_binary_compute`). Everything heavy is queued on the Compute
+    /// worker, whose landings wake the UI for the next step.
     ///
     /// Chains are handled by iterating to a fixed point rather than by sorting:
     /// a downstream pane's signature folds in its upstream's data generation, so
     /// once the upstream recomputes the downstream is seen as stale on the next
     /// pass. A chain is at most `panes.len()` deep, which bounds the passes.
-    pub(super) fn refresh_auto_compute(&mut self) -> bool {
+    pub(super) fn refresh_auto_compute(&mut self) {
+        self.drain_compute();
         for _ in 0..self.panes.len() {
             let mut again = false;
             for i in 0..self.panes.len() {
@@ -698,7 +897,15 @@ impl CimApp {
                 };
                 // Only a pane the user (or a view command) has actually asked
                 // to compute — an unconfigured one keeps showing its form.
-                if c.armed && !self.waits_on_fill(i) && self.compute_sig(i) != c.last_sig {
+                let reducing = self
+                    .work
+                    .compute
+                    .in_flight((self.panes[i].id, JobKey::Reduce));
+                if c.armed
+                    && !reducing
+                    && !self.waits_on_source(i)
+                    && self.compute_sig(i) != c.last_sig
+                {
                     self.recompute_pane(i);
                     again = true;
                 }
@@ -708,7 +915,7 @@ impl CimApp {
             }
         }
         self.drive_surfaces();
-        self.drive_binary_compute()
+        self.drive_binary_compute();
     }
 
     fn set_compute_status(&mut self, idx: usize, msg: String) {

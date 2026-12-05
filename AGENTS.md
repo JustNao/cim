@@ -131,9 +131,11 @@ src/
                  file→row Binding, and the DaiLoader worker thread.
   watcher.rs     Off-UI-thread source-file signer for the auto-reload watch
                  (sign_paths / FileWatcher, §9) — file I/O off the paint path.
-  worker.rs      KeyedWorker: one thread answering per-pane requests, newest
-                 wins (generation-stamped) — behind the offset scanner, the
-                 watcher and the DAI loader.
+  worker.rs      KeyedWorker: one thread answering keyed requests (a pane id,
+                 or pane + job), newest wins (generation-stamped), urgent jobs
+                 to the front, cancelled / superseded queued jobs never run —
+                 behind the offset scanner, the watcher, the DAI loader and
+                 the Compute worker.
   debug.rs       Opt-in pipeline profiler (CIM_DEBUG=1): per-stage timing rings.
   tone.rs        The display-bounds maths shared by the live view and the export
                  (§10's parity rule, made structural): pixel_bounds, frame_bounds,
@@ -176,13 +178,14 @@ src/
                  media; view-state replay + "View cmd".
     workers.rs   Workers: the background pools + their in-flight bookkeeping,
                  and forget_pane (the one teardown for a closed/changed pane).
-    compute.rs   Compute panes: reduce/add/sub (add/sub as a generated,
+    compute.rs   Compute panes: reduce/add/sub/FFT (add/sub/FFT as a generated,
                  cache-pooled sequence), source graph (chaining +
-                 cycle guard), recompute/auto-refresh/save.
+                 cycle guard), recompute/auto-refresh; the Compute worker's
+                 jobs (JobKey / ComputeJob / run_compute) and drain_compute.
     surface.rs   The Surface pane's state (SurfaceView: options,
                  grid / cells / mesh caches) and drive_surfaces (which source
                  frame; levels 1–2 built off-thread by build_surface on
-                 Workers::surface); surface_hover (the probe as the shared
+                 the Compute worker); surface_hover (the probe as the shared
                  cursor).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
@@ -2269,41 +2272,61 @@ while `false` it shows the **config form** (mode + source combos — a binary op
 which draws nothing else (`pane_texture` is `None` until computed, so the placeholder
 frame never shows); that button sets `pending_recompute` (run at the top of the next `update`,
 before `refresh_textures`, so the result never flashes black — §13) → `recompute_pane`,
-which on success sets `computed = true`, so the **result image** then shows with only
+which sets `computed = true` once a result exists, so the **result image** then shows with only
 its status line (top-left, under the header) (no panel at all when that is empty) — there is **no Refresh or Save
 button**, since a computed pane refreshes itself (and exporting covers writing it out). `Pane.compute` holds the `kind`, source id(s), `computed` (a result
 exists → show it instead of the form) and `armed` (the user pressed **Compute**, or a
 view command replayed the pane → it refreshes itself from now on). The two are separate
 so a compute that *failed* still retries: a replayed pane whose source frames aren't
 resident yet, or one waiting on an upstream Compute pane in a chain, recomputes as soon
-as they land. `media::Reduce` modes:
-- **Mean | Median | Std** — `recompute_pane` → `compute_reduce` gathers **one** source's
-  **resident** frames and calls `media::reduce_frames` (per-pixel/-channel, `f64`
-  accumulation → `f32`; Median is a per-sample `select_nth` over the stack, NaNs
-  skipped, an even stack averaging its two middle values).
+as they land.
+
+**Every Compute result is computed off the UI thread** (§17), on one worker:
+`Workers::compute`, a `KeyedWorker` keyed by `(pane id, JobKey)` — `Reduce`, `Frame(k)`
+(one frame of a generated sequence) or `Surface` — so a pane has several jobs at once.
+The UI thread gathers the inputs (`Arc`ed frames, cheap), queues a `ComputeJob`, and
+`drain_compute` (top of `refresh_auto_compute`) installs what landed; `run_compute`
+runs each job inside the CPU pool (`cpu::install`). The shown frame's job (and a
+Surface's) is queued **urgent** / `promote`d to the front, so a fill never delays what
+is on screen. Closing a pane cancels its jobs (`Workers::forget_closed`); rebuilding a
+generated sequence cancels its queued frames. While a pane has a job on its way the
+form's Compute button is disabled (`computing`) and a first reduction shows
+*Computing…*. The last result always stays up until the next lands. (Decided with the
+user: all modes async, Add/Sub included; a reduction finishes before the newest is
+asked for.) `media::Reduce` modes:
+- **Mean | Median | Std** — `recompute_pane` → `reduce_job` gathers **one** source's
+  **resident** frames into a `JobKey::Reduce` job running `media::reduce_frames`
+  (per-pixel/-channel, `f64` accumulation → `f32`; Median is a per-sample `select_nth`
+  over the stack, NaNs skipped, an even stack averaging its two middle values). **One
+  at a time per pane**: while one runs the pane isn't recomputed; when it lands
+  (`install_result`), a signature that moved meanwhile asks for the next — so a source
+  that keeps decoding during playback still shows progress.
 - **Add | Sub** (`Reduce::is_binary`) — the result is a **generated sequence**
   (`Media::Computed`, §3), not a still: `compute_binary` builds it *empty*, spanning the
   inputs' timeline (`binary_span`: the longer input, an unsynced input counting as one
   frame — the export's `export_timeline` rule). Result frame `k` is
-  `media::combine_frames` (`A + B` / signed `A − B`, float) of the frame each input shows
+  `media::generate_frame` → `combine_frames` (`A + B` / signed `A − B`, float) of the frame each input shows
   at timeline position `k` (`binary_input_frame` = `synced_index`, i.e. `frame_disp`'s
   rule). `drive_binary_compute` (run by `refresh_auto_compute`, before
   `refresh_textures`) then fills it in two passes:
   1. **Shown first.** The pane's `frame_disp` and `stage_target` (the frame playback is
-     about to commit) are made resident synchronously by `ensure_binary_frame`: computed
-     when both inputs are in memory, otherwise a decode is `request`ed for a missing
-     file-backed input (so a *hidden* source still loads) and an upstream generated
-     input is ensured recursively. Landing anywhere on the timeline is therefore
-     instant — nothing before the shown frame is worked through.
+     about to commit) are queued **urgent** by `ensure_binary_frame` →
+     `request_binary_frame` when their inputs are in memory, otherwise a decode is
+     `request`ed for a missing file-backed input (so a *hidden* source still loads) and
+     an upstream generated input is ensured recursively. Landing anywhere on the
+     timeline therefore never works through the frames before the shown one.
   2. **The fill.** Every other frame whose inputs are **already in memory**, forward from
-     the shown frame then backward, within `FILL_BUDGET` (12 ms) per update; leftover
-     work sets `Compute.filling` and asks for another repaint. Frames already `done`
-     are skipped — see §3 — and nothing is decoded for the fill.
-  Computed frames are `touch`ed at the current clock, so at the budget ceiling they
+     the shown frame then backward, at most `FILL_QUEUE` (4) queued per pane; each
+     landing wakes the UI for the next. `Compute.filling` stays set while frames are
+     queued or left over. Frames already `done` are skipped — see §3 — and nothing is
+     decoded for the fill. A size mismatch is checked on the UI thread before queuing
+     (`combines`) and reported at once.
+  Landed frames are `touch`ed at the current clock, so at the budget ceiling they
   evict older frames of *other* media (the intended trade: one memory pool). In
   `stage`, a missing generated frame holds the lock-step commit only while
-  `binary_frame_expected` says its inputs are still coming (decodable and not errored,
-  or upstream-expected); an errored input or a size mismatch never stalls the others.
+  `binary_frame_expected` says it is still coming — its job queued, or its inputs
+  (decodable and not errored, or upstream-expected); an errored input or a size
+  mismatch never stalls the others.
   Sources may be stills; reductions need ≥2 frames (`compute_sources`) — which an
   Add/Sub result spanning a sequence has, so **Mean/Median/Std can read an Add/Sub pane** like
   any sequence (its resident frames).
@@ -2319,9 +2342,9 @@ as they land. `media::Reduce` modes:
   chirp-z over a power-of-two convolution for any other — no FFT crate), shown as
   **`log10(1 + |F|)`**, one `f32` channel at the source's size, **centred**
   (`fftshift`: zero frequency at pixel `(w/2, h/2)`). No window is applied, so a frame
-  whose edges don't match shows the usual axis cross. The shown frame is computed on
-  the UI thread like Add/Sub's (measured ~80 / ~135 ms for 2048² / 2560×1706 in a dev build — the release one is faster); the rest
-  fills within `FILL_BUDGET`. Sources: any pane that isn't a mask. View command
+  whose edges don't match shows the usual axis cross. Its frames are Compute-worker
+  jobs like Add/Sub's (measured ~80 / ~135 ms each for 2048² / 2560×1706 in a dev
+  build — the release one is faster). Sources: any pane that isn't a mask. View command
   `compute:fft:<src>`. Export replays it per frame (`ExportSource::Computed` with no `b`).
   A `B` left over from the form is dropped when a one-source mode computes
   (`recompute_pane`).
@@ -2371,13 +2394,13 @@ over as `docs/design/surface-3d/` (not in the tree).
   `drive_surfaces` (end of `refresh_auto_compute`, before `refresh_textures`) refreshes
   levels 1–2 for every armed, computed Surface pane from `surface_frame` — the source's
   `frame_disp` (the rule Add/Sub read with). The build itself is **off the UI thread**:
-  a `SurfaceJob` on `Workers::surface` (a `KeyedWorker`; the grid on the CPU pool, the
+  a `JobKey::Surface` job on the Compute worker (queued urgent; inside the CPU pool, the
   installed grid reused when only the tone moved), **one per pane at a time** — when it
   lands it is installed whole (grid, cells, `shown` together) and the newest frame's
   keys are asked for next, so frames that passed meanwhile are skipped and dragging
   stays responsive during playback. A frame not resident is `request`ed; either way
   **the last surface stays up** (`stale` set; a status line only while there is none
-  yet). `headless_settled` waits for `surfaces_settled` and an idle surface worker. A closed source sends the pane back to its **form**
+  yet). `headless_settled` waits for `surfaces_settled` and an idle Compute worker. A closed source sends the pane back to its **form**
   (`computed`/`armed` off, source cleared). `recompute_pane` for a Surface
   (`recompute_surface`) only checks the source: nothing to compute,
   and `compute_sig` leaves the source's residency out (the frame key covers it).
@@ -2461,15 +2484,19 @@ replays sources by index.
 
 Results are `f32` (default tone Linear, clip on). **Refresh is automatic** and has no
 toggle: `refresh_auto_compute` compares `compute_sig` against `Compute.last_sig` each
-update, iterating **to a fixed point** (bounded by the pane count) so a whole chain
-settles within one update whatever order the panes sit in. The signature folds in each
+update, iterating **to a fixed point** (bounded by the pane count). Since results land
+asynchronously, a chain advances one level per landing: a pane **waits on its source**
+(`waits_on_source`) while an upstream Compute pane has no result yet or a reduction on
+its way — computing then would read its placeholder or the result about to be
+replaced — and the upstream's landing bumps its `render_gen`, which moves the
+downstream's signature. The signature folds in each
 source's `render_gen` (bumped when a Compute result is rebuilt **or a file pane
 reloads** — what propagates a recompute along a chain) and Scale target, plus the
 source's resident count for a reduction, or for a binary op how each input maps the
 timeline (synced, or pinned to which frame) — **not** the shown frame: moving along the
 timeline only computes more of the existing sequence, while a changed signature rebuilds
 it from scratch. A reduction reading a generated sequence that is still `filling` waits
-(`waits_on_fill`) rather than re-reducing a growing stack every update.
+too (`waits_on_source`) rather than re-reducing a growing stack every update.
 Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute.
 
 **No black flash on recompute.** `recompute_pane` swaps in the new result media but
@@ -3491,6 +3518,15 @@ of the prefix, each make the relevant test fail.
 - **`cargo clippy --all-targets` is expected to be silent.** Fix the warning where
   there's a real fix; where the lint is wrong for this code, `#[allow(…)]` it *with
   a comment saying why* (see the `large_enum_variant` allows).
+- **Computations run off the UI (main) thread.** Anything that scales with the image
+  or the frame count — a Compute result, a scan, a build, a decode — goes to a worker
+  and lands back by pane id (the `crate::worker::KeyedWorker` pattern, §9 "Compute
+  panes"); the UI thread only requests, installs and draws, and the last result stays
+  up meanwhile. **When moving a computation off the UI thread could cause an issue**
+  (a result showing an update or more late where the view relies on it being there
+  synchronously — the lock-step commit, the export plan, a test's ordering — or a
+  behaviour change the user would notice), **ask the user before doing it** rather
+  than choosing silently.
 - **Build target:** Windows, debug, during development.
 - **Style:** match surrounding code (comment density, naming, `pub(super)` methods,
   free helpers in `app/mod.rs`).

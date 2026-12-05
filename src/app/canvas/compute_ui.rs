@@ -42,6 +42,8 @@ impl CimApp {
         // stacks), so it is built *after* the mode row has had its say this
         // frame — a list filtered by the previous mode would briefly offer the
         // wrong panes.
+        // A job on its way (Compute pressed, result not landed yet).
+        let computing = self.computing(idx);
         let sources = |kind: Reduce| self.compute_sources(idx, kind);
         let mut recompute = false;
 
@@ -76,7 +78,9 @@ impl CimApp {
                         &mut source_id,
                         &mut source_b,
                     );
-                    let ready = source_id.is_some() && (!kind.is_binary() || source_b.is_some());
+                    let ready = source_id.is_some()
+                        && (!kind.is_binary() || source_b.is_some())
+                        && !computing;
                     if ui
                         .add_enabled(ready, egui::Button::new(t!("compute.compute")))
                         .clicked()

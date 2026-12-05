@@ -1282,11 +1282,11 @@ impl CimApp {
             return true;
         }
         let Some(frame) = self.panes[idx].media.resident(target) else {
-            // A generated (add/sub) frame is never decoded: it's computed at the
-            // top of the update once its inputs are in memory. Hold the commit
-            // for it only while those are still on their way, so a result that
-            // can't arrive (an errored input, a size mismatch) never stalls the
-            // other panes.
+            // A generated (add/sub/FFT) frame is never decoded: it's queued on
+            // the Compute worker once its inputs are in memory. Hold the commit
+            // for it only while it or those are still on their way, so a result
+            // that can't arrive (an errored input, a size mismatch) never stalls
+            // the other panes.
             if self.panes[idx].media.is_computed() {
                 return !self.binary_frame_expected(idx, target, 0);
             }

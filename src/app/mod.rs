@@ -2750,12 +2750,11 @@ impl CimApp {
                 self.recompute_pane(i);
             }
         }
-        // Auto-refresh Compute panes whose inputs advanced (e.g. during playback),
-        // and fill the generated add/sub sequences — a slice per update, so come
-        // back for the rest.
-        if self.refresh_auto_compute() {
-            ctx.request_repaint();
-        }
+        // Install the Compute results that landed, auto-refresh Compute panes
+        // whose inputs advanced (e.g. during playback) and queue the generated
+        // sequences' frames — all computed on the Compute worker, whose
+        // landings wake the UI.
+        self.refresh_auto_compute();
 
         // Timeline hover preview: act on what the scrubber recorded last frame,
         // then clear the record so it stays `None` whenever the pointer is off

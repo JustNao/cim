@@ -214,7 +214,7 @@ impl CimApp {
         self.pending_seek.is_none()
             && !self.work.busy()
             && self.pending_recompute.is_none()
-            && self.work.surface.idle()
+            && self.work.compute.idle()
             && self.surfaces_settled()
             // The DAI rotation is part of the view being exported.
             && self.panes.iter().all(|p| !self.work.dai.in_flight(p.id))
@@ -508,6 +508,72 @@ mod tests {
         }
         let token = app.compute_token(&app.panes[1]).expect("token");
         assert_eq!(token, "compute:fft:0");
+    }
+
+    /// A reduction is computed on the Compute worker and lands later; a pane
+    /// chained on it (FFT of the Mean) waits for it instead of reading its
+    /// placeholder, then follows each new result — ending on the mean of
+    /// every frame and that mean's spectrum.
+    #[test]
+    fn a_chain_on_an_async_reduction_settles_on_its_result() {
+        let dir = testutil::fixture_dir("reduce_chain");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[10, 6]; 4]);
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Mean,
+                a: 0,
+                b: None,
+                surface: None,
+            },
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Fft,
+                a: 1,
+                b: None,
+                surface: None,
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.load_all();
+        let f32s = |f: &media::FrameData| match &f.samples {
+            crate::media::Samples::F32(v) => v.clone(),
+            _ => panic!("a Compute result is f32"),
+        };
+        let settled = |app: &CimApp| {
+            if app.panes[0].media.resident_count() < 4 || !app.work.compute.idle() {
+                return false;
+            }
+            let (Some(mean), Some(spec)) = (
+                app.panes[1].media.resident(0),
+                app.panes[2].media.resident(0),
+            ) else {
+                return false;
+            };
+            let frames: Vec<_> = (0..4)
+                .filter_map(|k| app.panes[0].media.resident(k))
+                .collect();
+            let want = media::reduce_frames(&frames, crate::media::Reduce::Mean).unwrap();
+            f32s(&mean) == f32s(&want) && f32s(&spec) == f32s(&crate::fft::fft_frame(&mean))
+        };
+        let from = Instant::now();
+        while !settled(&app) {
+            assert!(
+                from.elapsed() < Duration::from_secs(10),
+                "the chain never settled"
+            );
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.panes[2].media.resident(0).unwrap().size, [10, 6]);
     }
 
     /// A Surface pane (replayed from a view command) builds its surface from
