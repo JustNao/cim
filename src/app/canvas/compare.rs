@@ -34,6 +34,7 @@ pub(in crate::app) struct MediaRow {
 /// from which one on the numbers are muted (the deltas).
 pub(in crate::app) struct MediaColumns {
     pub heads: [String; 4],
+    /// The least each column takes; a wider value widens it.
     pub widths: [f32; 4],
     pub muted_from: usize,
 }
@@ -56,10 +57,23 @@ pub(in crate::app) fn media_table(
 ) -> Option<usize> {
     let mut clicked = None;
     let mut hovered = None;
+    // Each number column at least as wide as its widest value or header, so a
+    // long value (`3299.0571`) pushes the name over instead of writing over
+    // its neighbour.
+    let widths: [f32; 4] = std::array::from_fn(|k| {
+        let text_w = |s: &str, font: FontId| {
+            ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font, MUTED).size().x)
+        };
+        rows.iter()
+            .map(|r| text_w(&r.cells[k], FontId::monospace(12.0)))
+            .fold(text_w(&cols.heads[k], FontId::proportional(12.0)), f32::max)
+            .max(cols.widths[k])
+            .ceil()
+    });
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, HEAD_H - ROW_GAP), Sense::hover());
-        let (_, name, nums) = columns(rect, &cols.widths);
+        let (_, name, nums) = columns(rect, &widths);
         let p = ui.painter();
         p.text(
             Pos2::new(name.left(), rect.bottom()),
@@ -78,7 +92,7 @@ pub(in crate::app) fn media_table(
             );
         }
         for row in rows {
-            let r = table_row(ui, w, cols, row);
+            let r = table_row(ui, w, cols, &widths, row);
             if r.clicked() {
                 clicked = Some(row.idx);
             }
@@ -124,7 +138,13 @@ fn columns(rect: Rect, widths: &[f32; 4]) -> (Rect, Rect, [Rect; 4]) {
     (swatch, name, nums)
 }
 
-fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> egui::Response {
+fn table_row(
+    ui: &mut egui::Ui,
+    w: f32,
+    cols: &MediaColumns,
+    widths: &[f32; 4],
+    row: &MediaRow,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
@@ -133,7 +153,7 @@ fn table_row(ui: &mut egui::Ui, w: f32, cols: &MediaColumns, row: &MediaRow) -> 
     } else if resp.hovered() {
         p.rect_filled(rect, 0.0, ROW_HOVER);
     }
-    let (swatch, name, nums) = columns(rect, &cols.widths);
+    let (swatch, name, nums) = columns(rect, widths);
     p.rect_filled(
         Rect::from_center_size(
             Pos2::new(swatch.left() + 5.0, swatch.center().y),
