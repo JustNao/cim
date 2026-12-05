@@ -1426,9 +1426,11 @@ pub struct CimApp {
     /// without moving the images. Transient (always back on at startup); every
     /// keyboard shortcut still works while hidden.
     show_chrome: bool,
-    /// Whether hiding the UI (`Action::ToggleChrome`) put the window fullscreen,
-    /// so showing it again leaves fullscreen (and only then).
-    chrome_fullscreen: bool,
+    /// Set while hiding the UI (`Action::ToggleChrome`) has put the window
+    /// fullscreen: the image area's rect **in screen coordinates** just before,
+    /// which the panes keep laying out in so the images don't move. Showing the
+    /// UI again leaves fullscreen only when this is set.
+    chrome_fullscreen: Option<Rect>,
     /// Measured heights of the two full-width global bars (toolbar, frame bar),
     /// captured when they're drawn each frame. A top-row pane header (and a
     /// bottom-row footer) is pushed clear of the bar covering that window edge so
@@ -1716,7 +1718,7 @@ impl CimApp {
             startup_open: false,
             quit_on_dismiss: false,
             show_chrome: true,
-            chrome_fullscreen: false,
+            chrome_fullscreen: None,
             toolbar_h: 0.0,
             framebar_h: 0.0,
             ppp: 1.0,

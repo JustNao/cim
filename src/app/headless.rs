@@ -88,6 +88,9 @@ struct Screen {
     t0: Instant,
     size: Vec2,
     native_ppp: f32,
+    /// The window's client rect on the desktop, in points, when a test sets
+    /// one: reported as the viewport's `inner_rect`, its size as the screen's.
+    inner: std::cell::Cell<Option<Rect>>,
 }
 
 impl Screen {
@@ -100,6 +103,7 @@ impl Screen {
             t0: Instant::now(),
             size: Vec2::new(w, h),
             native_ppp: ppp / ui_scale.clamp(0.5, 3.0),
+            inner: Default::default(),
         }
     }
 
@@ -108,14 +112,16 @@ impl Screen {
     /// The pass's output (shapes, texture uploads) has nowhere to go: dropped.
     fn pass(&self, app: &mut CimApp, then: impl FnOnce(&mut CimApp, &egui::Context)) {
         let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                self.inner.get().map_or(self.size, |r| r.size()),
+            )),
             time: Some(self.t0.elapsed().as_secs_f64()),
             ..Default::default()
         };
-        raw.viewports
-            .entry(egui::ViewportId::ROOT)
-            .or_default()
-            .native_pixels_per_point = Some(self.native_ppp);
+        let vp = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+        vp.native_pixels_per_point = Some(self.native_ppp);
+        vp.inner_rect = self.inner.get();
         // egui may rerun the closure within one pass (a discarded pass);
         // `then` runs once, on the first.
         let mut then = Some(then);
@@ -776,6 +782,51 @@ mod tests {
     /// content asked for the window's whole width used to grow it a little
     /// every pass until it hit the screen edge (and then could not be
     /// resized back), since egui 0.35 sizes a window to at least its content.
+    /// Hiding the UI goes fullscreen, which moves and grows the client area
+    /// (the title bar and taskbar go): the image must stay put on screen, on the
+    /// way in and on the way out.
+    #[test]
+    fn the_ui_hidden_fullscreen_never_moves_the_image() {
+        let dir = testutil::fixture_dir("headless_chrome_fullscreen");
+        let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        let windowed = Rect::from_min_size(Pos2::new(0.0, 30.0), Vec2::new(1600.0, 822.0));
+        let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0));
+        screen.inner.set(Some(windowed));
+        assert!(screen.prepare(&mut app, false));
+        // The image's rect on the desktop.
+        let on_screen = |app: &mut CimApp, inner: Rect| {
+            let area = app.last_area;
+            app.view_mut(0)
+                .image_rect([96, 64], area)
+                .translate(inner.min.to_vec2())
+        };
+        screen.pass(&mut app, |_, _| {});
+        let before = on_screen(&mut app, windowed);
+        // Hide: the window then turns fullscreen.
+        screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
+        screen.pass(&mut app, |_, _| {});
+        screen.inner.set(Some(full));
+        screen.pass(&mut app, |_, _| {});
+        assert_eq!(on_screen(&mut app, full), before, "moved going fullscreen");
+        // Show: the window comes back.
+        screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
+        screen.inner.set(Some(windowed));
+        screen.pass(&mut app, |_, _| {});
+        assert_eq!(
+            on_screen(&mut app, windowed),
+            before,
+            "moved leaving fullscreen"
+        );
+    }
+
     #[test]
     fn the_transform_panel_does_not_grow() {
         let dir = testutil::fixture_dir("headless_transform_width");

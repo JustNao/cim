@@ -27,7 +27,13 @@ use super::*;
 
 impl CimApp {
     pub(super) fn draw_central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let area = ui.available_rect_before_wrap();
+        let mut area = ui.available_rect_before_wrap();
+        // In the UI-hidden fullscreen, lay out in the screen rect the images had
+        // before it, so entering and leaving it never moves them.
+        if let Some(pinned) = self.chrome_fullscreen {
+            let origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min.to_vec2()));
+            area = pinned.translate(-origin.unwrap_or_default());
+        }
         self.last_area = area;
         // Recomputed below from whichever pane the cursor is over; the panes then
         // replicate it (red dot + per-pane pixel value).

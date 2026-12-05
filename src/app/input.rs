@@ -118,20 +118,7 @@ impl CimApp {
                 self.panes[self.current.min(n - 1)].visible = false;
                 self.reselect_if_hidden();
             }
-            Action::ToggleChrome => {
-                // Hiding the UI also takes the window fullscreen, for an image-only
-                // screen; showing it again leaves fullscreen only if hiding entered it.
-                self.show_chrome = !self.show_chrome;
-                if !self.show_chrome {
-                    let already = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    self.chrome_fullscreen = !already;
-                    if !already {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-                    }
-                } else if std::mem::take(&mut self.chrome_fullscreen) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                }
-            }
+            Action::ToggleChrome => self.toggle_chrome(ctx),
             Action::ToggleOverlay if n > 0 => {
                 // The selected pane's effective overlay (the shared one when
                 // tone-synced, so every synced pane follows), as the panel's toggle.
@@ -449,6 +436,32 @@ fn steps_due(accum: f32, step: f32) -> (usize, f32) {
     let due = accum.min(step.max(MAX_SKIP_SECS));
     let n = ((due / step) as usize).max(1);
     (n, (due - n as f32 * step).clamp(0.0, step))
+}
+
+impl CimApp {
+    /// Show or hide every UI bar (`Action::ToggleChrome`). Hiding also takes the
+    /// window fullscreen, for an image-only screen; showing leaves fullscreen
+    /// only if hiding entered it. While that fullscreen lasts the image area is
+    /// pinned to the screen rect it had before (`chrome_fullscreen`), so the
+    /// images don't move: the strips fullscreen gains (title bar, taskbar) stay
+    /// empty.
+    pub(super) fn toggle_chrome(&mut self, ctx: &egui::Context) {
+        self.show_chrome = !self.show_chrome;
+        if !self.show_chrome {
+            let (already, inner) = ctx.input(|i| {
+                let v = i.viewport();
+                (v.fullscreen.unwrap_or(false), v.inner_rect)
+            });
+            if !already {
+                self.chrome_fullscreen = Some(inner.map_or(self.last_area, |r| {
+                    self.last_area.translate(r.min.to_vec2())
+                }));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        } else if self.chrome_fullscreen.take().is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+    }
 }
 
 #[cfg(test)]

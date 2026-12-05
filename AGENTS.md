@@ -1798,7 +1798,11 @@ edges, so showing/hiding them never moves the image. All chrome — these pane b
 plus the global toolbar and frame bar — hides together via **`Action::ToggleChrome`**
 (default `A`, transient, always back on at startup) for an image-only view, which
 also takes the window **fullscreen** (left on showing the UI again only if hiding
-entered it, `chrome_fullscreen`); every
+entered it). Fullscreen moves and grows the client area (title bar and taskbar go),
+so while it lasts the panes lay out in the **screen rect the image area had just
+before** (`chrome_fullscreen`, translated by the viewport's `inner_rect` each pass):
+the images never move between the modes and the gained strips stay empty (guarded by
+`headless::the_ui_hidden_fullscreen_never_moves_the_image`); every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
