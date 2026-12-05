@@ -233,6 +233,9 @@ pub struct ExportPane {
     /// camera rotation (`CimApp::dai_rotation_track`), which varies along a
     /// sequence. Empty = none; a frame past its end adds nothing.
     pub dai_rotation: Vec<f32>,
+    /// Display mirror `[horizontal, vertical]` about the image centre, applied
+    /// before the rotation (the live view's `canvas::Orient`).
+    pub flip: [bool; 2],
     /// What the pane shows and how it maps the timeline, with a persistent
     /// reader opened on first use, so a long export doesn't re-walk the IFD
     /// chain (or re-seek the video stream) for every frame.
@@ -412,6 +415,7 @@ impl ExportPane {
             palette: None,
             rotation: 0.0,
             dai_rotation: Vec::new(),
+            flip: [false; 2],
             input: SourceInput::new(source, count, sync_temporal, own_frame),
             raw_frame: None,
             raw_idx: None,
@@ -598,15 +602,23 @@ impl ExportPane {
     /// Borrow the read-only slice of this pane the compositor samples through.
     /// Cheap (a few copies plus two slice borrows), so it can be taken per call.
     fn sampler(&self) -> PaneSampler<'_> {
+        // The DAI angle levels the raw image, before the flip, so a single
+        // mirrored axis reverses its sense (see the live view's `Orient::compose`).
+        let dai = self
+            .raw_idx
+            .and_then(|i| self.dai_rotation.get(i))
+            .copied()
+            .unwrap_or(0.0);
         let rotation = self.rotation
-            + self
-                .raw_idx
-                .and_then(|i| self.dai_rotation.get(i))
-                .copied()
-                .unwrap_or(0.0);
+            + if self.flip[0] != self.flip[1] {
+                -dai
+            } else {
+                dai
+            };
         PaneSampler {
             view: self.view,
             unrotation: (rotation != 0.0).then(|| (-rotation).sin_cos()),
+            flip: self.flip,
             cur_display: self.cur_display.as_deref(),
             cur_wide: self.cur_wide.as_deref(),
             cur_origin: self.cur_origin,
@@ -636,6 +648,8 @@ struct PaneSampler<'a> {
     /// `sin_cos` of the inverse display rotation, `None` when unrotated —
     /// taken once here rather than for every output pixel.
     unrotation: Option<(f32, f32)>,
+    /// The pane's mirror, undone after the rotation.
+    flip: [bool; 2],
     cur_display: Option<&'a [u8]>,
     cur_wide: Option<&'a [u16]>,
     cur_origin: [usize; 2],
@@ -651,18 +665,27 @@ struct MaskSampler<'a> {
 }
 
 impl PaneSampler<'_> {
-    /// Undo the pane's display rotation on a sampled image point: map the point
-    /// `ip` (in the unrotated view's image space) to the source pixel it shows by
-    /// rotating it by `-rotation` about the image centre. Mirrors the live view's
-    /// `rot_screen_to_img`.
+    /// Undo the pane's display orientation on a sampled image point: map the
+    /// point `ip` (in the unrotated view's image space) to the source pixel it
+    /// shows by rotating it by `-rotation` about the image centre, then undoing
+    /// the flip. Mirrors the live view's `rot_screen_to_img`.
     fn unrotate(&self, ip: Vec2) -> Vec2 {
-        let Some((s, c)) = self.unrotation else {
+        if self.unrotation.is_none() && self.flip == [false; 2] {
             return ip;
-        };
+        }
         let [w, h] = self.cur_size;
         let center = Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
-        let d = ip - center;
-        center + Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c)
+        let mut d = ip - center;
+        if let Some((s, c)) = self.unrotation {
+            d = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
+        }
+        if self.flip[0] {
+            d.x = -d.x;
+        }
+        if self.flip[1] {
+            d.y = -d.y;
+        }
+        center + d
     }
 
     /// Sample the composited pane colour (base image with the mask overlay, if
@@ -1847,6 +1870,29 @@ mod tests {
                     };
                     let got = buf[(oy * 4 + ox) * 4] as usize;
                     assert_eq!(got, expect, "pixel ({ox},{oy}), rotated {rotated}");
+                }
+            }
+        }
+    }
+
+    /// A flipped pane exports the crop's pixels mirrored about the image centre
+    /// (the crop stays viewer-aligned, like a rotated one), pixel-exact; both
+    /// axes together are the 180° turn above.
+    #[test]
+    fn region_crops_are_pixel_exact_flipped() {
+        let frame = || FrameData::new([8, 8], 1, Samples::U8((0..64).collect()));
+        let reg = Rect::from_min_size(Pos2::new(2.0, 3.0), Vec2::new(4.0, 2.0));
+        let view = view_at(reg.center().x, reg.center().y);
+        for flip in [[true, false], [false, true], [true, true]] {
+            let mut p = still(view, frame());
+            p.flip = flip;
+            let buf = single(p, rect(4.0, 2.0), [4, 2]).compose(0);
+            for oy in 0..2usize {
+                for ox in 0..4usize {
+                    let x = if flip[0] { 5 - ox } else { 2 + ox };
+                    let y = if flip[1] { 4 - oy } else { 3 + oy };
+                    let got = buf[(oy * 4 + ox) * 4] as usize;
+                    assert_eq!(got, y * 8 + x, "pixel ({ox},{oy}), flip {flip:?}");
                 }
             }
         }

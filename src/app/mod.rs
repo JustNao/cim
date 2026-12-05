@@ -1146,6 +1146,10 @@ struct Pane {
     /// Applied at draw time (the texture stays unrotated) and to the export;
     /// rides the Geometry sync (`sync_geometry`).
     rotation: f32,
+    /// Display mirror `[horizontal, vertical]` about the image centre, applied
+    /// before `rotation` (`canvas::Orient`). Like the rotation, applied at draw
+    /// time and to the export, and rides the Geometry sync.
+    flip: [bool; 2],
     /// This media's auxiliary per-image information (DAI, [`crate::dai`]), found
     /// beside its files in the background on open and reload. `None` = none
     /// found (or not yet).
@@ -1301,6 +1305,8 @@ pub struct CimApp {
     /// Shared display rotation in degrees — the **Geometry** sync group
     /// (`sync_geometry`), independent of the Visualization sync.
     shared_rotation: f32,
+    /// Shared display flip — the Geometry sync group, like `shared_rotation`.
+    shared_flip: [bool; 2],
     /// A requested timeline frame not yet reachable because the sequence's
     /// length is still being discovered (e.g. from `--frame` at launch). While
     /// set, discovery is driven forward until this frame exists, then the
@@ -1683,6 +1689,7 @@ impl CimApp {
             shared_frame: 0,
             shared_visual: Visual::default(),
             shared_rotation: 0.0,
+            shared_flip: [false; 2],
             pending_seek: None,
             frame_edit: String::new(),
             zoom_edit: String::new(),
@@ -1924,6 +1931,25 @@ impl CimApp {
         }
     }
 
+    /// Effective display flip `[horizontal, vertical]` — the shared one when
+    /// geometry-synced, else the pane's own.
+    pub(super) fn flip_of(&self, i: usize) -> [bool; 2] {
+        if self.panes[i].sync_geometry {
+            self.shared_flip
+        } else {
+            self.panes[i].flip
+        }
+    }
+
+    /// Set pane `i`'s effective flip (the shared one when geometry-synced).
+    pub(super) fn set_flip(&mut self, i: usize, flip: [bool; 2]) {
+        if self.panes[i].sync_geometry {
+            self.shared_flip = flip;
+        } else {
+            self.panes[i].flip = flip;
+        }
+    }
+
     /// Set pane `i`'s effective rotation (degrees): writes the shared angle when
     /// geometry-synced (so every synced pane turns together), else the pane's own.
     pub(super) fn set_rotation(&mut self, i: usize, deg: f32) {
@@ -2025,7 +2051,7 @@ impl CimApp {
     }
 
     /// Set a pane's **Geometry** sync flag. Turning it **off** snapshots the
-    /// shared rotation into the pane so nothing jumps. Rotation is applied at
+    /// shared rotation and flip into the pane so nothing jumps. Rotation is applied at
     /// draw time, so no texture to invalidate.
     pub(super) fn set_sync_geometry(&mut self, i: usize, on: bool) {
         if self.panes[i].sync_geometry == on {
@@ -2033,6 +2059,7 @@ impl CimApp {
         }
         if !on {
             self.panes[i].rotation = self.shared_rotation;
+            self.panes[i].flip = self.shared_flip;
         }
         self.panes[i].sync_geometry = on;
     }

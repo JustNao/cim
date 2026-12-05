@@ -447,6 +447,7 @@ impl CimApp {
         // region → none), so a region-pinned tone survives the export.
         pane.region = self.tone_region(idx);
         pane.rotation = self.rotation_of(idx).to_radians();
+        pane.flip = self.flip_of(idx);
         pane.dai_rotation = self.dai_rotation_track(idx);
         // Use the effective overlay (shared when the pane is tone-synced), and
         // skip what prepare_overlay skips: mask panes (they don't take an overlay),
@@ -1577,11 +1578,11 @@ impl CimApp {
             img_to_prev(Pos2::ZERO),
             img_to_prev(Pos2::new(dsz[0] as f32, dsz[1] as f32)),
         );
-        // The export turns each pane about its image centre (`ExportPane`'s
-        // `unrotate`, user angle + DAI), so the preview does too — the whole image
+        // The export flips and turns each pane about its image centre
+        // (`ExportPane`'s `unrotate`: flip, user angle + DAI), so the preview does too — the whole image
         // drawn turned about that centre and clipped to the cell, which is what
         // sampling the turned image through the cell gives.
-        let theta = self.pane_theta(idx);
+        let orient = self.pane_orient(idx);
         let pivot = whole.center();
         // Any part of the cell the image doesn't reach is background in the
         // output too (a turned image's corners, the A/B case) — black, which is
@@ -1589,7 +1590,7 @@ impl CimApp {
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         match self.pane_texture(idx) {
             Some(tex) => {
-                paint_rotated_about(&painter, tex, whole, theta, pivot);
+                paint_rotated_about(&painter, tex, whole, orient, pivot);
                 // Under adaptive rendering the pane texture above is the
                 // `BASE_MAX`-capped base, so on its own the preview turned
                 // pixelated the moment the mode engaged — at a perfectly
@@ -1600,7 +1601,7 @@ impl CimApp {
                 // region is sized to cover, so this is normally the whole box.
                 if let Some((tex, img)) = self.region_of(idx) {
                     let r = Rect::from_min_max(img_to_prev(img.min), img_to_prev(img.max));
-                    paint_rotated_about(&painter, tex, r, theta, pivot);
+                    paint_rotated_about(&painter, tex, r, orient, pivot);
                 }
             }
             // A Surface: its drawing, mapped from the cell the export draws

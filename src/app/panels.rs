@@ -802,6 +802,7 @@ impl CimApp {
         let shared_frame = self.shared_frame;
         let shared_visual = self.shared_visual;
         let shared_rotation = self.shared_rotation;
+        let shared_flip = self.shared_flip;
 
         // Row drag-to-reorder: rows collects each media row's (vec index, screen
         // y-band) so a drop can be mapped to a target; do_move carries the
@@ -928,6 +929,7 @@ impl CimApp {
                                                 }
                                                 if !all_geom {
                                                     p.rotation = shared_rotation;
+                                                    p.flip = shared_flip;
                                                 }
                                                 p.sync_geometry = all_geom;
                                             }

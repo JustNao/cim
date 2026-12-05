@@ -103,7 +103,7 @@ manager.sync_visu_all_hover: >-
   Synchronize the Visualization Transformations (tone·details·overlay) across
   all panes
 manager.sync_geom: Geom
-manager.sync_geom_hover: Synchronize the Geometry Transformations (rotation)
+manager.sync_geom_hover: Synchronize the Geometry Transformations (rotation, flip)
 manager.sync_geom_all_hover: Synchronize the Geometry Transformations (rotation) across all panes
 manager.control: Control
 manager.control_hover: >-
@@ -131,7 +131,7 @@ transform.visualization: Visualization
 transform.geometry: Geometry
 transform.sync: Sync
 transform.sync_visu_hover: Add this pane to the Visualization sync group (tone·details·overlay)
-transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation)
+transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation, flip)
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Enhancement / sharpening
@@ -180,6 +180,11 @@ transform.share_clip_hover: >-
 transform.rotate: Rotate
 transform.rotate_hover: Rotate the image (Alt + drag on the pane)
 transform.rotate_reset_hover: Reset to 0°
+transform.flip: Flip
+transform.flip_h: Horizontal
+transform.flip_h_hover: Mirror the image left–right (before the rotation)
+transform.flip_v: Vertical
+transform.flip_v_hover: Mirror the image top–bottom (before the rotation)
 transform.with_dai: with DAI
 transform.with_dai_hover: >-
   Add the camera rotation recorded in this media's DAI file (per frame), shown
@@ -726,8 +731,9 @@ cli.help: |
           --show <B,B,...>         Per-pane visibility / show-hide (1/0)
           --scale <B,B,...>        Per-pane scale to the Control media's size (1/0)
           --tsync <B,B,...>        Per-pane Visualization-sync toggles (1/0)
-          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation) (1/0)
+          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation, flip) (1/0)
           --rotate <D,D,...>       Per-pane display rotation in degrees (-180..180)
+          --flip <F,F,...>         Per-pane display flip: - | h | v | hv (before the rotation)
           --dai-rotate <B,B,...>   Per-pane add the DAI camera rotation (1/0, default 1)
           --dai <[N=]PATH>         Read pane N's DAI from PATH (csv / yaml / dai /
                                  dai2) instead of looking for it (repeatable);

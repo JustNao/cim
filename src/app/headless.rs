@@ -275,6 +275,7 @@ mod tests {
         a.shared_view.needs_fit = false;
         a.panes[1].sync_geometry = false;
         a.panes[1].rotation = 17.0;
+        a.panes[1].flip = [true, false];
         a.shared_frame = 2;
         a.pending_seek = Some(2);
         a.export.mode = Mode::Grid;

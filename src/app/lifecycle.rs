@@ -275,6 +275,13 @@ impl CimApp {
                 p.sync_geometry = false;
             }
         }
+        // Per-pane flip, likewise unsyncing the panes it sets.
+        if let Some(flips) = &vs.flips {
+            for (p, &f) in self.panes.iter_mut().zip(flips) {
+                p.flip = f;
+                p.sync_geometry = false;
+            }
+        }
         // Visualization sync flags (`--tsync`), applied *after* the per-pane
         // tone/detail flags (which unsync the panes they set). Re-seed the shared
         // set from the first synced pane so panes that follow it show the look.
@@ -300,6 +307,7 @@ impl CimApp {
             if let Some(k) = sync.iter().position(|&s| s) {
                 if let Some(p) = self.panes.get(k) {
                     self.shared_rotation = p.rotation;
+                    self.shared_flip = p.flip;
                 }
             }
             for (p, &s) in self.panes.iter_mut().zip(sync) {
@@ -550,6 +558,14 @@ impl CimApp {
                     .collect();
                 parts.push(format!("--rotate {}", rots.join(",")));
             }
+            let flipped = (0..n).any(|i| self.flip_of(i) != [false; 2]);
+            if flipped {
+                let flips: Vec<&str> = (0..n)
+                    .map(|i| crate::cli::flip_token(self.flip_of(i)))
+                    .collect();
+                parts.push(format!("--flip {}", flips.join(",")));
+            }
+            let per_pane_geometry = per_pane_geometry || flipped;
             // Replaying a per-pane flag unsyncs the panes it sets, so an
             // all-synced session that emitted one needs the sync flags to re-sync.
             if self.panes.iter().any(|p| !p.sync_geometry) || per_pane_geometry {
@@ -762,6 +778,7 @@ impl CimApp {
             visual,
             scale: false,
             rotation: 0.0,
+            flip: [false; 2],
             dai: None,
             dai_file: None,
             dai_rotate: true,

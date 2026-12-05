@@ -1,7 +1,7 @@
-//! Pane-space geometry shared by drawing, overlays and A/B: the rotation-aware
-//! image<->screen mappings (the view is a pure similarity, so rotating about
-//! the image centre commutes with it), viewer-aligned region selection, and
-//! the small angle/painting helpers.
+//! Pane-space geometry shared by drawing, overlays and A/B: the orientation-aware
+//! (flip + rotation) image<->screen mappings (the view is a pure similarity, so
+//! mirroring and rotating about the image centre commute with it),
+//! viewer-aligned region selection, and the small angle/painting helpers.
 
 use crate::app::*;
 
@@ -32,7 +32,7 @@ impl CimApp {
         let a = v.screen_to_img(r.min, area);
         let b = v.screen_to_img(r.max, area);
         let mut reg = Rect::from_two_pos(a.to_pos2(), b.to_pos2());
-        if self.pane_theta(idx) == 0.0 {
+        if self.pane_orient(idx).theta == 0.0 {
             let [w, h] = self.disp_size(idx);
             reg = reg.intersect(Rect::from_min_max(
                 Pos2::ZERO,
@@ -67,15 +67,20 @@ impl CimApp {
         (p.x >= 0.0 && p.y >= 0.0 && (p.x as usize) < w && (p.y as usize) < h).then_some(p)
     }
 
-    /// Pane `idx`'s effective display rotation in radians (0 when unrotated):
+    /// Pane `idx`'s effective display orientation: its flip, then a rotation of
     /// the user's angle plus, with **with DAI** on, the camera rotation its DAI
     /// records for the shown frame — so a manual rotation is relative to it.
-    pub(in crate::app) fn pane_theta(&self, idx: usize) -> f32 {
-        (self.rotation_of(idx) + self.dai_rotation(idx)).to_radians()
+    /// See [`Orient::compose`] for why the DAI angle changes sign under a flip.
+    pub(in crate::app) fn pane_orient(&self, idx: usize) -> Orient {
+        Orient::compose(
+            self.flip_of(idx),
+            self.rotation_of(idx).to_radians(),
+            self.dai_rotation(idx).to_radians(),
+        )
     }
 
     /// Screen position of image point `p` for pane `idx`, including the pane's
-    /// rotation about its image centre. Inverse of [`rot_screen_to_img`]. Because
+    /// flip and rotation about its image centre. Inverse of [`rot_screen_to_img`]. Because
     /// the view is a similarity (uniform scale + translate, no rotation), rotating
     /// in image space about the image centre is the same as rotating the mapped
     /// screen point about the image-centre's screen position — so the drawn mesh
@@ -86,21 +91,83 @@ impl CimApp {
             self.disp_size(idx),
             area,
             p,
-            self.pane_theta(idx),
+            self.pane_orient(idx),
         )
     }
 
     /// Which image pixel is under screen point `s` for pane `idx`, undoing the
-    /// pane's rotation. Inverse of [`rot_img_to_screen`].
+    /// pane's flip and rotation. Inverse of [`rot_img_to_screen`].
     pub(super) fn rot_screen_to_img(&self, idx: usize, s: Pos2, area: Rect) -> Vec2 {
         unrotate_screen_to_img(
             self.view_ref(idx),
             self.disp_size(idx),
             area,
             s,
-            self.pane_theta(idx),
+            self.pane_orient(idx),
         )
     }
+}
+
+/// A pane's display orientation: a mirror about the image centre (`flip`:
+/// `[horizontal, vertical]`, i.e. negate x / y), **then** a rotation by
+/// `theta` radians about the same centre. Because the view is a similarity
+/// with a positive scale, both act identically in image space and in screen
+/// space about the image centre's screen position (the pivot).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::app) struct Orient {
+    pub theta: f32,
+    pub flip: [bool; 2],
+}
+
+impl Orient {
+    /// A plain rotation, no flip.
+    #[cfg(test)]
+    pub fn rot(theta: f32) -> Self {
+        Self {
+            theta,
+            flip: [false; 2],
+        }
+    }
+
+    /// The orientation a pane is drawn with, from its `flip`, the user's angle
+    /// and the DAI camera angle (radians). The DAI angle levels the *raw*
+    /// image, so it belongs before the flip: `R(user)·F·R(dai)`. A mirror
+    /// reverses a rotation's sense (`F·R(a) = R(-a)·F` for one mirrored axis;
+    /// two mirrored axes are a 180° turn, which commutes), so that is
+    /// `R(user ∓ dai)·F` — the flip first, then one rotation.
+    pub fn compose(flip: [bool; 2], user: f32, dai: f32) -> Self {
+        let dai = if flip[0] != flip[1] { -dai } else { dai };
+        Self {
+            theta: user + dai,
+            flip,
+        }
+    }
+
+    pub fn is_identity(self) -> bool {
+        self.theta == 0.0 && self.flip == [false; 2]
+    }
+
+    /// Map `p` (screen space) through this orientation about `pivot`.
+    pub fn apply(self, p: Pos2, pivot: Pos2) -> Pos2 {
+        rotate_around(mirror_around(p, pivot, self.flip), pivot, self.theta)
+    }
+
+    /// Inverse of [`apply`](Self::apply).
+    pub fn invert(self, p: Pos2, pivot: Pos2) -> Pos2 {
+        mirror_around(rotate_around(p, pivot, -self.theta), pivot, self.flip)
+    }
+}
+
+/// Mirror `p` about `pivot`: `flip[0]` negates the x offset, `flip[1]` the y.
+fn mirror_around(p: Pos2, pivot: Pos2, flip: [bool; 2]) -> Pos2 {
+    let mut d = p - pivot;
+    if flip[0] {
+        d.x = -d.x;
+    }
+    if flip[1] {
+        d.y = -d.y;
+    }
+    pivot + d
 }
 
 /// [`CimApp::rot_img_to_screen`] without the app — see
@@ -110,13 +177,13 @@ pub(in crate::app) fn rotate_img_to_screen(
     disp: [usize; 2],
     area: Rect,
     p: Vec2,
-    theta: f32,
+    o: Orient,
 ) -> Pos2 {
     let s = v.img_to_screen(p, area);
-    if theta == 0.0 {
+    if o.is_identity() {
         return s;
     }
-    rotate_around(s, v.img_to_screen(center_vec(disp), area), theta)
+    o.apply(s, v.img_to_screen(center_vec(disp), area))
 }
 
 /// [`CimApp::rot_screen_to_img`] without the app — the pure mapping, so the
@@ -127,13 +194,13 @@ pub(in crate::app) fn unrotate_screen_to_img(
     disp: [usize; 2],
     area: Rect,
     s: Pos2,
-    theta: f32,
+    o: Orient,
 ) -> Vec2 {
-    if theta == 0.0 {
+    if o.is_identity() {
         return v.screen_to_img(s, area);
     }
     let pivot = v.img_to_screen(center_vec(disp), area);
-    v.screen_to_img(rotate_around(s, pivot, -theta), area)
+    v.screen_to_img(o.invert(s, pivot), area)
 }
 
 /// Rotate screen point `p` about `pivot` by `theta` radians (screen y is down,
@@ -151,12 +218,12 @@ pub(super) fn center_vec(size: [usize; 2]) -> Vec2 {
     Vec2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0)
 }
 
-/// Paint texture `id` into `rect`, rotated by `theta` radians about the rect's
-/// centre. `theta == 0` takes the plain axis-aligned path; otherwise a two-triangle
-/// textured mesh with the four corners rotated (clipped by the painter's clip rect,
-/// so the image still can't spill past its pane).
-pub(super) fn paint_rotated(painter: &egui::Painter, id: TextureId, rect: Rect, theta: f32) {
-    paint_rotated_about(painter, id, rect, theta, rect.center());
+/// Paint texture `id` into `rect`, oriented by `o` (flipped, then rotated)
+/// about the rect's centre. The identity takes the plain axis-aligned path;
+/// otherwise a two-triangle textured mesh with the four corners mapped (clipped
+/// by the painter's clip rect, so the image still can't spill past its pane).
+pub(super) fn paint_rotated(painter: &egui::Painter, id: TextureId, rect: Rect, o: Orient) {
+    paint_rotated_about(painter, id, rect, o, rect.center());
 }
 
 /// [`paint_rotated`] with an explicit rotation `pivot`: what a **sub-rect** of
@@ -167,10 +234,10 @@ pub(in crate::app) fn paint_rotated_about(
     painter: &egui::Painter,
     id: TextureId,
     rect: Rect,
-    theta: f32,
+    o: Orient,
     pivot: Pos2,
 ) {
-    if theta == 0.0 {
+    if o.is_identity() {
         painter.image(id, rect, uv(), Color32::WHITE);
         return;
     }
@@ -189,7 +256,8 @@ pub(in crate::app) fn paint_rotated_about(
     let mut mesh = egui::Mesh::with_texture(id);
     for (corner, uv) in corners.into_iter().zip(uvs) {
         mesh.vertices.push(egui::epaint::Vertex {
-            pos: rotate_around(corner, pivot, theta),
+            // A mirrored corner keeps its UV, so the texture mirrors with it.
+            pos: o.apply(corner, pivot),
             uv,
             color: Color32::WHITE,
         });
@@ -248,5 +316,29 @@ pub(super) fn fmt_angle(v: f32) -> String {
         format!("{}", v.round() as i64)
     } else {
         format!("{v:.1}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `compose` folds the DAI angle (which levels the raw image, before the
+    /// flip) into one rotation after it: `R(user)·F·R(dai)` for every flip.
+    #[test]
+    fn orient_compose_puts_dai_before_the_flip() {
+        let pivot = Pos2::new(3.0, -2.0);
+        let p = Pos2::new(10.0, 4.0);
+        let (user, dai) = (0.7_f32, -0.3_f32);
+        for flip in [[false, false], [true, false], [false, true], [true, true]] {
+            let o = Orient::compose(flip, user, dai);
+            let want = Orient { theta: user, flip }.apply(rotate_around(p, pivot, dai), pivot);
+            assert!((o.apply(p, pivot) - want).length() < 1e-4, "{flip:?}");
+            // And `invert` undoes it.
+            assert!(
+                (o.invert(o.apply(p, pivot), pivot) - p).length() < 1e-4,
+                "{flip:?}"
+            );
+        }
     }
 }

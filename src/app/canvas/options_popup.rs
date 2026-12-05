@@ -368,7 +368,8 @@ impl CimApp {
                         }
                         let mut out = egui::TextEdit::singleline(&mut self.rotation_edit)
                             .id(Id::unique(("rot_edit", pane_id)))
-                            .desired_width(30.0)
+                            // Wide enough for a signed three-digit angle ("-180.5").
+                            .desired_width(44.0)
                             .show(ui);
                         if out.response.gained_focus() {
                             self.rotation_edit_pane = Some(pane_id);
@@ -424,6 +425,25 @@ impl CimApp {
                         });
                         self.panes[idx].dai_rotate = on;
                     }
+                    // Display mirror, applied before the rotation. Toggles
+                    // rather than one-shot buttons, so the state is visible.
+                    ui.horizontal(|ui| {
+                        ui.label(t!("transform.flip"));
+                        let mut flip = self.flip_of(idx);
+                        let mut changed = false;
+                        for (axis, label, hover) in [
+                            (0, t!("transform.flip_h"), t!("transform.flip_h_hover")),
+                            (1, t!("transform.flip_v"), t!("transform.flip_v_hover")),
+                        ] {
+                            changed |= ui
+                                .toggle_value(&mut flip[axis], label)
+                                .on_hover_text(hover)
+                                .changed();
+                        }
+                        if changed {
+                            self.set_flip(idx, flip);
+                        }
+                    });
                 });
 
                 // ---- Histogram (always visible, at the bottom) ---------------

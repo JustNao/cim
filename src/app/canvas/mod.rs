@@ -322,14 +322,14 @@ impl CimApp {
         if let Some(id) = tex {
             let v = *self.view_ref(idx);
             let rect = v.image_rect(self.disp_size(idx), img_area);
-            let theta = self.pane_theta(idx);
-            paint_rotated(&painter, id, rect, theta);
+            let orient = self.pane_orient(idx);
+            paint_rotated(&painter, id, rect, orient);
             // The sharp adaptive viewport region, over the (possibly capped)
             // base; the overlay stays on top of both.
-            self.paint_region(&painter, idx, img_area, rect.center(), theta);
+            self.paint_region(&painter, idx, img_area, rect.center(), orient);
             // The mask overlay shares the base image's rect (1:1 in image space).
             if let Some(ov) = overlay {
-                paint_rotated(&painter, ov, rect, theta);
+                paint_rotated(&painter, ov, rect, orient);
             }
         }
         // Replicate the shared cursor here (also on the hovered pane, marking the
@@ -507,7 +507,7 @@ impl CimApp {
         idx: usize,
         area: Rect,
         pivot: Pos2,
-        theta: f32,
+        orient: Orient,
     ) {
         let Some((tex, img)) = self.region_of(idx) else {
             return;
@@ -517,7 +517,7 @@ impl CimApp {
             v.img_to_screen(img.min.to_vec2(), area),
             v.img_to_screen(img.max.to_vec2(), area),
         );
-        paint_rotated_about(painter, tex, rect, theta, pivot);
+        paint_rotated_about(painter, tex, rect, orient, pivot);
     }
 
     /// Reorder feedback borders for the grid, drawn in one pass **after** every

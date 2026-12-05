@@ -162,14 +162,14 @@ impl CimApp {
         painter.rect_filled(painter.clip_rect(), 0.0, PANE_BG);
         if let Some(id) = tex {
             let rect = self.view_ref(idx).image_rect(self.disp_size(idx), area);
-            let theta = self.pane_theta(idx);
-            paint_rotated(&painter, id, rect, theta);
+            let orient = self.pane_orient(idx);
+            paint_rotated(&painter, id, rect, orient);
             // The sharp adaptive viewport region — the wipe's clip rect trims
             // it to this side along with everything else.
-            self.paint_region(&painter, idx, area, rect.center(), theta);
+            self.paint_region(&painter, idx, area, rect.center(), orient);
             // The mask overlay shares the base image's rect (1:1 in image space).
             if let Some(ov) = overlay {
-                paint_rotated(&painter, ov, rect, theta);
+                paint_rotated(&painter, ov, rect, orient);
             }
         }
         // Replicate the shared cursor on this side (clipped to it).

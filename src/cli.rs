@@ -129,6 +129,8 @@ pub struct ViewState {
     pub gsync: Option<Vec<bool>>,
     /// Per-pane display rotation in degrees (`--rotate`), in pane order.
     pub rotations: Option<Vec<f32>>,
+    /// Per-pane display flip `[horizontal, vertical]` (`--flip`), in pane order.
+    pub flips: Option<Vec<[bool; 2]>>,
     /// The Control media: the shared clip-bounds source, and — when it's a
     /// sequence — the timeline / playback driver (`--control`).
     pub control: Option<usize>,
@@ -347,6 +349,10 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--rotate" => {
             view.rotations = next(*i).and_then(parse_floats);
+            *i += 1;
+        }
+        "--flip" => {
+            view.flips = next(*i).and_then(parse_flips);
             *i += 1;
         }
         "--control" => {
@@ -703,6 +709,30 @@ pub fn curve_arg(curve: Option<&Curve>) -> String {
 /// unparseable token makes the whole flag ignored.
 fn parse_floats(s: &str) -> Option<Vec<f32>> {
     s.split(',').map(|t| t.trim().parse().ok()).collect()
+}
+
+/// One pane's `--flip` token: `-` (none), `h`, `v` or `hv`.
+pub fn flip_token(flip: [bool; 2]) -> &'static str {
+    match flip {
+        [false, false] => "-",
+        [true, false] => "h",
+        [false, true] => "v",
+        [true, true] => "hv",
+    }
+}
+
+/// Parse a comma-separated per-pane `--flip` list (see [`flip_token`]; `vh`
+/// is accepted too). Any unknown token makes the whole flag ignored.
+fn parse_flips(s: &str) -> Option<Vec<[bool; 2]>> {
+    s.split(',')
+        .map(|t| match t.trim() {
+            "-" | "" | "0" => Some([false, false]),
+            "h" => Some([true, false]),
+            "v" => Some([false, true]),
+            "hv" | "vh" => Some([true, true]),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Parse a comma-separated per-pane on/off list (`1`/`0`), shared by the
@@ -1426,7 +1456,7 @@ mod tests {
     #[test]
     fn parses_view_flags() {
         let (inputs, view) = run("a.tif b.tif --mode ab --cols 3 --zoom 2.5 --center 10,20 \
-             --frame 4 --pane 1 --ab 0,1,0.25 --rotate -90,45.5");
+             --frame 4 --pane 1 --ab 0,1,0.25 --rotate -90,45.5 --flip h,-");
         assert_eq!(inputs.len(), 2);
         assert!(matches!(view.mode, Some(ViewMode::Ab)));
         assert_eq!(view.cols, Some(3));
@@ -1436,6 +1466,12 @@ mod tests {
         assert_eq!(view.pane, Some(1));
         assert_eq!(view.ab, Some((0, 1, 0.25)));
         assert_eq!(view.rotations, Some(vec![-90.0, 45.5]));
+        assert_eq!(view.flips, Some(vec![[true, false], [false, false]]));
+        // Every flip round-trips through its token; a bad token drops the flag.
+        for f in [[false, false], [true, false], [false, true], [true, true]] {
+            assert_eq!(parse_flips(flip_token(f)), Some(vec![f]));
+        }
+        assert_eq!(parse_flips("h,x"), None);
         // Flags left out stay unset.
         let (inputs, view) = run("a.tif");
         assert_eq!(inputs.len(), 1);

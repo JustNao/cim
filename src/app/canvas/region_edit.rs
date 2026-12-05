@@ -68,7 +68,7 @@ impl CimApp {
     /// unrotated pane, unbounded on a rotated one (where the region may take in
     /// background, as `select_region_bounds` allows).
     fn crop_limits(&self, idx: usize) -> Rect {
-        if self.pane_theta(idx) == 0.0 {
+        if self.pane_orient(idx).theta == 0.0 {
             let [w, h] = self.disp_size(idx);
             Rect::from_min_max(Pos2::ZERO, Pos2::new(w as f32, h as f32))
         } else {

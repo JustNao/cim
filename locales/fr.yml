@@ -108,7 +108,7 @@ manager.sync_visu_all_hover: >-
   Synchroniser les transformations de Visualisation (LUT·détails·superposition)
   sur tous les panneaux
 manager.sync_geom: Géom
-manager.sync_geom_hover: Synchroniser les transformations de Géométrie (rotation)
+manager.sync_geom_hover: Synchroniser les transformations de Géométrie (rotation, miroir)
 manager.sync_geom_all_hover: >-
   Synchroniser les transformations de Géométrie (rotation) sur tous les
   panneaux
@@ -140,7 +140,7 @@ transform.sync: Sync
 transform.sync_visu_hover: >-
   Ajouter ce panneau au groupe de synchronisation Visualisation
   (LUT·détails·superposition)
-transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géométrie (rotation)
+transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géométrie (rotation, miroir)
 transform.lut: LUT
 transform.rc: RC
 transform.rc_hover: Rehaussement / netteté
@@ -190,6 +190,11 @@ transform.share_clip_hover: >-
 transform.rotate: Rotation
 transform.rotate_hover: Faire pivoter l'image (Alt + glisser sur le panneau)
 transform.rotate_reset_hover: Remettre à 0°
+transform.flip: Miroir
+transform.flip_h: Horizontal
+transform.flip_h_hover: Retourner l'image gauche–droite (avant la rotation)
+transform.flip_v: Vertical
+transform.flip_v_hover: Retourner l'image haut–bas (avant la rotation)
 transform.with_dai: avec DAI
 transform.with_dai_hover: >-
   Ajouter la rotation caméra enregistrée dans le fichier DAI de ce média (par
@@ -756,9 +761,11 @@ cli.help: |
           --show <B,B,...>         Visibilité par panneau (1/0)
           --scale <B,B,...>        Mise à la taille du média Contrôle par panneau (1/0)
           --tsync <B,B,...>        Sync Visualisation par panneau (1/0)
-          --gsync <B,B,...>        Sync Géométrie (rotation) par panneau (1/0)
+          --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
           --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
                                  (-180..180)
+          --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
+                                 (avant la rotation)
           --dai-rotate <B,B,...>   Ajout de la rotation caméra DAI par panneau
                                  (1/0, défaut 1)
           --dai <[N=]CHEMIN>       Lire la DAI du panneau N dans CHEMIN (csv / yaml /

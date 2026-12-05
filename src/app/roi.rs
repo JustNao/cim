@@ -200,9 +200,9 @@ pub(super) fn view_center(
     v: &crate::view::ViewTransform,
     disp: [usize; 2],
     cell: Rect,
-    theta: f32,
+    orient: canvas::Orient,
 ) -> Vec2 {
-    canvas::unrotate_screen_to_img(v, disp, cell, cell.center(), theta)
+    canvas::unrotate_screen_to_img(v, disp, cell, cell.center(), orient)
 }
 
 /// Texels in an `[w, h]` output.
@@ -568,7 +568,7 @@ impl CimApp {
         }
         let size = self.staged_size(idx, target);
         let v = self.view_ref(idx);
-        let theta = self.pane_theta(idx);
+        let orient = self.pane_orient(idx);
         let stage_step = self.stage_step(idx, ppp);
         let step = roi_step(stage_step);
         // An operator's output depends on its whole input (LUT_ALPHA / Boost
@@ -582,7 +582,7 @@ impl CimApp {
         } else {
             COVER_PAUSED
         };
-        let span = visible_span(cell.size(), v.zoom, theta);
+        let span = visible_span(cell.size(), v.zoom, orient.theta);
         let dims = region_dims(span, cover, step, size);
 
         // A region past the backend's limit could never be uploaded, and since
@@ -602,7 +602,7 @@ impl CimApp {
             span,
             // The image point under the middle of the pane — `v.center` only on
             // an unrotated pane (see `view_center`).
-            center: view_center(v, size, cell, theta),
+            center: view_center(v, size, cell, orient),
         })
     }
 
@@ -1193,11 +1193,14 @@ mod tests {
         };
 
         // Unrotated, the view centre *is* what the middle of the pane shows.
-        assert_eq!(view_center(&v, disp, cell, 0.0), v.center);
+        assert_eq!(
+            view_center(&v, disp, cell, canvas::Orient::default()),
+            v.center
+        );
 
         for deg in [15.0f32, 90.0, 180.0, -45.0] {
             let theta = deg.to_radians();
-            let c = view_center(&v, disp, cell, theta);
+            let c = view_center(&v, disp, cell, canvas::Orient::rot(theta));
 
             // It is the view centre turned by -theta about the image centre …
             let img_c = Vec2::new(1000.0, 800.0);
@@ -1215,7 +1218,7 @@ mod tests {
 
             // The painter's own mapping agrees: the region's centre lands back
             // under the middle of the cell.
-            let back = canvas::rotate_img_to_screen(&v, disp, cell, c, theta);
+            let back = canvas::rotate_img_to_screen(&v, disp, cell, c, canvas::Orient::rot(theta));
             assert!(
                 (back - cell.center()).length() < 1e-2,
                 "{deg}°: round trip {back:?} vs {:?}",
