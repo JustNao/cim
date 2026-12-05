@@ -47,7 +47,7 @@ impl CimApp {
         if let Some(p) = ctx.input(|i| i.pointer.hover_pos()) {
             let side = if p.x < split_x { a } else { b };
             let clip = if p.x < split_x { left } else { right };
-            self.cursor_img = self.hover_img_pos(side, img, clip, p);
+            self.cursor_img = self.hover_img_pos(side, img, self.bleed(clip), p);
             self.cursor_pane = self.cursor_img.map(|_| side);
         }
 
@@ -63,9 +63,13 @@ impl CimApp {
         self.draw_pane_error(ui, b, right);
 
         // Divider line + grab handle.
-        let p = ui.painter_at(img);
+        let full = self.bleed(img);
+        let p = ui.painter_at(full);
         p.line_segment(
-            [Pos2::new(split_x, img.min.y), Pos2::new(split_x, img.max.y)],
+            [
+                Pos2::new(split_x, full.min.y),
+                Pos2::new(split_x, full.max.y),
+            ],
             Stroke::new(2.0_f32, Color32::from_gray(240)),
         );
         let knob = Pos2::new(split_x, img.center().y);
@@ -84,7 +88,7 @@ impl CimApp {
         } else {
             Sense::click_and_drag()
         };
-        let resp = ui.interact(img, Id::unique("ab_area"), sense);
+        let resp = ui.interact(self.bleed(img), Id::unique("ab_area"), sense);
         let ptr = ctx.input(|i| i.pointer.interact_pos());
         if !self.export.selecting {
             if resp.drag_started_by(PointerButton::Primary) {
@@ -154,8 +158,8 @@ impl CimApp {
         is_a: bool,
         top_inset: f32,
     ) {
-        let painter = ui.painter_at(clip);
-        painter.rect_filled(clip, 0.0, PANE_BG);
+        let painter = ui.painter_at(self.bleed(clip));
+        painter.rect_filled(painter.clip_rect(), 0.0, PANE_BG);
         if let Some(id) = tex {
             let rect = self.view_ref(idx).image_rect(self.disp_size(idx), area);
             let theta = self.pane_theta(idx);

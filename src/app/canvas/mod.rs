@@ -27,12 +27,17 @@ use super::*;
 
 impl CimApp {
     pub(super) fn draw_central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut area = ui.available_rect_before_wrap();
+        let window = ui.available_rect_before_wrap();
+        let mut area = window;
         // In the UI-hidden fullscreen, lay out in the screen rect the images had
-        // before it, so entering and leaving it never moves them.
+        // before it, so entering and leaving it never moves them; the panes still
+        // paint out to the window's edges (`bleed`), over the strips fullscreen
+        // gained (title bar, taskbar).
+        self.bleed = None;
         if let Some(pinned) = self.chrome_fullscreen {
             let origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min.to_vec2()));
             area = pinned.translate(-origin.unwrap_or_default());
+            self.bleed = Some((area, window));
         }
         self.last_area = area;
         // Recomputed below from whichever pane the cursor is over; the panes then
@@ -57,7 +62,8 @@ impl CimApp {
         match self.mode {
             Mode::Single => {
                 let idx = self.current.min(self.panes.len() - 1);
-                self.cursor_img = hover.and_then(|p| self.hover_img_pos(idx, area, area, p));
+                self.cursor_img =
+                    hover.and_then(|p| self.hover_img_pos(idx, area, self.bleed(area), p));
                 self.cursor_pane = self.cursor_img.map(|_| idx);
                 self.draw_pane(ui, ctx, idx, area);
             }
@@ -77,7 +83,7 @@ impl CimApp {
                 // The cursor's image position comes from whichever cell it's over.
                 if let Some(p) = hover {
                     for &(idx, cell) in &cells {
-                        if let Some(ci) = self.hover_img_pos(idx, cell, cell, p) {
+                        if let Some(ci) = self.hover_img_pos(idx, cell, self.bleed(cell), p) {
                             self.cursor_img = Some(ci);
                             self.cursor_pane = Some(idx);
                             break;
@@ -248,6 +254,31 @@ impl CimApp {
         self.drag_src = None;
     }
 
+    /// Where a pane laid out in `cell` may paint: `cell`, with each side that
+    /// lies on the layout area's edge pushed out to the window's while the
+    /// UI-hidden fullscreen pins the layout (`bleed`), so the image also shows
+    /// in the strips that fullscreen gained.
+    pub(super) fn bleed(&self, cell: Rect) -> Rect {
+        let Some((layout, window)) = self.bleed else {
+            return cell;
+        };
+        let at = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let mut r = cell;
+        if at(r.min.x, layout.min.x) {
+            r.min.x = r.min.x.min(window.min.x);
+        }
+        if at(r.max.x, layout.max.x) {
+            r.max.x = r.max.x.max(window.max.x);
+        }
+        if at(r.min.y, layout.min.y) {
+            r.min.y = r.min.y.min(window.min.y);
+        }
+        if at(r.max.y, layout.max.y) {
+            r.max.y = r.max.y.max(window.max.y);
+        }
+        r
+    }
+
     pub(super) fn draw_pane(
         &mut self,
         ui: &mut egui::Ui,
@@ -279,8 +310,8 @@ impl CimApp {
         // on the very first paint so a pane isn't blank while its siblings load).
         let tex = self.pane_texture(idx);
         let overlay = self.prepare_overlay(ctx, idx);
-        let painter = ui.painter_at(img_area);
-        painter.rect_filled(img_area, 0.0, PANE_BG);
+        let painter = ui.painter_at(self.bleed(img_area));
+        painter.rect_filled(painter.clip_rect(), 0.0, PANE_BG);
         if let Some(id) = tex {
             let v = *self.view_ref(idx);
             let rect = v.image_rect(self.disp_size(idx), img_area);
@@ -304,7 +335,11 @@ impl CimApp {
         // (the crop itself is a right-drag, handled in `region_overlay`).
         // Ctrl-drag reorder, click-to-focus and the right-drag stats region are
         // suppressed during crop selection (the right button drives the crop).
-        let resp = ui.interact(img_area, Id::unique(("pane", idx)), Sense::click_and_drag());
+        let resp = ui.interact(
+            self.bleed(img_area),
+            Id::unique(("pane", idx)),
+            Sense::click_and_drag(),
+        );
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let alt = ctx.input(|i| i.modifiers.alt);
         // The header and footer bars float over the cell's top/bottom strips —

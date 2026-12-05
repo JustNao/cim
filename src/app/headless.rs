@@ -816,6 +816,12 @@ mod tests {
         screen.inner.set(Some(full));
         screen.pass(&mut app, |_, _| {});
         assert_eq!(on_screen(&mut app, full), before, "moved going fullscreen");
+        // ...yet the pane paints (and pans) out to the window's edges, over the
+        // strips fullscreen gained.
+        assert_eq!(
+            app.bleed(app.last_area),
+            Rect::from_min_size(Pos2::ZERO, full.size())
+        );
         // Show: the window comes back.
         screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
         screen.inner.set(Some(windowed));

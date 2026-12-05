@@ -1431,6 +1431,9 @@ pub struct CimApp {
     /// which the panes keep laying out in so the images don't move. Showing the
     /// UI again leaves fullscreen only when this is set.
     chrome_fullscreen: Option<Rect>,
+    /// This pass's `(layout area, window area)` while `chrome_fullscreen` pins
+    /// the layout: panes paint out to the window's edges (`CimApp::bleed`).
+    bleed: Option<(Rect, Rect)>,
     /// Measured heights of the two full-width global bars (toolbar, frame bar),
     /// captured when they're drawn each frame. A top-row pane header (and a
     /// bottom-row footer) is pushed clear of the bar covering that window edge so
@@ -1719,6 +1722,7 @@ impl CimApp {
             quit_on_dismiss: false,
             show_chrome: true,
             chrome_fullscreen: None,
+            bleed: None,
             toolbar_h: 0.0,
             framebar_h: 0.0,
             ppp: 1.0,

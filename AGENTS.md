@@ -1801,8 +1801,16 @@ also takes the window **fullscreen** (left on showing the UI again only if hidin
 entered it). Fullscreen moves and grows the client area (title bar and taskbar go),
 so while it lasts the panes lay out in the **screen rect the image area had just
 before** (`chrome_fullscreen`, translated by the viewport's `inner_rect` each pass):
-the images never move between the modes and the gained strips stay empty (guarded by
-`headless::the_ui_hidden_fullscreen_never_moves_the_image`); every
+the images never move between the modes, yet each pane whose side lies on that area's
+edge **paints, pans and hovers out to the window's edge** (`CimApp::bleed`), so the
+strips fullscreen gained show the image too (guarded by
+`headless::the_ui_hidden_fullscreen_never_moves_the_image`). A one-frame ~8 px jump can
+still show now and then (~1 switch in 20), ~170 ms after a switch: measured as
+on-screen content, not an app frame (every egui pass's geometry is consistent), and it
+survives disabling DWM transitions. Doing the switch in one Win32 `SetWindowPos`
+instead of winit's two steps (with or without `WS_MAXIMIZE`, `SWP_NOCOPYBITS`) made it
+**worse** — the compositor then shows the old frame at the new client origin, a 23 px
+jump — so it was dropped; every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
