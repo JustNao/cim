@@ -2634,7 +2634,11 @@ in a video before). **The output format is validated** by extension
   pixels per composition unit so it lands 1:1, with an identity tone (`window` =
   `Curve::linear(0, 255)`) and a view mapping that cell onto the still. A crop does
   not crop it (there is no image space to crop): the surface is refitted into the
-  crop-sized cell. `pane_content_in` counts its whole cell as content. A following
+  crop-sized cell. Its **content** (`pane_content_in` → `surface_content`) is the part
+  of the cell it draws in — the bounds of `surface_shapes` and the projected points,
+  labels at an estimate of their size (no fonts there), plus `CONTENT_MARGIN` — so,
+  like an image, it exports without the empty background a tall or wide pane leaves
+  around it: a Grid row beside a short image is no taller than the surface needs. A following
   surface is a still of the frame shown — the export's frames don't re-run it.
 - **TIFF** (`.tif`/`.tiff`) runs the video path (range, worker thread) with a
   `TiffWriter` in place of the ffmpeg `Encoder` — both are `export::FrameSink`s, which

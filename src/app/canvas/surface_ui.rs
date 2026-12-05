@@ -26,6 +26,8 @@ const AXIS: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The stats zone's cyan, as its 2D outline.
 const ZONE: Color32 = Color32::from_rgb(0x3f, 0xd0, 0xe0);
+/// Background kept around a Surface's drawing in an export (points).
+const CONTENT_MARGIN: f32 = 12.0;
 /// Below this width the orbit indicator goes and the HUD keeps only Reset.
 const NARROW: f32 = 360.0;
 /// Room kept under the surface for the HUD.
@@ -210,7 +212,7 @@ impl CimApp {
         let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), cell);
         let clip = plot.expand(4.0).intersect(cell);
         let shapes = self
-            .surface_shapes(&painter, idx, &m)
+            .surface_shapes(&laid_out(&painter), idx, &m)
             .into_iter()
             .map(|shape| egui::epaint::ClippedShape::new(clip, shape))
             .collect();
@@ -247,8 +249,49 @@ impl CimApp {
             }
         };
         let mut out = vec![egui::Shape::rect_filled(cell, 0.0, EXPORT_BG)];
-        out.extend(self.surface_shapes(painter, idx, m));
+        out.extend(self.surface_shapes(&laid_out(painter), idx, m));
         out
+    }
+
+    /// The part of `cell` Surface pane `idx` actually draws in when fitted into
+    /// it — surface, plate, axis and labels, plus a small margin — so an
+    /// export keeps the surface, not the empty background a tall or wide cell
+    /// leaves around it (`pane_content_in`). Labels are taken at an estimate
+    /// of their size: no fonts here. `None` before the surface has cells.
+    pub(in crate::app) fn surface_content(&self, idx: usize, cell: Rect) -> Option<Rect> {
+        let sv = &self.panes[idx].compute.as_ref()?.surface;
+        let geom = sv.geom()?;
+        let (_, cells) = sv.cells.as_ref()?;
+        let plot = self.surface_plot(cell);
+        let fresh;
+        let m = match sv.mesh.as_ref().filter(|m| m.plot == plot) {
+            Some(m) => m,
+            None => {
+                // The points are all the bounds need: no mesh.
+                fresh = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 0, 0);
+                &fresh
+            }
+        };
+        let boxed = |pos: Pos2, align: Align2, s: String, font: FontId| {
+            let n = s.chars().count() as f32;
+            let size = Vec2::new(n * font.size * 0.62, font.size * 1.3);
+            egui::Shape::rect_filled(align.anchor_size(pos, size), 0.0, MUTED)
+        };
+        let drawn = self
+            .surface_shapes(&boxed, idx, m)
+            .iter()
+            .map(|s| s.visual_bounding_rect())
+            .chain(
+                m.projected
+                    .pts
+                    .iter()
+                    .filter(|p| p.is_finite())
+                    .map(|&p| Rect::from_min_max(p, p)),
+            )
+            .fold(Rect::NOTHING, |a, r| a.union(r));
+        let clip = plot.expand(4.0).intersect(cell);
+        let r = drawn.intersect(clip).expand(CONTENT_MARGIN).intersect(cell);
+        r.is_positive().then_some(r)
     }
 
     fn surface_cache(&self, idx: usize) -> Option<&MeshCache> {
@@ -305,19 +348,15 @@ impl CimApp {
         let clip = plot.expand(4.0).intersect(painter.clip_rect());
         painter
             .with_clip_rect(clip)
-            .extend(self.surface_shapes(painter, idx, m));
+            .extend(self.surface_shapes(&laid_out(painter), idx, m));
     }
 
     /// The base plate, the value axis, the surface (`m`), the plate's front
     /// edges, the axis labels and the draped stats zone — back to front. Shared
-    /// by the pane and the export (`surface_raster`); `painter` only lays the
-    /// labels out.
-    fn surface_shapes(
-        &self,
-        painter: &egui::Painter,
-        idx: usize,
-        m: &MeshCache,
-    ) -> Vec<egui::Shape> {
+    /// by the pane, the export (`surface_raster`) and its bounds
+    /// (`surface_content`); `text` makes a label's shape (`laid_out`, or a box
+    /// of its size).
+    fn surface_shapes(&self, text: &TextShape<'_>, idx: usize, m: &MeshCache) -> Vec<egui::Shape> {
         let mut out = Vec::new();
         let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
         let (Some(geom), Some((_, cells))) = (sv.geom(), sv.cells.as_ref()) else {
@@ -337,11 +376,6 @@ impl CimApp {
             .max_by(|&a, &b| depth[a].total_cmp(&depth[b]))
             .unwrap();
         let line = |pts: [Pos2; 2], c: Color32| egui::Shape::line_segment(pts, Stroke::new(1.0, c));
-        let text = |pos: Pos2, align: Align2, s: String, font: FontId| {
-            let g = painter.layout_no_wrap(s, font, MUTED);
-            let at = align.anchor_size(pos, g.size()).min;
-            egui::Shape::galley(at, g, MUTED)
-        };
 
         // The plate is the z = 0 plane: the minimum, or — centred — the mean,
         // which the surface crosses; then it is an outline only, as a fill
@@ -629,8 +663,21 @@ fn hud(
     grid_changed
 }
 
+/// Makes a label's shape: `(anchor, align, text, font)`.
+type TextShape<'a> = dyn Fn(Pos2, Align2, String, FontId) -> egui::Shape + 'a;
+
+/// Labels laid out by `painter`'s fonts, in the muted label colour.
+fn laid_out(painter: &egui::Painter) -> impl Fn(Pos2, Align2, String, FontId) -> egui::Shape + '_ {
+    move |pos, align, s, font| {
+        let g = painter.layout_no_wrap(s, font, MUTED);
+        let at = align.anchor_size(pos, g.size()).min;
+        egui::Shape::galley(at, g, MUTED)
+    }
+}
+
 /// Project the cells for `cam` in `plot` and build the mesh (every
-/// `stride`-th point): one cache entry, keyed `key`.
+/// `stride`-th point; none for 0 — the points alone): one cache entry, keyed
+/// `key`.
 fn mesh_cache(
     geom: &sf::Geom,
     cells: &sf::Cells,
@@ -642,7 +689,11 @@ fn mesh_cache(
 ) -> MeshCache {
     let proj = sf::Projector::new(cam, plot, geom.size, centred);
     let projected = sf::project_grid(geom, cells, &proj, cam.az);
-    let mesh = sf::build_mesh(geom, cells, &projected, &proj, stride);
+    let mesh = if stride == 0 {
+        egui::Mesh::default()
+    } else {
+        sf::build_mesh(geom, cells, &projected, &proj, stride)
+    };
     MeshCache {
         key,
         mesh: Arc::new(mesh),

@@ -543,14 +543,24 @@ mod tests {
         )));
 
         // The export draws the current view: the surface pane alone (Single)
-        // composes its drawing over the whole area, the surface exactly where
-        // the pane paints it and the background around it.
+        // composes its drawing, the surface exactly where the pane paints it —
+        // cut to what it draws (a margin around it), not the whole area.
         app.mode = Mode::Single;
         app.export.mode = Mode::Single;
         app.current = 1;
         screen.pass(&mut app, |_, _| {}); // the pane redraws in its new cell
         let region = app.export_canvas();
-        assert_eq!(region, app.last_area, "a surface is content to its edges");
+        let area = app.last_area;
+        assert!(
+            area.contains_rect(region) && region.width() < area.width(),
+            "{region:?} within {area:?}"
+        );
+        let inner = region.shrink(11.0);
+        let pts = &sv(&app).mesh.as_ref().unwrap().projected.pts;
+        assert!(
+            pts.iter().all(|p| inner.contains(*p)),
+            "every surface point is kept, with its margin"
+        );
         let (w, h, out) = still(&screen, &mut app);
         let k = h as f32 / region.height();
         let at = |p: Pos2| {

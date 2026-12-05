@@ -506,10 +506,11 @@ impl CimApp {
     /// The on-screen rect actually covered by pane `idx`'s image within its view
     /// reference `area_ref` — the image's rect clipped to the visible area, i.e.
     /// content with the surrounding background excluded.
-    /// A Surface pane is drawn over its whole cell, so all of it is content.
+    /// A Surface pane's content is the part of its cell it draws in
+    /// (`surface_content`), not the background the cell leaves around it.
     fn pane_content_in(&self, idx: usize, area_ref: Rect) -> Rect {
         if self.is_surface(idx) {
-            return area_ref;
+            return self.surface_content(idx, area_ref).unwrap_or(area_ref);
         }
         self.view_ref(idx)
             .image_rect(self.disp_size(idx), area_ref)
@@ -671,16 +672,17 @@ impl CimApp {
 
     /// The cell the export draws Surface pane `idx` into (`export_pane_in`'s
     /// `area`), and the shift from it to the preview's composition space
-    /// (`PreviewGeom`): the crop's cell, the packed grid cell (placed at the
-    /// origin), else the whole area.
+    /// (`PreviewGeom`): the crop's cell, the packed grid cell (its content
+    /// placed at the origin), else the whole area.
     fn surface_export_cell(&self, idx: usize) -> (Rect, Vec2) {
         if let Some(reg) = self.export.region {
             return (Rect::from_min_size(Pos2::ZERO, reg.size()), Vec2::ZERO);
         }
         match self.export.mode {
             Mode::Grid => {
+                // The packed slot starts at the content's corner.
                 let cell = self.export_grid_cell(idx);
-                (cell, -cell.min.to_vec2())
+                (cell, -self.pane_content_in(idx, cell).min.to_vec2())
             }
             Mode::Single | Mode::Ab => (self.last_area, Vec2::ZERO),
         }
