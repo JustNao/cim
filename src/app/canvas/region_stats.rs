@@ -391,6 +391,8 @@ impl CimApp {
         // Resizable both ways: the width goes to the names (ellipsized to fit)
         // and the plot, extra height to the plot.
         egui::Window::new(t!("zone.title"))
+            .fade_in(false)
+            .fade_out(false)
             .id(Id::unique("zone_stats"))
             .default_pos(window_pos(ctx, ZONE_W))
             .scroll(false)

@@ -54,6 +54,8 @@ impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
         egui::Window::new(t!("help.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 620.0))
             .resizable(true)
             .default_width(620.0)

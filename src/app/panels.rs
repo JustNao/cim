@@ -624,6 +624,8 @@ impl CimApp {
         let mut open = self.show_viewcmd;
         let cmd = self.view_command();
         egui::Window::new(t!("viewcmd.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(560.0)
@@ -666,6 +668,8 @@ impl CimApp {
         use crate::debug::Stage;
         let mut open = self.show_debug;
         egui::Window::new(t!("debug.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 440.0))
             .resizable(true)
             .default_width(440.0)
@@ -806,6 +810,8 @@ impl CimApp {
         let mut do_move: Option<(usize, usize)> = None;
 
         egui::Window::new(t!("manager.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
             // Width stays user-resizable, but let the height auto-size so the
             // window grows to include every media row (the inner ScrollArea only
@@ -1222,6 +1228,8 @@ impl CimApp {
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         egui::Window::new(t!("settings.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 240.0))
             .resizable(true)
             // Start narrow and let the content widen it, like the Export panel:

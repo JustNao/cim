@@ -771,4 +771,38 @@ mod tests {
         assert!(!app.zone_panel);
         assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
     }
+
+    /// The Transformations window keeps the width it opens at: a panel whose
+    /// content asked for the window's whole width used to grow it a little
+    /// every pass until it hit the screen edge (and then could not be
+    /// resized back), since egui 0.35 sizes a window to at least its content.
+    #[test]
+    fn the_transform_panel_does_not_grow() {
+        let dir = testutil::fixture_dir("headless_transform_width");
+        let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.show_transform = true;
+        let id = egui::Id::unique(super::canvas::TRANSFORM_WINDOW);
+        let mut widths = Vec::new();
+        for _ in 0..40 {
+            screen.pass(&mut app, |_, ctx| {
+                if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+                    widths.push(r.width());
+                }
+            });
+        }
+        let (first, last) = (widths[2], *widths.last().unwrap());
+        assert!(
+            (last - first).abs() < 1.0,
+            "window width drifted {first} -> {last}: {widths:?}"
+        );
+    }
 }

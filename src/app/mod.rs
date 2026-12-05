@@ -1092,6 +1092,8 @@ pub(super) enum ToneWindow {
 fn notice(ctx: &egui::Context, title: &str, msg: &str) -> bool {
     let mut dismiss = false;
     egui::Window::new(title)
+        .fade_in(false)
+        .fade_out(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -2791,6 +2793,8 @@ impl CimApp {
             let total = existing + opening;
             let mut decision: Option<bool> = None; // Some(true)=open, Some(false)=quit
             egui::Window::new(t!("modal.many_sequences"))
+                .fade_in(false)
+                .fade_out(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

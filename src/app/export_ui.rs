@@ -1582,6 +1582,8 @@ impl CimApp {
         let total = end - start + 1;
 
         let shown = egui::Window::new(t!("export.title"))
+            .fade_in(false)
+            .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(240.0)

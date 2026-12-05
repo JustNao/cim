@@ -72,6 +72,8 @@ impl CimApp {
             None => t!("toolbar.dai").into_owned(),
         };
         egui::Window::new(title)
+            .fade_in(false)
+            .fade_out(false)
             .id(egui::Id::unique("dai_panel"))
             .resizable(true)
             // Opened from the top like the other tool windows, and no taller

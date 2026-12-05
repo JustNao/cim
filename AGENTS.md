@@ -3039,6 +3039,14 @@ Deferred actions (`pending_remove`, `pending_reload(_all)`, `pending_compute_cre
   the pacing ratio (playback at 25 fps was credited ~17 ms per ~40 ms wake and ran
   at a fraction of the set rate; any user input masked it by making dts real).
   Use `i.time` deltas (wall clock) instead — see `Playback.last_tick`.
+- **Content sized from a window's `available_width` must fit it exactly.** Since egui
+  0.35 a window can't be narrower than its content, so a row that overflows by a few
+  px widens the window, which widens the row again: the window grows every frame and
+  can't be resized (the histogram chips once did this, 8 px/frame, by leaving their
+  1 px `Frame` stroke out of the width). Subtract `Frame::total_margin()` (margin **and**
+  stroke). Guarded by `headless::the_transform_panel_does_not_grow`.
+- Every `egui::Window` is built with `.fade_in(false).fade_out(false)`: panels appear
+  and vanish at once. Keep that on new windows.
 
 ---
 

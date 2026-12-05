@@ -1253,31 +1253,34 @@ fn stat_chips(ui: &mut egui::Ui, v: &HistView) {
     ];
     let gap = 6.0;
     // Four chips and three gaps span the row exactly, flush with the rows above.
-    let margin = 6.0;
+    let chip = egui::Frame::NONE
+        .fill(CHIP_BG)
+        .stroke(Stroke::new(1.0_f32, CHIP_BORDER))
+        .inner_margin(egui::Margin::symmetric(6, 3));
     let chip_w = (ui.available_width() - 3.0 * gap) / 4.0;
+    // The content width is the chip's less everything the frame adds round it
+    // — margin **and** stroke (egui ≥ 0.31 counts the stroke in a frame's
+    // size). Leaving the stroke out made the row 8 px wider than the panel, and
+    // the Transformations window grew by that much every frame.
+    let content_w = chip_w - chip.total_margin().sum().x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (label, value, peak) in chips {
-            egui::Frame::NONE
-                .fill(CHIP_BG)
-                .stroke(Stroke::new(1.0_f32, CHIP_BORDER))
-                .inner_margin(egui::Margin::symmetric(margin as i8, 3))
-                .show(ui, |ui| {
-                    ui.set_width(chip_w - 2.0 * margin);
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            ui.label(caption(label.into()));
-                            if peak {
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-                                ui.painter().circle_filled(r.center(), 2.5, PEAK);
-                            }
-                        });
-                        ui.label(egui::RichText::new(value).monospace().size(12.0));
+            chip.show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        ui.label(caption(label.into()));
+                        if peak {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                            ui.painter().circle_filled(r.center(), 2.5, PEAK);
+                        }
                     });
+                    ui.label(egui::RichText::new(value).monospace().size(12.0));
                 });
+            });
         }
     });
 }

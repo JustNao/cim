@@ -14,6 +14,8 @@ mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::OpPanel;
 mod options_popup;
+#[cfg(test)]
+pub(super) use options_popup::TRANSFORM_WINDOW;
 mod region_edit;
 mod region_stats;
 mod transform;

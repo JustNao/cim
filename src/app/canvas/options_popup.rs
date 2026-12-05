@@ -11,6 +11,9 @@ use crate::app::*;
 
 use super::transform::*;
 
+/// The Transformations window's id: fixed, as its title follows the UI language.
+pub(in crate::app) const TRANSFORM_WINDOW: &str = "cim_transform_panel";
+
 impl CimApp {
     /// The global Transformations panel. Its contents follow the selected pane
     /// (`current`); selecting another pane while it's open updates it live. Edits
@@ -23,6 +26,9 @@ impl CimApp {
         // toolbar toggle has a visible effect.
         if self.panes.is_empty() {
             egui::Window::new(t!("transform.title"))
+                .fade_in(false)
+                .fade_out(false)
+                .id(egui::Id::unique(TRANSFORM_WINDOW))
                 .default_pos(window_pos(ctx, 290.0))
                 .resizable(false)
                 .show_closable(ctx, &mut open, |ui| {
@@ -107,6 +113,9 @@ impl CimApp {
         let mut geo_sync_changed = false;
 
         let shown = egui::Window::new(t!("transform.title"))
+            .fade_in(false)
+            .fade_out(false)
+            .id(egui::Id::unique(TRANSFORM_WINDOW))
             // Centered on first appearance each run (position then sticks for the
             // session; not persisted across runs — see `persist_egui_memory`).
             .default_pos(window_pos(ctx, 290.0))
