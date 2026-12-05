@@ -50,6 +50,7 @@ impl CimApp {
         // the header strip, off the result. Constrained to the cell either way so
         // it can't spill into a neighbour.
         let area = egui::Area::new(Id::unique(("compute_ctrl", pane_id)))
+            .fade_in(false)
             .order(egui::Order::Foreground)
             .movable(false)
             .constrain_to(img_area);

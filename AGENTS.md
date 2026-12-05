@@ -3045,8 +3045,10 @@ Deferred actions (`pending_remove`, `pending_reload(_all)`, `pending_compute_cre
   can't be resized (the histogram chips once did this, 8 px/frame, by leaving their
   1 px `Frame` stroke out of the width). Subtract `Frame::total_margin()` (margin **and**
   stroke). Guarded by `headless::the_transform_panel_does_not_grow`.
-- Every `egui::Window` is built with `.fade_in(false).fade_out(false)`: panels appear
-  and vanish at once. Keep that on new windows.
+- Every `egui::Window` is built with `.fade_in(false).fade_out(false)`, and every
+  floating `egui::Area` (LUT editor, export preview, op params, compute controls,
+  toolbar/frame-bar overlays, timeline preview) with `.fade_in(false)`: panels appear
+  and vanish at once. Keep that on new ones.
 
 ---
 

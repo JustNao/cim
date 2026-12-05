@@ -1409,6 +1409,7 @@ impl CimApp {
     /// no margin so the image runs to its edges.
     fn draw_export_preview_window(&mut self, ctx: &egui::Context, panel: Rect) {
         egui::Area::new(Id::unique("export_preview"))
+            .fade_in(false)
             .fixed_pos(dock_beside(ctx, panel, PREVIEW_W))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style())

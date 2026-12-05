@@ -2912,6 +2912,7 @@ impl CimApp {
             let full_w = ctx.content_rect().width() - m.sum().x;
             // Toolbar, floating over the top edge.
             let tb = egui::Area::new(egui::Id::unique("toolbar_overlay"))
+                .fade_in(false)
                 .anchor(Align2::LEFT_TOP, Vec2::ZERO)
                 .show(ctx, |ui| {
                     frame.show(ui, |ui| {
@@ -2934,6 +2935,7 @@ impl CimApp {
             // `control` sequence.
             if self.any_sequence() {
                 let fb = egui::Area::new(egui::Id::unique("framebar_overlay"))
+                    .fade_in(false)
                     .anchor(Align2::LEFT_BOTTOM, Vec2::ZERO)
                     .show(ctx, |ui| {
                         frame.show(ui, |ui| {

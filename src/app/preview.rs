@@ -238,6 +238,7 @@ impl CimApp {
         let pos = Pos2::new(x, anchor.y - h - PREVIEW_GAP);
 
         let area = egui::Area::new(egui::Id::unique("timeline_preview"))
+            .fade_in(false)
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .interactable(false)

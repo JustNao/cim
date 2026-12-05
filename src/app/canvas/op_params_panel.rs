@@ -269,6 +269,7 @@ impl CimApp {
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
         let r = egui::Area::new(Id::unique("op_params_panel"))
+            .fade_in(false)
             .fixed_pos(dock_beside(ctx, panel, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
