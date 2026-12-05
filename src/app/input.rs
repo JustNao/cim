@@ -118,7 +118,20 @@ impl CimApp {
                 self.panes[self.current.min(n - 1)].visible = false;
                 self.reselect_if_hidden();
             }
-            Action::ToggleChrome => self.show_chrome = !self.show_chrome,
+            Action::ToggleChrome => {
+                // Hiding the UI also takes the window fullscreen, for an image-only
+                // screen; showing it again leaves fullscreen only if hiding entered it.
+                self.show_chrome = !self.show_chrome;
+                if !self.show_chrome {
+                    let already = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                    self.chrome_fullscreen = !already;
+                    if !already {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    }
+                } else if std::mem::take(&mut self.chrome_fullscreen) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                }
+            }
             Action::ToggleOverlay if n > 0 => {
                 // The selected pane's effective overlay (the shared one when
                 // tone-synced, so every synced pane follows), as the panel's toggle.

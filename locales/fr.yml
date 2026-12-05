@@ -587,7 +587,7 @@ action.play_pause: Lecture / pause des séquences
 action.reload_media: Recharger le média sélectionné depuis le disque
 action.reload_all: Recharger tous les médias depuis le disque
 action.hide_media: Masquer le média sélectionné
-action.toggle_chrome: Afficher / masquer toute l'interface
+action.toggle_chrome: Afficher / masquer toute l'interface (plein écran)
 action.toggle_overlay: Afficher / masquer la superposition du média sélectionné
 action.select_media: Sélectionner le média %{n}
 

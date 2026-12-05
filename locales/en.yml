@@ -567,7 +567,7 @@ action.play_pause: Play / pause sequences
 action.reload_media: Reload focused media from disk
 action.reload_all: Reload all media from disk
 action.hide_media: Hide focused media
-action.toggle_chrome: Show/hide all UI elements
+action.toggle_chrome: Show/hide all UI elements (fullscreen)
 action.toggle_overlay: Show/hide the selected media's overlay
 action.select_media: Select media %{n}
 

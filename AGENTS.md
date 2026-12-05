@@ -1796,7 +1796,9 @@ Per pane: the image fills the **whole cell**; the header (top, `HEADER_H`) and f
 (bottom, `footer_area`/`FOOTER_H`) are opaque strips floating **over** the image's
 edges, so showing/hiding them never moves the image. All chrome — these pane bars
 plus the global toolbar and frame bar — hides together via **`Action::ToggleChrome`**
-(default `A`, transient, always back on at startup) for an image-only view; every
+(default `A`, transient, always back on at startup) for an image-only view, which
+also takes the window **fullscreen** (left on showing the UI again only if hiding
+entered it, `chrome_fullscreen`); every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
