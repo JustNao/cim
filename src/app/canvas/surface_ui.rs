@@ -17,6 +17,8 @@ use crate::surface::{self as sf, CellValue, GridSel};
 /// The pane's background (darker than an image pane's, so the lit surface
 /// stands out).
 const SURFACE_BG: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
+/// The pane's background in an export: the export's own background, 0.
+const EXPORT_BG: Color32 = Color32::BLACK;
 const PLATE_FILL: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
 const PLATE_EDGE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const FRONT_EDGE: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
@@ -215,7 +217,7 @@ impl CimApp {
         let prims = ctx.tessellate(shapes, k);
         // After the layout: it is what puts the labels' glyphs in the atlas.
         let atlas = ctx.fonts(|f| f.image());
-        let rgb = crate::raster::rasterize(&prims, &atlas, cell.min, k, [w, h], SURFACE_BG);
+        let rgb = crate::raster::rasterize(&prims, &atlas, cell.min, k, [w, h], EXPORT_BG);
         Some(media::FrameData::new([w, h], 3, media::Samples::U8(rgb)))
     }
 
@@ -244,7 +246,7 @@ impl CimApp {
                 &fresh
             }
         };
-        let mut out = vec![egui::Shape::rect_filled(cell, 0.0, SURFACE_BG)];
+        let mut out = vec![egui::Shape::rect_filled(cell, 0.0, EXPORT_BG)];
         out.extend(self.surface_shapes(painter, idx, m));
         out
     }

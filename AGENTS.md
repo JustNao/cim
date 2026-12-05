@@ -2400,8 +2400,9 @@ over as `docs/design/surface-3d/` (not in the tree).
   indicator or HUD); `surface_raster` fits a fresh full-grid mesh into the export's
   cell exactly as the pane fits it (`surface_plot`: the cell less the chrome strips
   and the HUD's room), has egui tessellate the shapes at the output's pixels per
-  point and `crate::raster` fill them over the pane background. The Export panel's
-  preview draws the same shapes, mapped into its box.
+  point and `crate::raster` fill them over the **export's** background (0, not the
+  pane's `#0e0e0e`). The Export panel's preview draws the same shapes, mapped into
+  its box.
 - **Not done:** a following surface exports as a still of the frame shown (no
   per-frame surface in an MP4); no "camera linked" sync between Surface panes yet.
 
@@ -2594,11 +2595,18 @@ on screen, not the full view (`content_region`): panning/zooming so the view sho
 image + part background no longer exports that background. Single/AB take the visible
 image rect (`pane_content_in` = `image_rect ∩ area`); **Grid packs each pane's content
 flush** (`packed_grid`, per-column widths / per-row heights) so there are no gaps
-*between* panes either. Grid decouples each cell's composition slot from its view
+*between* panes either. An image smaller than its slot (its column wider or its row
+taller, set by a bigger pane) is **centred** in the slot, so the background left
+around it is balanced on opposite sides rather than all on its right / below it.
+Grid decouples each cell's composition slot from its view
 reference — `GridCell { place, area, content }`: a point in `place` is remapped into the
 `content` sub-rect (same size) before the pane's `view` samples it, so a flush slot still
-reads the right pixels. Any still is additionally `crop_to_content`-trimmed, and MP4's
-`yuv420p` ignores the alpha-0 background. **The output format is validated** by extension
+reads the right pixels. Any still is additionally `crop_to_content`-trimmed.
+**The background is 0 in every format** (`export::BG`): composed as `BG` with alpha 0 —
+the flag `crop_to_content` trims the outer background by — and written opaque: MP4
+(`yuv420p`) and TIFF drop the alpha, a PNG / JPEG is flattened onto it (`flatten`), so
+a still keeps no transparency (it was transparent in a PNG, white in a JPEG, dark grey
+in a video before). **The output format is validated** by extension
 (`.mp4`/`.png`/`.jpg`/`.jpeg`, or none → MP4); any other extension (e.g. a stray dot in
 `clip.v2`) is rejected instead of handed to ffmpeg with an unusable name.
 

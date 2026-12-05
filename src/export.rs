@@ -5,8 +5,10 @@
 //! For **video** it pipes raw RGBA to the `ffmpeg` CLI (H.264) on a worker thread
 //! (`app/export_ui.rs::run_export`) while the UI keeps interacting; for a **still**
 //! it composes one frame and writes it with [`save_image`]. Uncovered pixels
-//! (gutters / letterboxing) are composited **transparent**, so a still never bakes
-//! in the dark background (MP4 ignores alpha, keeping its `BG`).
+//! (gutters / letterboxing) are the background, **0** in every format: composed as
+//! `BG` with alpha 0 — the flag a still's [`crop_to_content`] trims the outer
+//! background by — and written opaque (MP4 and TIFF drop the alpha; a PNG / JPEG
+//! is flattened onto it).
 
 use rust_i18n::t;
 use std::fs::File;
@@ -27,7 +29,9 @@ use crate::settings::ContrastMode;
 use crate::tone::{frame_bounds, synced_index};
 use crate::view::ViewTransform;
 
-const BG: [u8; 4] = [24, 24, 24, 255];
+/// The export's background (gutters, letterboxing, a turned image's corners):
+/// 0, in every format.
+const BG: [u8; 4] = [0, 0, 0, 255];
 
 /// One channel of a composited output pixel: `u8` for MP4, stills and an 8-bit
 /// TIFF, `u16` for a high-depth TIFF ([`ExportPlan::compose16`]). The
@@ -1032,9 +1036,9 @@ impl ExportPlan {
                 let cx = region.min.x + (ox as f32 + 0.5) / w as f32 * rw;
                 let c = Pos2::new(cx, cy);
                 // Uncovered pixels (gutters between panes, letterboxing around an
-                // image) get alpha 0 — flagged as background. The still export
-                // crops them off (`crop_to_content`); MP4 (yuv420p) ignores alpha,
-                // so its dark `BG` is unchanged.
+                // image) are `BG` with alpha 0 — flagged as background. The still
+                // export crops the outer ones off (`crop_to_content`); every
+                // format then writes them as `BG`, opaque.
                 let mut col = [bg[0], bg[1], bg[2], P::default()];
                 if let Some(loc) = layout.locate(c) {
                     let pane = &samplers[loc.pane];
@@ -1273,7 +1277,7 @@ impl ExportPlan {
 fn blend_px<P: Channel>(dst: &mut [P], col: Color32, cov: f32) {
     // An uncovered (alpha-0) pixel holds the background colour but isn't really
     // there — blend against `BG` explicitly, so a label hanging over the gutter
-    // fades into the same dark background the video shows.
+    // fades into the background every format writes.
     let base = if dst[3] == P::default() {
         [BG[0], BG[1], BG[2]].map(P::from_u8)
     } else {
@@ -1562,9 +1566,9 @@ pub fn crop_to_content<P: Channel>(
 }
 
 /// Save one composited RGBA frame as a still image, format chosen by extension.
-/// The background is already cropped off by [`crop_to_content`]; any residual
-/// (interior) transparent pixels are kept as-is for PNG, and flattened onto white
-/// for JPEG (which has no alpha) so a black background is never baked in.
+/// The outer background is already cropped off by [`crop_to_content`]; what is
+/// left of it (between panes, around a smaller image) is written as `BG`, opaque —
+/// the background every export format has.
 pub fn save_image(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), String> {
     let ext = path
         .extension()
@@ -1572,21 +1576,35 @@ pub fn save_image(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), St
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" => image::save_buffer(path, rgba, w as u32, h as u32, image::ColorType::Rgba8)
-            .map_err(|e| format!("write PNG: {e}")),
+        "png" => {
+            let opaque: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(flatten).collect();
+            image::save_buffer(path, &opaque, w as u32, h as u32, image::ColorType::Rgba8)
+                .map_err(|e| format!("write PNG: {e}"))
+        }
         "jpg" | "jpeg" => {
-            let mut rgb = vec![0u8; w * h * 3];
-            for i in 0..w * h {
-                if rgba[i * 4 + 3] == 0 {
-                    rgb[i * 3..i * 3 + 3].copy_from_slice(&[255, 255, 255]);
-                } else {
-                    rgb[i * 3..i * 3 + 3].copy_from_slice(&rgba[i * 4..i * 4 + 3]);
-                }
-            }
+            let rgb: Vec<u8> = rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    let [r, g, b, _] = flatten(p);
+                    [r, g, b]
+                })
+                .collect();
             image::save_buffer(path, &rgb, w as u32, h as u32, image::ColorType::Rgb8)
                 .map_err(|e| format!("write JPEG: {e}"))
         }
         other => Err(t!("error.save_extension", ext = other, exts = ".png, .jpg").into_owned()),
+    }
+}
+
+/// One RGBA pixel as written to a still: the background (alpha 0) as `BG`,
+/// everything opaque.
+fn flatten(p: &[u8; 4]) -> [u8; 4] {
+    if p[3] == 0 {
+        BG
+    } else {
+        [p[0], p[1], p[2], 255]
     }
 }
 
@@ -2046,6 +2064,26 @@ mod tests {
         assert_eq!(dec.dimensions().unwrap(), (1, 1));
         assert_eq!(dec.colortype().unwrap(), ColorType::Gray(8));
         assert!(!dec.more_images());
+    }
+
+    /// What is left of the background in a still (between panes) is written
+    /// as 0, opaque — in a PNG as in a JPEG, as MP4 and TIFF write it.
+    #[test]
+    fn a_still_writes_the_background_as_0() {
+        let dir = crate::testutil::fixture_dir("still_bg");
+        let rgba = [BG[0], BG[1], BG[2], 0, 200, 100, 50, 255];
+        for name in ["bg.png", "bg.jpg"] {
+            let path = dir.join(name);
+            save_image(&path, 2, 1, &rgba).unwrap();
+            let px = image::open(&path).unwrap().to_rgba8().get_pixel(0, 0).0;
+            // A JPEG is lossy: near 0, never the old white.
+            assert!(
+                px[..3].iter().all(|&c| c <= 4) && px[3] == 255,
+                "{name}: {px:?}"
+            );
+        }
+        let png = image::open(dir.join("bg.png")).unwrap().to_rgba8();
+        assert_eq!(png.get_pixel(1, 0).0, [200, 100, 50, 255]);
     }
 
     /// The background (alpha 0) is cropped off, leaving only the content's

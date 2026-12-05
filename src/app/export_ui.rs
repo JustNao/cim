@@ -518,7 +518,9 @@ impl CimApp {
 
     /// Pack each visible pane's on-screen **content** flush into a grid (per-column
     /// widths / per-row heights), removing the inter-cell gaps and the background
-    /// margins around each panned/zoomed image. Returns the total composition rect
+    /// margins around each panned/zoomed image. An image smaller than its slot
+    /// (a column wider, or a row taller, than it) is **centred** in it, so the
+    /// background left around it is balanced on opposite sides. Returns the total composition rect
     /// and the cells (each carrying its slot `place`, view reference `area`, and
     /// the `content` sub-rect shown). `None` when nothing is visible.
     fn packed_grid(&self) -> Option<(Rect, Vec<GridCell>)> {
@@ -559,7 +561,10 @@ impl CimApp {
             .map(|(k, (idx, content, area))| GridCell {
                 pane: idx, // remapped to the plan-pane index by the caller
                 place: Rect::from_min_size(
-                    Pos2::new(col_x[k % cols], row_y[k / cols]),
+                    Pos2::new(
+                        col_x[k % cols] + (col_w[k % cols] - content.width()) / 2.0,
+                        row_y[k / cols] + (row_h[k / cols] - content.height()) / 2.0,
+                    ),
                     content.size(),
                 ),
                 area,

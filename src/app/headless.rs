@@ -561,7 +561,7 @@ mod tests {
             let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
             [out[i], out[i + 1], out[i + 2], out[i + 3]]
         };
-        let bg = [0x0e, 0x0e, 0x0e, 255];
+        let bg = [0, 0, 0, 255]; // the export background, not the pane's
         assert_eq!(
             at(region.min + Vec2::splat(1.0)),
             bg,
@@ -590,6 +590,46 @@ mod tests {
         let c = app.panes[0].compute.as_ref().unwrap();
         assert!(!c.computed && c.source_id.is_none());
         assert!(!app.is_surface(0));
+    }
+
+    /// In a packed grid an image smaller than its slot (a shorter one beside
+    /// a taller) is centred in it: the background is balanced above and below,
+    /// not all on one side.
+    #[test]
+    fn a_smaller_image_is_centred_in_its_grid_slot() {
+        let big = testutil::write_png_run(&testutil::fixture_dir("centre_big"), 1, 96, 64);
+        let small = testutil::write_png_run(&testutil::fixture_dir("centre_small"), 1, 48, 32);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![
+            cli::Input::Single(big[0].clone()),
+            cli::Input::Single(small[0].clone()),
+        ];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        app.mode = Mode::Grid;
+        app.export.mode = Mode::Grid;
+        app.config.max_columns = 2;
+        app.export.out_height = 64;
+        app.config.export.labels_on = false;
+        assert!(screen.prepare(&mut app, false));
+        let (w, h, out) = still(&screen, &mut app);
+        assert_eq!((w, h), (144, 64));
+        let opaque = |x: usize, y: usize| out[(y * w + x) * 4 + 3] != 0;
+        let col = 96 + 24; // the middle of the small image's column
+        let above = (0..h).take_while(|&y| !opaque(col, y)).count();
+        let below = (0..h).rev().take_while(|&y| !opaque(col, y)).count();
+        assert_eq!((above, below), (16, 16));
+        // Its column is exactly its width: no background beside it.
+        assert!((96..w).all(|x| opaque(x, 32)));
+        assert!(
+            (0..96).all(|x| opaque(x, 0)),
+            "the taller image fills its row"
+        );
     }
 
     /// Every table-driven per-pane flag round-trips through the view command:
