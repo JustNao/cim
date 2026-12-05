@@ -6,10 +6,11 @@ mod chrome;
 mod compare;
 pub(in crate::app) use compare::{
     draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
+    XAxis, XUnit,
 };
 mod compute_ui;
 mod hist_lut;
-pub(crate) use hist_lut::{close_button, LutState};
+pub(crate) use hist_lut::{close_button, segmented, LutState, MUTED};
 mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::OpPanel;

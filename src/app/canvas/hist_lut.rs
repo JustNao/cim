@@ -30,7 +30,7 @@ const PEAK: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x29);
 const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 /// `rgba(0,0,0,.5)`.
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 128);
-pub(super) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The hover cursor: white at 35 %.
 pub(super) const CURSOR: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 const CHIP_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
@@ -1367,8 +1367,13 @@ pub(super) fn lin_log(ui: &mut egui::Ui, log: &mut bool) {
     );
 }
 
-/// A segmented control: touching selectable labels, the chosen one filled.
-fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, opts: &[(T, String)]) -> bool {
+/// A segmented control: touching selectable labels, the chosen one filled
+/// (its text white: egui would draw it in the selection colour, the fill's).
+pub(crate) fn segmented<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    opts: &[(T, String)],
+) -> bool {
     let mut changed = false;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -1389,7 +1394,10 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, opts: &[(T, 
         let mut hovered = None;
         for (val, label) in order {
             let on = *value == *val;
-            let text = egui::RichText::new(label).size(11.0);
+            let mut text = egui::RichText::new(label).size(11.0);
+            if on {
+                text = text.color(Color32::WHITE);
+            }
             let r = ui.add(egui::Button::new(text).selected(on));
             if r.clicked() && !on {
                 *value = *val;

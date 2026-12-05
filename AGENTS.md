@@ -222,6 +222,7 @@ src/
     panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows via
                  `drop_target` + `remap_move`), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
+    measure.rs   The Measure window: a zone statistic plotted over the timeline.
     export_ui.rs Export panel UI + building ExportPlan from live app state;
                  the Command / Import settings round trip (export_command,
                  apply_export_args).
@@ -2272,6 +2273,19 @@ takes the height, the names the width. The hovered position is stored in
 as a **green dot** on the line itself (`draw_line_overlay`, `LINE_HOVER_COL`). Leaving the plot clears it (`draw_profile`
 resets `line_hover` each frame and only re-sets it while hovered); since the panes draw
 *before* the window, a changed hover asks for one more repaint so the dot doesn't lag.
+
+**Measure window** (`app/measure.rs::draw_measure`, toolbar **Measure** between Compute and
+Export, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
+timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a blue
+marker at `shared_frame`, a click on the plot `seek_to`s), y = one statistic of each
+measured media's frame `frame_at_timeline(i, t)` over the **stats zone**, or the whole frame
+while there is none. A `segmented` row under the plot picks **Mean / Std / Min / Max**
+(`Metric`); the table sums each line up. Only **resident** frames are measured (like
+Compute): each `(pane id, frame)` is `FrameData::zone_stats`-ed once per zone on its own
+`KeyedWorker` (the shown frame `request_urgent`), and the result is kept with a `Weak` to the
+frame it measured — redone when the resident frame is another allocation, kept after
+eviction. A zone change resets the pane's series; `forget_pane_work` forgets it; closing the
+window cancels the queue. Masks and Surfaces are not measured.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The
 **toolbar** "Compute" button sets `pending_compute_create`; the deferred

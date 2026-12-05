@@ -18,6 +18,8 @@ toolbar.transformations: Transformations
 toolbar.transformations_hover: Transformations for the selected pane
 toolbar.compute: Compute
 toolbar.compute_hover: Add a Compute pane
+toolbar.measure: Measure
+toolbar.measure_hover: Plot a statistic of the zone (or the whole frame) over time
 toolbar.export: Export
 toolbar.export_hover: Export the current view with ffmpeg
 toolbar.view_cmd: View cmd
@@ -308,6 +310,16 @@ preview.linear: linear (operators off)
 profile.title: Line profile
 profile.clear_line: Clear line
 profile.tip: "%{value} · %{pos} px"
+measure.title: Measure
+measure.tip: "%{value} · frame %{frame}"
+measure.zone: "Zone %{w} × %{h} px at (%{x}, %{y})"
+measure.whole: Whole frame
+measure.measuring: "measuring… %{done} / %{total} frames"
+measure.measured: "%{done} / %{total} frames in memory"
+measure.mean: Mean
+measure.std: Std
+measure.min: Min
+measure.max: Max
 
 # ---- Compute panes ---------------------------------------------------------
 compute.new: New compute

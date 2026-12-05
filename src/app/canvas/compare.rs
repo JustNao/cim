@@ -196,8 +196,13 @@ pub(in crate::app) fn draw_line_plot(
     series: &[(Color32, &[f32])],
     selected: Option<usize>,
     focus: Option<usize>,
-    x_max: f32,
+    x: XAxis,
 ) -> Option<f32> {
+    let XAxis {
+        max: x_max,
+        unit,
+        marker,
+    } = x;
     let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
     for v in series.iter().flat_map(|(_, v)| v.iter()) {
         if v.is_finite() {
@@ -276,26 +281,36 @@ pub(in crate::app) fn draw_line_plot(
             );
         }
     }
-    // Positions along the line.
-    let xt = nice_ticks(0.0, x_max as f64, 6);
-    for v in xt.values.iter().map(|&v| v as f32) {
-        if !(0.0..=x_max).contains(&v) {
+    // Positions along the axis, ticked on the labels' own scale (frames count
+    // from 1), and only on whole frames.
+    let origin = unit.origin();
+    let xt = nice_ticks(origin as f64, (x_max + origin) as f64, 6);
+    for label in xt.values.iter().map(|&v| v as f32) {
+        let v = label - origin;
+        if !(0.0..=x_max).contains(&v) || (unit == XUnit::Frame && label.fract() != 0.0) {
             continue;
         }
         let x = sx(v);
         painter.vline(x, plot.y_range(), grid);
+        // The ends' labels hang inside the plot, so neither is cut off.
         let align = if v == 0.0 {
             Align2::LEFT_TOP
+        } else if x > plot.right() - 12.0 {
+            Align2::RIGHT_TOP
         } else {
             Align2::CENTER_TOP
         };
         painter.text(
             Pos2::new(x, plot.bottom() + 3.0),
             align,
-            fmt_tick(v as f64, xt.step),
+            fmt_tick(label as f64, xt.step),
             font.clone(),
             MUTED,
         );
+    }
+    // Where the timeline stands, under the lines.
+    if let Some(m) = marker.filter(|m| (0.0..=x_max).contains(m)) {
+        painter.vline(sx(m), plot.y_range(), Stroke::new(1.0_f32, MARKER));
     }
 
     let x_of = |k: usize, n: usize| sx(k as f32 / (n - 1).max(1) as f32 * x_max);
@@ -343,15 +358,52 @@ pub(in crate::app) fn draw_line_plot(
         let v = vals[k];
         let dot = Pos2::new(x, sy(v));
         painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
-        let text = t!(
-            "profile.tip",
-            value = fmt_value(v, v.fract() == 0.0),
-            pos = fmt_tick(xv as f64, xt.step / 10.0),
-        );
+        let value = fmt_value(v, v.fract() == 0.0);
+        let text = match unit {
+            XUnit::Px => t!(
+                "profile.tip",
+                value = value,
+                pos = fmt_tick(xv as f64, xt.step / 10.0)
+            ),
+            XUnit::Frame => t!(
+                "measure.tip",
+                value = value,
+                frame = (xv + origin).round() as i64
+            ),
+        };
         paint_series_tip(ui, plot, dot, col, text.into_owned());
     }
     Some(xv)
 }
+
+/// The line plot's x axis: it spans `0..=max`, the samples spread evenly over it.
+pub(in crate::app) struct XAxis {
+    pub max: f32,
+    pub unit: XUnit,
+    /// A position to mark with a vertical line (the shown frame).
+    pub marker: Option<f32>,
+}
+
+/// What the x axis counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum XUnit {
+    /// Pixels along a line, from 0.
+    Px,
+    /// Timeline frames, labelled from 1 like the frame bar.
+    Frame,
+}
+
+impl XUnit {
+    fn origin(self) -> f32 {
+        match self {
+            XUnit::Px => 0.0,
+            XUnit::Frame => 1.0,
+        }
+    }
+}
+
+/// The shown-frame marker on a temporal plot.
+const MARKER: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
 
 /// The line plot's exact min / max: at most two decimals, trailing zeros
 /// dropped, whole numbers grouped like the other values (`12 345`, `0.5`).

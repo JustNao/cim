@@ -117,6 +117,13 @@ impl CimApp {
                 self.deferred.push(Deferred::CreateCompute);
             }
             if ui
+                .selectable_label(self.measure.show, t!("toolbar.measure"))
+                .on_hover_text(t!("toolbar.measure_hover"))
+                .clicked()
+            {
+                self.measure.show = !self.measure.show;
+            }
+            if ui
                 .selectable_label(self.export.show, t!("toolbar.export"))
                 .on_hover_text(t!("toolbar.export_hover"))
                 .clicked()

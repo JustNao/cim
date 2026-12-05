@@ -6,6 +6,7 @@
 
 use super::canvas::{
     draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
+    XAxis, XUnit,
 };
 use super::*;
 use crate::histo::fmt_value;
@@ -118,7 +119,18 @@ impl CimApp {
                 // A hovered table row singles its media's line out.
                 let hovered = media_table_hovered(ui);
                 let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-                hover = draw_line_plot(ui, Vec2::new(w, plot_h), &refs, selected, focus, length);
+                hover = draw_line_plot(
+                    ui,
+                    Vec2::new(w, plot_h),
+                    &refs,
+                    selected,
+                    focus,
+                    XAxis {
+                        max: length,
+                        unit: XUnit::Px,
+                        marker: None,
+                    },
+                );
                 pick = media_table(ui, w, &cols, &table);
                 clear = ui.button(t!("profile.clear_line")).clicked();
             });
@@ -140,7 +152,7 @@ impl CimApp {
 
 /// A media's row along the line: μ, σ, min, max of its finite samples
 /// (dashes when the line misses its frame).
-fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
+pub(super) fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
     let finite: Vec<f64> = vals
         .iter()
         .filter(|v| v.is_finite())

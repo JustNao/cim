@@ -17,6 +17,7 @@ mod compute;
 mod dai;
 mod dai_panel;
 mod lifecycle;
+mod measure;
 mod surface;
 pub use lifecycle::Preload;
 mod util;
@@ -1373,6 +1374,8 @@ pub struct CimApp {
     /// any pane's zone chip opens it, its cross or clearing the zone closes it.
     /// Not persisted.
     zone_panel: bool,
+    /// The **Measure** window and its per-frame measurements (`measure`).
+    measure: measure::Measure,
     /// Its histogram's y scale (`Lin | Log`), view-only.
     zone_log: bool,
     /// Right-drag statistics region, in IMAGE space (like `export_region`), so
@@ -1752,6 +1755,7 @@ impl CimApp {
             pending_view: None,
             opening: VecDeque::new(),
             work: workers::Workers::new(threads, ctx),
+            measure: measure::Measure::new(ctx),
             cpu_budget_active: cpu_budget,
             jp2_max_mp_active: jp2_max_mp,
             cpp_dir_active,
@@ -1892,6 +1896,7 @@ impl CimApp {
     /// [`workers::Workers::forget_pane`]).
     pub(super) fn forget_pane_work(&mut self, id: u64) {
         self.work.forget_pane(id);
+        self.measure.forget_pane(id);
         if let Some(g) = &mut self.gpu {
             g.forget_pane(id);
         }
@@ -3037,6 +3042,9 @@ impl CimApp {
         }
         if self.zone_panel {
             self.draw_zone_panel(ctx);
+        }
+        if self.measure.show {
+            self.draw_measure(ctx);
         }
         if self.show_debug {
             self.draw_debug(ctx);

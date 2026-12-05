@@ -17,6 +17,8 @@ toolbar.transformations: Transformations
 toolbar.transformations_hover: Transformations du panneau sélectionné
 toolbar.compute: Calcul
 toolbar.compute_hover: Ajouter un panneau de calcul
+toolbar.measure: Mesure
+toolbar.measure_hover: Tracer une statistique de la zone (ou de l'image entière) au fil du temps
 toolbar.export: Export
 toolbar.export_hover: Exporter la vue courante avec ffmpeg
 toolbar.view_cmd: Commande
@@ -318,6 +320,16 @@ preview.linear: linéaire (opérateurs désactivés)
 profile.title: Profil de ligne
 profile.clear_line: Effacer la ligne
 profile.tip: "%{value} · %{pos} px"
+measure.title: Mesure
+measure.tip: "%{value} · image %{frame}"
+measure.zone: "Zone %{w} × %{h} px en (%{x}, %{y})"
+measure.whole: Image entière
+measure.measuring: "mesure… %{done} / %{total} images"
+measure.measured: "%{done} / %{total} images en mémoire"
+measure.mean: Moyenne
+measure.std: Écart-type
+measure.min: Min
+measure.max: Max
 
 # ---- panneaux de calcul ----------------------------------------------------
 compute.new: Nouveau calcul
