@@ -542,6 +542,48 @@ mod tests {
             cli::Input::Compute { surface: Some(o), .. } if *o == opts
         )));
 
+        // The export draws the current view: the surface pane alone (Single)
+        // composes its drawing over the whole area, the surface exactly where
+        // the pane paints it and the background around it.
+        app.mode = Mode::Single;
+        app.export.mode = Mode::Single;
+        app.current = 1;
+        screen.pass(&mut app, |_, _| {}); // the pane redraws in its new cell
+        let region = app.export_canvas();
+        assert_eq!(region, app.last_area, "a surface is content to its edges");
+        let (w, h, out) = still(&screen, &mut app);
+        let k = h as f32 / region.height();
+        let at = |p: Pos2| {
+            let (x, y) = (
+                ((p.x - region.min.x) * k) as usize,
+                ((p.y - region.min.y) * k) as usize,
+            );
+            let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+            [out[i], out[i + 1], out[i + 2], out[i + 3]]
+        };
+        let bg = [0x0e, 0x0e, 0x0e, 255];
+        assert_eq!(
+            at(region.min + Vec2::splat(1.0)),
+            bg,
+            "the corner is background"
+        );
+        let m = sv(&app).mesh.as_ref().unwrap();
+        let dims = sv(&app).geom().unwrap().dims;
+        // Points well inside the grid: under each, the surface is drawn.
+        let mut hits = 0;
+        let mut n = 0;
+        for gy in 1..dims[1] - 1 {
+            for gx in 1..dims[0] - 1 {
+                let p = m.projected.pts[gy * dims[0] + gx];
+                n += 1;
+                let c = at(p);
+                if c != bg && c[3] == 255 {
+                    hits += 1;
+                }
+            }
+        }
+        assert!(n > 0 && hits == n, "{hits} of {n} surface points drawn");
+
         // The source closes: the pane shows its form again.
         app.remove_media(0);
         screen.pass(&mut app, |_, _| {});

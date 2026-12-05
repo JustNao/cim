@@ -61,12 +61,7 @@ impl CimApp {
         );
         let chrome = self.show_chrome;
         let narrow = cell.width() < NARROW;
-        let mut plot = cell;
-        if chrome {
-            plot.min.y = header_strip.bottom();
-            plot.max.y = footer_strip.top() - HUD_H;
-        }
-        let plot = plot.shrink(4.0);
+        let plot = self.surface_plot(cell);
 
         // ---- input -------------------------------------------------------
         let resp = ui.interact(area, Id::unique(("pane", idx)), Sense::click_and_drag());
@@ -176,6 +171,84 @@ impl CimApp {
         }
     }
 
+    /// The rect the surface is fitted into within its pane `cell`: the cell
+    /// less the header, the footer and the HUD's room when the chrome shows.
+    /// The export fits into the same one, so it lands where the pane shows it.
+    pub(in crate::app) fn surface_plot(&self, cell: Rect) -> Rect {
+        let mut plot = cell;
+        if self.show_chrome {
+            let (top_in, bot_in) = self.chrome_insets(cell);
+            plot.min.y = cell.min.y + top_in + HEADER_H;
+            plot.max.y = cell.max.y - bot_in - FOOTER_H - HUD_H;
+        }
+        plot.shrink(4.0)
+    }
+
+    /// Surface pane `idx` as it shows in pane `cell` now — background, plate,
+    /// axis, surface, labels, draped zone; no probe, indicator or HUD — drawn
+    /// at `k` pixels per point into an RGB frame covering `cell`: what the
+    /// export composites for it. The very shapes the pane paints, tessellated
+    /// by egui and rasterised on the CPU (`crate::raster`). Always the full
+    /// grid. `None` before the surface has cells.
+    pub(in crate::app) fn surface_raster(
+        &self,
+        ctx: &egui::Context,
+        idx: usize,
+        cell: Rect,
+        k: f32,
+    ) -> Option<media::FrameData> {
+        let sv = &self.panes[idx].compute.as_ref()?.surface;
+        let geom = sv.geom()?;
+        let (_, cells) = sv.cells.as_ref()?;
+        let plot = self.surface_plot(cell);
+        let m = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 1, 0);
+        let w = ((cell.width() * k).round() as usize).max(1);
+        let h = ((cell.height() * k).round() as usize).max(1);
+        // A painter only to lay the labels out (nothing is added to it).
+        let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), cell);
+        let clip = plot.expand(4.0).intersect(cell);
+        let shapes = self
+            .surface_shapes(&painter, idx, &m)
+            .into_iter()
+            .map(|shape| egui::epaint::ClippedShape::new(clip, shape))
+            .collect();
+        let prims = ctx.tessellate(shapes, k);
+        // After the layout: it is what puts the labels' glyphs in the atlas.
+        let atlas = ctx.fonts(|f| f.image());
+        let rgb = crate::raster::rasterize(&prims, &atlas, cell.min, k, [w, h], SURFACE_BG);
+        Some(media::FrameData::new([w, h], 3, media::Samples::U8(rgb)))
+    }
+
+    /// Surface pane `idx` as the export draws it into `cell` — background
+    /// included, in `cell`'s coordinates — for the export panel's preview.
+    /// The pane's own mesh when it is fitted alike (the usual case: the cell
+    /// is the pane's), else one built for `cell`.
+    pub(in crate::app) fn surface_preview_shapes(
+        &self,
+        painter: &egui::Painter,
+        idx: usize,
+        cell: Rect,
+    ) -> Vec<egui::Shape> {
+        let Some(sv) = self.panes[idx].compute.as_ref().map(|c| &c.surface) else {
+            return Vec::new();
+        };
+        let (Some(geom), Some((_, cells))) = (sv.geom(), sv.cells.as_ref()) else {
+            return Vec::new();
+        };
+        let plot = self.surface_plot(cell);
+        let fresh;
+        let m = match sv.mesh.as_ref().filter(|m| m.plot == plot) {
+            Some(m) => m,
+            None => {
+                fresh = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 1, 0);
+                &fresh
+            }
+        };
+        let mut out = vec![egui::Shape::rect_filled(cell, 0.0, SURFACE_BG)];
+        out.extend(self.surface_shapes(painter, idx, m));
+        out
+    }
+
     fn surface_cache(&self, idx: usize) -> Option<&MeshCache> {
         self.panes[idx].compute.as_ref()?.surface.mesh.as_ref()
     }
@@ -217,27 +290,36 @@ impl CimApp {
             h.finish()
         };
         if sv.mesh.as_ref().map(|m| m.key) != Some(key) {
-            let proj = sf::Projector::new(cam, plot, geom.size, centred);
-            let projected = sf::project_grid(&geom, cells, &proj, cam.az);
-            let mesh = sf::build_mesh(&geom, cells, &projected, &proj, stride);
-            sv.mesh = Some(MeshCache {
-                key,
-                mesh: Arc::new(mesh),
-                projected,
-                proj,
-            });
+            sv.mesh = Some(mesh_cache(&geom, cells, cam, plot, centred, stride, key));
         }
         true
     }
 
-    /// The base plate, the value axis, the surface, the plate's front edges,
-    /// the axis labels and the draped stats zone — back to front.
+    /// Paint the surface (`surface_shapes`) from the pane's cached mesh.
     fn paint_surface(&self, painter: &egui::Painter, idx: usize, plot: Rect) {
-        let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
-        let (Some(m), Some(geom), Some((_, cells))) =
-            (sv.mesh.as_ref(), sv.geom(), sv.cells.as_ref())
-        else {
+        let Some(m) = self.surface_cache(idx) else {
             return;
+        };
+        let clip = plot.expand(4.0).intersect(painter.clip_rect());
+        painter
+            .with_clip_rect(clip)
+            .extend(self.surface_shapes(painter, idx, m));
+    }
+
+    /// The base plate, the value axis, the surface (`m`), the plate's front
+    /// edges, the axis labels and the draped stats zone — back to front. Shared
+    /// by the pane and the export (`surface_raster`); `painter` only lays the
+    /// labels out.
+    fn surface_shapes(
+        &self,
+        painter: &egui::Painter,
+        idx: usize,
+        m: &MeshCache,
+    ) -> Vec<egui::Shape> {
+        let mut out = Vec::new();
+        let sv = &self.panes[idx].compute.as_ref().unwrap().surface;
+        let (Some(geom), Some((_, cells))) = (sv.geom(), sv.cells.as_ref()) else {
+            return out;
         };
         let proj = &m.proj;
         let corners = sf::plate(&geom);
@@ -252,7 +334,12 @@ impl CimApp {
         let near = (0..4)
             .max_by(|&a, &b| depth[a].total_cmp(&depth[b]))
             .unwrap();
-        let clip = painter.with_clip_rect(plot.expand(4.0).intersect(painter.clip_rect()));
+        let line = |pts: [Pos2; 2], c: Color32| egui::Shape::line_segment(pts, Stroke::new(1.0, c));
+        let text = |pos: Pos2, align: Align2, s: String, font: FontId| {
+            let g = painter.layout_no_wrap(s, font, MUTED);
+            let at = align.anchor_size(pos, g.size()).min;
+            egui::Shape::galley(at, g, MUTED)
+        };
 
         // The plate is the z = 0 plane: the minimum, or — centred — the mean,
         // which the surface crosses; then it is an outline only, as a fill
@@ -262,7 +349,7 @@ impl CimApp {
         } else {
             PLATE_FILL
         };
-        clip.add(egui::Shape::convex_polygon(
+        out.push(egui::Shape::convex_polygon(
             base.clone(),
             fill,
             Stroke::new(1.0, PLATE_EDGE),
@@ -271,23 +358,23 @@ impl CimApp {
         // height range (0 → 100 %, or −100 → 100 % centred), ticked by quarters.
         let [fx, fy] = corners[far];
         let (lo, hi) = (proj.h_min * proj.zw, proj.zw);
-        clip.line_segment(
+        out.push(line(
             [proj.project(fx, fy, lo), proj.project(fx, fy, hi)],
-            Stroke::new(1.0, AXIS),
-        );
+            AXIS,
+        ));
         let ticks = if proj.h_min < 0.0 { 8 } else { 4 };
         for k in 1..=ticks {
             let z = lo + (hi - lo) * k as f32 / ticks as f32;
             let p = proj.project(fx, fy, z);
-            clip.line_segment([p, p + Vec2::new(14.0, 5.0)], Stroke::new(1.0, AXIS));
+            out.push(line([p, p + Vec2::new(14.0, 5.0)], AXIS));
         }
 
-        clip.add(egui::Shape::Mesh(m.mesh.clone()));
+        out.push(egui::Shape::Mesh(m.mesh.clone()));
 
         // The plate's two front edges, over the surface.
         let (prev, next) = ((near + 3) % 4, (near + 1) % 4);
         for k in [prev, next] {
-            clip.line_segment([base[near], base[k]], Stroke::new(1.0, FRONT_EDGE));
+            out.push(line([base[near], base[k]], FRONT_EDGE));
         }
         // Edges 0-1 and 2-3 run along x; 1-2 and 3-0 along y.
         let along_x = |a: usize, b: usize| {
@@ -302,13 +389,12 @@ impl CimApp {
         let font = FontId::monospace(10.0);
         let mid = |k: usize| base[near] + (base[k] - base[near]) / 2.0;
         let x_mid = mid(x_end);
-        clip.text(
+        out.push(text(
             x_mid + Vec2::new(0.0, 8.0),
             Align2::CENTER_TOP,
             format!("x · {} px", sf::group(geom.size[0])),
             font.clone(),
-            MUTED,
-        );
+        ));
         let y_mid = mid(y_end);
         let centre = base.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / 4.0;
         let (off, align) = if y_mid.x >= centre.x {
@@ -316,21 +402,21 @@ impl CimApp {
         } else {
             (Vec2::new(-8.0, 4.0), Align2::RIGHT_TOP)
         };
-        clip.text(
+        out.push(text(
             y_mid + off,
             align,
             format!("y · {} px", sf::group(geom.size[1])),
             font,
-            MUTED,
-        );
+        ));
 
         // The stats zone, draped over the surface.
         if let Some(zone) = self.stats_region {
             let pts = sf::drape(&geom, cells, proj, zone);
             if pts.len() > 1 {
-                clip.add(egui::Shape::line(pts, Stroke::new(1.4, ZONE)));
+                out.push(egui::Shape::line(pts, Stroke::new(1.4, ZONE)));
             }
         }
+        out
     }
 
     /// The probe at `hover` (front-most surface point: dot, stem, readout), or
@@ -539,4 +625,27 @@ fn hud(
                 });
         });
     grid_changed
+}
+
+/// Project the cells for `cam` in `plot` and build the mesh (every
+/// `stride`-th point): one cache entry, keyed `key`.
+fn mesh_cache(
+    geom: &sf::Geom,
+    cells: &sf::Cells,
+    cam: &sf::Camera,
+    plot: Rect,
+    centred: bool,
+    stride: usize,
+    key: u64,
+) -> MeshCache {
+    let proj = sf::Projector::new(cam, plot, geom.size, centred);
+    let projected = sf::project_grid(geom, cells, &proj, cam.az);
+    let mesh = sf::build_mesh(geom, cells, &projected, &proj, stride);
+    MeshCache {
+        key,
+        mesh: Arc::new(mesh),
+        projected,
+        proj,
+        plot,
+    }
 }

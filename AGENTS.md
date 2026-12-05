@@ -157,6 +157,10 @@ src/
                  back-to-front cell_order, build_mesh (shaded quads),
                  pick, drape (the stats zone over the surface).
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
+  raster.rs      CPU rasteriser for tessellated egui output (ClippedPrimitives:
+                 filled triangles, top-left rule, font-atlas texture, src-over
+                 in paint order, banded over rayon) — how the export draws a
+                 Surface pane from the shapes the pane paints (§10).
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
                  runs, bilevel-mask TIFF) so fixture-driven tests run anywhere.
   app/           The CimApp type (egui App), split by concern:
@@ -2355,7 +2359,10 @@ over as `docs/design/surface-3d/` (not in the tree).
   The order holds from below too (negative elevation: the horizontal view direction is
   the same). `build_mesh`: 4 vertices per cell, the base colours times flat Lambert
   `0.4 + 0.6·max(0, n·l)` with a light fixed in the view at the upper-left, the normal
-  turned toward the viewer (so the underside is lit from below). Holes are not drawn.
+  turned toward the viewer (so the underside is lit from below). From below the light
+  is the mirror image (through the base plane) of the one seen from as far above —
+  a view-fixed light otherwise keeps coming from above at shallow angles under the
+  surface and leaves the underside on its ambient alone. Holes are not drawn.
   Centred, the `Projector` fits the height range `h_min..1` (`h_min` = −1). (The
   earlier Wire / Ridges looks were dropped; their token words are ignored.)
   **Drag budget**: while an **orbit**'s frames run over 40 ms the mesh drops to every
@@ -2388,8 +2395,15 @@ over as `docs/design/surface-3d/` (not in the tree).
   non-default words of `SurfaceOpts::token` (`max`/`min`, `centred`, `lut`, `g4`/`g8`/`g16`,
   `zone`, `fr<N>` = not following, pinned at frame N, and the camera's `az`/`el`/`z`/
   `zm`/`px`/`py`). Unknown words (the old `wire`/`ridges` too) are ignored on replay.
-- **Not done:** the export does not rasterise a Surface pane (it composites the
-  pane's placeholder still); no "camera linked" sync between Surface panes yet.
+- **Export = the current view** (§10): `surface_shapes` is the one list of shapes the
+  pane paints (plate, axis, mesh, front edges, labels, draped zone — not the probe,
+  indicator or HUD); `surface_raster` fits a fresh full-grid mesh into the export's
+  cell exactly as the pane fits it (`surface_plot`: the cell less the chrome strips
+  and the HUD's room), has egui tessellate the shapes at the output's pixels per
+  point and `crate::raster` fill them over the pane background. The Export panel's
+  preview draws the same shapes, mapped into its box.
+- **Not done:** a following surface exports as a still of the frame shown (no
+  per-frame surface in an MP4); no "camera linked" sync between Surface panes yet.
 
 **A sequence paired with a still** needs no special case: a still shows its only frame
 at every timeline position, so it is applied to each frame of the sequence.
@@ -2605,6 +2619,15 @@ reads the right pixels. Any still is additionally `crop_to_content`-trimmed, and
   frames are **resident**, a property of the live cache that the export can't reproduce,
   so the plan snapshots the on-screen result as a `Still` — which is exactly what the
   view shows (and, being constant across the timeline, loses nothing).
+- **A Surface pane exports as its current view** (§9 "Surface"): there is no image
+  to sample, so `export_pane_in` draws it — the pane's own shapes, rasterised on the
+  CPU (`surface_raster`, `crate::raster`) — into a still covering the cell the layout
+  samples it through (packed grid cell, whole area, or crop cell), at the output's
+  pixels per composition unit so it lands 1:1, with an identity tone (`window` =
+  `Curve::linear(0, 255)`) and a view mapping that cell onto the still. A crop does
+  not crop it (there is no image space to crop): the surface is refitted into the
+  crop-sized cell. `pane_content_in` counts its whole cell as content. A following
+  surface is a still of the frame shown — the export's frames don't re-run it.
 - **TIFF** (`.tif`/`.tiff`) runs the video path (range, worker thread) with a
   `TiffWriter` in place of the ffmpeg `Encoder` — both are `export::FrameSink`s, which
   `run_export` drives. One page per frame: a one-frame range is a single image

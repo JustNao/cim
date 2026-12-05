@@ -718,12 +718,18 @@ impl Projector {
 
     /// The light (unit vector toward it, world frame): fixed in the *view* at
     /// the upper-left, slightly toward the viewer — `(−0.5, up 0.6, 0.62)`.
+    /// From below (centred), the mirror image through the base plane of the
+    /// light seen from as far above, so the underside is lit as the top is —
+    /// a view-fixed light keeps coming from above at a shallow angle under the
+    /// surface, leaving the underside on its ambient alone.
     fn light(&self) -> [f32; 3] {
         // In the rotated frame (xr, yr, z): screen-right is (1, 0, 0), screen-up
-        // (0, −sin el, cos el) and toward-viewer (0, cos el, sin el).
+        // (0, −sin el, cos el) and toward-viewer (0, cos el, sin el) — here at
+        // |el|, then z mirrored when below.
+        let se = self.se.abs();
         let xr = -0.5;
-        let yr = -0.6 * self.se + 0.62 * self.ce;
-        let z = 0.6 * self.ce + 0.62 * self.se;
+        let yr = -0.6 * se + 0.62 * self.ce;
+        let z = (0.6 * self.ce + 0.62 * se) * self.se.signum();
         let x = xr * self.ca + yr * self.sa;
         let y = -xr * self.sa + yr * self.ca;
         let n = (x * x + y * y + z * z).sqrt();
@@ -1370,6 +1376,39 @@ mod tests {
         // The footprint's mean counts every pixel, whatever the cell value.
         assert_eq!(max.mean, mean.mean);
         assert!(mean.at.is_none() && max.at.is_some());
+    }
+
+    /// A near-flat surface seen from below shades as from as far above (the
+    /// light is mirrored): no underside left on its ambient alone.
+    #[test]
+    fn the_underside_is_lit_as_the_top() {
+        let fr = mono_u16(16, 16, |x, y| (1000 + 40 * x + 25 * y) as u16);
+        let g = build_grid(&fr, [0, 0, 16, 16], 1, CellValue::Mean);
+        let c = tone_cells(
+            &g,
+            Curve::linear(0.0, 2000.0),
+            None,
+            HeightFrom::Raw,
+            fr.value_extent(),
+            true,
+        );
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let colours = |el: f32| {
+            let mut cm = cam(35.0, el);
+            cm.z = 0.02; // near flat: the normals all but vertical
+            let proj = Projector::new(&cm, rect, g.geom.size, true);
+            let pr = project_grid(&g.geom, &c, &proj, cm.az);
+            let m = build_mesh(&g.geom, &c, &pr, &proj, 1);
+            let mut v: Vec<u8> = m.vertices.iter().map(|v| v.color.r()).collect();
+            v.sort_unstable();
+            v
+        };
+        for el in [20.0, 45.0, 80.0] {
+            let (below, above) = (colours(-el), colours(el));
+            for (b, a) in below.iter().zip(&above) {
+                assert!(b.abs_diff(*a) <= 4, "el ±{el}: {b} below, {a} above");
+            }
+        }
     }
 
     /// Centred on the mean, values below it go negative on the same scale as

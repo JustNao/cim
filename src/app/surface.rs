@@ -28,6 +28,8 @@ pub(super) struct MeshCache {
     pub(super) mesh: Arc<egui::Mesh>,
     pub(super) projected: sf::Projected,
     pub(super) proj: sf::Projector,
+    /// The rect the surface was fitted into.
+    pub(super) plot: Rect,
 }
 
 /// A Surface pane: its options (form + HUD) and caches. Lives in every

@@ -468,10 +468,49 @@ impl CimApp {
         pane
     }
 
+    /// Pane `idx` snapshotted for an export that samples it through `area` (its
+    /// view reference) at `k` output pixels per composition unit. A **Surface**
+    /// pane has no image to sample: it exports as its current view, drawn into
+    /// a still covering `area` (`surface_raster` — the pane's own shapes) and
+    /// passed through untouched (an identity tone), with a view that maps
+    /// `area` onto it. Everything else is `export_pane`.
+    fn export_pane_in(&self, ctx: &egui::Context, idx: usize, area: Rect, k: f32) -> ExportPane {
+        let still = self
+            .is_surface(idx)
+            .then(|| self.surface_raster(ctx, idx, area, k))
+            .flatten();
+        let Some(frame) = still else {
+            return self.export_pane(idx);
+        };
+        let [w, h] = frame.size;
+        let view = ViewTransform {
+            zoom: area.width() / w as f32,
+            center: Vec2::new(w as f32, h as f32) / 2.0,
+            needs_fit: false,
+            ..Default::default()
+        };
+        let mut pane = ExportPane::new(
+            view,
+            ContrastMode::Linear,
+            false,
+            None,
+            1,
+            false,
+            0,
+            ExportSource::Still(Arc::new(frame)),
+        );
+        pane.window = Some(crate::curve::Curve::linear(0.0, crate::curve::LEVEL_MAX));
+        pane
+    }
+
     /// The on-screen rect actually covered by pane `idx`'s image within its view
     /// reference `area_ref` — the image's rect clipped to the visible area, i.e.
     /// content with the surrounding background excluded.
+    /// A Surface pane is drawn over its whole cell, so all of it is content.
     fn pane_content_in(&self, idx: usize, area_ref: Rect) -> Rect {
+        if self.is_surface(idx) {
+            return area_ref;
+        }
         self.view_ref(idx)
             .image_rect(self.disp_size(idx), area_ref)
             .intersect(area_ref)
@@ -622,6 +661,23 @@ impl CimApp {
                     uv: self.content_uv(idx, image, area),
                 })
             }
+        }
+    }
+
+    /// The cell the export draws Surface pane `idx` into (`export_pane_in`'s
+    /// `area`), and the shift from it to the preview's composition space
+    /// (`PreviewGeom`): the crop's cell, the packed grid cell (placed at the
+    /// origin), else the whole area.
+    fn surface_export_cell(&self, idx: usize) -> (Rect, Vec2) {
+        if let Some(reg) = self.export.region {
+            return (Rect::from_min_size(Pos2::ZERO, reg.size()), Vec2::ZERO);
+        }
+        match self.export.mode {
+            Mode::Grid => {
+                let cell = self.export_grid_cell(idx);
+                (cell, -cell.min.to_vec2())
+            }
+            Mode::Single | Mode::Ab => (self.last_area, Vec2::ZERO),
         }
     }
 
@@ -790,6 +846,18 @@ impl CimApp {
         let crop = self.export.region;
         let region = self.export_canvas();
         let (out_w, out_h) = export::out_dims(region, self.export.out_height);
+        // Output pixels per composition unit: the resolution a drawn (Surface)
+        // pane is rasterised at, so it reaches the output 1:1.
+        let scale = (out_h as f32 / region.height().max(1.0)).clamp(0.25, 8.0);
+        // A pane whose view the crop replaces (`region_view`) — a Surface
+        // keeps its own, mapping the cell onto its drawing.
+        let cropped = |idx: usize, cell: Rect, reg: Rect| {
+            let mut pane = self.export_pane_in(ctx, idx, cell, scale);
+            if !self.is_surface(idx) {
+                pane.view = region_view(reg);
+            }
+            pane
+        };
         let (start, end) = self.export_frames();
         let total = end - start + 1;
 
@@ -814,9 +882,7 @@ impl CimApp {
                             Pos2::new(c as f32 * reg.width(), r as f32 * reg.height()),
                             reg.size(),
                         );
-                        let mut pane = self.export_pane(idx);
-                        pane.view = region_view(reg);
-                        panes.push(pane);
+                        panes.push(cropped(idx, cell, reg));
                         labels.push(self.export_label(ctx, idx));
                         // Crop already fills the cell 1:1: place = area = content.
                         v.push(GridCell {
@@ -833,7 +899,7 @@ impl CimApp {
                         .packed_grid()
                         .ok_or_else(|| t!("export.err_no_visible").into_owned())?;
                     for (k, mut cell) in packed.into_iter().enumerate() {
-                        panes.push(self.export_pane(cell.pane));
+                        panes.push(self.export_pane_in(ctx, cell.pane, cell.area, scale));
                         labels.push(self.export_label(ctx, cell.pane));
                         cell.pane = k; // remap media index → plan-pane index
                         v.push(cell);
@@ -843,15 +909,14 @@ impl CimApp {
             }
             Mode::Single => {
                 let idx = self.current.min(self.panes.len() - 1);
-                let mut pane = self.export_pane(idx);
                 let cell = match crop {
-                    Some(reg) => {
-                        pane.view = region_view(reg);
-                        Rect::from_min_size(Pos2::ZERO, reg.size())
-                    }
+                    Some(reg) => Rect::from_min_size(Pos2::ZERO, reg.size()),
                     None => area,
                 };
-                panes.push(pane);
+                panes.push(match crop {
+                    Some(reg) => cropped(idx, cell, reg),
+                    None => self.export_pane_in(ctx, idx, cell, scale),
+                });
                 labels.push(self.export_label(ctx, idx));
                 ExportLayout::Single(0, cell)
             }
@@ -859,18 +924,16 @@ impl CimApp {
                 let n = self.panes.len();
                 let a = self.slot_a.min(n - 1);
                 let b = self.slot_b.min(n - 1);
-                let mut pa = self.export_pane(a);
-                let mut pb = self.export_pane(b);
                 let img = match crop {
-                    Some(reg) => {
-                        pa.view = region_view(reg);
-                        pb.view = region_view(reg);
-                        Rect::from_min_size(Pos2::ZERO, reg.size())
-                    }
+                    Some(reg) => Rect::from_min_size(Pos2::ZERO, reg.size()),
                     None => area,
                 };
-                panes.push(pa);
-                panes.push(pb);
+                for idx in [a, b] {
+                    panes.push(match crop {
+                        Some(reg) => cropped(idx, img, reg),
+                        None => self.export_pane_in(ctx, idx, img, scale),
+                    });
+                }
                 labels.push(self.export_label(ctx, a));
                 labels.push(self.export_label(ctx, b));
                 let split_x = img.min.x + self.ab_split.clamp(0.02, 0.98) * img.width();
@@ -1519,6 +1582,20 @@ impl CimApp {
                     let r = Rect::from_min_max(img_to_prev(img.min), img_to_prev(img.max));
                     paint_rotated_about(&painter, tex, r, theta, pivot);
                 }
+            }
+            // A Surface: its drawing, mapped from the cell the export draws
+            // it into (clipped to the box, as the A/B half clips it).
+            None if self.is_surface(idx) => {
+                let (cell, shift) = self.surface_export_cell(idx);
+                let to = egui::emath::TSTransform::new(
+                    rect.min.to_vec2() - (g.label.min.to_vec2() - shift) * k.x,
+                    k.x,
+                );
+                let mut shapes = self.surface_preview_shapes(&painter, idx, cell);
+                for s in &mut shapes {
+                    s.transform(to);
+                }
+                painter.extend(shapes);
             }
             // No committed texture yet (still decoding): a flat plate still shows
             // where the label lands.
