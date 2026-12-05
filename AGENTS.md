@@ -177,8 +177,9 @@ src/
                  cycle guard), recompute/auto-refresh/save.
     surface.rs   The Surface pane's state (SurfaceView: options,
                  grid / cells / mesh caches) and drive_surfaces (which source
-                 frame, rebuilt only when its keys move); surface_hover (the probe
-                 as the shared cursor).
+                 frame; levels 1–2 built off-thread by build_surface on
+                 Workers::surface); surface_hover (the probe as the shared
+                 cursor).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel.rs The DAI window: fuzzy column search, graph / table of a column,
@@ -2347,9 +2348,14 @@ over as `docs/design/surface-3d/` (not in the tree).
      for free). Key: cells key, camera, centred, plot rect, drag stride.
   `drive_surfaces` (end of `refresh_auto_compute`, before `refresh_textures`) refreshes
   levels 1–2 for every armed, computed Surface pane from `surface_frame` — the source's
-  `frame_disp` (the rule Add/Sub read with). A
-  frame not resident is `request`ed and **the last surface stays up** (a status line
-  only while there is none yet). A closed source sends the pane back to its **form**
+  `frame_disp` (the rule Add/Sub read with). The build itself is **off the UI thread**:
+  a `SurfaceJob` on `Workers::surface` (a `KeyedWorker`; the grid on the CPU pool, the
+  installed grid reused when only the tone moved), **one per pane at a time** — when it
+  lands it is installed whole (grid, cells, `shown` together) and the newest frame's
+  keys are asked for next, so frames that passed meanwhile are skipped and dragging
+  stays responsive during playback. A frame not resident is `request`ed; either way
+  **the last surface stays up** (`stale` set; a status line only while there is none
+  yet). `headless_settled` waits for `surfaces_settled` and an idle surface worker. A closed source sends the pane back to its **form**
   (`computed`/`armed` off, source cleared). `recompute_pane` for a Surface
   (`recompute_surface`) only checks the source: nothing to compute,
   and `compute_sig` leaves the source's residency out (the frame key covers it).
@@ -2368,6 +2374,8 @@ over as `docs/design/surface-3d/` (not in the tree).
   is the mirror image (through the base plane) of the one seen from as far above —
   a view-fixed light otherwise keeps coming from above at shallow angles under the
   surface and leaves the underside on its ambient alone. Holes are not drawn.
+  `project_grid` and `build_mesh` run row-parallel on the CPU pool: each row of the
+  painter's order is its own mesh, appended in that order.
   Centred, the `Projector` fits the height range `h_min..1` (`h_min` = −1). (The
   earlier Wire / Ridges looks were dropped; their token words are ignored.)
   **Drag budget**: while an **orbit**'s frames run over 40 ms the mesh drops to every

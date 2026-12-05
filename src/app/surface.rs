@@ -12,8 +12,12 @@
 //! 3. the **mesh** (projected and painted, in `SurfaceView::mesh`) — the cells,
 //!    the camera, the look and the pane rect.
 //!
-//! Levels 1–2 are refreshed by `drive_surfaces`, from `refresh_auto_compute`
-//! before textures are staged; level 3 at draw time, when the rect is known.
+//! Levels 1–2 are built off the UI thread (`Workers::surface`, one job per
+//! pane at a time): `drive_surfaces`, from `refresh_auto_compute`, installs
+//! what landed and asks for the newest frame's — frames that came and went
+//! meanwhile are skipped, and the last surface stays up until the next lands,
+//! so input stays responsive while a sequence plays. Level 3 is built at draw
+//! time, when the rect is known (row-parallel).
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -38,10 +42,13 @@ pub(super) struct MeshCache {
 #[derive(Default)]
 pub(super) struct SurfaceView {
     pub(super) opts: SurfaceOpts,
-    grid: Option<(u64, sf::Grid)>,
+    grid: Option<(u64, Arc<sf::Grid>)>,
     pub(super) cells: Option<(u64, sf::Cells)>,
     /// The source frame the current grid was built from.
     pub(super) shown: Option<usize>,
+    /// What is installed is not what the source shows now: its frame isn't
+    /// in memory yet, or its build is on its way.
+    stale: bool,
     pub(super) mesh: Option<MeshCache>,
     /// A drag fell back to a coarser mesh (a full one missed the frame
     /// budget); cleared on release, which restores the full grid.
@@ -67,6 +74,49 @@ impl SurfaceView {
         self.cells = None;
         self.mesh = None;
         self.shown = None;
+        self.stale = false;
+    }
+}
+
+/// A build of cache levels 1–2 for one Surface pane, run by `Workers::surface`.
+pub(super) struct SurfaceJob {
+    frame: Arc<media::FrameData>,
+    /// The source frame index, handed back as `shown`.
+    f: usize,
+    factor: usize,
+    cell: sf::CellValue,
+    grid_key: u64,
+    /// The grid installed, when it is still current (only the tone moved).
+    grid: Option<Arc<sf::Grid>>,
+    cells_key: u64,
+    curve: crate::curve::Curve,
+    palette: Option<Box<[[u8; 3]; 256]>>,
+    extent: (f32, f32),
+    centred: bool,
+}
+
+pub(super) struct SurfaceBuilt {
+    f: usize,
+    grid_key: u64,
+    grid: Arc<sf::Grid>,
+    cells_key: u64,
+    cells: sf::Cells,
+}
+
+/// Run a [`SurfaceJob`] (on the surface worker; the grid on the CPU pool).
+pub(super) fn build_surface(j: SurfaceJob) -> SurfaceBuilt {
+    let grid = j.grid.unwrap_or_else(|| {
+        let [w, h] = j.frame.size;
+        let g = crate::cpu::install(|| sf::build_grid(&j.frame, [0, 0, w, h], j.factor, j.cell));
+        Arc::new(g)
+    });
+    let cells = sf::tone_cells(&grid, j.curve, j.palette.as_deref(), j.extent, j.centred);
+    SurfaceBuilt {
+        f: j.f,
+        grid_key: j.grid_key,
+        grid,
+        cells_key: j.cells_key,
+        cells,
     }
 }
 
@@ -132,6 +182,20 @@ impl CimApp {
     /// memory yet is requested and the last surface stays up meanwhile — never
     /// a blank pane. A closed source sends the pane back to its form.
     pub(super) fn drive_surfaces(&mut self) {
+        for (id, built) in self.work.surface.drain() {
+            let Some(c) = self
+                .pane_idx(id)
+                .and_then(|i| self.panes[i].compute.as_mut())
+                .filter(|c| c.kind.is_surface() && c.computed)
+            else {
+                continue;
+            };
+            let sv = &mut c.surface;
+            sv.grid = Some((built.grid_key, built.grid));
+            sv.cells = Some((built.cells_key, built.cells));
+            sv.shown = Some(built.f);
+            c.status.clear();
+        }
         for i in 0..self.panes.len() {
             let Some(c) = self.panes[i].compute.as_ref() else {
                 continue;
@@ -139,8 +203,10 @@ impl CimApp {
             if !(c.kind.is_surface() && c.armed && c.computed) {
                 continue;
             }
+            let id = self.panes[i].id;
             let Some((src, f)) = self.surface_frame(i) else {
                 // The source closed: back to the form, as an unconfigured pane.
+                self.work.surface.cancel(id);
                 if let Some(c) = self.panes[i].compute.as_mut() {
                     c.computed = false;
                     c.armed = false;
@@ -152,19 +218,12 @@ impl CimApp {
             };
             let Some(frame) = self.panes[src].media.resident(f) else {
                 self.request(src, f);
-                let waiting = self.panes[i]
-                    .compute
-                    .as_ref()
-                    .is_some_and(|c| c.surface.cells.is_none());
-                if waiting {
-                    self.set_surface_status(i, t!("surface.waiting").into_owned());
-                }
+                self.mark_surface_stale(i);
                 continue;
             };
             let opts = self.panes[i].compute.as_ref().unwrap().surface.opts;
-            let region = [0, 0, frame.size[0], frame.size[1]];
-            let factor = opts.grid.factor(region[2], region[3]);
-            let grid_key = hash_of(|h| (frame.uid(), region, factor, opts.cell as u8).hash(h));
+            let factor = opts.grid.factor(frame.size[0], frame.size[1]);
+            let grid_key = hash_of(|h| (frame.uid(), factor, opts.cell as u8).hash(h));
 
             // Level 2's inputs: the source's tone exactly as its 2D pane draws.
             let src_vis = self.visual(src);
@@ -189,19 +248,62 @@ impl CimApp {
 
             let c = self.panes[i].compute.as_mut().unwrap();
             let sv = &mut c.surface;
-            if sv.grid.as_ref().map(|g| g.0) != Some(grid_key) {
-                let g = crate::cpu::install(|| sf::build_grid(&frame, region, factor, opts.cell));
-                sv.grid = Some((grid_key, g));
+            let grid = sv
+                .grid
+                .as_ref()
+                .filter(|g| g.0 == grid_key)
+                .map(|g| g.1.clone());
+            if grid.is_some() && sv.cells.as_ref().map(|c| c.0) == Some(cells_key) {
+                sv.shown = Some(f);
+                sv.stale = false;
+                c.status.clear();
+                continue;
             }
-            if sv.cells.as_ref().map(|c| c.0) != Some(cells_key) {
-                let g = &sv.grid.as_ref().unwrap().1;
-                let cells =
-                    sf::tone_cells(g, curve, palette.map(|p| p.table()), extent, opts.centred);
-                sv.cells = Some((cells_key, cells));
+            // One build per pane at a time: the newest frame's is asked for
+            // once the one on its way lands.
+            if !self.work.surface.in_flight(id) {
+                self.work.surface.request(
+                    id,
+                    SurfaceJob {
+                        frame,
+                        f,
+                        factor,
+                        cell: opts.cell,
+                        grid_key,
+                        grid,
+                        cells_key,
+                        curve,
+                        palette: palette.map(|p| Box::new(*p.table())),
+                        extent,
+                        centred: opts.centred,
+                    },
+                );
             }
-            sv.shown = Some(f);
-            c.status.clear();
+            self.mark_surface_stale(i);
         }
+    }
+
+    /// Surface pane `idx` waits for its source frame or its build: flagged
+    /// for the windowless export, and a status while nothing is up yet.
+    fn mark_surface_stale(&mut self, idx: usize) {
+        let Some(c) = self.panes[idx].compute.as_mut() else {
+            return;
+        };
+        c.surface.stale = true;
+        if c.surface.cells.is_none() {
+            c.status = t!("surface.waiting").into_owned();
+        }
+    }
+
+    /// Every computed Surface pane shows what its source shows (the windowless
+    /// export waits for it).
+    pub(super) fn surfaces_settled(&self) -> bool {
+        self.panes.iter().all(|p| {
+            p.compute.as_ref().is_none_or(|c| {
+                !(c.kind.is_surface() && c.armed && c.computed)
+                    || (c.surface.cells.is_some() && !c.surface.stale)
+            })
+        })
     }
 
     /// The source pixel under screen `pos` on Surface pane `idx` — the probe,

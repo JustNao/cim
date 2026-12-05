@@ -702,12 +702,16 @@ fn mesh_cache(
     key: u64,
 ) -> MeshCache {
     let proj = sf::Projector::new(cam, plot, geom.size, centred);
-    let projected = sf::project_grid(geom, cells, &proj, cam.az);
-    let mesh = if stride == 0 {
-        egui::Mesh::default()
-    } else {
-        sf::build_mesh(geom, cells, &projected, &proj, stride)
-    };
+    // Both run row-parallel on the CPU pool.
+    let (projected, mesh) = crate::cpu::install(|| {
+        let projected = sf::project_grid(geom, cells, &proj, cam.az);
+        let mesh = if stride == 0 {
+            egui::Mesh::default()
+        } else {
+            sf::build_mesh(geom, cells, &projected, &proj, stride)
+        };
+        (projected, mesh)
+    });
     MeshCache {
         key,
         mesh: Arc::new(mesh),

@@ -740,17 +740,17 @@ pub struct Projected {
 /// Project every grid point.
 pub fn project_grid(geom: &Geom, cells: &Cells, proj: &Projector, az: f32) -> Projected {
     let [gw, gh] = geom.dims;
-    let mut pts = Vec::with_capacity(gw * gh);
-    for gy in 0..gh {
-        for gx in 0..gw {
-            let h = cells.h[gy * gw + gx];
-            if h.is_finite() {
-                let [x, y] = geom.world(gx as f32, gy as f32);
-                pts.push(proj.project(x, y, h * proj.zw));
-            } else {
-                pts.push(Pos2::new(f32::NAN, f32::NAN));
+    let mut pts = vec![Pos2::new(f32::NAN, f32::NAN); gw * gh];
+    if gw > 0 {
+        pts.par_chunks_mut(gw).enumerate().for_each(|(gy, row)| {
+            for (gx, p) in row.iter_mut().enumerate() {
+                let h = cells.h[gy * gw + gx];
+                if h.is_finite() {
+                    let [x, y] = geom.world(gx as f32, gy as f32);
+                    *p = proj.project(x, y, h * proj.zw);
+                }
             }
-        }
+        });
     }
     Projected {
         dims: geom.dims,
@@ -799,9 +799,8 @@ pub fn build_mesh(
     stride: usize,
 ) -> Mesh {
     let [gw, gh] = geom.dims;
-    let mut mesh = Mesh::default();
     if gw < 2 || gh < 2 {
-        return mesh;
+        return Mesh::default();
     }
     let at = |gx: usize, gy: usize| gy * gw + gx;
     let pt = |gx: usize, gy: usize| projected.pts[at(gx, gy)];
@@ -812,44 +811,59 @@ pub fn build_mesh(
     let eye = proj.toward_viewer();
     let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let (cols, rows) = (xs.len() - 1, ys.len() - 1);
-    mesh.reserve_vertices(cols * rows * 4);
-    mesh.reserve_triangles(cols * rows * 2);
-    for (cx, cy) in cell_order(cols, rows, projected.az) {
-        let (x0, x1, y0, y1) = (xs[cx], xs[cx + 1], ys[cy], ys[cy + 1]);
-        if !(ok(x0, y0) && ok(x1, y0) && ok(x1, y1) && ok(x0, y1)) {
-            continue; // a hole: not drawn
+    // Rows are the outer loop of the painter's order, so each row is built on
+    // its own (in parallel) and the rows appended in that order.
+    let (xa, ya) = far_first(projected.az);
+    let row_order: Vec<usize> = run(rows, ya).collect();
+    let row_mesh = |cy: usize| {
+        let mut mesh = Mesh::default();
+        mesh.reserve_vertices(cols * 4);
+        mesh.reserve_triangles(cols * 2);
+        for cx in run(cols, xa) {
+            let (x0, x1, y0, y1) = (xs[cx], xs[cx + 1], ys[cy], ys[cy + 1]);
+            if !(ok(x0, y0) && ok(x1, y0) && ok(x1, y1) && ok(x0, y1)) {
+                continue; // a hole: not drawn
+            }
+            let p = [pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)];
+            // Lambert on the cell's normal (from its diagonals), turned to the
+            // side the viewer sees — the underside, from below.
+            let w = |gx: usize, gy: usize| {
+                let [x, y] = geom.world(gx as f32, gy as f32);
+                [x, y, cells.h[at(gx, gy)] * proj.zw]
+            };
+            let (a, b, c, d) = (w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1));
+            let d1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let d2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+            let mut n = [
+                d1[1] * d2[2] - d1[2] * d2[1],
+                d1[2] * d2[0] - d1[0] * d2[2],
+                d1[0] * d2[1] - d1[1] * d2[0],
+            ];
+            if dot3(n, eye) < 0.0 {
+                n = [-n[0], -n[1], -n[2]];
+            }
+            let len = dot3(n, n).sqrt();
+            let dot = if len > 0.0 {
+                dot3(n, light) / len
+            } else {
+                light[2]
+            };
+            let s = 0.4 + 0.6 * dot.max(0.0);
+            let col = |gx, gy| shade(cells.base[at(gx, gy)], s);
+            quad(
+                &mut mesh,
+                p,
+                [col(x0, y0), col(x1, y0), col(x1, y1), col(x0, y1)],
+            );
         }
-        let p = [pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)];
-        // Lambert on the cell's normal (from its diagonals), turned to the
-        // side the viewer sees — the underside, from below.
-        let w = |gx: usize, gy: usize| {
-            let [x, y] = geom.world(gx as f32, gy as f32);
-            [x, y, cells.h[at(gx, gy)] * proj.zw]
-        };
-        let (a, b, c, d) = (w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1));
-        let d1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let d2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
-        let mut n = [
-            d1[1] * d2[2] - d1[2] * d2[1],
-            d1[2] * d2[0] - d1[0] * d2[2],
-            d1[0] * d2[1] - d1[1] * d2[0],
-        ];
-        if dot3(n, eye) < 0.0 {
-            n = [-n[0], -n[1], -n[2]];
-        }
-        let len = dot3(n, n).sqrt();
-        let dot = if len > 0.0 {
-            dot3(n, light) / len
-        } else {
-            light[2]
-        };
-        let s = 0.4 + 0.6 * dot.max(0.0);
-        let col = |gx, gy| shade(cells.base[at(gx, gy)], s);
-        quad(
-            &mut mesh,
-            p,
-            [col(x0, y0), col(x1, y0), col(x1, y1), col(x0, y1)],
-        );
+        mesh
+    };
+    let parts: Vec<Mesh> = row_order.into_par_iter().map(row_mesh).collect();
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices(parts.iter().map(|m| m.vertices.len()).sum());
+    mesh.reserve_triangles(parts.iter().map(|m| m.indices.len() / 3).sum());
+    for part in parts {
+        mesh.append(part);
     }
     mesh
 }

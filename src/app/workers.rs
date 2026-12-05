@@ -44,6 +44,9 @@ pub(super) struct Workers {
     /// per-pane renderer's results gate the lock-step commit.
     pub thumbs: crate::thumbs::ThumbPool,
     pub thumb_cache: crate::thumbs::ThumbCache,
+    /// Surface grids and cells (cache levels 1–2), built off the UI thread.
+    pub surface:
+        crate::worker::KeyedWorker<super::surface::SurfaceJob, super::surface::SurfaceBuilt>,
 }
 
 impl Workers {
@@ -62,6 +65,7 @@ impl Workers {
             dai: crate::dai::loader(ctx.clone()),
             thumbs: crate::thumbs::ThumbPool::new(ctx.clone()),
             thumb_cache: crate::thumbs::ThumbCache::default(),
+            surface: crate::worker::KeyedWorker::new(ctx.clone(), super::surface::build_surface),
         }
     }
 
@@ -93,6 +97,7 @@ impl Workers {
         self.scanner.cancel(id);
         self.watcher.cancel(id);
         self.dai.cancel(id);
+        self.surface.cancel(id);
     }
 
     /// Forget every render queued, in flight or waiting to upload: their

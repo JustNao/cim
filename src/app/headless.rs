@@ -214,6 +214,8 @@ impl CimApp {
         self.pending_seek.is_none()
             && !self.work.busy()
             && self.pending_recompute.is_none()
+            && self.work.surface.idle()
+            && self.surfaces_settled()
             // The DAI rotation is part of the view being exported.
             && self.panes.iter().all(|p| !self.work.dai.in_flight(p.id))
             && (0..self.panes.len()).all(|i| !self.catching_up(i))

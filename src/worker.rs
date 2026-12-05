@@ -56,6 +56,11 @@ impl<J: Send + 'static, T: Send + 'static> KeyedWorker<J, T> {
         self.latest.contains_key(&id)
     }
 
+    /// Whether no request is awaiting its answer.
+    pub fn idle(&self) -> bool {
+        self.latest.is_empty()
+    }
+
     /// Stop waiting for pane `id`'s request: its answer, when it comes, is
     /// dropped (the pane closed, or what it would measure is already stale).
     pub fn cancel(&mut self, id: u64) {
