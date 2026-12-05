@@ -435,8 +435,9 @@ impl CimApp {
         }
 
         // Right-drag statistics region (selection + outline + stats panel) — not
-        // while a crop selection owns the right button.
-        if !self.export.selecting {
+        // while a crop selection owns the right button, nor on a Compute pane
+        // still showing its form (its image is only a placeholder).
+        if !self.export.selecting && !self.shows_compute_form(idx) {
             self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, resp.hovered());
             self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, resp.hovered());
         }

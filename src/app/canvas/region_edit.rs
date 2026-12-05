@@ -96,7 +96,8 @@ impl CimApp {
         self.region_handles(ui, t, idx, coord, clip, full);
         let here = t != EditTarget::Stats
             || idx == self.current
-            || !self.displayed_indices().contains(&self.current);
+            || !self.displayed_indices().contains(&self.current)
+            || self.shows_compute_form(self.current);
         if here && !self.edit_state(t).box_drawn {
             self.edit_state(t).box_drawn = true;
             self.region_size_box(ui, t, idx, clip, full);
@@ -305,13 +306,24 @@ impl CimApp {
             .show(&mut child, |ui| {
                 ui.horizontal(|ui| {
                     let hover = t!("export.region_size_hover");
+                    // Only an edit is clamped: on a pane whose image is
+                    // smaller than the region, clamping the value shown would
+                    // read as an edit and commit the region shrunk to fit.
                     changed |= ui
-                        .add(egui::DragValue::new(&mut w).range(1..=max_w))
+                        .add(
+                            egui::DragValue::new(&mut w)
+                                .range(1..=max_w)
+                                .clamp_existing_to_range(false),
+                        )
                         .on_hover_text(hover.as_ref())
                         .changed();
                     ui.label("\u{d7}");
                     changed |= ui
-                        .add(egui::DragValue::new(&mut h).range(1..=max_h))
+                        .add(
+                            egui::DragValue::new(&mut h)
+                                .range(1..=max_h)
+                                .clamp_existing_to_range(false),
+                        )
                         .on_hover_text(hover.as_ref())
                         .changed();
                     ui.label("px");

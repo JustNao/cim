@@ -602,6 +602,62 @@ mod tests {
         assert!(!app.is_surface(0));
     }
 
+    /// Adding a Compute pane keeps the stats region as it was. The new pane
+    /// is current, and the region's size box (drawn on the current pane)
+    /// used to clamp the size to its 64×64 placeholder and commit a 1×1 px
+    /// region there; a pane showing its form now draws no region at all.
+    #[test]
+    fn adding_a_compute_pane_keeps_the_stats_region() {
+        let pngs = testutil::write_png_run(&testutil::fixture_dir("region_compute"), 1, 160, 120);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let region = Rect::from_min_max(Pos2::new(70.0, 80.0), Pos2::new(150.0, 110.0));
+        app.set_stats_region(Some(region));
+        screen.pass(&mut app, |_, _| {});
+        app.add_compute_pane();
+        assert_eq!(app.current, 1);
+        assert!(app.shows_compute_form(1));
+        for _ in 0..4 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert_eq!(app.stats_region, Some(region));
+    }
+
+    /// The region's size box on a current pane whose image is smaller than
+    /// the region shows its size without shrinking it to fit that image.
+    #[test]
+    fn a_smaller_current_image_does_not_shrink_the_stats_region() {
+        let big = testutil::write_png_run(&testutil::fixture_dir("region_big"), 1, 160, 120);
+        let small = testutil::write_png_run(&testutil::fixture_dir("region_small"), 1, 32, 24);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![
+            cli::Input::Single(big[0].clone()),
+            cli::Input::Single(small[0].clone()),
+        ];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let region = Rect::from_min_max(Pos2::new(20.0, 10.0), Pos2::new(150.0, 110.0));
+        app.set_stats_region(Some(region));
+        app.current = 1;
+        for _ in 0..4 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert_eq!(app.stats_region, Some(region));
+    }
+
     /// In a packed grid an image smaller than its slot (a shorter one beside
     /// a taller) is centred in it: the background is balanced above and below,
     /// not all on one side.

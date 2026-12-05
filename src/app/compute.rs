@@ -115,6 +115,16 @@ impl CimApp {
         Some(format!("compute:{}:{}", c.kind.token(), srcs))
     }
 
+    /// Whether pane `idx` is a Compute pane still showing its form (not yet
+    /// computed): its image is only a placeholder, so no region or line is
+    /// drawn or edited on it.
+    pub(super) fn shows_compute_form(&self, idx: usize) -> bool {
+        self.panes
+            .get(idx)
+            .and_then(|p| p.compute.as_ref())
+            .is_some_and(|c| !c.computed)
+    }
+
     /// Add a new, *unconfigured* Compute pane (from the toolbar "Compute"
     /// button). It shows the in-pane config form (mode + source pickers + a
     /// Compute button); the result appears once that button computes it.
