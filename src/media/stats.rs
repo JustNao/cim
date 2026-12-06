@@ -274,11 +274,17 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
 }
 
 /// One frame of a generated sequence ([`Reduce::is_generated`]): `a ± b` for
-/// the binary ops (`b` required), the spectrum of `a` for FFT. `None` when the
-/// inputs don't combine (see [`combine_frames`]) or `kind` generates nothing.
-pub fn generate_frame(kind: Reduce, a: &FrameData, b: Option<&FrameData>) -> Option<FrameData> {
+/// the binary ops (`b` required), the spectrum of `a` for FFT, shown as `fft`
+/// says (ignored by the other ops). `None` when the inputs don't combine (see
+/// [`combine_frames`]) or `kind` generates nothing.
+pub fn generate_frame(
+    kind: Reduce,
+    fft: crate::fft::FftView,
+    a: &FrameData,
+    b: Option<&FrameData>,
+) -> Option<FrameData> {
     match kind {
-        Reduce::Fft => Some(crate::fft::fft_frame(a)),
+        Reduce::Fft => Some(crate::fft::fft_frame(a, fft)),
         k if k.is_binary() => combine_frames(a, b?, k),
         _ => None,
     }

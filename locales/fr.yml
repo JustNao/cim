@@ -344,6 +344,12 @@ compute.reduce_add: Addition
 compute.reduce_sub: Soustraction
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
+compute.fft_mag: Module
+compute.fft_mag_hint: "Le log du module du spectre, log10(1 + |F|)"
+compute.fft_phase: Phase
+compute.fft_phase_hint: "La phase du spectre, arg F, en radians (−π à π)"
+compute.fft_domain: Domaine
+compute.fft_domain_hint: "Coloration de domaine : la teinte est la phase, la luminosité le log du module"
 compute.computing: Calcul en cours…
 surface.frame: image
 surface.grid: Grille

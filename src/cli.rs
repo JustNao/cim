@@ -64,6 +64,10 @@ pub enum Input {
         /// A Surface pane's options, from the token's `:<opts>` tail; `None`
         /// for the other operations.
         surface: Option<crate::surface::SurfaceOpts>,
+        /// An FFT pane's view, from the token's `:<view>` tail
+        /// (`crate::fft::FftView::token`); the default when absent and for the
+        /// other operations.
+        fft: crate::fft::FftView,
     },
 }
 
@@ -1031,7 +1035,8 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
 /// Indices are 0-based over the pane list and resolved to panes once they all
 /// exist. A trailing `:auto` from an older view command is accepted and ignored
 /// — Compute panes now always refresh automatically. `surface` takes one source
-/// and an optional `:<opts>` tail (`crate::surface::SurfaceOpts::token`).
+/// and an optional `:<opts>` tail (`crate::surface::SurfaceOpts::token`); `fft`
+/// an optional `:<view>` tail (`mag`/`phase`/`domain`, `crate::fft::FftView`).
 fn parse_compute_token(arg: &str) -> Option<Input> {
     let rest = arg.strip_prefix("compute:")?;
     let mut segs = rest.split(':');
@@ -1046,11 +1051,19 @@ fn parse_compute_token(arg: &str) -> Option<Input> {
     let surface = kind
         .is_surface()
         .then(|| crate::surface::SurfaceOpts::parse(segs.next().unwrap_or("")));
+    let fft = match kind {
+        crate::media::Reduce::Fft => segs
+            .next()
+            .and_then(crate::fft::FftView::from_token)
+            .unwrap_or_default(),
+        _ => crate::fft::FftView::default(),
+    };
     Some(Input::Compute {
         kind,
         a,
         b,
         surface,
+        fft,
     })
 }
 
@@ -1599,6 +1612,7 @@ mod tests {
                 a: 0,
                 b: Some(1),
                 surface: None,
+                ..
             }
         ));
         assert!(matches!(
@@ -1608,6 +1622,7 @@ mod tests {
                 a: 0,
                 b: None,
                 surface: None,
+                ..
             }
         ));
         assert!(matches!(
@@ -1617,6 +1632,7 @@ mod tests {
                 a: 1,
                 b: Some(0),
                 surface: None,
+                ..
             }
         ));
         let (inputs, _) = run("a.tif compute:FFT:0");
@@ -1626,16 +1642,28 @@ mod tests {
                 kind: Reduce::Fft,
                 a: 0,
                 b: None,
-                surface: None
+                surface: None,
+                fft: crate::fft::FftView::Magnitude,
             }
         ));
+        // An FFT's view rides in a third segment; an unknown one is the default.
+        let (inputs, _) = run("a.tif compute:fft:0:phase compute:fft:0:domain compute:fft:0:nope");
+        let views: Vec<_> = inputs[1..]
+            .iter()
+            .map(|i| match i {
+                Input::Compute { fft, .. } => *fft,
+                _ => panic!("not a compute"),
+            })
+            .collect();
+        use crate::fft::FftView;
+        assert_eq!(views, [FftView::Phase, FftView::Domain, FftView::Magnitude]);
         // A Surface pane: one source, its options in a third segment.
         // `fr3` (a pinned frame, from before every surface followed playback)
         // is ignored.
         let (inputs, _) = run("a.tif compute:surface:0 compute:surface:0:max,g8,fr3");
         assert!(matches!(
             inputs[1],
-            Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some(o) }
+            Input::Compute { kind: Reduce::Surface, a: 0, b: None, surface: Some(o), .. }
                 if o == crate::surface::SurfaceOpts::default()
         ));
         match &inputs[2] {

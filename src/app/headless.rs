@@ -438,6 +438,7 @@ mod tests {
                 a: 0,
                 b: Some(1),
                 surface: None,
+                fft: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -476,6 +477,7 @@ mod tests {
                 a: 0,
                 b: None,
                 surface: None,
+                fft: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -498,7 +500,7 @@ mod tests {
         for k in 0..4 {
             let src = app.panes[0].media.resident(k).expect("source frame");
             let got = app.panes[1].media.resident(k).expect("fft frame");
-            let want = crate::fft::fft_frame(&src);
+            let want = crate::fft::fft_frame(&src, Default::default());
             assert_eq!((got.size, got.channels), ([12, 6], 1));
             let (crate::media::Samples::F32(g), crate::media::Samples::F32(w)) =
                 (&got.samples, &want.samples)
@@ -509,6 +511,39 @@ mod tests {
         }
         let token = app.compute_token(&app.panes[1]).expect("token");
         assert_eq!(token, "compute:fft:0");
+
+        // The Domain button: the sequence is rebuilt, each frame now the
+        // domain colouring (RGB), and the view rides in the token.
+        app.panes[1].compute.as_mut().unwrap().fft = crate::fft::FftView::Domain;
+        let from = Instant::now();
+        while app.panes[1]
+            .media
+            .resident(3)
+            .is_none_or(|f| f.channels != 3)
+            || app.panes[1].media.resident_count() < 4
+        {
+            assert!(
+                from.elapsed() < Duration::from_secs(10),
+                "the refill stalled"
+            );
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for k in 0..4 {
+            let src = app.panes[0].media.resident(k).expect("source frame");
+            let got = app.panes[1].media.resident(k).expect("fft frame");
+            let want = crate::fft::fft_frame(&src, crate::fft::FftView::Domain);
+            assert_eq!((got.size, got.channels), ([12, 6], 3));
+            let (crate::media::Samples::F32(g), crate::media::Samples::F32(w)) =
+                (&got.samples, &want.samples)
+            else {
+                panic!("an FFT frame is f32");
+            };
+            assert!(g.iter().zip(w).all(|(x, y)| x.to_bits() == y.to_bits()));
+        }
+        let token = app.compute_token(&app.panes[1]).expect("token");
+        assert_eq!(token, "compute:fft:0:domain");
+        assert!(app.panes[1].media.name().starts_with("FFT Domain"));
     }
 
     /// A reduction is computed on the Compute worker and lands later; a pane
@@ -527,12 +562,14 @@ mod tests {
                 a: 0,
                 b: None,
                 surface: None,
+                fft: Default::default(),
             },
             cli::Input::Compute {
                 kind: crate::media::Reduce::Fft,
                 a: 1,
                 b: None,
                 surface: None,
+                fft: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -563,7 +600,8 @@ mod tests {
                 .filter_map(|k| app.panes[0].media.resident(k))
                 .collect();
             let want = media::reduce_frames(&frames, crate::media::Reduce::Mean).unwrap();
-            f32s(&mean) == f32s(&want) && f32s(&spec) == f32s(&crate::fft::fft_frame(&mean))
+            f32s(&mean) == f32s(&want)
+                && f32s(&spec) == f32s(&crate::fft::fft_frame(&mean, Default::default()))
         };
         let from = Instant::now();
         while !settled(&app) {
@@ -606,6 +644,7 @@ mod tests {
                 a: 0,
                 b: None,
                 surface: Some(opts),
+                fft: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);

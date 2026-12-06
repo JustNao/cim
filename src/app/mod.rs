@@ -1031,6 +1031,8 @@ enum OpenItem {
         b: Option<usize>,
         /// A Surface pane's options (see `cli::Input::Compute`).
         surface: Option<crate::surface::SurfaceOpts>,
+        /// An FFT pane's view (see `cli::Input::Compute`).
+        fft: crate::fft::FftView,
     },
 }
 
@@ -1080,6 +1082,9 @@ struct Compute {
     /// Held by every Compute pane so the form keeps its Surface choices while
     /// the mode is switched back and forth; unused by the other operations.
     surface: Box<surface::SurfaceView>,
+    /// What an FFT pane shows of the spectrum (its three buttons); kept, like
+    /// `surface`, while the mode is switched back and forth.
+    fft: crate::fft::FftView,
 }
 
 /// How a pane's tone window is found (`CimApp::own_window`): one curve for

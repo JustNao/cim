@@ -1,5 +1,6 @@
 //! The in-pane Compute controls: the config form (mode + source pickers +
-//! Compute, plus the Surface options for that mode) while unconfigured, then just the status line over the result (a
+//! Compute, plus the Surface options for that mode) while unconfigured, then just the status line over the result
+//! (and, for an FFT, its Magnitude / Phase / Domain buttons) (a
 //! computed pane always refreshes itself when its inputs change, so there is
 //! no toggle). The compute engine itself is in app (recompute_pane).
 
@@ -23,19 +24,21 @@ impl CimApp {
         header_bottom: f32,
     ) {
         let pane_id = self.panes[idx].id;
-        let (mut kind, mut source_id, mut source_b, computed, status) = {
+        let (mut kind, mut source_id, mut source_b, mut fft, computed, status) = {
             let c = self.panes[idx].compute.as_ref().unwrap();
             (
                 c.kind,
                 c.source_id,
                 c.source_b,
+                c.fft,
                 c.computed,
                 c.status.clone(),
             )
         };
-        // A computed pane shows only its status line; with nothing to say there
-        // is no panel at all, so it doesn't sit over the result for nothing.
-        if computed && status.is_empty() {
+        // A computed pane shows only its status line (and an FFT its view
+        // buttons); with nothing to say there is no panel at all, so it
+        // doesn't sit over the result for nothing.
+        if computed && status.is_empty() && kind != Reduce::Fft {
             return;
         }
         // The source list depends on the mode (the reductions only take real
@@ -78,6 +81,9 @@ impl CimApp {
                         &mut source_id,
                         &mut source_b,
                     );
+                    if kind == Reduce::Fft {
+                        fft_view_buttons(ui, &mut fft);
+                    }
                     let ready = source_id.is_some()
                         && (!kind.is_binary() || source_b.is_some())
                         && !computing;
@@ -87,6 +93,10 @@ impl CimApp {
                     {
                         recompute = true;
                     }
+                } else if kind == Reduce::Fft {
+                    // Switching the view rebuilds the sequence: the pane's
+                    // input signature folds it in (`compute_sig`).
+                    fft_view_buttons(ui, &mut fft);
                 }
                 if !status.is_empty() {
                     ui.label(egui::RichText::new(&status).weak().small());
@@ -100,6 +110,7 @@ impl CimApp {
             c.kind = kind;
             c.source_id = source_id;
             c.source_b = source_b;
+            c.fft = fft;
             // Pressing Compute is what arms the pane's automatic refresh; from
             // here on it recomputes itself whenever its inputs change.
             c.armed |= recompute;
@@ -199,5 +210,25 @@ fn compute_config_rows(
         ui.painter().galley(pos, galley, color);
         pick(ui, "B ", "csrcb", source_b);
     }
+    changed
+}
+
+/// The FFT's three view buttons — Magnitude, Phase, Domain colouring — one
+/// lit at a time. Returns true when the view changed.
+fn fft_view_buttons(ui: &mut egui::Ui, view: &mut crate::fft::FftView) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        for v in crate::fft::FftView::ALL {
+            if ui
+                .selectable_label(*view == v, v.label())
+                .on_hover_text(v.hint())
+                .clicked()
+                && *view != v
+            {
+                *view = v;
+                changed = true;
+            }
+        }
+    });
     changed
 }

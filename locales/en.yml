@@ -334,6 +334,12 @@ compute.reduce_add: Add
 compute.reduce_sub: Subtract
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
+compute.fft_mag: Magnitude
+compute.fft_mag_hint: "The log-magnitude of the spectrum, log10(1 + |F|)"
+compute.fft_phase: Phase
+compute.fft_phase_hint: "The phase of the spectrum, arg F, in radians (−π to π)"
+compute.fft_domain: Domain
+compute.fft_domain_hint: "Domain colouring: the hue is the phase, the brightness the log-magnitude"
 compute.computing: Computing…
 surface.frame: frame
 surface.grid: Grid

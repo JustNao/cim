@@ -63,6 +63,7 @@ pub(super) enum ComputeJob {
     },
     Frame {
         kind: Reduce,
+        fft: crate::fft::FftView,
         a: Arc<media::FrameData>,
         b: Option<Arc<media::FrameData>>,
     },
@@ -93,8 +94,8 @@ pub(super) fn run_compute(job: ComputeJob) -> ComputeDone {
             name,
             status,
         },
-        ComputeJob::Frame { kind, a, b } => {
-            ComputeDone::Frame(media::generate_frame(kind, &a, b.as_deref()))
+        ComputeJob::Frame { kind, fft, a, b } => {
+            ComputeDone::Frame(media::generate_frame(kind, fft, &a, b.as_deref()))
         }
         ComputeJob::Surface(j) => ComputeDone::Surface(super::surface::build_surface(j)),
     })
@@ -192,6 +193,9 @@ impl CimApp {
                 return Some(format!("compute:surface:{srcs}:{opts}"));
             }
         }
+        if c.kind == Reduce::Fft && c.fft != crate::fft::FftView::default() {
+            return Some(format!("compute:fft:{srcs}:{}", c.fft.token()));
+        }
         Some(format!("compute:{}:{}", c.kind.token(), srcs))
     }
 
@@ -234,6 +238,7 @@ impl CimApp {
             fill_seen: None,
             status: String::new(),
             surface: Box::default(),
+            fft: Default::default(),
         });
         self.set_compute_tone_defaults(i);
         self.current = i;
@@ -264,6 +269,7 @@ impl CimApp {
             fill_seen: None,
             status: String::new(),
             surface: Box::default(),
+            fft: Default::default(),
         });
         self.set_compute_tone_defaults(i);
         i
@@ -326,6 +332,7 @@ impl CimApp {
     fn compute_binary(
         &self,
         kind: Reduce,
+        fft: crate::fft::FftView,
         a_id: Option<u64>,
         b_id: Option<u64>,
     ) -> Result<(media::Media, String), String> {
@@ -346,10 +353,12 @@ impl CimApp {
             );
             (name, Some(ib))
         } else {
-            (
-                format!("{} · {}", kind.label(), self.panes[ia].media.name()),
-                None,
-            )
+            // An FFT names its view: "FFT Phase · a.tif".
+            let label = match kind {
+                Reduce::Fft => format!("{} {}", kind.label(), fft.label()),
+                _ => kind.label(),
+            };
+            (format!("{} · {}", label, self.panes[ia].media.name()), None)
         };
         let len = self.binary_span(ia, ib);
         let media = media::Media::computed(name, self.panes[ia].media.size(), len);
@@ -468,7 +477,16 @@ impl CimApp {
             self.set_compute_status(i, t!("compute.err_shape_mismatch").into_owned());
             return false;
         }
-        let job = ComputeJob::Frame { kind, a: x, b: y };
+        let fft = self.panes[i]
+            .compute
+            .as_ref()
+            .map_or_else(Default::default, |c| c.fft);
+        let job = ComputeJob::Frame {
+            kind,
+            fft,
+            a: x,
+            b: y,
+        };
         if urgent {
             self.work.compute.request_urgent(key, job);
         } else {
@@ -695,7 +713,7 @@ impl CimApp {
         if !c.kind.is_binary() {
             c.source_b = None;
         }
-        let (kind, a, b) = (c.kind, c.source_id, c.source_b);
+        let (kind, fft, a, b) = (c.kind, c.fft, c.source_id, c.source_b);
         if kind.is_surface() {
             self.recompute_surface(idx);
             let sig = self.compute_sig(idx);
@@ -715,7 +733,7 @@ impl CimApp {
             self.work
                 .compute
                 .cancel_where(|&(p, k)| p == id && matches!(k, JobKey::Frame(_)));
-            match self.compute_binary(kind, a, b) {
+            match self.compute_binary(kind, fft, a, b) {
                 Ok((m, status)) => self.install_result(idx, m, status, true),
                 Err(msg) => self.set_compute_status(idx, msg),
             }
@@ -821,6 +839,10 @@ impl CimApp {
         };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         c.kind.token().hash(&mut h);
+        if c.kind == Reduce::Fft {
+            // A new view is a new sequence (`recompute_pane` rebuilds it).
+            c.fft.hash(&mut h);
+        }
         for id in [c.source_id, c.source_b] {
             id.hash(&mut h);
             let Some(p) = id.and_then(|id| self.pane_idx(id)).map(|i| &self.panes[i]) else {

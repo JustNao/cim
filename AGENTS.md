@@ -161,7 +161,8 @@ src/
   fft.rs         The FFT Compute mode's maths (§9 "FFT"), pure and unit-tested:
                  a forward DFT Plan (radix-2, Bluestein's chirp-z for any other
                  length; f64), the 2D transform (rows then columns, rayon) and
-                 fft_frame (centred log10(1+|F|) of the frame's intensity).
+                 fft_frame (centred spectrum of the frame's intensity, as
+                 an FftView: log10(1+|F|), arg F, or domain colouring).
   export.rs      Export engine: ExportPlan composition + ffmpeg Encoder.
   raster.rs      CPU rasteriser for tessellated egui output (ClippedPrimitives:
                  filled triangles, top-left rule, font-atlas texture, src-over
@@ -2363,13 +2364,21 @@ asked for.) `media::Reduce` modes:
   `media::generate_frame` → `crate::fft::fft_frame`: the frame's intensity (mean of
   R/G/B, the line profile's rule; a non-finite pixel counts as the mean of the finite
   ones), its unnormalised DFT in `f64` (radix-2 for power-of-two lengths, Bluestein's
-  chirp-z over a power-of-two convolution for any other — no FFT crate), shown as
-  **`log10(1 + |F|)`**, one `f32` channel at the source's size, **centred**
-  (`fftshift`: zero frequency at pixel `(w/2, h/2)`). No window is applied, so a frame
+  chirp-z over a power-of-two convolution for any other — no FFT crate), **centred**
+  (`fftshift`: zero frequency at pixel `(w/2, h/2)`), `f32` at the source's size, shown
+  as the pane's **view** (`crate::fft::FftView`, `Compute::fft`, picked with three
+  text buttons — Magnitude / Phase / Domain — in the form and, once computed, in the
+  pane's status panel): **Magnitude** `log10(1 + |F|)` and **Phase** `arg F` in
+  radians are one channel; **Domain** colouring is RGB, `log10(1 + |F|)` times the
+  phase's full-saturation hue (red at 0, green at 2π/3, blue at −2π/3), so the tone
+  window sets its brightness. The view is folded into `compute_sig`, so switching it
+  rebuilds the sequence; it is carried by `ComputeJob::Frame` and
+  `ExportSource::Computed` into `generate_frame`, and named in the result
+  (`FFT Phase · a.tif`). No window is applied, so a frame
   whose edges don't match shows the usual axis cross. Its frames are Compute-worker
   jobs like Add/Sub's (measured ~80 / ~135 ms each for 2048² / 2560×1706 in a dev
   build — the release one is faster). Sources: any pane that isn't a mask. View command
-  `compute:fft:<src>`. Export replays it per frame (`ExportSource::Computed` with no `b`).
+  `compute:fft:<src>[:phase|:domain]` (Magnitude, the default, left out). Export replays it per frame (`ExportSource::Computed` with no `b`).
   A `B` left over from the form is dropped when a one-source mode computes
   (`recompute_pane`).
 - **Surface** (`Reduce::is_surface`) — not an image at all: an interactive **3D height

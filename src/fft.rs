@@ -1,5 +1,6 @@
 //! The **FFT** Compute mode's maths (§9 "FFT"): the 2D discrete Fourier transform
-//! of one frame, shown as its centred log-magnitude spectrum. Pure and
+//! of one frame, shown as its centred log-magnitude spectrum, its phase, or
+//! both at once in domain colouring ([`FftView`]). Pure and
 //! unit-tested; the app drives it as a generated sequence like Add / Sub.
 //!
 //! No FFT crate: an iterative radix-2 transform for power-of-two lengths, and
@@ -204,16 +205,86 @@ fn dft2_transposed(mut data: Vec<C>, w: usize, h: usize) -> Vec<C> {
     t
 }
 
-/// The FFT result frame of `f`: `log10(1 + |F(u, v)|)` of the unnormalised 2D
-/// DFT of its intensity (a colour frame's mean of R, G, B — the line profile's
-/// rule), **centred** (zero frequency at pixel `(w/2, h/2)`, as `fftshift`
-/// places it), one `f32` channel, the frame's size. A non-finite pixel counts
-/// as the mean of the finite ones, so one NaN doesn't blank the spectrum.
-pub fn fft_frame(f: &FrameData) -> FrameData {
+/// What an FFT pane shows of the complex spectrum `F(u, v)`: picked with the
+/// pane's three buttons, round-tripped in the view command
+/// (`compute:fft:<src>:<view>`, the default left out).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum FftView {
+    /// `log10(1 + |F|)`, one channel.
+    #[default]
+    Magnitude,
+    /// `arg F` in radians, `(-π, π]`, one channel.
+    Phase,
+    /// **Domain colouring**, RGB: the hue is the phase (red at 0, through
+    /// yellow, green at ±2π/3 … cyan at π), the brightness the log-magnitude —
+    /// each channel is `log10(1 + |F|)` times the hue's full-saturation
+    /// colour, so the pane's tone window sets the brightness as it does for
+    /// the magnitude.
+    Domain,
+}
+
+impl FftView {
+    /// Every view, in button order.
+    pub const ALL: [FftView; 3] = [FftView::Magnitude, FftView::Phase, FftView::Domain];
+
+    /// The stable view-command token (never translated).
+    pub fn token(self) -> &'static str {
+        match self {
+            FftView::Magnitude => "mag",
+            FftView::Phase => "phase",
+            FftView::Domain => "domain",
+        }
+    }
+
+    /// Parse a [`Self::token`] (case-insensitive); `None` if unrecognised.
+    pub fn from_token(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "mag" | "magnitude" | "module" => Some(FftView::Magnitude),
+            "phase" => Some(FftView::Phase),
+            "domain" => Some(FftView::Domain),
+            _ => None,
+        }
+    }
+
+    /// The button label, in the current UI language.
+    pub fn label(self) -> String {
+        rust_i18n::t!(format!("compute.fft_{}", self.token())).into_owned()
+    }
+
+    /// The button's hover text, in the current UI language.
+    pub fn hint(self) -> String {
+        rust_i18n::t!(format!("compute.fft_{}_hint", self.token())).into_owned()
+    }
+}
+
+/// The full-saturation, full-value colour of hue `phase` (radians): red at 0,
+/// green at 2π/3, blue at −2π/3 — the HSV hexcone.
+fn hue_rgb(phase: f64) -> [f64; 3] {
+    let h = (phase / std::f64::consts::TAU).rem_euclid(1.0) * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    match h as u32 {
+        0 => [1.0, x, 0.0],
+        1 => [x, 1.0, 0.0],
+        2 => [0.0, 1.0, x],
+        3 => [0.0, x, 1.0],
+        4 => [x, 0.0, 1.0],
+        _ => [1.0, 0.0, x],
+    }
+}
+
+/// The FFT result frame of `f` under `view` (see [`FftView`]), of the
+/// unnormalised 2D DFT of its intensity (a colour frame's mean of R, G, B —
+/// the line profile's rule), **centred** (zero frequency at pixel `(w/2,
+/// h/2)`, as `fftshift` places it), `f32`, the frame's size: one channel for
+/// the magnitude and the phase, three for the domain colouring. A non-finite
+/// pixel counts as the mean of the finite ones, so one NaN doesn't blank the
+/// spectrum.
+pub fn fft_frame(f: &FrameData, view: FftView) -> FrameData {
     let [w, h] = f.size;
     let n = w * h;
+    let channels = if view == FftView::Domain { 3 } else { 1 };
     if n == 0 {
-        return FrameData::new(f.size, 1, Samples::F32(Vec::new()));
+        return FrameData::new(f.size, channels, Samples::F32(Vec::new()));
     }
     let mut vals: Vec<f64> = (0..n)
         .into_par_iter()
@@ -232,17 +303,38 @@ pub fn fft_frame(f: &FrameData) -> FrameData {
     let data: Vec<C> = vals.into_iter().map(|v| C::new(v, 0.0)).collect();
     let t = dft2_transposed(data, w, h);
     let (hw, hh) = (w / 2, h / 2);
-    let out: Vec<f32> = (0..n)
-        .into_par_iter()
-        .map(|i| {
-            let (x, y) = (i % w, i / w);
-            // Undo the shift: output pixel (x, y) shows frequency (u, v).
-            let u = (x + w - hw) % w;
-            let v = (y + h - hh) % h;
-            (1.0 + t[u * h + v].norm()).log10() as f32
-        })
-        .collect();
-    FrameData::new(f.size, 1, Samples::F32(out))
+    // Output pixel `i` shows frequency (u, v): the shift undone.
+    let at = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        let u = (x + w - hw) % w;
+        let v = (y + h - hh) % h;
+        t[u * h + v]
+    };
+    let out: Vec<f32> = match view {
+        FftView::Magnitude => (0..n)
+            .into_par_iter()
+            .map(|i| (1.0 + at(i).norm()).log10() as f32)
+            .collect(),
+        FftView::Phase => (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let c = at(i);
+                c.im.atan2(c.re) as f32
+            })
+            .collect(),
+        FftView::Domain => {
+            let mut out = vec![0f32; n * 3];
+            out.par_chunks_mut(3).enumerate().for_each(|(i, px)| {
+                let c = at(i);
+                let l = (1.0 + c.norm()).log10();
+                for (o, k) in px.iter_mut().zip(hue_rgb(c.im.atan2(c.re))) {
+                    *o = (l * k) as f32;
+                }
+            });
+            out
+        }
+    };
+    FrameData::new(f.size, channels, Samples::F32(out))
 }
 
 #[cfg(test)]
@@ -299,7 +391,7 @@ mod tests {
             })
             .collect();
         let f = FrameData::new([w, h], 1, Samples::F32(px));
-        let s = fft_frame(&f);
+        let s = fft_frame(&f, FftView::Magnitude);
         assert_eq!((s.size, s.channels), ([w, h], 1));
         let at = |x: usize, y: usize| vals(&s)[y * w + x];
         let n = (w * h) as f32;
@@ -314,10 +406,60 @@ mod tests {
     #[test]
     fn non_finite_pixels_take_the_mean() {
         let f = FrameData::new([4, 1], 1, Samples::F32(vec![2.0, f32::NAN, 2.0, 2.0]));
-        let s = fft_frame(&f);
+        let s = fft_frame(&f, FftView::Magnitude);
         // A constant 2 → only DC (8), at x = 2.
         let v = vals(&s);
         assert!((v[2] - 9f32.log10()).abs() < 1e-5);
         assert!(v[0] < 1e-5 && v[1] < 1e-5 && v[3] < 1e-5);
+    }
+
+    #[test]
+    fn phase_and_domain_views() {
+        // A shifted cosine: cos(2π·3x/w − φ) has its +3 peak at phase −φ and
+        // its −3 peak at +φ.
+        let (w, h) = (16usize, 4usize);
+        let phi = 0.7f64;
+        let px: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let x = (i % w) as f64;
+                (2.0 * std::f64::consts::PI * 3.0 * x / w as f64 - phi).cos() as f32
+            })
+            .collect();
+        let f = FrameData::new([w, h], 1, Samples::F32(px));
+        let p = fft_frame(&f, FftView::Phase);
+        assert_eq!(p.channels, 1);
+        let at = |x: usize, y: usize| vals(&p)[y * w + x];
+        assert!((at(8 + 3, 2) as f64 + phi).abs() < 1e-4, "{}", at(11, 2));
+        assert!((at(8 - 3, 2) as f64 - phi).abs() < 1e-4, "{}", at(5, 2));
+
+        let d = fft_frame(&f, FftView::Domain);
+        assert_eq!((d.size, d.channels), ([w, h], 3));
+        let mag = fft_frame(&f, FftView::Magnitude);
+        let i = 2 * w + 11;
+        let rgb = &vals(&d)[i * 3..i * 3 + 3];
+        let want = hue_rgb(-phi).map(|k| (k * vals(&mag)[i] as f64) as f32);
+        for (a, b) in rgb.iter().zip(want) {
+            assert!((a - b).abs() < 1e-4, "{rgb:?} vs {want:?}");
+        }
+        // The brightest channel carries the magnitude.
+        assert!((rgb.iter().cloned().fold(0f32, f32::max) - vals(&mag)[i]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hue_wheel_primaries() {
+        let tau = std::f64::consts::TAU;
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        assert!(close(hue_rgb(0.0), [1.0, 0.0, 0.0]));
+        assert!(close(hue_rgb(tau / 3.0), [0.0, 1.0, 0.0]));
+        assert!(close(hue_rgb(-tau / 3.0), [0.0, 0.0, 1.0]));
+        assert!(close(hue_rgb(std::f64::consts::PI), [0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn view_tokens_round_trip() {
+        for v in FftView::ALL {
+            assert_eq!(FftView::from_token(v.token()), Some(v));
+        }
+        assert_eq!(FftView::from_token("x"), None);
     }
 }

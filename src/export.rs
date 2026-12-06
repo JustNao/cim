@@ -128,6 +128,8 @@ pub enum ExportSource {
     /// the view exactly.
     Computed {
         kind: crate::media::Reduce,
+        /// What an FFT shows (`Magnitude` for the other ops).
+        fft: crate::fft::FftView,
         a: Box<SourceInput>,
         b: Option<Box<SourceInput>>,
     },
@@ -337,13 +339,13 @@ fn decode_source(
         }
         // `idx` is the timeline position here (a Compute pane is set up to pass
         // `t` straight through); each input maps it to its own frame.
-        ExportSource::Computed { kind, a, b } => {
+        ExportSource::Computed { kind, fft, a, b } => {
             let fa = a.frame_at(idx)?;
             let fb = match b {
                 Some(b) => Some(b.frame_at(idx)?),
                 None => None,
             };
-            crate::media::generate_frame(*kind, &fa, fb.as_deref()).map(Arc::new)
+            crate::media::generate_frame(*kind, *fft, &fa, fb.as_deref()).map(Arc::new)
         }
         // `idx` is the timeline position, as for `Computed`.
         ExportSource::Surface { input, draw } => {
@@ -2364,6 +2366,7 @@ mod tests {
 
         let make_source = || ExportSource::Computed {
             kind: crate::media::Reduce::Sub,
+            fft: Default::default(),
             a: Box::new(SourceInput::new(
                 ExportSource::Seq {
                     path: seq.clone(),
@@ -2400,8 +2403,13 @@ mod tests {
             assert_eq!(buf.len(), 8 * 4 * 4);
             // Ground truth: this page minus the still, rendered the same way.
             let page = Arc::new(reader.decode(t).expect("decode").expect("page"));
-            let want = crate::media::generate_frame(crate::media::Reduce::Sub, &page, Some(&still))
-                .expect("combine");
+            let want = crate::media::generate_frame(
+                crate::media::Reduce::Sub,
+                Default::default(),
+                &page,
+                Some(&still),
+            )
+            .expect("combine");
             let rgba = want.render_rgba(false); // full range, matching `clip: None`
             for i in 0..8 * 4 {
                 assert_eq!(
