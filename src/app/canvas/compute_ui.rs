@@ -1,6 +1,7 @@
 //! The in-pane Compute controls: the config form (mode + source pickers +
-//! Compute, plus the Surface options for that mode) while unconfigured, then just the status line over the result
-//! (and, for an FFT, its Magnitude / Phase / Domain buttons) (a
+//! Compute) while unconfigured, then just the status line over the result
+//! (an FFT's Magnitude / Phase / Domain buttons are a bottom-left HUD, like
+//! the Surface's: `draw_fft_hud`) (a
 //! computed pane always refreshes itself when its inputs change, so there is
 //! no toggle). The compute engine itself is in app (recompute_pane).
 
@@ -24,21 +25,19 @@ impl CimApp {
         header_bottom: f32,
     ) {
         let pane_id = self.panes[idx].id;
-        let (mut kind, mut source_id, mut source_b, mut fft, computed, status) = {
+        let (mut kind, mut source_id, mut source_b, computed, status) = {
             let c = self.panes[idx].compute.as_ref().unwrap();
             (
                 c.kind,
                 c.source_id,
                 c.source_b,
-                c.fft,
                 c.computed,
                 c.status.clone(),
             )
         };
-        // A computed pane shows only its status line (and an FFT its view
-        // buttons); with nothing to say there is no panel at all, so it
-        // doesn't sit over the result for nothing.
-        if computed && status.is_empty() && kind != Reduce::Fft {
+        // A computed pane shows only its status line; with nothing to say there
+        // is no panel at all, so it doesn't sit over the result for nothing.
+        if computed && status.is_empty() {
             return;
         }
         // The source list depends on the mode (the reductions only take real
@@ -81,9 +80,6 @@ impl CimApp {
                         &mut source_id,
                         &mut source_b,
                     );
-                    if kind == Reduce::Fft {
-                        fft_view_buttons(ui, &mut fft);
-                    }
                     let ready = source_id.is_some()
                         && (!kind.is_binary() || source_b.is_some())
                         && !computing;
@@ -93,10 +89,6 @@ impl CimApp {
                     {
                         recompute = true;
                     }
-                } else if kind == Reduce::Fft {
-                    // Switching the view rebuilds the sequence: the pane's
-                    // input signature folds it in (`compute_sig`).
-                    fft_view_buttons(ui, &mut fft);
                 }
                 if !status.is_empty() {
                     ui.label(egui::RichText::new(&status).weak().small());
@@ -110,7 +102,6 @@ impl CimApp {
             c.kind = kind;
             c.source_id = source_id;
             c.source_b = source_b;
-            c.fft = fft;
             // Pressing Compute is what arms the pane's automatic refresh; from
             // here on it recomputes itself whenever its inputs change.
             c.armed |= recompute;
@@ -213,22 +204,44 @@ fn compute_config_rows(
     changed
 }
 
-/// The FFT's three view buttons — Magnitude, Phase, Domain colouring — one
-/// lit at a time. Returns true when the view changed.
-fn fft_view_buttons(ui: &mut egui::Ui, view: &mut crate::fft::FftView) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        for v in crate::fft::FftView::ALL {
-            if ui
-                .selectable_label(*view == v, v.label())
-                .on_hover_text(v.hint())
-                .clicked()
-                && *view != v
-            {
-                *view = v;
-                changed = true;
-            }
+impl CimApp {
+    /// A computed FFT pane's view buttons — Magnitude, Phase, Domain
+    /// colouring, one lit at a time — as a HUD at the bottom left of `cell`,
+    /// over `footer_top`: the Surface HUD's place and look. Switching the view
+    /// rebuilds the sequence (`compute_sig` folds it in).
+    pub(super) fn draw_fft_hud(
+        &mut self,
+        ctx: &egui::Context,
+        idx: usize,
+        cell: Rect,
+        footer_top: f32,
+    ) {
+        let Some(c) = self.panes[idx].compute.as_ref() else {
+            return;
+        };
+        if c.kind != Reduce::Fft || !c.computed {
+            return;
         }
-    });
-    changed
+        let mut view = c.fft;
+        egui::Area::new(Id::unique(("fft_hud", self.panes[idx].id)))
+            .fade_in(false)
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(cell.left() + 10.0, footer_top - 6.0))
+            .constrain_to(cell)
+            .show(ctx, |ui| {
+                super::surface_ui::hud_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for v in crate::fft::FftView::ALL {
+                            ui.selectable_value(&mut view, v, v.label())
+                                .on_hover_text(v.hint());
+                        }
+                    });
+                });
+            });
+        if let Some(c) = self.panes[idx].compute.as_mut() {
+            c.fft = view;
+        }
+    }
 }

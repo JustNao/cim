@@ -2367,8 +2367,9 @@ asked for.) `media::Reduce` modes:
   chirp-z over a power-of-two convolution for any other — no FFT crate), **centred**
   (`fftshift`: zero frequency at pixel `(w/2, h/2)`), `f32` at the source's size, shown
   as the pane's **view** (`crate::fft::FftView`, `Compute::fft`, picked with three
-  text buttons — Magnitude / Phase / Domain — in the form and, once computed, in the
-  pane's status panel): **Magnitude** `log10(1 + |F|)` and **Phase** `arg F` in
+  text buttons — Magnitude / Phase / Domain — in a bottom-left HUD once computed, the
+  Surface HUD's place and frame (`surface_ui::hud_frame`, `draw_fft_hud`); the form
+  offers no options): **Magnitude** `log10(1 + |F|)` and **Phase** `arg F` in
   radians are one channel; **Domain** colouring is RGB, `log10(1 + |F|)` times the
   phase's full-saturation hue (red at 0, green at 2π/3, blue at −2π/3), so the tone
   window sets its brightness. The view is folded into `compute_sig`, so switching it

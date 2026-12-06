@@ -452,6 +452,7 @@ impl CimApp {
             // top-row header is pushed down by the toolbar inset, so the height
             // alone would leave the panel under it.
             self.draw_compute_ui(ctx, idx, img_area, header_strip.bottom() - cell.top());
+            self.draw_fft_hud(ctx, idx, cell, footer_strip.top());
         }
 
         // The header and footer bars, floating over the image's top/bottom

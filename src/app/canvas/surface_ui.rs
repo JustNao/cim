@@ -566,6 +566,15 @@ fn orbit_indicator(
     );
 }
 
+/// The frame of a pane's bottom-left HUD (the Surface's, the FFT's views).
+pub(super) fn hud_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(Color32::from_rgba_unmultiplied(20, 20, 20, 224))
+        .stroke(Stroke::new(1.0, Color32::from_gray(0x3a)))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(8, 5))
+}
+
 /// The floating HUD (bottom-left): the Z slider and readout, the grid factor,
 /// the cell value (`Mean | Max | Min`), *Centre on mean* and Reset — just
 /// Reset in a narrow pane. Returns whether the grid or cells changed (the
@@ -590,71 +599,66 @@ fn hud(
         .fixed_pos(pos)
         .constrain_to(cell)
         .show(ctx, |ui| {
-            egui::Frame::NONE
-                .fill(Color32::from_rgba_unmultiplied(20, 20, 20, 224))
-                .stroke(Stroke::new(1.0, Color32::from_gray(0x3a)))
-                .corner_radius(4.0)
-                .inner_margin(egui::Margin::symmetric(8, 5))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let sep = |ui: &mut egui::Ui| {
-                            ui.add_space(2.0);
-                            ui.separator();
-                            ui.add_space(2.0);
-                        };
-                        if !narrow {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label("Z");
-                            ui.spacing_mut().slider_width = 90.0;
-                            ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
-                            ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
-                            sep(ui);
-                            ui.label(t!("surface.grid"));
-                            // A slider over the powers of two, 1/1 → 1/32: the
-                            // grid shown (Auto's too) until it is moved. Steps
-                            // finer than the frame allows are cut off.
-                            if let Some((f, finest)) = factor {
-                                let at = |f: usize| sf::FACTORS.iter().position(|&x| x == f);
-                                let lo = at(finest).unwrap_or(0);
-                                let hi = sf::FACTORS.len() - 1;
-                                let mut k = at(f).unwrap_or(hi).clamp(lo, hi);
-                                ui.spacing_mut().slider_width = 80.0;
-                                let r = ui
-                                    .add_enabled(
-                                        lo < hi,
-                                        egui::Slider::new(&mut k, lo..=hi).show_value(false),
-                                    )
-                                    .on_hover_text(t!("surface.grid_hover"));
-                                if r.changed() {
-                                    opts.grid = GridSel::Fixed(sf::FACTORS[k]);
-                                    grid_changed = true;
-                                }
-                                let shown = sf::FACTORS[k];
-                                ui.label(egui::RichText::new(format!("1/{shown}")).monospace());
-                            }
-                            sep(ui);
-                            for v in CellValue::ALL {
-                                let r = ui.selectable_value(&mut opts.cell, v, t!(v.label_key()));
-                                if r.changed() {
-                                    grid_changed = true;
-                                }
-                            }
-                            sep(ui);
-                            if ui
-                                .selectable_label(opts.centred, t!("surface.centre"))
-                                .on_hover_text(t!("surface.centre_hover"))
-                                .clicked()
-                            {
-                                opts.centred = !opts.centred;
+            hud_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let sep = |ui: &mut egui::Ui| {
+                        ui.add_space(2.0);
+                        ui.separator();
+                        ui.add_space(2.0);
+                    };
+                    if !narrow {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.label("Z");
+                        ui.spacing_mut().slider_width = 90.0;
+                        ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
+                        ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
+                        sep(ui);
+                        ui.label(t!("surface.grid"));
+                        // A slider over the powers of two, 1/1 → 1/32: the
+                        // grid shown (Auto's too) until it is moved. Steps
+                        // finer than the frame allows are cut off.
+                        if let Some((f, finest)) = factor {
+                            let at = |f: usize| sf::FACTORS.iter().position(|&x| x == f);
+                            let lo = at(finest).unwrap_or(0);
+                            let hi = sf::FACTORS.len() - 1;
+                            let mut k = at(f).unwrap_or(hi).clamp(lo, hi);
+                            ui.spacing_mut().slider_width = 80.0;
+                            let r = ui
+                                .add_enabled(
+                                    lo < hi,
+                                    egui::Slider::new(&mut k, lo..=hi).show_value(false),
+                                )
+                                .on_hover_text(t!("surface.grid_hover"));
+                            if r.changed() {
+                                opts.grid = GridSel::Fixed(sf::FACTORS[k]);
                                 grid_changed = true;
                             }
-                            sep(ui);
+                            let shown = sf::FACTORS[k];
+                            ui.label(egui::RichText::new(format!("1/{shown}")).monospace());
                         }
-                        if ui.button(t!("surface.reset")).clicked() {
-                            cam.reset();
+                        sep(ui);
+                        for v in CellValue::ALL {
+                            let r = ui.selectable_value(&mut opts.cell, v, t!(v.label_key()));
+                            if r.changed() {
+                                grid_changed = true;
+                            }
                         }
-                    });
+                        sep(ui);
+                        if ui
+                            .selectable_label(opts.centred, t!("surface.centre"))
+                            .on_hover_text(t!("surface.centre_hover"))
+                            .clicked()
+                        {
+                            opts.centred = !opts.centred;
+                            grid_changed = true;
+                        }
+                        sep(ui);
+                    }
+                    if ui.button(t!("surface.reset")).clicked() {
+                        cam.reset();
+                    }
                 });
+            });
         });
     grid_changed
 }
