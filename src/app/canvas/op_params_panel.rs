@@ -363,14 +363,14 @@ impl CimApp {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .small_button(t!("op_params.delete"))
+                                        .button(t!("op_params.delete"))
                                         .on_hover_text(t!("op_params.delete_hover"))
                                         .clicked()
                                     {
                                         delete = Some(p.id);
                                     }
                                     if ui
-                                        .small_button(t!("op_params.rename_button"))
+                                        .button(t!("op_params.rename_button"))
                                         .on_hover_text(t!("op_params.rename_hover"))
                                         .clicked()
                                     {
@@ -662,7 +662,7 @@ fn note_edit(r: &egui::Response, edited: &mut bool, commit: &mut bool) {
     }
 }
 
-/// A small + / − button with its hover; whether it was clicked.
+/// A + / − button with its hover; whether it was clicked.
 fn small(ui: &mut egui::Ui, label: &str, hover: std::borrow::Cow<'_, str>) -> bool {
-    ui.small_button(label).on_hover_text(hover).clicked()
+    ui.button(label).on_hover_text(hover).clicked()
 }

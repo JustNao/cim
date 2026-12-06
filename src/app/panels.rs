@@ -978,7 +978,7 @@ impl CimApp {
                                         }
                                     });
                                     if ui
-                                        .small_button(t!("manager.reload"))
+                                        .button(t!("manager.reload"))
                                         .on_hover_text(self.hover_for(
                                             Action::ReloadAll,
                                             &t!("manager.reload_all_hover"),
@@ -1140,13 +1140,13 @@ impl CimApp {
 
                                     ui.horizontal(|ui| {
                                         if ui
-                                            .small_button(t!("manager.reload"))
+                                            .button(t!("manager.reload"))
                                             .on_hover_text(t!("manager.reload_hover"))
                                             .clicked()
                                         {
                                             to_reload = Some(i);
                                         }
-                                        if ui.small_button("×").clicked() {
+                                        if ui.button("×").clicked() {
                                             to_remove = Some(i);
                                         }
                                     });
@@ -1502,10 +1502,10 @@ impl CimApp {
                                         ui.monospace(key_txt);
                                     }
                                     ui.horizontal(|ui| {
-                                        if ui.small_button(t!("settings.rebind")).clicked() {
+                                        if ui.button(t!("settings.rebind")).clicked() {
                                             self.rebinding = Some(action);
                                         }
-                                        if ui.small_button(t!("settings.clear")).clicked() {
+                                        if ui.button(t!("settings.clear")).clicked() {
                                             self.config.keybindings.clear(action);
                                         }
                                     });
