@@ -64,9 +64,11 @@ fn warm_first_bounds(media: &Media) {
 /// [`warm_first_bounds`] for the frame a pane opens on.
 fn warm_bounds(media: &Media, idx: usize) {
     if let Some(frame) = media.resident(idx) {
-        let clip = media
-            .hi_depth()
-            .then_some(crate::settings::ToneOptions::default().clip.percent);
+        let clip = if media.hi_depth() {
+            crate::tone::Stretch::Clip(crate::settings::ToneOptions::default().clip.percent)
+        } else {
+            crate::tone::Stretch::Extent
+        };
         crate::cpu::install(|| crate::tone::frame_bounds(&frame, clip, None));
     }
 }

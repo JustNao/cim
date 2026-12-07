@@ -19,14 +19,34 @@
 use crate::media::{FrameData, Pixels, Zone};
 use crate::settings::{ContrastMode, ToneOptions};
 
-/// The effective per-tail clip percentile for a pane's tone: `Some(pct)` clips
-/// that much off each tail, `None` maps the full range.
+/// How a pane's tone stretches a frame's own values onto the display levels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stretch {
+    /// The sample type's nominal range (0..=255, 0..=65535; a float's extent).
+    /// What a full-range tone maps: the operators take their input over it,
+    /// and Raw shows an 8-bit frame 1:1.
+    Full,
+    /// The frame's own min/max — Linear / Colormap with the clip off. An 8-bit
+    /// frame keeps its nominal range, so it still displays 1:1.
+    Extent,
+    /// Clip this per-tail percentile off each end.
+    Clip(f32),
+}
+
+/// The stretch a pane's tone applies to each frame.
 ///
-/// An operator tone (LUT_ALPHA / Boost) always takes the full range — it computes
-/// its own contrast — so the clip toggle doesn't apply to it. Linear and Colormap
-/// share the same bounds.
-pub fn clip_pct(contrast: ContrastMode, tone: &ToneOptions) -> Option<f32> {
-    (!contrast.full_range() && tone.clip.enabled).then_some(tone.clip.percent)
+/// An operator tone (LUT_ALPHA / Boost) or Raw always takes the full range — the
+/// operators compute their own contrast — so the clip toggle doesn't apply to
+/// it. Linear and Colormap share the same bounds: the clip percentile when it is
+/// on, else the frame's min/max.
+pub fn stretch(contrast: ContrastMode, tone: &ToneOptions) -> Stretch {
+    if contrast.full_range() {
+        Stretch::Full
+    } else if tone.clip.enabled {
+        Stretch::Clip(tone.clip.percent)
+    } else {
+        Stretch::Extent
+    }
 }
 
 /// Whether the **Raw** tone is offered for `frame`: 8-bit samples, mono or
@@ -49,16 +69,21 @@ pub fn uses_colormap(contrast: ContrastMode, frame: &FrameData) -> bool {
 /// render and the export compositor alike.
 ///
 /// A `region` (the export crop or the pinned stats region) restricts the bounds
-/// to those pixels: its min/max, or its per-tail percentile when `clip` is set.
+/// to those pixels: its min/max, or its per-tail percentile when clipping.
 /// A region that doesn't cover a pixel of this frame falls back to whole-frame
 /// bounds rather than yielding nothing.
-pub fn frame_bounds(frame: &FrameData, clip: Option<f32>, region: Option<Zone>) -> (f32, f32) {
+pub fn frame_bounds(frame: &FrameData, stretch: Stretch, region: Option<Zone>) -> (f32, f32) {
     if let Some(px) = region.and_then(|z| Pixels::of(&z, frame.size)) {
-        return frame.region_display_bounds(&px, clip.is_some(), clip.unwrap_or(DEFAULT_CLIP_PCT));
+        return match stretch {
+            Stretch::Clip(pct) => frame.region_display_bounds(&px, true, pct),
+            _ => frame.region_display_bounds(&px, false, DEFAULT_CLIP_PCT),
+        };
     }
-    match clip {
-        Some(pct) => frame.clip_bounds(pct),
-        None => frame.display_bounds(false),
+    match stretch {
+        Stretch::Clip(pct) => frame.clip_bounds(pct),
+        // The extent is memoized on the frame (computed on the decode worker).
+        Stretch::Extent if frame.hi_depth() => frame.value_extent(),
+        _ => frame.display_bounds(false),
     }
 }
 
@@ -106,25 +131,46 @@ mod tests {
         Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
     }
 
-    /// The four combinations of (clip on/off × region some/none) must each equal
-    /// the `FrameData` call they stand for. This is the property the export used
-    /// to restate by hand.
+    /// Each (stretch × region some/none) combination must equal the
+    /// `FrameData` call it stands for. This is the property the export used to
+    /// restate by hand.
     #[test]
     fn frame_bounds_matches_the_frame_data_reference() {
         for f in [ramp_u16(), ramp_f32()] {
-            assert_eq!(frame_bounds(&f, None, None), f.display_bounds(false));
-            assert_eq!(frame_bounds(&f, Some(0.5), None), f.clip_bounds(0.5));
+            assert_eq!(
+                frame_bounds(&f, Stretch::Full, None),
+                f.display_bounds(false)
+            );
+            assert_eq!(frame_bounds(&f, Stretch::Extent, None), f.value_extent());
+            assert_eq!(
+                frame_bounds(&f, Stretch::Clip(0.5), None),
+                f.clip_bounds(0.5)
+            );
 
             let reg = Zone::plain(rect(0.0, 0.0, 2.0, 2.0));
+            for s in [Stretch::Full, Stretch::Extent] {
+                assert_eq!(
+                    frame_bounds(&f, s, Some(reg)),
+                    f.region_display_bounds(&Pixels::rect(0, 0, 2, 2), false, DEFAULT_CLIP_PCT)
+                );
+            }
             assert_eq!(
-                frame_bounds(&f, None, Some(reg)),
-                f.region_display_bounds(&Pixels::rect(0, 0, 2, 2), false, DEFAULT_CLIP_PCT)
-            );
-            assert_eq!(
-                frame_bounds(&f, Some(0.5), Some(reg)),
+                frame_bounds(&f, Stretch::Clip(0.5), Some(reg)),
                 f.region_display_bounds(&Pixels::rect(0, 0, 2, 2), true, 0.5)
             );
         }
+    }
+
+    /// Linear without a clip maps a deep frame's min/max, not its whole nominal
+    /// range; an 8-bit frame keeps 0..=255 (shown 1:1), and a full-range tone
+    /// keeps the nominal range on every depth.
+    #[test]
+    fn an_unclipped_linear_maps_the_frame_s_extent() {
+        let f = ramp_u16();
+        assert_eq!(frame_bounds(&f, Stretch::Extent, None), (0.0, 60000.0));
+        assert_eq!(frame_bounds(&f, Stretch::Full, None), (0.0, 65535.0));
+        let b = FrameData::new([2, 1], 1, Samples::U8(vec![10, 20]));
+        assert_eq!(frame_bounds(&b, Stretch::Extent, None), (0.0, 255.0));
     }
 
     /// A region that misses the frame entirely (pages can differ in size) must
@@ -133,24 +179,31 @@ mod tests {
     fn a_region_outside_the_frame_falls_back_to_whole_frame() {
         let f = ramp_u16();
         let away = Zone::plain(rect(100.0, 100.0, 120.0, 120.0));
-        assert_eq!(frame_bounds(&f, None, Some(away)), f.display_bounds(false));
-        assert_eq!(frame_bounds(&f, Some(0.5), Some(away)), f.clip_bounds(0.5));
+        assert_eq!(
+            frame_bounds(&f, Stretch::Extent, Some(away)),
+            f.value_extent()
+        );
+        assert_eq!(
+            frame_bounds(&f, Stretch::Clip(0.5), Some(away)),
+            f.clip_bounds(0.5)
+        );
     }
 
     #[test]
-    fn clip_pct_follows_the_toggle_and_ignores_lut_alpha() {
+    fn stretch_follows_the_toggle_and_ignores_full_range_tones() {
         let mut tone = ToneOptions::default();
         tone.clip.enabled = true;
         tone.clip.percent = 0.25;
-        assert_eq!(clip_pct(ContrastMode::Linear, &tone), Some(0.25));
-        assert_eq!(clip_pct(ContrastMode::Colormap, &tone), Some(0.25));
+        assert_eq!(stretch(ContrastMode::Linear, &tone), Stretch::Clip(0.25));
+        assert_eq!(stretch(ContrastMode::Colormap, &tone), Stretch::Clip(0.25));
         // LUT_ALPHA / Boost compute their own contrast: always the full range.
-        assert_eq!(clip_pct(ContrastMode::LutAlpha, &tone), None);
-        assert_eq!(clip_pct(ContrastMode::Boost, &tone), None);
+        assert_eq!(stretch(ContrastMode::LutAlpha, &tone), Stretch::Full);
+        assert_eq!(stretch(ContrastMode::Boost, &tone), Stretch::Full);
         // Raw shows the samples untouched: never clipped.
-        assert_eq!(clip_pct(ContrastMode::Raw, &tone), None);
+        assert_eq!(stretch(ContrastMode::Raw, &tone), Stretch::Full);
         tone.clip.enabled = false;
-        assert_eq!(clip_pct(ContrastMode::Linear, &tone), None);
+        assert_eq!(stretch(ContrastMode::Linear, &tone), Stretch::Extent);
+        assert_eq!(stretch(ContrastMode::LutAlpha, &tone), Stretch::Full);
     }
 
     #[test]

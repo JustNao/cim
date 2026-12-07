@@ -110,7 +110,7 @@ impl CimApp {
         };
         let window = if subst {
             crate::thumbs::Window::Compute {
-                clip: Some(ClipOptions::default().percent),
+                clip: crate::tone::Stretch::Clip(ClipOptions::default().percent),
                 region: None,
             }
         } else if self.shares_control_tone(idx) {

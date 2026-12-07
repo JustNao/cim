@@ -22,14 +22,14 @@ pub(super) struct ExportRun {
 }
 
 /// What `export_control_snapshot` hands to `ExportPlan::set_share_clip_control`:
-/// the Control media's `(source, frame count, temporal sync, own frame, clip
-/// percentile, region)`.
+/// the Control media's `(source, frame count, temporal sync, own frame, tone
+/// stretch, region)`.
 type ControlSnapshot = (
     ExportSource,
     usize,
     bool,
     usize,
-    Option<f32>,
+    crate::tone::Stretch,
     Option<media::Zone>,
 );
 
@@ -413,7 +413,7 @@ impl CimApp {
     pub(super) fn export_pane(&self, idx: usize) -> ExportPane {
         let p = &self.panes[idx];
         // Snapshot the clip through the same rule the live render uses.
-        let clip = crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone);
+        let clip = crate::tone::stretch(self.visual(idx).contrast, &self.visual(idx).tone);
         let (count, sync) = self.export_timeline(idx);
         let mut pane = ExportPane::new(
             *self.view_ref(idx),
@@ -512,7 +512,7 @@ impl CimApp {
             view,
             ContrastMode::Linear,
             false,
-            None,
+            crate::tone::Stretch::Full,
             count,
             sync,
             0,
@@ -1011,7 +1011,7 @@ impl CimApp {
         // Both inputs come from the same helpers the live render uses, so the
         // per-frame Share-clip window the export recomputes is the one the panes
         // show — no second statement of the clip rule or the region precedence.
-        let clip = crate::tone::clip_pct(self.visual(c).contrast, &self.visual(c).tone);
+        let clip = crate::tone::stretch(self.visual(c).contrast, &self.visual(c).tone);
         let region = self.tone_region(c);
         let (count, sync) = self.export_timeline(c);
         Some((self.export_source(c), count, sync, p.frame, clip, region))

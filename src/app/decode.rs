@@ -109,14 +109,14 @@ impl CimApp {
     /// The whole-frame bounds pane `idx` will render with, for the decode
     /// worker to compute ahead — `None` when they come from elsewhere (a region,
     /// or the Control's shared clip).
-    fn bounds_hint(&self, idx: usize) -> Option<Option<f32>> {
+    fn bounds_hint(&self, idx: usize) -> Option<crate::tone::Stretch> {
         let v = self.visual(idx);
         if self.tone_region(idx).is_some()
             || (!v.contrast.full_range() && (v.tone.share_clip || v.tone.global))
         {
             return None;
         }
-        Some(crate::tone::clip_pct(v.contrast, &v.tone))
+        Some(crate::tone::stretch(v.contrast, &v.tone))
     }
 
     /// Like `request`, but a **metadata-only** frontier probe: confirms the page
@@ -1594,7 +1594,7 @@ impl CimApp {
             return ToneWindow::Fixed(Curve::linear(lo, hi));
         }
         ToneWindow::Frame {
-            clip: crate::tone::clip_pct(self.visual(idx).contrast, &self.visual(idx).tone),
+            clip: crate::tone::stretch(self.visual(idx).contrast, &self.visual(idx).tone),
             region: self.tone_region(idx),
         }
     }

@@ -1373,7 +1373,7 @@ mod tests {
             FrameData::new([3, 1], 1, Samples::U8(vec![0, 128, 255])),
             FrameData::new([3, 1], 1, Samples::F32(vec![-2.0, 0.5, 6.0])),
         ] {
-            let (lo, hi) = crate::tone::frame_bounds(&f, None, None);
+            let (lo, hi) = crate::tone::frame_bounds(&f, crate::tone::Stretch::Full, None);
             f.render_gray_u16_lut(
                 crate::curve::Curve::linear(lo, hi),
                 Region::whole(f.size, 1),

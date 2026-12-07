@@ -26,7 +26,7 @@ use crate::curve::Curve;
 use crate::decoder::Reader;
 use crate::media::{FrameData, SeqReader, VideoReader};
 use crate::settings::ContrastMode;
-use crate::tone::{frame_bounds, synced_index};
+use crate::tone::{frame_bounds, synced_index, Stretch};
 use crate::view::ViewTransform;
 
 /// The export's background (gutters, letterboxing, a turned image's corners):
@@ -207,10 +207,10 @@ pub struct ExportPane {
     /// The operator tones' construction parameters (the pane's
     /// `ToneOptions::op_params`), so the export builds the same instances.
     pub op_params: crate::op_params::OpParamSel,
-    /// Linear-clip state: `Some(percent)` clips that percentile off each tail,
-    /// `None` maps the full range. Snapshotted from the pane's tone (LUT_ALPHA
-    /// always `None` — it takes the full range and does its own contrast).
-    pub clip: Option<f32>,
+    /// How the pane's tone stretches each frame (`tone::stretch`): its clip
+    /// percentile, its min/max, or the full range (LUT_ALPHA — it does its own
+    /// contrast). Snapshotted from the pane's tone.
+    pub clip: Stretch,
     /// Explicit tone curve, overriding `clip` when `Some`. For a "Share clip"
     /// pane (`share_clip`) this is refreshed **per exported frame** by
     /// `ExportPlan::compose` from the Control media's bounds (so an animated
@@ -368,9 +368,9 @@ fn decode_source(
 /// decoder plus the tone parameters needed to reproduce `own_tone_bounds`.
 pub(crate) struct ControlBounds {
     input: SourceInput,
-    /// `Some(pct)` clips that percentile off each tail; `None` maps the full
-    /// range (also when the Control is LUT_ALPHA — full range, own contrast).
-    clip: Option<f32>,
+    /// The Control's stretch (`tone::stretch`): its clip, its min/max, or the
+    /// full range (when the Control is LUT_ALPHA — own contrast).
+    clip: Stretch,
     /// Region (image space) the Control's bounds are computed over — the export
     /// crop or its stats region, as the Control pane shows it — or `None` for
     /// the whole frame.
@@ -403,7 +403,7 @@ impl ExportPane {
         view: ViewTransform,
         contrast: ContrastMode,
         details: bool,
-        clip: Option<f32>,
+        clip: Stretch,
         count: usize,
         sync_temporal: bool,
         own_frame: usize,
@@ -537,7 +537,7 @@ impl ExportPane {
         // full frame (memoized there, so no cost), restricted only by a region
         // the view also uses (`tone_region`). The Linear clip toggle + its
         // per-tail percentile (`self.clip`) mirror the pane's tone; LUT_ALPHA
-        // takes the full range (`clip == None`).
+        // takes the full range (`Stretch::Full`).
         //
         // A plain render is a per-pixel map, so it only renders the sampled box.
         // An operator's output depends on its whole input (LUT_ALPHA's
@@ -995,7 +995,7 @@ impl ExportPlan {
         count: usize,
         sync_temporal: bool,
         own_frame: usize,
-        clip: Option<f32>,
+        clip: Stretch,
         region: Option<crate::media::Zone>,
     ) {
         self.control = Some(ControlBounds {
@@ -1691,7 +1691,16 @@ mod tests {
 
     /// A one-frame pane on `source`: Linear tone, no clip, temporally synced.
     fn pane(view: ViewTransform, source: ExportSource) -> ExportPane {
-        ExportPane::new(view, ContrastMode::Linear, false, None, 1, true, 0, source)
+        ExportPane::new(
+            view,
+            ContrastMode::Linear,
+            false,
+            Stretch::Full,
+            1,
+            true,
+            0,
+            source,
+        )
     }
 
     fn still(view: ViewTransform, frame: FrameData) -> ExportPane {
@@ -2052,7 +2061,7 @@ mod tests {
                 view_at(4.0, 4.0),
                 ContrastMode::Linear,
                 false,
-                None,
+                Stretch::Full,
                 2,
                 true,
                 0,
@@ -2252,7 +2261,7 @@ mod tests {
                 view_at(w as f32 / 2.0, h as f32 / 2.0),
                 ContrastMode::Linear,
                 false,
-                Some(0.5), // clip on, non-default percentile
+                Stretch::Clip(0.5), // clip on, non-default percentile
                 1,
                 true,
                 0,
@@ -2294,7 +2303,7 @@ mod tests {
             view,
             ContrastMode::Linear,
             false,
-            None,
+            Stretch::Full,
             4,
             true,
             0,
@@ -2334,7 +2343,7 @@ mod tests {
             view,
             ContrastMode::Linear,
             false,
-            None,
+            Stretch::Full,
             10,
             true,
             0,
@@ -2403,7 +2412,7 @@ mod tests {
             view,
             ContrastMode::Linear,
             false,
-            None,
+            Stretch::Full,
             3,
             true,
             0,
@@ -2482,7 +2491,7 @@ mod tests {
             2,
             true,
             0,
-            Some(0.5),
+            Stretch::Clip(0.5),
             None,
         );
 

@@ -14,6 +14,7 @@ use super::{center_vec, Orient};
 use crate::app::surface::MeshCache;
 use crate::app::*;
 use crate::surface::{self as sf, CellValue, GridSel};
+use crate::tone::Stretch;
 
 /// The pane's background (darker than an image pane's, so the lit surface
 /// stands out).
@@ -269,9 +270,9 @@ impl CimApp {
         let src_vis = self.visual(src);
         let shown = self.panes[src].media.resident(self.frame_disp(src));
         let (window, clip_pct, region) = match (self.shares_control_tone(src), &shown) {
-            (true, Some(f)) => (Some(self.tone_curve(src, f)), None, None),
+            (true, Some(f)) => (Some(self.tone_curve(src, f)), Stretch::Full, None),
             _ => match self.own_window(src) {
-                ToneWindow::Fixed(curve) => (Some(curve), None, None),
+                ToneWindow::Fixed(curve) => (Some(curve), Stretch::Full, None),
                 ToneWindow::Frame { clip, region } => (None, clip, region),
             },
         };

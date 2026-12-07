@@ -51,7 +51,7 @@ struct Job {
     /// Whole-frame display bounds to compute once decoded (`Some(clip)`, see
     /// `tone::frame_bounds`): they are memoized in the frame, so the UI's
     /// first render of it finds them ready instead of scanning the frame.
-    bounds: Option<Option<f32>>,
+    bounds: Option<crate::tone::Stretch>,
 }
 
 pub struct Done {
@@ -387,7 +387,7 @@ impl BackgroundDecoder {
         req: DecodeReq,
         scale: Option<[usize; 2]>,
         gen: u64,
-        bounds: Option<Option<f32>>,
+        bounds: Option<crate::tone::Stretch>,
     ) {
         let epoch = self.epoch.load(Ordering::Relaxed);
         let job = Job {

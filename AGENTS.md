@@ -139,7 +139,7 @@ src/
   debug.rs       Opt-in pipeline profiler (CIM_DEBUG=1): per-stage timing rings.
   tone.rs        The display-bounds maths shared by the live view and the export
                  (§10's parity rule, made structural): frame_bounds,
-                 clip_pct, uses_colormap, synced_index. Borrows only a frame plus
+                 stretch, uses_colormap, synced_index. Borrows only a frame plus
                  plain parameters, so both sides can call it without either's state.
   view.rs        ViewTransform: zoom/pan/fit math (screen <-> image space).
   palette.rs     Colour palettes (viridis/turbo/diverging) for the Colormap tone.
@@ -1025,14 +1025,17 @@ and export (`ExportPane`) each reuse one; a small **output** skips the table and
 arithmetically (bit-identically — see above). `render_into` is a convenience wrapper building
 a throwaway `ToneLut` over `Region::whole(size, 1)`.
 
-**Display bounds:** full range for integers; data extent for floats; with `clip`, a
-per-tail percentile stretch (default **0.01%**). Bounds are content-invariant per
-frame, memoized in `FrameData`'s `OnceLock` cells.
+**Display bounds** (`tone::Stretch`, chosen by `tone::stretch`): `Full` — the nominal
+range for integers, the data extent for floats — for the full-range tones (operators,
+Raw); `Extent` — the frame's own min/max (`value_extent`) on a >8-bit frame, the nominal
+0..=255 on an 8-bit one so it still displays 1:1 — for Linear / Colormap with the clip
+off; `Clip(pct)`, a per-tail percentile stretch (default **0.01%**). Bounds are
+content-invariant per frame, memoized in `FrameData`'s `OnceLock` cells.
 
 **Tone modes & C++ post-processing.** Each pane picks a `ContrastMode` plus
 `ToneOptions` (edited in the Transformations popup, §9):
-- **Linear** — full-range map (native range → [0,255]) with an **optional per-tail
-  percentile clip**: `ToneOptions.clip` is a toggle (`enabled`) + the percentile
+- **Linear** — min/max map (the frame's extent → [0,255]; an 8-bit frame keeps
+  0..=255) with an **optional per-tail percentile clip**: `ToneOptions.clip` is a toggle (`enabled`) + the percentile
   (`clip_bounds(percent)`). The clip **defaults on for >8-bit** sources (robust
   auto-contrast) and **off for 8-bit** (which displays 1:1); both the toggle and the
   percentile are seeded in `add_pane` and editable per pane. The default mode.
@@ -1061,7 +1064,7 @@ frame, memoized in `FrameData`'s `OnceLock` cells.
 - **Boost** — a second proprietary auto-contrast tone with **exactly LUT_ALPHA's
   behaviour** (own library `libcim_boost.so`, `Ops.boost`, same ABI, same exemptions),
   an alternative to it rather than a stage after it. Everything that exempts an operator
-  tone — clip (`tone::clip_pct`), Share clip, region tone / export crop (`tone_region`,
+  tone — clip (`tone::stretch`), Share clip, region tone / export crop (`tone_region`,
   `tone_sig`) — reads **`ContrastMode::full_range()`** (`is_operator()` plus Raw), and the
   tone picker gates each operator tone on `ContrastMode::library_loaded()`, so a further
   operator tone joins those rules by adding itself to `is_operator` and `library_loaded`.
@@ -1094,7 +1097,7 @@ plus its clip/region inputs (cheap — never the computed percentile). Edited in
 export the bounds are **recomputed per exported frame** (not frozen): a share-clip
 `ExportPane` carries a `share_clip` flag, and the plan holds one `ExportPlan::control`
 (`ControlBounds` — the Control media's source + its clip/region snapshot, both taken through
-`tone::clip_pct` / `tone_region`); `compose(t)` decodes the Control's frame for `t`, computes
+`tone::stretch` / `tone_region`); `compose(t)` decodes the Control's frame for `t`, computes
 its bounds with the same `tone::frame_bounds` the live path calls, and pushes that one shared
 window onto every share-clip pane — so an animated Control is tracked exactly as the live view
 tracks it.
@@ -2697,7 +2700,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
 > side.** Where the two need the same maths, they call the same function — the tone
 > tail is one `imageproc::PaneOps::render_display` (§7), the Compute op is
 > `media::combine_frames`, and everything about *tone bounds and frame choice* is
-> `crate::tone` (§2): `frame_bounds`, `clip_pct`, `uses_colormap`
+> `crate::tone` (§2): `frame_bounds`, `stretch`, `uses_colormap`
 > and `synced_index` each have exactly one definition, called by
 > `own_tone_curve`/`stage`/`frame_disp`/`stage_target` on the view side and by
 > `ExportPane`/`ControlBounds` on the export side. The *region precedence* (export
@@ -3542,7 +3545,7 @@ that had actually drifted — the export used to stretch the overlay the view re
 draw, and carried no region at all). `tone` covers its own maths directly:
 **`frame_bounds` == the `FrameData` call it stands for** across clip on/off × region
 some/none on an integer and a float frame, a **region outside the frame falling back to
-whole-frame bounds**, `clip_pct` ignoring LUT_ALPHA, and `synced_index` holding a short
+whole-frame bounds**, `stretch` ignoring LUT_ALPHA, and `synced_index` holding a short
 media / pinning an unsynced one / not dividing by zero. The parity/equivalence tests are
 the net that guards the unified `render_display` / `percentile_rect_*` / `tone::*`
 paths (§7, §10).

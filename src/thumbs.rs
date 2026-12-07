@@ -50,7 +50,7 @@ pub enum Window {
     /// whole-image percentile scan — exactly what must not run on the UI thread
     /// while the cursor sweeps the scrubber.
     Compute {
-        clip: Option<f32>,
+        clip: crate::tone::Stretch,
         region: Option<crate::media::Zone>,
     },
 }
@@ -225,13 +225,13 @@ mod tests {
             .collect();
         let frame = Arc::new(FrameData::new(size, 1, Samples::U16(px)));
         let step = step_for(size);
-        let (lo, hi) = crate::tone::frame_bounds(&frame, Some(0.01), None);
+        let (lo, hi) = crate::tone::frame_bounds(&frame, crate::tone::Stretch::Clip(0.01), None);
 
         let job = ThumbJob {
             key: (0, 0, 0),
             data: frame.clone(),
             window: Window::Compute {
-                clip: Some(0.01),
+                clip: crate::tone::Stretch::Clip(0.01),
                 region: None,
             },
             palette: None,

@@ -1089,7 +1089,7 @@ pub(super) enum ToneWindow {
     Fixed(Curve),
     /// `tone::frame_bounds(frame, clip, region)`, frame by frame.
     Frame {
-        clip: Option<f32>,
+        clip: crate::tone::Stretch,
         region: Option<media::Zone>,
     },
 }
