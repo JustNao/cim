@@ -40,6 +40,11 @@ impl Default for ViewTransform {
     }
 }
 
+/// An `img`-pixel image's own rect in image space.
+pub fn image_bounds(img: [usize; 2]) -> Rect {
+    Rect::from_min_size(Pos2::ZERO, Vec2::new(img[0] as f32, img[1] as f32))
+}
+
 impl ViewTransform {
     /// Fit an image of `img` pixels inside `pane`, centred.
     #[cfg(test)]
@@ -48,20 +53,26 @@ impl ViewTransform {
     }
 
     /// Fit an image of `img` pixels inside `inner`, a sub-rect of the view
-    /// reference `pane` — the part of it no full-width bar (toolbar / frame bar)
-    /// covers — centred in `inner`. The view still maps through `pane`, so the
-    /// centre is offset by however far `inner`'s centre sits from `pane`'s.
+    /// reference `pane` — the part of it no bar covers — centred in `inner`.
+    /// The view still maps through `pane`, so the centre is offset by however
+    /// far `inner`'s centre sits from `pane`'s.
+    #[cfg(test)]
     pub fn fit_within(&mut self, img: [usize; 2], pane: Rect, inner: Rect) {
+        self.fit_bounds_within(image_bounds(img), pane, inner);
+    }
+
+    /// Fit `bounds` — an image-space rect, e.g. a rotated image's outline or
+    /// the union of several panes' images — inside `inner`, as
+    /// [`fit_within`](Self::fit_within) fits a whole image.
+    pub fn fit_bounds_within(&mut self, bounds: Rect, pane: Rect, inner: Rect) {
         let inner = if inner.is_positive() { inner } else { pane };
-        let iw = img[0].max(1) as f32;
-        let ih = img[1].max(1) as f32;
-        let sx = inner.width() / iw;
-        let sy = inner.height() / ih;
+        let bw = bounds.width().max(1.0);
+        let bh = bounds.height().max(1.0);
         // Fill the limiting dimension exactly (no shrink margin): the floating
-        // pane header/footer bars overlay the image's edges, so a gap here would
-        // leave a sliver of pane background showing between a bar and the image.
-        self.zoom = sx.min(sy).max(1e-4);
-        self.center = Vec2::new(iw / 2.0, ih / 2.0) + (pane.center() - inner.center()) / self.zoom;
+        // pane header/footer bars sit outside `inner`, so a gap here would only
+        // leave a sliver of pane background between a bar and the image.
+        self.zoom = (inner.width() / bw).min(inner.height() / bh).max(1e-4);
+        self.center = bounds.center().to_vec2() + (pane.center() - inner.center()) / self.zoom;
         self.needs_fit = false;
     }
 
@@ -76,21 +87,26 @@ impl ViewTransform {
     /// `inner` (the part of `pane` no bar covers — see
     /// [`fit_within`](Self::fit_within)). A fit is a one-off: the next
     /// placement is at actual size again.
+    #[cfg(test)]
     pub fn place_within(&mut self, img: [usize; 2], pane: Rect, inner: Rect) {
+        self.place_bounds_within(image_bounds(img), pane, inner);
+    }
+
+    /// [`place_within`](Self::place_within) for an image-space `bounds`.
+    pub fn place_bounds_within(&mut self, bounds: Rect, pane: Rect, inner: Rect) {
         match self.place {
-            Place::Fit => self.fit_within(img, pane, inner),
-            Place::Actual => self.actual_within(img, pane, inner),
+            Place::Fit => self.fit_bounds_within(bounds, pane, inner),
+            Place::Actual => self.actual_bounds_within(bounds, pane, inner),
         }
         self.place = Place::Actual;
     }
 
-    /// Zoom x1 with the image centred in `inner`, a sub-rect of the view
+    /// Zoom x1 with `bounds` centred in `inner`, a sub-rect of the view
     /// reference `pane`, as [`fit_within`](Self::fit_within) centres it.
-    pub fn actual_within(&mut self, img: [usize; 2], pane: Rect, inner: Rect) {
+    pub fn actual_bounds_within(&mut self, bounds: Rect, pane: Rect, inner: Rect) {
         let inner = if inner.is_positive() { inner } else { pane };
         self.zoom = 1.0;
-        self.center =
-            Vec2::new(img[0] as f32 / 2.0, img[1] as f32 / 2.0) + (pane.center() - inner.center());
+        self.center = bounds.center().to_vec2() + (pane.center() - inner.center());
         self.needs_fit = false;
     }
 

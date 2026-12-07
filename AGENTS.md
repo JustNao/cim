@@ -1537,15 +1537,20 @@ texture bookkeeping.
 clamps to `[1e-4, 512]`. The toolbar shows the zoom as a **factor** (`fmt_zoom`: `x2`, `x1.5`,
 `x0.8`, `x0.33` — two significant digits below 1) in a typeable field (`zoom_edit`; `parse_zoom` takes `x4`, `1/2`, `0.25`, `300%`),
 applied about the view centre on Enter / focus loss; the button beside it is `x1` (actual size).
-**Media opens at x1**: a view's pending placement (`needs_fit`, applied by `draw_pane` /
-`draw_ab` once the cell is known) lands per `ViewTransform::place` — `Place::Actual` (zoom 1,
-centred) unless the **Fit** command (ResetView) asked for a fit (`request_fit`), which is a
-one-off. So opening media, a new Compute pane, and a reload or Scale change that resizes the
-media all land at x1; only Fit fits. Either is placed by `place_within(img, cell,
-unobscured(cell, header))`: within the part of the cell the toolbar, the pane header (not in
-A/B) and the frame bar leave uncovered — a fit sized to it, x1 centred in it — with the centre
-offset so the image sits in that sub-rect while the view still maps through the whole cell.
-The pane footer still overlays the bottom strip.
+**Media opens at x1**: a view's pending placement (`needs_fit`, applied by `place_views` at
+the top of `draw_central`, once every displayed pane's cell is known) lands per
+`ViewTransform::place` — `Place::Actual` (zoom 1, centred) unless the **Fit** command
+(ResetView) asked for a fit (`request_fit`), which is a one-off. So opening media, a new
+Compute pane, and a reload or Scale change that resizes the media all land at x1; only Fit
+fits. A view is placed against **every pane it is drawn in at once**
+(`place_bounds_within`): the shared view takes the union of all displayed, spatially synced
+panes' images — each by its turned outline (`turned_bounds`, the pane's rotation and DAI
+angle) — in the part clear in all of their cells (`unobscured(cell, header)`, relative to
+each cell's centre, intersected): clear of the toolbar, the pane header (not in A/B), the
+**footer** and the frame bar. So a Fit shows each media whole, whatever its size or angle —
+a fit sized to that room, x1 centred in it — with the centre offset so the images sit in it
+while the view still maps through the whole cell
+(`fit_shows_each_media_whole_clear_of_its_bars`).
 
 Each `Pane` has its own `transform`/`frame` plus `sync_spatial`/`sync_temporal`
 flags; `CimApp` holds `shared_view`/`shared_frame`. `view_ref/view_mut(i)` and

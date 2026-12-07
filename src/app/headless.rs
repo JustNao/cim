@@ -981,6 +981,53 @@ mod tests {
         assert!(replay.panes[0].sync_tone, "{cmd}");
     }
 
+    /// Fit shows every media whole: the synced panes share one view, so it fits
+    /// the union of their images — a wide one, a tall one and a turned one —
+    /// clear of the toolbar, each pane's header and footer, and the frame bar.
+    #[test]
+    fn fit_shows_each_media_whole_clear_of_its_bars() {
+        let dir = testutil::fixture_dir("fit_each");
+        let wide = dir.join("wide.tif");
+        let tall = dir.join("tall.tif");
+        testutil::write_multipage_tiff_u16(&wide, &[[300, 100]; 2]);
+        testutil::write_multipage_tiff_u16(&tall, &[[120, 900]; 2]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(wide), cli::Input::Single(tall)];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.show_chrome = true;
+        app.panes[1].sync_geometry = false;
+        app.set_rotation(1, 30.0);
+        app.shared_view.request_fit();
+        screen.pass(&mut app, |_, _| {});
+        screen.pass(&mut app, |_, _| {});
+        assert!(!app.shared_view.needs_fit);
+        for i in 0..2 {
+            let cell = app.panes[i].cell;
+            let size = app.disp_size(i);
+            let shown = app.shared_view.image_rect(size, cell);
+            let turned = super::super::canvas::turned_bounds(size, app.pane_orient(i).theta);
+            let shown =
+                Rect::from_center_size(shown.center(), turned.size() * app.shared_view.zoom);
+            let (top, bot) = app.chrome_insets(cell);
+            let clear = Rect::from_min_max(
+                Pos2::new(cell.min.x, cell.min.y + top + HEADER_H),
+                Pos2::new(cell.max.x, cell.max.y - bot - FOOTER_H),
+            )
+            .expand(1e-3);
+            assert!(
+                clear.contains_rect(shown),
+                "pane {i}: {shown:?} outside {clear:?}"
+            );
+        }
+    }
+
     /// The View command window's *Add offsets* pins a multi-page TIFF to the
     /// page it shows by that page's IFD offset, and *Start at 0* makes that page
     /// the media's frame 0 and leaves `--frame` out — in the command only: the

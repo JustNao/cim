@@ -23,16 +23,6 @@ impl CimApp {
             Pos2::new(area.max.x, area.max.y - bot_in),
         );
 
-        // No per-pane header in A/B (its labels sit in the corners).
-        let inner = self.unobscured(img, false);
-        for &idx in &[a, b] {
-            let size = self.panes[idx].media.size();
-            let v = self.view_mut(idx);
-            if v.needs_fit {
-                v.place_within(size, img, inner);
-            }
-        }
-
         // Textures were staged/committed by `refresh_textures` before drawing.
         let ta = self.pane_texture(a);
         let tb = self.pane_texture(b);

@@ -2446,12 +2446,16 @@ impl CimApp {
     }
 
     /// `cell` less the strips the full-width global bars cover
-    /// (`chrome_insets`) and, with `header`, the pane's own header bar below
-    /// them: where a fitted image can show every pixel.
+    /// (`chrome_insets`), the footer above them and, with `header`, the pane's
+    /// own header bar below them: where a fitted image can show every pixel.
+    /// (A/B has no pane header, but its shared footer is there all the same.)
     pub(super) fn unobscured(&self, cell: Rect, header: bool) -> Rect {
-        let (mut top, bot) = self.chrome_insets(cell);
-        if header && self.show_chrome {
-            top += HEADER_H;
+        let (mut top, mut bot) = self.chrome_insets(cell);
+        if self.show_chrome {
+            bot += FOOTER_H;
+            if header {
+                top += HEADER_H;
+            }
         }
         Rect::from_min_max(
             Pos2::new(cell.min.x, cell.min.y + top),

@@ -15,6 +15,21 @@ mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::OpPanel;
 mod options_popup;
+/// The image-space bounding box of an `img`-pixel image turned by `theta`
+/// (radians) about its centre — what a turned pane shows of it.
+pub(in crate::app) fn turned_bounds(img: [usize; 2], theta: f32) -> Rect {
+    let r = crate::view::image_bounds(img);
+    if theta == 0.0 {
+        return r;
+    }
+    let (sin, cos) = theta.sin_cos();
+    let half = Vec2::new(
+        (r.width() * cos).abs() + (r.height() * sin).abs(),
+        (r.width() * sin).abs() + (r.height() * cos).abs(),
+    ) / 2.0;
+    Rect::from_center_size(r.center(), half * 2.0)
+}
+
 #[cfg(test)]
 pub(super) use options_popup::TRANSFORM_WINDOW;
 mod region_edit;
@@ -61,6 +76,24 @@ impl CimApp {
         }
 
         let hover = ctx.input(|i| i.pointer.hover_pos());
+        // Place the views waiting for it (first draw at x1, or a Fit) now that
+        // every displayed pane's cell is known.
+        let shown: Vec<(usize, Rect, bool)> = match self.mode {
+            Mode::Single => vec![(self.current.min(self.panes.len() - 1), area, true)],
+            Mode::Grid => {
+                let vis = self.visible_indices();
+                self.grid_cells(&vis, area)
+                    .into_iter()
+                    .map(|(i, cell)| (i, cell, true))
+                    .collect()
+            }
+            Mode::Ab => {
+                let n = self.panes.len();
+                let (a, b) = (self.slot_a.min(n - 1), self.slot_b.min(n - 1));
+                vec![(a, area, false), (b, area, false)]
+            }
+        };
+        self.place_views(&shown);
         match self.mode {
             Mode::Single => {
                 let idx = self.current.min(self.panes.len() - 1);
@@ -111,6 +144,56 @@ impl CimApp {
             || (self.export.selecting && hover.is_some_and(|p| area.contains(p)));
         if drawing {
             ctx.set_cursor_image(Some(precise_cursor()));
+        }
+    }
+
+    /// Apply the pending placement (x1 on first draw, or the Fit command) of
+    /// every view `shown` draws, each entry a pane, its cell and whether it has
+    /// a header. A view is placed against every pane it is drawn in at once:
+    /// the shared view — one zoom and centre for all the spatially synced panes —
+    /// takes the union of their images, in the part of the cells the bars
+    /// (toolbar, pane header, footer, frame bar) leave uncovered in all of them,
+    /// so a Fit shows **each** media whole, not just the first one drawn. A
+    /// turned pane counts by its turned outline. A Surface pane has no image.
+    pub(super) fn place_views(&mut self, shown: &[(usize, Rect, bool)]) {
+        let place = |app: &Self, at: &[&(usize, Rect, bool)]| -> Option<(Rect, Rect, Rect)> {
+            let mut bounds: Option<Rect> = None;
+            let mut room: Option<Rect> = None;
+            for &&(i, cell, header) in at {
+                let b = turned_bounds(app.disp_size(i), app.pane_orient(i).theta);
+                bounds = Some(bounds.map_or(b, |u| u.union(b)));
+                // Each cell's clear part, relative to its centre: the view maps
+                // every cell about its own centre, so the part clear in all of
+                // them is the intersection of these.
+                let clear = app
+                    .unobscured(cell, header)
+                    .translate(-cell.center().to_vec2());
+                room = Some(room.map_or(clear, |r| r.intersect(clear)));
+            }
+            let cell = at.first()?.1;
+            let pane = Rect::from_center_size(Pos2::ZERO, cell.size());
+            Some((bounds?, pane, room?))
+        };
+        let images: Vec<&(usize, Rect, bool)> = shown
+            .iter()
+            .filter(|(i, ..)| !self.is_surface(*i))
+            .collect();
+        if self.shared_view.needs_fit {
+            let synced: Vec<_> = images
+                .iter()
+                .copied()
+                .filter(|(i, ..)| self.panes[*i].sync_spatial)
+                .collect();
+            if let Some((b, pane, room)) = place(self, &synced) {
+                self.shared_view.place_bounds_within(b, pane, room);
+            }
+        }
+        for &&(i, cell, header) in &images {
+            if !self.panes[i].sync_spatial && self.panes[i].transform.needs_fit {
+                if let Some((b, pane, room)) = place(self, &[&(i, cell, header)]) {
+                    self.panes[i].transform.place_bounds_within(b, pane, room);
+                }
+            }
         }
     }
 
@@ -291,7 +374,6 @@ impl CimApp {
         // The image fills the whole cell; the header/footer bars float over its
         // top/bottom strips (when shown), so hiding them never moves the image.
         let img_area = cell;
-        let size = self.panes[idx].media.size();
         // Layout is authoritative here; the adaptive-render staging reads it a
         // frame later (see `Pane::cell`) to size its region against the viewport.
         self.panes[idx].cell = img_area;
@@ -300,17 +382,6 @@ impl CimApp {
         if self.is_surface(idx) {
             self.draw_surface_pane(ui, ctx, idx, cell);
             return;
-        }
-
-        // Place this pane's effective view on first draw (x1) / after a Fit —
-        // within the part of the cell the toolbar, the pane header and the
-        // frame bar leave uncovered, so the image starts centred clear of them.
-        {
-            let inner = self.unobscured(img_area, true);
-            let v = self.view_mut(idx);
-            if v.needs_fit {
-                v.place_within(size, img_area, inner);
-            }
         }
 
         // Textures were staged/committed by `refresh_textures` before drawing; here
