@@ -3573,6 +3573,10 @@ of the prefix, each make the relevant test fail.
 - **Commit and push each feature as it lands.** When a request lists several features,
   commit each one separately (once it builds, is formatted and passes clippy/tests) and
   `git push` to `main` right away — no branches or PRs — unless the user says otherwise.
+- **No AI attribution in commits.** Commit messages carry no `Co-Authored-By: Claude …`
+  (or any other AI / `noreply@anthropic.com`) trailer, no session links, and commits are
+  authored as the repository owner's own git identity — never as Claude. The same goes
+  for PR descriptions ("Generated with …" lines) and anything else pushed.
 - **Always `cargo fmt` before committing** — the whole tree is rustfmt-clean
   (default settings, no `rustfmt.toml`), so `cargo fmt --check` must pass on every
   commit. Formatting-only churn then never rides along with a real change.
