@@ -10,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use super::{center_vec, Orient};
 use crate::app::surface::MeshCache;
 use crate::app::*;
 use crate::surface::{self as sf, CellValue, GridSel};
@@ -278,6 +279,18 @@ impl CimApp {
             .then(|| self.panes[src].media.resident_extent())
             .flatten();
         let zone = self.stats_region;
+        // The zone covers the source's pixels as its pane is oriented on each
+        // frame (its DAI angle moves with the frame, the user's doesn't).
+        let src_flip = self.flip_of(src);
+        let src_rot = self.rotation_of(src).to_radians();
+        let src_dai: Vec<f32> = if self.panes[src].dai_rotate {
+            (0..self.export_timeline(src).0)
+                .map(|f| self.dai_rotation_at(src, f).to_radians())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let src_dai_now = self.dai_rotation(src).to_radians();
 
         let draw = move |frame: &media::FrameData, f: usize| {
             let angle = dai.get(f).copied().unwrap_or(dai_now);
@@ -305,9 +318,15 @@ impl CimApp {
                 ),
             });
             prims.extend(over.iter().cloned());
-            if let Some(line) =
-                zone.and_then(|z| zone_line(sf::drape(&grid.geom, &cells, &m.proj, z)))
-            {
+            let orient = Orient::compose(
+                src_flip,
+                src_rot,
+                src_dai.get(f).copied().unwrap_or(src_dai_now),
+            );
+            if let Some(line) = zone.and_then(|z| {
+                let quad = zone_quad(orient, frame.size, z);
+                zone_line(sf::drape(&grid.geom, &cells, &m.proj, &quad))
+            }) {
                 let mut t =
                     egui::epaint::Tessellator::new(k, options, atlas.resolution(), Vec::new());
                 prims
@@ -462,10 +481,11 @@ impl CimApp {
         let (mut out, over) = frame_shapes(text, &geom, &m.proj);
         out.push(egui::Shape::Mesh(m.mesh.clone()));
         out.extend(over);
-        out.extend(
-            self.stats_region
-                .and_then(|zone| zone_line(sf::drape(&geom, cells, &m.proj, zone))),
-        );
+        let src = self.surface_source(idx);
+        out.extend(self.stats_region.zip(src).and_then(|(zone, src)| {
+            let quad = zone_quad(self.pane_orient(src), self.disp_size(src), zone);
+            zone_line(sf::drape(&geom, cells, &m.proj, &quad))
+        }));
         out
     }
 
@@ -554,6 +574,23 @@ impl CimApp {
 
 /// The read-only orbit indicator, top-right: the projected x / y / z axes in a
 /// circle, the angles under it.
+/// Stats zone `zone` in the source pixels it covers on a pane oriented by
+/// `o` showing a `size` image. The zone is held in the pane's unrotated view
+/// frame — drawn axis-aligned on screen — so on a turned or mirrored pane its
+/// pixels are its corners taken back through the orientation about the image
+/// centre (`rot_screen_to_img`'s rule, in image space: the view is a
+/// similarity).
+fn zone_quad(o: Orient, size: [usize; 2], zone: Rect) -> [Pos2; 4] {
+    let c = center_vec(size).to_pos2();
+    [
+        zone.left_top(),
+        zone.right_top(),
+        zone.right_bottom(),
+        zone.left_bottom(),
+    ]
+    .map(|p| o.invert(p, c))
+}
+
 /// `cam` with its azimuth turned by `deg` (the DAI camera rotation): the
 /// footprint turns about z as the 2D pane turns on screen — the projection's
 /// azimuth rotates the x / y plane in the same sense as `rotate_around`.
@@ -848,5 +885,36 @@ fn mesh_cache(
         projected,
         proj,
         plot,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The zone a Surface drapes covers the pixels its source pane shows it
+    /// over: the rectangle itself on an unturned pane, its corners turned
+    /// back about the image centre on a turned one — as `rot_screen_to_img`
+    /// reads them.
+    #[test]
+    fn the_draped_zone_follows_the_source_orientation() {
+        let zone = Rect::from_min_max(Pos2::new(2.0, 1.0), Pos2::new(6.0, 3.0));
+        let plain = zone_quad(Orient::default(), [8, 4], zone);
+        assert_eq!(
+            plain,
+            [
+                zone.left_top(),
+                zone.right_top(),
+                zone.right_bottom(),
+                zone.left_bottom()
+            ]
+        );
+        let o = Orient::compose([false; 2], 0.3, 0.2);
+        let c = Pos2::new(4.0, 2.0);
+        for (q, p) in zone_quad(o, [8, 4], zone).into_iter().zip(plain) {
+            // Shown where the zone's corner is drawn: back on the plain rect.
+            let shown = o.apply(q, c);
+            assert!((shown - p).length() < 1e-4, "{shown:?} vs {p:?}");
+        }
     }
 }

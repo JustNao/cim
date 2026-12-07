@@ -958,27 +958,24 @@ pub fn surface_point(
     Some(proj.project(x, y, z * proj.zw))
 }
 
-/// The outline of `zone` (source pixels) draped over the surface: each edge
-/// sampled once per grid step, at the surface's height. Empty when the zone
-/// misses the footprint.
-pub fn drape(geom: &Geom, cells: &Cells, proj: &Projector, zone: Rect) -> Vec<Pos2> {
+/// The outline of `zone` (a polygon in source pixels — a rectangle turned
+/// as the source pane shows it) draped over the surface: clipped to the
+/// footprint, each edge sampled once per grid step, at the surface's height.
+/// Empty when the zone misses the footprint.
+pub fn drape(geom: &Geom, cells: &Cells, proj: &Projector, zone: &[Pos2]) -> Vec<Pos2> {
     let (ox, oy) = (geom.origin[0] as f32, geom.origin[1] as f32);
     let (w, h) = (geom.size[0] as f32, geom.size[1] as f32);
-    let r = zone.intersect(Rect::from_min_size(Pos2::new(ox, oy), Vec2::new(w, h)));
-    if !r.is_positive() {
+    let poly = clip_to_rect(
+        zone,
+        Rect::from_min_size(Pos2::new(ox, oy), Vec2::new(w, h)),
+    );
+    if poly.len() < 3 {
         return Vec::new();
     }
-    let corners = [
-        r.left_top(),
-        r.right_top(),
-        r.right_bottom(),
-        r.left_bottom(),
-        r.left_top(),
-    ];
     let step = geom.factor as f32;
     let mut out = Vec::new();
-    for e in corners.windows(2) {
-        let (a, b) = (e[0], e[1]);
+    for (i, &a) in poly.iter().enumerate() {
+        let b = poly[(i + 1) % poly.len()];
         let n = ((b - a).length() / step).ceil().max(1.0) as usize;
         for k in 0..n {
             let p = a + (b - a) * (k as f32 / n as f32);
@@ -995,6 +992,37 @@ pub fn drape(geom: &Geom, cells: &Cells, proj: &Projector, zone: Rect) -> Vec<Po
         out.push(first);
     }
     out
+}
+
+/// Convex polygon `poly` clipped to `r` (Sutherland–Hodgman, one side at a
+/// time). Fewer than three points when nothing is left.
+fn clip_to_rect(poly: &[Pos2], r: Rect) -> Vec<Pos2> {
+    // Each side as a signed distance, inside where it is not negative.
+    let sides: [fn(Pos2, Rect) -> f32; 4] = [
+        |p, r| p.x - r.min.x,
+        |p, r| r.max.x - p.x,
+        |p, r| p.y - r.min.y,
+        |p, r| r.max.y - p.y,
+    ];
+    let mut pts = poly.to_vec();
+    for dist in sides {
+        if pts.is_empty() {
+            break;
+        }
+        let mut next = Vec::with_capacity(pts.len() + 1);
+        for (i, &a) in pts.iter().enumerate() {
+            let b = pts[(i + 1) % pts.len()];
+            let (da, db) = (dist(a, r), dist(b, r));
+            if da >= 0.0 {
+                next.push(a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                next.push(a + (b - a) * (da / (da - db)));
+            }
+        }
+        pts = next;
+    }
+    pts
 }
 
 /// The footprint's corners at z = 0 (world), in order around it.
@@ -1428,5 +1456,29 @@ mod tests {
         assert_eq!(group(2560), "2 560");
         assert_eq!(group(612), "612");
         assert_eq!(group(1234567), "1 234 567");
+    }
+
+    /// A turned zone is clipped to the footprint as a polygon: inside it is
+    /// left as is, across an edge it is cut along that edge, outside it is
+    /// nothing.
+    #[test]
+    fn a_turned_zone_clips_to_the_footprint() {
+        let r = Rect::from_min_max(Pos2::ZERO, Pos2::new(10.0, 10.0));
+        let p = |x, y| Pos2::new(x, y);
+        let inside = [p(5.0, 2.0), p(8.0, 5.0), p(5.0, 8.0), p(2.0, 5.0)];
+        assert_eq!(clip_to_rect(&inside, r), inside.to_vec());
+        // A diamond over the right edge: cut at x = 10, nothing beyond it.
+        let across = [p(10.0, 2.0), p(13.0, 5.0), p(10.0, 8.0), p(7.0, 5.0)];
+        let cut = clip_to_rect(&across, r);
+        assert!(cut.len() >= 3);
+        assert!(cut.iter().all(|q| r.expand(1e-4).contains(*q)), "{cut:?}");
+        assert!(cut
+            .iter()
+            .any(|q| (q.x - 10.0).abs() < 1e-4 && (q.y - 2.0).abs() < 1e-4));
+        assert!(cut
+            .iter()
+            .any(|q| (q.x - 10.0).abs() < 1e-4 && (q.y - 8.0).abs() < 1e-4));
+        let outside = [p(20.0, 2.0), p(23.0, 5.0), p(20.0, 8.0), p(17.0, 5.0)];
+        assert!(clip_to_rect(&outside, r).len() < 3);
     }
 }
