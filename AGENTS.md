@@ -2307,7 +2307,10 @@ while there is none. A `segmented` row under the plot picks **Mean / Std / Min /
 Compute): each `(pane id, frame)` is `FrameData::zone_stats`-ed once per zone on its own
 `KeyedWorker` (the shown frame `request_urgent`), and the result is kept with a `Weak` to the
 frame it measured — redone when the resident frame is another allocation, kept after
-eviction. A zone change resets the pane's series; `forget_pane_work` forgets it; closing the
+eviction. Each value is filed with the zone it was measured over, and the zone read is the
+live edit: while the zone is dragged every move cancels the pane's queue and asks again
+(nearest the playhead first, at most `MAX_QUEUED` queued), and the previous zone's values
+stay up until the new ones land, so the plot follows the drag rather than blanking; `forget_pane_work` forgets it; closing the
 window cancels the queue. Masks and Surfaces are not measured.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The

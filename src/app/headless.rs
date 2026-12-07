@@ -1201,6 +1201,57 @@ mod tests {
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
 
+    /// The Measure series follows a zone while it moves: a move keeps the
+    /// last values up (no blank plot) and the new zone's land without a
+    /// release.
+    #[test]
+    fn measure_follows_a_moving_zone() {
+        let dir = testutil::fixture_dir("headless_measure_move");
+        let pngs = testutil::write_png_run(&dir, 4, 64, 48);
+        let inputs = vec![cli::Input::Sequence {
+            token: dir.display().to_string(),
+            files: pngs,
+        }];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.load_all();
+        let len = app.timeline_len();
+        assert_eq!(len, 4);
+        let from = Instant::now();
+        while app.panes[0].media.resident_count() < len {
+            assert!(from.elapsed() < Duration::from_secs(10), "load stalled");
+            screen.pass(&mut app, |_, _| {});
+        }
+        let settle = |app: &mut CimApp, zone: Rect| {
+            let from = Instant::now();
+            loop {
+                app.measure.drain();
+                let (v, fresh) = app.measure_series(0, Some(zone), len);
+                if fresh == len {
+                    return v;
+                }
+                assert!(from.elapsed() < Duration::from_secs(10), "measure stalled");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let a = Rect::from_min_max(Pos2::new(2.0, 2.0), Pos2::new(20.0, 12.0));
+        let b = a.translate(Vec2::new(17.0, 9.0));
+        let va = settle(&mut app, a);
+        // The zone moved (as on every frame of a drag): the old values stay.
+        let (moving, fresh) = app.measure_series(0, Some(b), len);
+        assert_eq!(fresh, 0);
+        assert_eq!(moving, va, "a move keeps the last values up");
+        let vb = settle(&mut app, b);
+        assert_ne!(va, vb, "the new zone measured, with no release");
+    }
+
     /// On a turned pane the zone stays square to the screen, so its chip —
     /// and the region tone — read the turned pixels under the outline, not
     /// the upright rectangle of the same numbers: checked against a naive

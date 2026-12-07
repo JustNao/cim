@@ -59,11 +59,19 @@ impl Metric {
 pub(super) struct MeasureJob {
     frame: Arc<FrameData>,
     zone: Option<Zone>,
+    /// The pane's zone key it was asked for, handed back with the result.
+    key: ZoneKey,
 }
 
-/// What the worker hands back: the frame it measured (see [`Measured`]) and
-/// the zone's statistics, `None` when it covers no finite pixel of the frame.
-type MeasureDone = (Weak<FrameData>, Option<ZoneStats>);
+/// What the worker hands back: the frame it measured (see [`Measured`]), the
+/// zone's statistics (`None` when it covers no finite pixel of the frame) and
+/// the zone key they are for.
+type MeasureDone = (Weak<FrameData>, Option<ZoneStats>, ZoneKey);
+
+/// The most measurements queued per pane at once. A zone being dragged asks
+/// for its whole series again on every move; capping the queue keeps each
+/// move's requeue cheap and lets the frames nearest the playhead land first.
+const MAX_QUEUED: usize = 256;
 
 fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
@@ -75,7 +83,7 @@ fn run_measure(job: MeasureJob) -> MeasureDone {
         ))
     });
     let stats = crate::cpu::install(|| job.frame.zone_stats(&zone));
-    (src, stats)
+    (src, stats, job.key)
 }
 
 /// A pane's zone as a cache key, `None` for the whole frame: its exact bits
@@ -91,13 +99,19 @@ type ZoneKey = Option<([u32; 6], bool)>;
 struct Measured {
     src: Weak<FrameData>,
     stats: Option<ZoneStats>,
+    /// The zone it was measured over. One measured over an earlier zone stays
+    /// shown until the current zone's lands, so a zone being dragged updates
+    /// the plot as it goes instead of blanking it.
+    zone: ZoneKey,
 }
 
-/// One pane's measured frames, for one zone.
+/// One pane's measured frames, and the zone it is measuring now.
 #[derive(Default)]
 struct PaneSeries {
     zone: ZoneKey,
     frames: HashMap<usize, Measured>,
+    /// The frames whose measurement (for `zone`) is on its way.
+    asked: std::collections::HashSet<usize>,
 }
 
 pub(super) struct Measure {
@@ -125,12 +139,16 @@ impl Measure {
         self.worker.cancel_where(|&(p, _)| p == id);
     }
 
-    /// File every landed measurement under its pane — unless the pane's zone
-    /// has moved on since (its series was reset, so the entry is gone).
-    fn drain(&mut self) {
-        for ((id, f), (src, stats)) in self.worker.drain() {
+    /// File every landed measurement under its pane, with the zone it was
+    /// measured over (an earlier zone's is still worth showing until the
+    /// current one's lands).
+    pub(super) fn drain(&mut self) {
+        for ((id, f), (src, stats, zone)) in self.worker.drain() {
             if let Some(s) = self.series.get_mut(&id) {
-                s.frames.insert(f, Measured { src, stats });
+                if zone == s.zone {
+                    s.asked.remove(&f);
+                }
+                s.frames.insert(f, Measured { src, stats, zone });
             }
         }
     }
@@ -147,9 +165,16 @@ impl CimApp {
     }
 
     /// Pane `idx`'s metric along the timeline (`NaN` where a frame is not
-    /// measured yet), queueing every resident frame not measured for `zone`.
-    /// The shown frame jumps the queue.
-    fn measure_series(&mut self, idx: usize, zone: Option<Rect>, len: usize) -> Vec<f32> {
+    /// measured yet), queueing every resident frame not measured for `zone`,
+    /// and how many are measured for it. While a zone moves, the values of the
+    /// zone before stay up until the new ones land; the shown frame jumps the
+    /// queue, then the frames nearest it.
+    pub(super) fn measure_series(
+        &mut self,
+        idx: usize,
+        zone: Option<Rect>,
+        len: usize,
+    ) -> (Vec<f32>, usize) {
         let id = self.panes[idx].id;
         let key = zone.map(|r| {
             let own = Zone::new(r, self.rotation_of(idx).to_radians(), self.flip_of(idx));
@@ -157,14 +182,29 @@ impl CimApp {
         });
         let metric = self.measure.metric;
         let shown = self.frame_disp(idx);
-        if self.measure.series.get(&id).is_some_and(|s| s.zone != key) {
-            self.measure.forget_pane(id);
+        match self.measure.series.get_mut(&id) {
+            Some(s) if s.zone != key => {
+                // What is queued is for a zone gone by: drop it, keep the
+                // values until the new zone's land.
+                self.measure.worker.cancel_where(|&(p, _)| p == id);
+                s.zone = key;
+                s.asked.clear();
+            }
+            Some(_) => {}
+            None => {
+                self.measure.series.insert(
+                    id,
+                    PaneSeries {
+                        zone: key,
+                        ..Default::default()
+                    },
+                );
+            }
         }
-        self.measure.series.entry(id).or_insert_with(|| PaneSeries {
-            zone: key,
-            frames: HashMap::new(),
-        });
         let mut out = Vec::with_capacity(len);
+        let mut fresh = 0;
+        // Frames to ask for: (distance from the shown frame, frame, the frame).
+        let mut wanted = Vec::new();
         for t in 0..len {
             let f = self.frame_at_timeline(idx, t);
             let resident = self.panes[idx].media.resident(f);
@@ -175,26 +215,40 @@ impl CimApp {
                 Some(fr) => m.src.ptr_eq(&Arc::downgrade(fr)),
                 None => true,
             });
-            match known {
-                Some(m) => out.push(m.stats.as_ref().map_or(f32::NAN, |z| metric.of(z))),
-                None => {
-                    out.push(f32::NAN);
-                    if let Some(frame) = resident {
-                        let k = (id, f);
-                        if !self.measure.worker.in_flight(k) {
-                            let zone = zone.map(|r| self.zone_at(idx, r, f));
-                            let job = MeasureJob { frame, zone };
-                            if f == shown {
-                                self.measure.worker.request_urgent(k, job);
-                            } else {
-                                self.measure.worker.request(k, job);
-                            }
-                        }
-                    }
+            out.push(
+                known
+                    .and_then(|m| m.stats.as_ref())
+                    .map_or(f32::NAN, |z| metric.of(z)),
+            );
+            let current = known.is_some_and(|m| m.zone == key);
+            if current {
+                fresh += 1;
+            } else if let Some(frame) = resident {
+                if !series.asked.contains(&f) {
+                    wanted.push((f.abs_diff(shown), f, frame));
                 }
             }
         }
-        out
+        wanted.sort_by_key(|w| (w.0, w.1));
+        wanted.dedup_by_key(|w| w.1);
+        for (_, f, frame) in wanted {
+            let series = &self.measure.series[&id];
+            if series.asked.len() >= MAX_QUEUED {
+                break;
+            }
+            let job = MeasureJob {
+                frame,
+                zone: zone.map(|r| self.zone_at(idx, r, f)),
+                key,
+            };
+            if f == shown {
+                self.measure.worker.request_urgent((id, f), job);
+            } else {
+                self.measure.worker.request((id, f), job);
+            }
+            self.measure.series.get_mut(&id).unwrap().asked.insert(f);
+        }
+        (out, fresh)
     }
 
     /// The **Measure** window.
@@ -203,16 +257,17 @@ impl CimApp {
         let zone = self.edit_shown(canvas::EditTarget::Stats);
         let len = self.timeline_len();
         let panes = self.measured_panes();
+        let mut done = 0;
         let series: Vec<(usize, Vec<f32>)> = panes
             .iter()
-            .map(|&i| (i, self.measure_series(i, zone, len)))
+            .map(|&i| {
+                let (vals, fresh) = self.measure_series(i, zone, len);
+                done += fresh;
+                (i, vals)
+            })
             .collect();
         // Every frame queued is one the window waits on: say how far it got.
         let total = series.len() * len;
-        let done = series
-            .iter()
-            .map(|(_, v)| v.iter().filter(|v| !v.is_nan()).count())
-            .sum::<usize>();
         let pending = self.measure.worker.in_flight_where(|_| true);
 
         let extent = match zone {
