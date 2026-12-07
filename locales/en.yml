@@ -378,8 +378,7 @@ export.frames: Frames
 export.frames_all: all
 export.use_loop: Use loop range
 export.use_loop_hover: >-
-  Set the frame range to the playback loop window (end exclusive: [20, 40] gives
-  frames 20–39)
+  Set the frame range to the playback loop window, both ends included
 export.out_height: Output height
 export.out_height_view: = view
 export.compression: Compression

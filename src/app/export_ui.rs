@@ -1783,9 +1783,9 @@ impl CimApp {
                                     ));
                                     self.export.range = Some((s0, e0));
                                 }
-                                // Adopt the current playback loop window, but with
-                                // the end **exclusive** — a loop [20, 40] exports
-                                // frames 20..40 (20 frames), not through 40.
+                                // Adopt the current playback loop window as is:
+                                // both are inclusive, so a loop [20, 40] exports
+                                // frames 20 through 40, the frames it plays.
                                 let (llo, lhi) = self.loop_bounds(tl);
                                 if ui
                                     .add_enabled(
@@ -1795,7 +1795,7 @@ impl CimApp {
                                     .on_hover_text(t!("export.use_loop_hover"))
                                     .clicked()
                                 {
-                                    self.export.range = Some((llo, lhi.saturating_sub(1).max(llo)));
+                                    self.export.range = Some((llo, lhi));
                                 }
                             });
                             ui.end_row();

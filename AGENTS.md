@@ -2829,8 +2829,7 @@ in a video before). **The output format is validated** by extension
   Global keeps the whole-image tone, so the crop exports with the contrast the full view
   shows.
 - **Frame range:** "all", else an inclusive start–end `RangeSlider` (both ends on one rail, each typeable); **"Use loop range"** adopts the
-  playback window but with the **end exclusive** (the loop's `[lo, hi]` plays through
-  `hi`, but exporting it yields `lo..hi` — e.g. loop `[20, 40]` → 20 frames, not 21).
+  playback window as is, both ends inclusive (loop `[20, 40]` → the 21 frames it plays).
   A warning appears only when the **selected range** isn't fully discovered yet
   (`export_range_incomplete` — an explicit sub-range whose frames every participating
   sequence has already found needs no loading, so no warning even if some tail is still

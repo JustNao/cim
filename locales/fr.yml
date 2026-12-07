@@ -389,8 +389,7 @@ export.frames: Images
 export.frames_all: toutes
 export.use_loop: Utiliser la boucle
 export.use_loop_hover: >-
-  Caler la plage d'images sur la fenêtre de boucle (fin exclue : [20, 40] donne
-  les images 20–39)
+  Caler la plage d'images sur la fenêtre de boucle, bornes incluses
 export.out_height: Hauteur de sortie
 export.out_height_view: = vue
 export.compression: Compression
