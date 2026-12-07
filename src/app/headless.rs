@@ -1201,6 +1201,50 @@ mod tests {
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
 
+    /// Geometry-synced Surface panes share one 3D view: moving one moves the
+    /// others, an unsynced one keeps its own, and one re-joining the sync
+    /// takes the shared view.
+    #[test]
+    fn synced_surfaces_share_their_camera() {
+        let dir = testutil::fixture_dir("headless_surface_sync");
+        let pngs = testutil::write_png_run(&dir, 1, 32, 24);
+        let surface = |a| cli::Input::Compute {
+            kind: crate::media::Reduce::Surface,
+            a,
+            b: None,
+            surface: None,
+            fft: Default::default(),
+        };
+        let inputs = vec![
+            cli::Input::Single(pngs[0].clone()),
+            surface(0),
+            surface(0),
+            surface(0),
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        assert!((1..4).all(|i| app.is_surface(i)));
+        let cam =
+            |app: &CimApp, i: usize| app.panes[i].compute.as_ref().unwrap().surface.opts.camera;
+        app.set_sync_geometry(3, false);
+        let mut moved = cam(&app, 1);
+        moved.orbit(Vec2::new(40.0, -25.0));
+        moved.zoom = 1.7;
+        app.panes[1].compute.as_mut().unwrap().surface.opts.camera = moved;
+        app.share_surface_camera(1);
+        assert_eq!(cam(&app, 2), moved, "a synced Surface follows");
+        assert_ne!(cam(&app, 3), moved, "an unsynced one keeps its own");
+        app.set_sync_geometry(3, true);
+        assert_eq!(cam(&app, 3), moved, "re-joining takes the shared view");
+    }
+
     /// The Measure series follows a zone while it moves: a move keeps the
     /// last values up (no blank plot) and the new zone's land without a
     /// release.

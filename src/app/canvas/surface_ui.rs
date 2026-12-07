@@ -79,6 +79,7 @@ impl CimApp {
             (sv.opts, sv.coarse)
         };
         let mut cam = opts.camera;
+        let cam_before = cam;
         if resp.hovered() && !over_chrome {
             let scroll = wheel_delta(ctx);
             if scroll != 0.0 {
@@ -169,6 +170,9 @@ impl CimApp {
             let sv = &mut self.panes[idx].compute.as_mut().unwrap().surface;
             sv.opts = opts;
             sv.coarse = coarse;
+        }
+        if cam != cam_before {
+            self.share_surface_camera(idx);
         }
         if chrome {
             self.draw_compute_ui(ctx, idx, cell, header_bottom - cell.top());

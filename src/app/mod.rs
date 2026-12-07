@@ -2066,6 +2066,10 @@ impl CimApp {
             self.panes[i].flip = self.shared_flip;
         }
         self.panes[i].sync_geometry = on;
+        if on {
+            // A Surface joining the sync takes the shared 3D view.
+            self.adopt_surface_camera(i);
+        }
     }
 
     /// The pane that drives the shared timeline / loop: the **Control** pane

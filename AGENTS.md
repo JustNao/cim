@@ -2533,7 +2533,13 @@ over as `docs/design/surface-3d/` (not in the tree).
   source's tone as it is now — a manual / global window kept, a per-frame one
   re-measured), drapes the zone and rasterises — the surface moves in an MP4 as it
   does live.
-- **Not done:** no "camera linked" sync between Surface panes yet.
+- **Synced view.** Surface panes in the **Geometry** sync share one camera (angles, Z,
+  zoom, pan): a change on one (`draw_surface_pane`) is handed to the others
+  (`share_surface_camera`); a pane joining the sync — re-synced, or newly computed —
+  takes the shared one (`adopt_surface_camera`). An unsynced Surface keeps its own.
+- **Invert Z** (HUD, right of the Z slider; `SurfaceOpts::inverted`, token word `inv`)
+  turns the heights upside down within their range (`Cells::invert`: `1 − h`, `−h`
+  centred), so a dip or dark feature stands up; it is part of the cells key.
 
 **A sequence paired with a still** needs no special case: a still shows its only frame
 at every timeline position, so it is applied to each frame of the sequence.

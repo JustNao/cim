@@ -158,6 +158,44 @@ impl CimApp {
         Some((src, self.frame_disp(src)))
     }
 
+    /// Geometry-synced Surface panes share one 3D view: hand pane `idx`'s
+    /// camera (angles, Z, zoom, pan) to every other synced, computed Surface
+    /// pane. A no-op when `idx` itself is unsynced.
+    pub(super) fn share_surface_camera(&mut self, idx: usize) {
+        if !self.panes[idx].sync_geometry {
+            return;
+        }
+        let Some(cam) = self.panes[idx]
+            .compute
+            .as_ref()
+            .map(|c| c.surface.opts.camera)
+        else {
+            return;
+        };
+        for j in 0..self.panes.len() {
+            if j != idx && self.panes[j].sync_geometry && self.is_surface(j) {
+                if let Some(c) = self.panes[j].compute.as_mut() {
+                    c.surface.opts.camera = cam;
+                }
+            }
+        }
+    }
+
+    /// Surface pane `idx` joins the synced 3D view: it takes the camera of
+    /// the first other synced Surface pane, if there is one.
+    pub(super) fn adopt_surface_camera(&mut self, idx: usize) {
+        if !self.panes[idx].sync_geometry || !self.is_surface(idx) {
+            return;
+        }
+        let peer = (0..self.panes.len())
+            .find(|&j| j != idx && self.panes[j].sync_geometry && self.is_surface(j))
+            .and_then(|j| self.panes[j].compute.as_ref())
+            .map(|c| c.surface.opts.camera);
+        if let (Some(cam), Some(c)) = (peer, self.panes[idx].compute.as_mut()) {
+            c.surface.opts.camera = cam;
+        }
+    }
+
     /// `recompute_pane` for a Surface: check the source and switch to the
     /// result. Nothing is computed here — `drive_surfaces` builds it from the
     /// frame shown, every update, so a recompute never drops the last surface.
@@ -172,8 +210,15 @@ impl CimApp {
             self.set_surface_status(idx, t!("compute.err_source_gone").into_owned());
             return;
         }
+        let fresh = self.panes[idx]
+            .compute
+            .as_ref()
+            .is_some_and(|c| !c.computed);
         if let Some(c) = self.panes[idx].compute.as_mut() {
             c.computed = true;
+        }
+        if fresh {
+            self.adopt_surface_camera(idx);
         }
     }
 
