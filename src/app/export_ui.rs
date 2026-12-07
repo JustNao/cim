@@ -1273,7 +1273,7 @@ impl CimApp {
     /// machine replaying it may have a different saved configuration.
     pub(super) fn export_command(&self) -> Result<String, String> {
         let path = self.export_path()?;
-        let mut parts = self.view_command_parts(true);
+        let mut parts = self.view_command_parts(true, &CmdStart::default());
         let mode = |m: Mode| match m {
             Mode::Grid => "grid",
             Mode::Single => "single",

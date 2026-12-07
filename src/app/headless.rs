@@ -981,6 +981,78 @@ mod tests {
         assert!(replay.panes[0].sync_tone, "{cmd}");
     }
 
+    /// The View command window's *Add offsets* pins a multi-page TIFF to the
+    /// page it shows by that page's IFD offset, and *Start at 0* makes that page
+    /// the media's frame 0 and leaves `--frame` out — in the command only: the
+    /// view stays on its frame. Replayed, the command shows the same page.
+    #[test]
+    fn the_view_command_can_start_at_the_shown_page() {
+        let dir = testutil::fixture_dir("viewcmd_offsets");
+        let tif = dir.join("mixed.tif");
+        let sizes = [[9, 7], [8, 6], [9, 7], [7, 5], [10, 4]];
+        testutil::write_multipage_tiff_u16(&tif, &sizes);
+        let open = |view| {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let inputs = vec![cli::Input::Single(tif.clone())];
+            let mut app =
+                CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app
+        };
+        let mut live = open(cli::ViewState {
+            frame: Some(3),
+            ..Default::default()
+        });
+        assert_eq!(live.shared_frame, 3);
+        let offset = crate::media::page_offset(&tif, None, 3).unwrap();
+        live.show_viewcmd = true;
+        live.viewcmd.offsets = true;
+        let started = Instant::now();
+        while live.viewcmd_start().pinned.is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no offset found"
+            );
+            live.drive_viewcmd_offsets();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let cmd = live.view_command();
+        assert!(cmd.contains(&format!(",3@{offset}")), "{cmd}");
+        assert!(cmd.contains("--frame 3"), "{cmd}");
+
+        live.viewcmd.from_zero = true;
+        live.drive_viewcmd_offsets(); // the page is the same: nothing to ask
+        let cmd = live.view_command();
+        assert!(cmd.contains(&format!("@{offset}")), "{cmd}");
+        assert!(!cmd.contains(",3@") && !cmd.contains("--frame"), "{cmd}");
+        assert_eq!(live.shared_frame, 3, "the view keeps its frame");
+
+        let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+        let cli::Cli::Run {
+            inputs: paths,
+            view,
+        } = cli::parse(args)
+        else {
+            panic!("the command parses: {cmd}");
+        };
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut replay =
+            CimApp::with_context(&screen.ctx, Config::default(), Preload::start(paths), view);
+        replay.headless = true;
+        assert!(screen.prepare(&mut replay, false));
+        assert_eq!(replay.shared_frame, 0);
+        let shown = replay.panes[0]
+            .media
+            .resident(0)
+            .expect("frame 0 is loaded");
+        assert_eq!(shown.size, sizes[3], "{cmd}");
+
+        // Closed, the window's rewrites no longer apply.
+        live.show_viewcmd = false;
+        assert!(live.view_command().contains("--frame 3"));
+    }
+
     /// Playback of frames rendered **off-thread** shows a new frame every
     /// update, not every other one: the update that commits a step also starts
     /// the next (`refresh_textures`). Before, the next step was only picked an

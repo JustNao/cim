@@ -352,16 +352,40 @@ impl CimApp {
     ///
     /// Only the *shared* view is captured — panes with their own view (sync off)
     /// fall back to it.
+    ///
+    /// While the View command window is open, its *Start at 0* / *Add offsets*
+    /// rewrites apply (`viewcmd_start`) — to the command only, not the view.
     pub(super) fn view_command(&self) -> String {
-        self.view_command_parts(false).join(" ")
+        self.view_command_parts(false, &self.viewcmd_start())
+            .join(" ")
     }
 
     /// The arguments of [`Self::view_command`]. `exact` (the export command)
     /// writes the view at full precision and keeps the flags whose default is
     /// a *setting* (`--cols`), which the replaying machine may have changed.
-    pub(super) fn view_command_parts(&self, exact: bool) -> Vec<String> {
+    /// `start` rewrites where the command starts (see [`CmdStart`]).
+    pub(super) fn view_command_parts(&self, exact: bool, start: &CmdStart) -> Vec<String> {
         let mut parts: Vec<String> = vec!["cim".into()];
         for p in &self.panes {
+            // Pinned to the page it shows by its IFD offset (*Add offsets*):
+            // from frame 0 that page becomes the pane's page 0, else it keeps
+            // its number and is read from the offset without walking to it.
+            if let (Some(&(page, offset)), Source::File(path, entry)) =
+                (start.pinned.get(&p.id), &p.source)
+            {
+                let entry = match start.from_zero {
+                    true => media::TiffEntry {
+                        origin: Some(offset),
+                        known: None,
+                    },
+                    false => media::TiffEntry {
+                        origin: entry.origin,
+                        known: Some((page, offset)),
+                    },
+                };
+                parts.push(quote_arg(&cli::offset_token(&absolute_path(path), entry)));
+                continue;
+            }
             // A numbered sequence goes back out as its compact token, so a replay
             // reopens it as one pane. Paths are made absolute: the command may
             // be run from a launcher whose working directory is elsewhere.
@@ -410,7 +434,7 @@ impl CimApp {
             parts.push(format!("--zoom {:.4}", v.zoom));
             parts.push(format!("--center {:.2},{:.2}", v.center.x, v.center.y));
         }
-        if self.timeline_len() > 1 && self.shared_frame != 0 {
+        if self.timeline_len() > 1 && self.shared_frame != 0 && !start.from_zero {
             parts.push(format!("--frame {}", self.shared_frame));
         }
         let n = self.panes.len();
@@ -580,8 +604,18 @@ impl CimApp {
                 parts.push(format!("--tsync {}", flags(&|i| self.panes[i].sync_tone)));
             }
         }
-        if let Some((lo, hi)) = self.playback.loop_range {
-            parts.push(format!("--loop {lo},{hi}"));
+        // Media pinned to their shown page from frame 0 start there, so the
+        // loop window moves back with them (and goes if it is all behind).
+        let shift = match start.from_zero && !start.pinned.is_empty() {
+            true => self.shared_frame,
+            false => 0,
+        };
+        if let Some((lo, hi)) = self.playback.loop_range.filter(|&(_, hi)| hi >= shift) {
+            parts.push(format!(
+                "--loop {},{}",
+                lo.saturating_sub(shift),
+                hi - shift
+            ));
         }
         // The stats region, and whether the tone follows it.
         if let Some(r) = self.stats_region {

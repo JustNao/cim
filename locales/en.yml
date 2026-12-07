@@ -445,6 +445,13 @@ viewcmd.intro: "Reopen the current files at this exact view by running:"
 viewcmd.copy: Copy to clipboard
 viewcmd.copy_hover: Or press Ctrl+Shift+C anywhere
 viewcmd.too_long: "This command is too long to show (%{len} characters, more than %{max}). Copy it with the button below. Some shells (cmd.exe) refuse a line this long — PowerShell or a script file will take it."
+viewcmd.from_zero: Start at 0
+viewcmd.from_zero_hover: Leave the frame out of the command, so it opens at frame 0. The view stays where it is.
+viewcmd.offsets: Add offsets
+viewcmd.offsets_hover: "Write each multi-page TIFF with the byte offset of the page it shows, so the command opens it there without walking the pages before it. With Start at 0, that page becomes the media's frame 0."
+viewcmd.offsets_none: Only a multi-page TIFF can be opened at an offset.
+viewcmd.offsets_pending: Finding the page offsets...
+viewcmd.offsets_failed: "%{name}: no offset (%{err})"
 debug.title: Debug - pipeline timing
 debug.intro: Time each frame spends per stage on its way to the screen.
 debug.reset: Reset

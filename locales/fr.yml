@@ -462,6 +462,13 @@ viewcmd.intro: "Rouvrez les fichiers courants sur cette vue exacte en lançant :
 viewcmd.copy: Copier dans le presse-papiers
 viewcmd.copy_hover: Ou appuyez sur Ctrl+Maj+C n'importe où
 viewcmd.too_long: "Cette commande est trop longue pour être affichée (%{len} caractères, plus de %{max}). Copiez-la avec le bouton ci-dessous. Certains shells (cmd.exe) refusent une ligne aussi longue — PowerShell ou un fichier de script l'acceptent."
+viewcmd.from_zero: Démarrer à 0
+viewcmd.from_zero_hover: Retire l'image de la commande, qui s'ouvre alors à l'image 0. La vue reste où elle est.
+viewcmd.offsets: Ajouter les offsets
+viewcmd.offsets_hover: "Écrit chaque TIFF multipage avec l'offset en octets de la page qu'il affiche, pour que la commande l'ouvre là sans parcourir les pages précédentes. Avec Démarrer à 0, cette page devient l'image 0 du média."
+viewcmd.offsets_none: Seul un TIFF multipage peut s'ouvrir à un offset.
+viewcmd.offsets_pending: Recherche des offsets des pages...
+viewcmd.offsets_failed: "%{name} : pas d'offset (%{err})"
 debug.title: Débogage - temps du pipeline
 debug.intro: Temps passé par image dans chaque étape avant l'affichage.
 debug.reset: Réinitialiser

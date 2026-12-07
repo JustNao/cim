@@ -40,6 +40,9 @@ pub(super) struct Workers {
     pub watch_polled_at: f64,
     /// DAI files found and parsed beside opened media.
     pub dai: crate::dai::DaiLoader,
+    /// IFD offsets of the pages the panes show, for the View command window's
+    /// *Add offsets* (`CimApp::drive_viewcmd_offsets`): header walks, file I/O.
+    pub page_offsets: crate::worker::KeyedWorker<super::OffsetAsk, Result<u64, String>>,
     /// Timeline hover-preview thumbnails. A pool of its own because the
     /// per-pane renderer's results gate the lock-step commit.
     pub thumbs: crate::thumbs::ThumbPool,
@@ -67,6 +70,9 @@ impl Workers {
             watcher: crate::watcher::watcher(ctx.clone()),
             watch_polled_at: f64::NEG_INFINITY,
             dai: crate::dai::loader(ctx.clone()),
+            page_offsets: crate::worker::KeyedWorker::new(ctx.clone(), |ask: super::OffsetAsk| {
+                crate::media::page_offset(&ask.path, ask.origin, ask.page)
+            }),
             thumbs: crate::thumbs::ThumbPool::new(ctx.clone()),
             thumb_cache: crate::thumbs::ThumbCache::default(),
             compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
@@ -101,6 +107,7 @@ impl Workers {
         self.scanner.cancel(id);
         self.watcher.cancel(id);
         self.dai.cancel(id);
+        self.page_offsets.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
     }
 

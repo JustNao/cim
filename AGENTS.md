@@ -3025,6 +3025,14 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
   instead — but still copies. The window's **Copy to clipboard**
   button and a global **Ctrl+Shift+C** shortcut both route through `copy_view_command`
   (egui's `ctx.copy_text`, so it goes via eframe's clipboard backend on every platform).
+  While the timeline is past frame 0 the window offers two rewrites of **the command
+  only** (the view keeps its frame; `ViewCmdOpts`, dropped when the window closes):
+  **Start at 0** leaves `--frame` out, and **Add offsets** writes each multi-page TIFF
+  (`Source::File` + `TiffSeq`) as an offset token pinned to the page it shows —
+  `FILE,PAGE@OFFSET`, or with Start at 0 `FILE@OFFSET`, making that page its frame 0
+  (the loop window then shifts back with it). The IFD offset is found by a header walk
+  (`media::page_offset`) on `Workers::page_offsets`, off the UI thread; a pane pins
+  once its offset lands (`drive_viewcmd_offsets` → `viewcmd_start` → `CmdStart`).
   Only present flags override defaults,
   and `view_command` **omits any flag left at its default** to keep the line short; a
   restored `--zoom`/`--center` clears `needs_fit`. Only the *shared* view is captured.

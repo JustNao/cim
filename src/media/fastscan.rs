@@ -1169,6 +1169,15 @@ pub fn offset_jump(
     Ok(anchor)
 }
 
+/// The IFD byte offset of page `page` of the TIFF at `path`, counting from
+/// `origin` (page 0's IFD) when given — what an offset token (`FILE,PAGE@OFFSET`,
+/// `FILE@OFFSET`) names. Found by walking the page chain: headers only, so it
+/// works on compressed and mixed-shape files alike.
+pub fn page_offset(path: &Path, origin: Option<u64>, page: usize) -> Result<u64, String> {
+    let mut scan = FastScan::open_header_from(path, origin)?;
+    Ok(scan.walk_to(page)?.offset)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

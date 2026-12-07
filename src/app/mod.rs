@@ -1081,6 +1081,41 @@ struct Compute {
     fft: crate::fft::FftView,
 }
 
+/// The page of a multi-page TIFF whose IFD offset the View command window's
+/// *Add offsets* asks for (`Workers::page_offsets`).
+#[derive(Clone, PartialEq)]
+pub(super) struct OffsetAsk {
+    path: PathBuf,
+    /// The pane's own page 0 (`FILE@OFFSET`), which its page numbers count from.
+    origin: Option<u64>,
+    page: usize,
+}
+
+/// The View command window's two rewrites of the command (`draw_viewcmd`),
+/// offered while the timeline is past frame 0. They change the command only,
+/// never the view, and are dropped when the window closes.
+#[derive(Default)]
+pub(super) struct ViewCmdOpts {
+    /// Leave `--frame` out, so the command opens at frame 0.
+    from_zero: bool,
+    /// Write each multi-page TIFF as an offset token pinned to the page it
+    /// shows (`FILE,PAGE@OFFSET`, or `FILE@OFFSET` from frame 0).
+    offsets: bool,
+    /// Per pane id: the page asked for, and its offset once found (`None` while
+    /// the walk is on its way).
+    found: HashMap<u64, (OffsetAsk, Option<Result<u64, String>>)>,
+}
+
+/// How the view command starts (`CimApp::view_command_parts`): the window's
+/// rewrites, resolved. The default is the plain command.
+#[derive(Default)]
+pub(super) struct CmdStart {
+    /// Leave `--frame` out.
+    from_zero: bool,
+    /// Pane id -> (page, IFD offset) to write as an offset token.
+    pinned: HashMap<u64, (usize, u64)>,
+}
+
 /// How a pane's tone window is found (`CimApp::own_window`): one curve for
 /// every frame, or the frame's own bounds under a clip and region.
 #[derive(Clone, Copy)]
@@ -1351,6 +1386,7 @@ pub struct CimApp {
     /// The "View command" window: shows a `cim …` line that reopens the current
     /// files at the current view, for copying / sharing.
     show_viewcmd: bool,
+    viewcmd: ViewCmdOpts,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
@@ -1708,6 +1744,7 @@ impl CimApp {
             show_manager: false,
             show_transform: false,
             show_viewcmd: false,
+            viewcmd: ViewCmdOpts::default(),
             show_help: false,
             dai_panel: Default::default(),
             help_doc: None,
