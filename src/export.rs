@@ -1489,21 +1489,21 @@ impl TiffWriter {
         let file = BufWriter::new(
             File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?,
         );
-        // Raw RGB size: compression only shrinks it, so this never picks the
-        // classic format for a file that could outgrow it.
+        // Raw RGB size — what an uncompressed file holds, so this never picks
+        // the classic format for a file that could outgrow it.
         // Sized for 16-bit samples, the larger of the two depths.
         let big = (w * h * 6) as u64 * frames as u64 > (u32::MAX as u64) / 2;
         let enc = if big {
             TiffOut::Big(
                 TiffEncoder::new_big(file)
                     .map_err(err)?
-                    .with_compression(Compression::Lzw),
+                    .with_compression(Compression::Uncompressed),
             )
         } else {
             TiffOut::Classic(
                 TiffEncoder::new(file)
                     .map_err(err)?
-                    .with_compression(Compression::Lzw),
+                    .with_compression(Compression::Uncompressed),
             )
         };
         Ok(Self {
@@ -1623,11 +1623,26 @@ pub fn crop_to_content<P: Channel>(
     Some((cw, ch, out))
 }
 
+/// How a still is written, beside its pixels: the per-format settings.
+#[derive(Clone, Copy)]
+pub struct StillOptions {
+    /// JPEG quality, 1 – 100.
+    pub jpeg_quality: u8,
+    /// A PNG keeps the background transparent instead of `BG`.
+    pub png_transparent: bool,
+}
+
 /// Save one composited RGBA frame as a still image, format chosen by extension.
 /// The outer background is already cropped off by [`crop_to_content`]; what is
 /// left of it (between panes, around a smaller image) is written as `BG`, opaque —
-/// the background every export format has.
-pub fn save_image(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), String> {
+/// or, in a PNG with `png_transparent`, fully transparent.
+pub fn save_image(
+    path: &Path,
+    w: usize,
+    h: usize,
+    rgba: &[u8],
+    opts: StillOptions,
+) -> Result<(), String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -1635,8 +1650,12 @@ pub fn save_image(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), St
         .to_ascii_lowercase();
     match ext.as_str() {
         "png" => {
-            let opaque: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(flatten).collect();
-            image::save_buffer(path, &opaque, w as u32, h as u32, image::ColorType::Rgba8)
+            let px = |p: &[u8; 4]| match (opts.png_transparent, p[3]) {
+                (true, 0) => [0; 4],
+                _ => flatten(p),
+            };
+            let out: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(px).collect();
+            image::save_buffer(path, &out, w as u32, h as u32, image::ColorType::Rgba8)
                 .map_err(|e| format!("write PNG: {e}"))
         }
         "jpg" | "jpeg" => {
@@ -1649,8 +1668,12 @@ pub fn save_image(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), St
                     [r, g, b]
                 })
                 .collect();
-            image::save_buffer(path, &rgb, w as u32, h as u32, image::ColorType::Rgb8)
-                .map_err(|e| format!("write JPEG: {e}"))
+            let err = |e: &dyn std::fmt::Display| format!("write JPEG: {e}");
+            let file = File::create(path).map_err(|e| err(&e))?;
+            let q = opts.jpeg_quality.clamp(1, 100);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(BufWriter::new(file), q)
+                .encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8)
+                .map_err(|e| err(&e))
         }
         other => Err(t!("error.save_extension", ext = other, exts = ".png, .jpg").into_owned()),
     }
@@ -2132,6 +2155,9 @@ mod tests {
         let mut dec = Decoder::new(File::open(&path).unwrap()).unwrap();
         assert_eq!(dec.dimensions().unwrap(), (w as u32, h as u32));
         assert_eq!(dec.colortype().unwrap(), ColorType::Gray(8));
+        // Written uncompressed (compression tag 1).
+        let tag = dec.get_tag_u32(tiff::tags::Tag::Compression).unwrap();
+        assert_eq!(tag, 1, "uncompressed");
         let DecodingResult::U8(px) = dec.read_image().unwrap() else {
             panic!("8-bit")
         };
@@ -2158,14 +2184,19 @@ mod tests {
     }
 
     /// What is left of the background in a still (between panes) is written
-    /// as 0, opaque — in a PNG as in a JPEG, as MP4 and TIFF write it.
+    /// as 0, opaque — in a PNG with its background black as in a JPEG, as MP4
+    /// and TIFF write it — or transparent in a PNG that keeps it so.
     #[test]
     fn a_still_writes_the_background_as_0() {
         let dir = crate::testutil::fixture_dir("still_bg");
         let rgba = [BG[0], BG[1], BG[2], 0, 200, 100, 50, 255];
+        let black = StillOptions {
+            jpeg_quality: 90,
+            png_transparent: false,
+        };
         for name in ["bg.png", "bg.jpg"] {
             let path = dir.join(name);
-            save_image(&path, 2, 1, &rgba).unwrap();
+            save_image(&path, 2, 1, &rgba, black).unwrap();
             let px = image::open(&path).unwrap().to_rgba8().get_pixel(0, 0).0;
             // A JPEG is lossy: near 0, never the old white.
             assert!(
@@ -2175,6 +2206,40 @@ mod tests {
         }
         let png = image::open(dir.join("bg.png")).unwrap().to_rgba8();
         assert_eq!(png.get_pixel(1, 0).0, [200, 100, 50, 255]);
+
+        let clear = StillOptions {
+            png_transparent: true,
+            ..black
+        };
+        let path = dir.join("clear.png");
+        save_image(&path, 2, 1, &rgba, clear).unwrap();
+        let png = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(png.get_pixel(0, 0).0[3], 0, "the background is transparent");
+        assert_eq!(png.get_pixel(1, 0).0, [200, 100, 50, 255]);
+    }
+
+    /// The JPEG quality reaches the encoder: a noisy image is smaller at a
+    /// low quality than at a high one.
+    #[test]
+    fn the_jpeg_quality_is_applied() {
+        let dir = crate::testutil::fixture_dir("still_quality");
+        let (w, h) = (64usize, 64usize);
+        let rgba: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let v = (i * 7919 % 251) as u8;
+                [v, v.wrapping_mul(3), v.wrapping_mul(5), 255]
+            })
+            .collect();
+        let size = |q: u8| {
+            let path = dir.join(format!("q{q}.jpg"));
+            let opts = StillOptions {
+                jpeg_quality: q,
+                png_transparent: true,
+            };
+            save_image(&path, w, h, &rgba, opts).unwrap();
+            std::fs::metadata(&path).unwrap().len()
+        };
+        assert!(size(20) < size(95));
     }
 
     /// The background (alpha 0) is cropped off, leaving only the content's

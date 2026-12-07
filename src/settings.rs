@@ -636,17 +636,23 @@ pub struct Config {
     pub keybindings: Keybindings,
 }
 
-/// The export panel's settings that persist (§10): the encoder's compression and
-/// frame rate, and the burnt-in names' toggle and style. The rest of the panel —
+/// The export panel's settings that persist (§10): each format's own (MP4's
+/// compression and frame rate, JPEG's quality, PNG's background), and the burnt-in names' toggle and style. The rest of the panel —
 /// region, frame range, file name, output height — describes one export and
 /// starts fresh each run. Every field defaults on its own, so a config saved
 /// before a field existed keeps the others.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportSettings {
-    /// x264 CRF, 0 (lossless) – 51.
+    /// x264 CRF, 0 (lossless) – 51 (MP4).
     pub crf: u32,
+    /// Frame rate (MP4).
     pub fps: f32,
+    /// JPEG quality, 1 – 100.
+    pub jpeg_quality: u8,
+    /// A PNG's background (the area no image covers) is transparent, else
+    /// black (0).
+    pub png_transparent: bool,
     /// Burn each media's name into the output ("Add names").
     pub labels_on: bool,
     /// One style shared by every label (colour, background, size, position).
@@ -658,6 +664,8 @@ impl Default for ExportSettings {
         Self {
             crf: 5,
             fps: 25.0,
+            jpeg_quality: 90,
+            png_transparent: true,
             labels_on: true,
             label_style: Default::default(),
         }

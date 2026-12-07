@@ -382,6 +382,12 @@ export.use_loop_hover: >-
 export.out_height: Output height
 export.out_height_view: = view
 export.compression: Compression
+export.jpeg_quality: Quality
+export.jpeg_quality_hover: "JPEG quality: higher keeps more detail in a larger file."
+export.png_background: Background
+export.png_background_hover: What the PNG holds where no image is (between panes, around a smaller one).
+export.png_transparent: Transparent
+export.png_black: Black
 export.add_labels: Add labels
 export.add_labels_hover: Burn a text label into each media's cell of the output
 export.labels_no_media: No media in this layout
@@ -788,6 +794,9 @@ cli.help: |
           --export-height <N>      Output height in pixels
           --fps <F>                Video frame rate
           --crf <N>                x264 quality, 0 (lossless) – 51
+          --jpeg-quality <N>       JPEG quality, 1 – 100
+          --png-bg <transparent|black>
+                                   A PNG's background
           --labels <1|0>           Burn the media names in
           --label-size <PX>        Label text size, in output pixels
           --label-color <RRGGBBAA> Label text colour (premultiplied)

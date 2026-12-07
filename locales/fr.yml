@@ -393,6 +393,12 @@ export.use_loop_hover: >-
 export.out_height: Hauteur de sortie
 export.out_height_view: = vue
 export.compression: Compression
+export.jpeg_quality: Qualité
+export.jpeg_quality_hover: "Qualité JPEG : plus elle est haute, plus le détail est gardé et le fichier gros."
+export.png_background: Fond
+export.png_background_hover: Ce que le PNG contient là où il n'y a pas d'image (entre les panneaux, autour d'une plus petite).
+export.png_transparent: Transparent
+export.png_black: Noir
 export.add_labels: Ajouter des libellés
 export.add_labels_hover: Incruster un libellé dans la case de chaque média
 export.labels_no_media: Aucun média dans cette disposition
@@ -826,6 +832,9 @@ cli.help: |
           --export-height <N>      Hauteur de sortie en pixels
           --fps <F>                Cadence de la vidéo
           --crf <N>                Qualité x264, 0 (sans perte) – 51
+          --jpeg-quality <N>       Qualité JPEG, 1 – 100
+          --png-bg <transparent|black>
+                                   Fond d'un PNG
           --labels <1|0>           Incruster le nom des médias
           --label-size <PX>        Taille du texte, en pixels de sortie
           --label-color <RRGGBBAA> Couleur du texte (prémultipliée)

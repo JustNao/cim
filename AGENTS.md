@@ -2757,11 +2757,17 @@ Grid decouples each cell's composition slot from its view
 reference — `GridCell { place, area, content }`: a point in `place` is remapped into the
 `content` sub-rect (same size) before the pane's `view` samples it, so a flush slot still
 reads the right pixels. Any still is additionally `crop_to_content`-trimmed.
-**The background is 0 in every format** (`export::BG`): composed as `BG` with alpha 0 —
-the flag `crop_to_content` trims the outer background by — and written opaque: MP4
-(`yuv420p`) and TIFF drop the alpha, a PNG / JPEG is flattened onto it (`flatten`), so
-a still keeps no transparency (it was transparent in a PNG, white in a JPEG, dark grey
-in a video before). **The output format is validated** by extension
+**The background is 0** (`export::BG`): composed as `BG` with alpha 0 — the flag
+`crop_to_content` trims the outer background by — and written opaque: MP4 (`yuv420p`)
+and TIFF drop the alpha, a JPEG is flattened onto it (`flatten`). A **PNG** is the
+exception, by choice: its *Background* row (`ExportSettings::png_transparent`,
+**Transparent** by default, `--png-bg transparent|black`) keeps that area fully
+transparent, or flattens it to black like the rest.
+**The panel shows only the chosen format's settings** (by the name's extension,
+`export_ext`): MP4 its compression (CRF) and frame rate, JPEG its **quality**
+(`jpeg_quality`, 1–100, default 90, `--jpeg-quality`), PNG its background, and TIFF
+none — it is written uncompressed and has no frame rate. `save_image` takes them as
+`StillOptions`. **The output format is validated** by extension
 (`.mp4`/`.png`/`.jpg`/`.jpeg`, or none → MP4); any other extension (e.g. a stray dot in
 `clip.v2`) is rejected instead of handed to ffmpeg with an unusable name.
 
@@ -2802,7 +2808,7 @@ in a video before). **The output format is validated** by extension
   `run_export` drives. One page per frame: a one-frame range is a single image
   (`crop_to_content`-trimmed like a still), a longer one a multi-page stack at the full
   output size. A page whose pixels are all grey is written **single-channel** (`H×W`, so
-  a stack reads as `N×H×W`), else RGB — decided per page. LZW, BigTIFF past ~2 GiB of raw
+  a stack reads as `N×H×W`), else RGB — decided per page. Uncompressed, BigTIFF past ~2 GiB of raw
   pixels. `name_for_format` keeps a `.tif` for either kind.
   **Depth is the highest precision among the exported views** (`export_wide`): 16 bits
   per channel when any participating pane's source is deeper than 8 bits or runs the
@@ -2940,7 +2946,7 @@ in a video before). **The output format is validated** by extension
   media's own name **without its file extension** until renamed (`label_text` / `strip_extension`, which
   keeps a decorated tail such as a JPEG 2000 `(1/8)` or a sequence token's `,START,END`); colour, size, optional background box, 9-way position
   (`LabelAnchor`) and margin are **one global `LabelStyle`** shared by every label. The
-  compression, fps, the names toggle and the `LabelStyle` are **persisted** as
+  per-format settings (CRF, fps, JPEG quality, PNG background), the names toggle and the `LabelStyle` are **persisted** as
   `Config::export` (`ExportSettings`, §12) and edited there directly; the region, range,
   file name and output height stay runtime-only.
   Labels are **rasterized once at plan time** on the UI thread (`export_ui::rasterize_label`)

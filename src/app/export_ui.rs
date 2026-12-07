@@ -1020,17 +1020,19 @@ impl CimApp {
     /// Format an export produces, decided by the output file's extension
     /// (defaulting to MP4 when none is given).
     fn export_format(&self) -> ExportFormat {
-        let name = self.export.name.trim();
-        match Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref()
-        {
+        match self.export_ext().as_deref() {
             Some("png") | Some("jpg") | Some("jpeg") => ExportFormat::Image,
             Some("tif") | Some("tiff") => ExportFormat::Tiff,
             _ => ExportFormat::Video,
         }
+    }
+
+    /// The output name's extension, lower case (`None` for a bare name).
+    fn export_ext(&self) -> Option<String> {
+        Path::new(self.export.name.trim())
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
     }
 
     /// The file the export writes: the typed name with its format resolved and
@@ -1151,7 +1153,11 @@ impl CimApp {
             self.export.status = t!("export.err_all_background").into_owned();
             return;
         };
-        self.export.status = match export::save_image(&path, cw, ch, &cropped) {
+        let opts = export::StillOptions {
+            jpeg_quality: self.config.export.jpeg_quality,
+            png_transparent: self.config.export.png_transparent,
+        };
+        self.export.status = match export::save_image(&path, cw, ch, &cropped, opts) {
             Ok(()) => {
                 self.export.ok = true;
                 t!("export.done_image", w = cw, h = ch, path = path.display()).into_owned()
@@ -1233,6 +1239,12 @@ impl CimApp {
         if let Some(crf) = a.crf {
             e.crf = crf.min(51);
         }
+        if let Some(q) = a.jpeg_quality {
+            e.jpeg_quality = q.clamp(1, 100);
+        }
+        if let Some(on) = a.png_transparent {
+            e.png_transparent = on;
+        }
         if let Some(on) = a.labels {
             e.labels_on = on;
         }
@@ -1303,6 +1315,15 @@ impl CimApp {
         let e = &self.config.export;
         parts.push(format!("--fps {}", e.fps));
         parts.push(format!("--crf {}", e.crf));
+        parts.push(format!("--jpeg-quality {}", e.jpeg_quality));
+        parts.push(format!(
+            "--png-bg {}",
+            if e.png_transparent {
+                "transparent"
+            } else {
+                "black"
+            }
+        ));
         parts.push(format!("--labels {}", u8::from(e.labels_on)));
         let st = &e.label_style;
         parts.push(format!("--label-size {}", st.size_px));
@@ -1821,19 +1842,50 @@ impl CimApp {
                             });
                             ui.end_row();
 
-                            ui.label(t!("export.compression"));
-                            ui.add(
-                                egui::Slider::new(&mut self.config.export.crf, 0..=51)
-                                    .text("CRF")
-                                    .custom_formatter(|n, _| format!("{n:.0}")),
-                            );
-                            ui.end_row();
+                            // Only what the chosen format has: an MP4's
+                            // compression and rate, a JPEG's quality, a PNG's
+                            // background. A TIFF is uncompressed and has no rate.
+                            match self.export_format() {
+                                ExportFormat::Video => {
+                                    ui.label(t!("export.compression"));
+                                    ui.add(
+                                        egui::Slider::new(&mut self.config.export.crf, 0..=51)
+                                            .text("CRF")
+                                            .custom_formatter(|n, _| format!("{n:.0}")),
+                                    );
+                                    ui.end_row();
 
-                            ui.label("FPS");
-                            ui.add(
-                                egui::DragValue::new(&mut self.config.export.fps).range(EXPORT_FPS),
-                            );
-                            ui.end_row();
+                                    ui.label("FPS");
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.config.export.fps)
+                                            .range(EXPORT_FPS),
+                                    );
+                                    ui.end_row();
+                                }
+                                ExportFormat::Tiff => {}
+                                ExportFormat::Image
+                                    if self.export_ext().as_deref() == Some("png") =>
+                                {
+                                    ui.label(t!("export.png_background"));
+                                    ui.horizontal(|ui| {
+                                        let bg = &mut self.config.export.png_transparent;
+                                        ui.selectable_value(bg, true, t!("export.png_transparent"));
+                                        ui.selectable_value(bg, false, t!("export.png_black"));
+                                    })
+                                    .response
+                                    .on_hover_text(t!("export.png_background_hover"));
+                                    ui.end_row();
+                                }
+                                ExportFormat::Image => {
+                                    ui.label(t!("export.jpeg_quality"));
+                                    ui.add(egui::Slider::new(
+                                        &mut self.config.export.jpeg_quality,
+                                        1..=100,
+                                    ))
+                                    .on_hover_text(t!("export.jpeg_quality_hover"));
+                                    ui.end_row();
+                                }
+                            }
 
                             ui.label(t!("export.add_labels"));
                             ui.checkbox(&mut self.config.export.labels_on, "")

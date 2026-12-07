@@ -214,6 +214,10 @@ pub struct ExportArgs {
     pub fps: Option<f32>,
     /// `--crf N`.
     pub crf: Option<u32>,
+    /// `--jpeg-quality N`, 1 – 100.
+    pub jpeg_quality: Option<u8>,
+    /// `--png-bg transparent|black`.
+    pub png_transparent: Option<bool>,
     /// `--labels 1|0`: burn the media names in.
     pub labels: Option<bool>,
     /// `--label-size PX`.
@@ -448,6 +452,18 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--crf" => {
             view.export.crf = next(*i).and_then(|s| s.trim().parse().ok());
+            *i += 1;
+        }
+        "--jpeg-quality" => {
+            view.export.jpeg_quality = next(*i).and_then(|s| s.trim().parse().ok());
+            *i += 1;
+        }
+        "--png-bg" => {
+            view.export.png_transparent = next(*i).and_then(|s| match s.trim() {
+                "transparent" => Some(true),
+                "black" => Some(false),
+                _ => None,
+            });
             *i += 1;
         }
         "--labels" => {
@@ -1731,6 +1747,10 @@ mod tests {
             "12.5",
             "--crf",
             "18",
+            "--jpeg-quality",
+            "70",
+            "--png-bg",
+            "black",
             "--labels",
             "0",
             "--label-size",
@@ -1765,6 +1785,8 @@ mod tests {
         assert_eq!(e.height, Some(480));
         assert_eq!(e.fps, Some(12.5));
         assert_eq!(e.crf, Some(18));
+        assert_eq!(e.jpeg_quality, Some(70));
+        assert_eq!(e.png_transparent, Some(false));
         assert_eq!(e.labels, Some(false));
         assert_eq!(e.label_size, Some(30.0));
         assert_eq!(e.label_color, Some([255, 128, 0, 255]));
