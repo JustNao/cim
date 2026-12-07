@@ -582,9 +582,10 @@ pub struct Config {
     /// Draw that square filled rather than as an outline.
     #[serde(default)]
     pub cursor_square_filled: bool,
-    /// The outline's width in screen points (`CURSOR_WIDTH`), when not filled.
-    #[serde(default = "default_cursor_width")]
-    pub cursor_square_width: f32,
+    /// The square's side in image pixels (`CURSOR_SIZE`, odd, so it sits on
+    /// the pixel grid), centred on the hovered pixel: 1 is that pixel alone.
+    #[serde(default = "default_cursor_size")]
+    pub cursor_square_size: u32,
     /// Show a thumbnail of the hovered frame above the frame bar's scrubber
     /// (see `app::preview`). On by default; worth turning off on a busy shared
     /// mount, where previewing a frame that isn't in memory costs a real read.
@@ -683,11 +684,17 @@ fn default_ui_scale() -> f32 {
     1.0
 }
 
-/// The cursor square's outline widths Settings offers, in points.
-pub const CURSOR_WIDTH: std::ops::RangeInclusive<f32> = 0.5..=8.0;
+/// The cursor square's sides Settings offers, in image pixels — odd ones only.
+pub const CURSOR_SIZE: std::ops::RangeInclusive<u32> = 1..=15;
 
-fn default_cursor_width() -> f32 {
-    2.0
+fn default_cursor_size() -> u32 {
+    3
+}
+
+/// The cursor square's side as drawn: odd and within `CURSOR_SIZE`, whatever
+/// a hand-edited config holds.
+pub fn cursor_size(n: u32) -> u32 {
+    (n | 1).clamp(*CURSOR_SIZE.start(), *CURSOR_SIZE.end())
 }
 
 fn default_true() -> bool {
@@ -718,7 +725,7 @@ impl Default for Config {
             jp2_max_mp: default_jp2_max_mp(),
             cursor_dot: true,
             cursor_square_filled: false,
-            cursor_square_width: default_cursor_width(),
+            cursor_square_size: default_cursor_size(),
             timeline_preview: true,
             adaptive_render: true,
             cpp_lib_dir: String::new(),
@@ -839,6 +846,17 @@ mod tests {
 
     /// The defaults bypass `Keybindings::set` (which keeps chords unique), so a
     /// key given twice would fire both actions on every press.
+    /// The cursor square is always an odd side within range, so it sits on
+    /// the pixel grid — whatever a saved config holds.
+    #[test]
+    fn the_cursor_square_is_an_odd_size() {
+        assert_eq!(cursor_size(Config::default().cursor_square_size), 3);
+        assert_eq!(cursor_size(0), 1);
+        assert_eq!(cursor_size(2), 3);
+        assert_eq!(cursor_size(15), 15);
+        assert_eq!(cursor_size(40), 15);
+    }
+
     #[test]
     fn default_bindings_are_unique() {
         let kb = Keybindings::default();

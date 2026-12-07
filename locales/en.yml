@@ -544,7 +544,7 @@ settings.cursor_dot_hover: >-
   location is easy to compare across panes.
 settings.cursor_square_filled: Filled
 settings.cursor_square_filled_hover: Draw the cursor square filled instead of as an outline
-settings.cursor_square_width_hover: Width of the cursor square's outline
+settings.cursor_square_size_hover: Side of the cursor square, in image pixels around the hovered one (1 = that pixel alone)
 settings.timeline_preview: Timeline hover preview
 settings.timeline_preview_hover: >-
   Hovering the frame bar shows a small preview of the frame under the cursor,

@@ -649,13 +649,15 @@ impl CimApp {
         if !clip.contains(sp) {
             return;
         }
-        // The hovered pixel's own square, on its edges. Its corners go through
-        // the pane's mapping one by one, so a rotated pane gets a square turned
-        // with its pixels.
-        let (x0, y0) = (ci.x.floor(), ci.y.floor());
-        let corners: Vec<Pos2> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        // A square of an odd number of image pixels centred on the hovered
+        // one, on the pixel grid (at 1, exactly that pixel). Its corners go
+        // through the pane's mapping one by one, so a rotated pane gets a
+        // square turned with its pixels.
+        let c = Vec2::new(ci.x.floor() + 0.5, ci.y.floor() + 0.5);
+        let half = crate::settings::cursor_size(self.config.cursor_square_size) as f32 / 2.0;
+        let corners: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
             .iter()
-            .map(|&(dx, dy)| self.rot_img_to_screen(idx, Vec2::new(x0 + dx, y0 + dy), coord_area))
+            .map(|&(dx, dy)| self.rot_img_to_screen(idx, c + Vec2::new(dx, dy) * half, coord_area))
             .collect();
         let red = Color32::from_rgb(235, 40, 40);
         let dark = Color32::from_black_alpha(160);
@@ -670,9 +672,8 @@ impl CimApp {
             // bright pixels.
             let ring =
                 |w: f32, c: Color32| egui::Shape::closed_line(corners.clone(), Stroke::new(w, c));
-            let w = self.config.cursor_square_width;
-            painter.add(ring(w + 1.5, dark));
-            painter.add(ring(w, red));
+            painter.add(ring(3.0, dark));
+            painter.add(ring(1.5, red));
         }
     }
 }
