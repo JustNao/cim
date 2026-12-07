@@ -355,6 +355,10 @@ pub struct CountsSum {
     /// The last `clip_bounds` answer: `(percentile bits, bounds)`, dropped
     /// when the members change.
     memo: Cell<Option<ClipMemo>>,
+    /// Every frame in memory has been counted at least once since the sum
+    /// started: its clip describes them all. Stays set while frames decoded
+    /// later wait for their counts, so the clip then only grows smoothly.
+    ready: bool,
 }
 
 impl CountsSum {
@@ -387,7 +391,18 @@ impl CountsSum {
         if changed {
             self.memo.set(None);
         }
+        if frames
+            .iter()
+            .all(|f| self.members.contains_key(&f.uid()) || f.is_float())
+        {
+            self.ready = true;
+        }
         changed
+    }
+
+    /// Whether every frame in memory has been counted once (see `ready`).
+    pub fn ready(&self) -> bool {
+        self.ready
     }
 
     fn apply(&mut self, c: &LevelCounts, add: bool) {
@@ -480,6 +495,13 @@ mod tests {
         }
         let mut sum = CountsSum::default();
         assert_eq!(sum.clip_bounds(0.5), None, "nothing counted");
+        let fc = Arc::new(FrameData::new([w, h], 1, Samples::U16(spread(w, h, 5))));
+        sum.sync(&[fa.clone(), fc.clone()]);
+        assert!(!sum.ready(), "a frame in memory is not counted yet");
+        fc.level_counts();
+        sum.sync(&[fa.clone(), fc.clone()]);
+        assert!(sum.ready());
+        let mut sum = CountsSum::default();
         assert!(sum.sync(std::slice::from_ref(&fa)));
         for p in [0.01, 0.5, 2.0, 10.0] {
             assert_eq!(

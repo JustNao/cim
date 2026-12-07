@@ -78,7 +78,7 @@ pub(crate) struct LutState {
 }
 
 /// One pane's histogram and curve, snapshotted for drawing.
-pub(super) struct HistView {
+pub(in crate::app) struct HistView {
     pane_id: u64,
     /// `None`: no data yet (frame not resident) or no finite sample.
     hist: Option<Arc<LevelHist>>,
@@ -89,8 +89,8 @@ pub(super) struct HistView {
     /// Why the curve is read-only or absent, in one short line.
     note: Option<String>,
     /// The data axis: the extent, widened to the curve's ends (or the global
-    /// statistics' bounds), always drawable.
-    axis: Axis,
+    /// statistics' extent), always drawable.
+    pub(in crate::app) axis: Axis,
     /// The y scale in effect (the pane's choice, else automatic).
     log: bool,
 }
@@ -108,7 +108,7 @@ impl HistView {
 impl CimApp {
     /// Snapshot pane `idx`'s histogram and curve under the tone being edited
     /// (`contrast` / `tone`, the panel's working copies).
-    pub(super) fn hist_view(
+    pub(in crate::app) fn hist_view(
         &self,
         idx: usize,
         contrast: ContrastMode,
@@ -146,19 +146,21 @@ impl CimApp {
             None
         };
         // Under global statistics (the pane's own, or the Control's it
-        // shares) the axis is every resident frame's extent, so it — and the
-        // curve's ends pinned to it — hold still while a sequence plays.
+        // shares) the axis is every resident frame's min/max — not this
+        // frame's own, which moves frame to frame, nor the global clip, which
+        // is narrower — so it holds still while a sequence plays.
+        let control = self.control.min(self.panes.len() - 1);
         let global = curve.and(if tone.share_clip {
-            self.control_global_bounds()
+            self.global_extent(control)
         } else {
-            self.global_bounds(idx)
+            self.global_extent(idx)
         });
         let axis = match &hist {
             Some(h) => {
-                let mut a = Axis::new(h.min, h.max);
-                if let Some((lo, hi)) = global {
-                    a = a.including(lo, hi);
-                }
+                let mut a = match global {
+                    Some((lo, hi)) => Axis::new(lo, hi),
+                    None => Axis::new(h.min, h.max),
+                };
                 if let Some(c) = &curve {
                     a = a.including(c.lo(), c.hi());
                 }

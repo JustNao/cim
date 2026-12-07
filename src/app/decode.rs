@@ -1622,19 +1622,34 @@ impl CimApp {
     ///
     /// With the clip on, an integer media clips the **summed** level counts of
     /// those frames (`drive_global_clips`) at the clip's percentile instead;
-    /// until any are counted it shows the min/max. A float media keeps min/max.
+    /// until all are counted (`CountsSum::ready`) it answers `None`, so the
+    /// pane keeps its own clip. A float media keeps min/max.
     pub(super) fn global_bounds(&self, idx: usize) -> Option<(f32, f32)> {
         let v = self.visual(idx);
         if v.contrast.full_range() || !v.tone.global || self.tone_region(idx).is_some() {
             return None;
         }
         if self.wants_global_clip(idx) {
-            if let Some(b) = self.panes[idx]
-                .global_counts
-                .clip_bounds(v.tone.clip.percent)
-            {
-                return Some(b);
-            }
+            // Until every frame in memory is counted the pane keeps its own
+            // clip — what it showed before — rather than passing through the
+            // min/max on its way to the global clip.
+            let sum = &self.panes[idx].global_counts;
+            return sum
+                .ready()
+                .then(|| sum.clip_bounds(v.tone.clip.percent))
+                .flatten();
+        }
+        self.panes[idx].media.resident_extent()
+    }
+
+    /// Pane `idx`'s **global statistics extent** — `[min, max]` over every
+    /// frame of its media in memory — whenever its tone uses global statistics
+    /// (clip or not): what the histogram's axis spans, so it holds still while
+    /// a sequence plays.
+    pub(super) fn global_extent(&self, idx: usize) -> Option<(f32, f32)> {
+        let v = self.visual(idx);
+        if v.contrast.full_range() || !v.tone.global || self.tone_region(idx).is_some() {
+            return None;
         }
         self.panes[idx].media.resident_extent()
     }
@@ -1702,15 +1717,6 @@ impl CimApp {
                 self.work.counts.request(id, missing);
             }
         }
-    }
-
-    /// The Control media's global-statistics bounds, when it uses them — what a
-    /// "Share clip" pane locks to then.
-    pub(super) fn control_global_bounds(&self) -> Option<(f32, f32)> {
-        if self.panes.is_empty() {
-            return None;
-        }
-        self.global_bounds(self.control.min(self.panes.len() - 1))
     }
 
     /// The region pane `idx`'s display bounds are computed over, or `None` for

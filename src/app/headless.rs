@@ -1076,6 +1076,9 @@ mod tests {
         tone.clip.percent = pct;
         tone.global = true;
         assert!(app.wants_global_clip(0));
+        // Nothing counted yet: no global bounds, so the pane keeps its own clip
+        // instead of passing through the min/max.
+        assert_eq!(app.global_bounds(0), None);
         let started = Instant::now();
         while app.global_bounds(0) != Some(pooled(pct)) {
             assert!(
@@ -1092,6 +1095,16 @@ mod tests {
             pages[0].clip_bounds(pct),
             "the pool differs from one page"
         );
+
+        // The histogram's axis is every frame's min/max, the same on each page.
+        let extent = app.panes[0].media.resident_extent().unwrap();
+        for k in 0..2 {
+            app.shared_frame = k;
+            app.ensure_pane_histogram(0);
+            let v = app.visual(0);
+            let axis = app.hist_view(0, v.contrast, &v.tone).axis;
+            assert_eq!((axis.min, axis.max), extent, "page {k}");
+        }
 
         // With the clip off it is the min/max again, and the sum is freed.
         app.visual_mut(0).tone.clip.enabled = false;

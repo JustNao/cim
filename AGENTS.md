@@ -1114,7 +1114,10 @@ eviction) keeps the pane's `media::CountsSum` in step with residency — adding 
 counts landed, subtracting evicted ones, freeing the sum when the pane stops using it.
 `CountsSum::clip_bounds` walks the sum with the frame clip's own walk (`percentile_walk`), so
 one frame in memory gives exactly that frame's clip (`the_global_clip_is_the_clip_of_the_frames_pooled`,
-`a_global_clip_pools_the_frames_in_memory`); until a frame is counted it shows the min/max.
+`a_global_clip_pools_the_frames_in_memory`). **Until every frame in memory has been counted
+once** (`CountsSum::ready`, which then stays set while later frames await theirs) the pane keeps
+its own clip (`global_bounds` → `None`): passing through the min/max on the way flashed the
+whole screen.
 Neither overrides a region (`tone_region` still wins). `CimApp::global_bounds` is the one predicate, read by
 `own_window` — so a **Share clip** pane whose Control is on global statistics locks to the
 Control's global bounds with no extra path. **Cached, never scanned on the UI thread:** each
@@ -2046,8 +2049,9 @@ left → the "No data" state). Top to bottom:
   amber line with a small triangle. The **curve** (1.6 px accent; ghosted when read-only, absent
   for operator tones) and its points as hollow handles, the selected / hovered one filled.
   The value axis is the frame's extent widened to the curve's ends — or, under **Global
-  statistics** (the pane's own or a shared Control's), the extent of every frame in memory, so the
-  axis and the curve's ends hold still while a sequence plays — and goes through `Axis::drawable`
+  statistics** (the pane's own or a shared Control's), the min/max of every frame in memory
+  (`global_extent` — never the frame's own, nor the narrower global clip), so the axis holds
+  still while a sequence plays — and goes through `Axis::drawable`
   (a degenerate axis becomes a small span centred on its value) and `histo::value_to_x`.
   Editing is unchanged: **drag** a point (clamped between neighbours), **left-click** empty graph
   to add one (and keep dragging it), **right-click** a point to remove it (≥ 2 stay); the **ends
