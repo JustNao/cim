@@ -56,6 +56,10 @@ pub(super) struct SurfaceView {
     /// A drag fell back to a coarser mesh (a full one missed the frame
     /// budget); cleared on release, which restores the full grid.
     pub(super) coarse: bool,
+    /// The operator instances and table the builds colour with when the
+    /// source runs the operators ([`CellTone::Ops`]) — this pane's own, kept
+    /// across frames (heavy to construct), used by one build at a time.
+    ops: OpsState,
 }
 
 impl SurfaceView {
@@ -81,6 +85,84 @@ impl SurfaceView {
     }
 }
 
+/// Operator instances plus the LUT their 16-bit input is rendered through.
+pub(super) type OpsState = Arc<std::sync::Mutex<(crate::imageproc::PaneOps, media::ToneLut)>>;
+
+/// Where a Surface's cell colours come from — the source pane's look.
+#[derive(Clone, Copy, Hash)]
+pub(super) enum CellTone {
+    /// Its tone curve (and palette).
+    Curve(crate::curve::Curve),
+    /// The 8-bit output of the operators it runs (LUT_ALPHA / Boost /
+    /// Details), rendered from its tone curve as its 2D pane renders it: no
+    /// curve describes a spatial operator's output, so it is read per pixel.
+    Ops(crate::curve::Curve, crate::imageproc::Ops),
+    /// An operator tone whose operators can't run (library missing, a frame
+    /// they don't take): the default Linear clip, since the operator tone's own
+    /// full-range window alone leaves most frames near black.
+    DefaultClip,
+}
+
+/// How a Surface colours `frame` from a source whose tone is `contrast`,
+/// curve `curve` and operators `ops` — shared by the live build and the export.
+pub(super) fn cell_tone(
+    contrast: ContrastMode,
+    curve: crate::curve::Curve,
+    ops: crate::imageproc::Ops,
+    frame: &media::FrameData,
+) -> CellTone {
+    if crate::imageproc::ops_active(frame, ops) {
+        CellTone::Ops(curve, ops)
+    } else if contrast.is_operator() {
+        CellTone::DefaultClip
+    } else {
+        CellTone::Curve(curve)
+    }
+}
+
+/// Level 2, the cells of `grid` (built from `frame`) coloured as `tone` says:
+/// [`sf::tone_cells`], with the colours of an operator source taken from its
+/// rendered output (`sf::colors_from_display`). Runs off the UI thread (an
+/// operator render is a whole-frame one), inside the CPU pool.
+pub(super) fn surface_cells(
+    grid: &sf::Grid,
+    frame: &media::FrameData,
+    tone: CellTone,
+    palette: Option<&[[u8; 3]; 256]>,
+    extent: (f32, f32),
+    centred: bool,
+    ops: &mut (crate::imageproc::PaneOps, media::ToneLut),
+) -> sf::Cells {
+    match tone {
+        CellTone::Curve(curve) => sf::tone_cells(grid, curve, palette, extent, centred),
+        CellTone::DefaultClip => {
+            let pct = crate::settings::ClipOptions::default().percent;
+            let (lo, hi) = crate::tone::frame_bounds(frame, crate::tone::Stretch::Clip(pct), None);
+            sf::tone_cells(
+                grid,
+                crate::curve::Curve::linear(lo, hi),
+                None,
+                extent,
+                centred,
+            )
+        }
+        CellTone::Ops(curve, o) => {
+            let mut cells = sf::tone_cells(grid, curve, None, extent, centred);
+            let (pane_ops, lut) = ops;
+            let mut rgba: Vec<u8> = Vec::new();
+            let display = crate::imageproc::Display {
+                curve,
+                palette: None,
+                ops: o,
+            };
+            let whole = media::Region::whole(frame.size, 1);
+            pane_ops.render_display(frame, display, whole, lut, &mut rgba);
+            cells.base = sf::colors_from_display(grid, &rgba, frame.size[0]);
+            cells
+        }
+    }
+}
+
 /// A build of cache levels 1–2 for one Surface pane, run on the Compute worker.
 pub(super) struct SurfaceJob {
     frame: Arc<media::FrameData>,
@@ -92,7 +174,8 @@ pub(super) struct SurfaceJob {
     /// The grid installed, when it is still current (only the tone moved).
     grid: Option<Arc<sf::Grid>>,
     cells_key: u64,
-    curve: crate::curve::Curve,
+    tone: CellTone,
+    ops: OpsState,
     palette: Option<Box<[[u8; 3]; 256]>>,
     extent: (f32, f32),
     centred: bool,
@@ -113,7 +196,17 @@ pub(super) fn build_surface(j: SurfaceJob) -> SurfaceBuilt {
         let [w, h] = j.frame.size;
         Arc::new(sf::build_grid(&j.frame, [0, 0, w, h], j.factor, j.cell))
     });
-    let mut cells = sf::tone_cells(&grid, j.curve, j.palette.as_deref(), j.extent, j.centred);
+    let mut ops = j.ops.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cells = surface_cells(
+        &grid,
+        &j.frame,
+        j.tone,
+        j.palette.as_deref(),
+        j.extent,
+        j.centred,
+        &mut ops,
+    );
+    drop(ops);
     if j.inverted {
         cells.invert(j.centred);
     }
@@ -265,6 +358,7 @@ impl CimApp {
             // Level 2's inputs: the source's tone exactly as its 2D pane draws.
             let src_vis = self.visual(src);
             let curve = self.tone_curve(src, &frame);
+            let tone = cell_tone(src_vis.contrast, curve, self.ops_of(src), &frame);
             let palette = crate::tone::uses_colormap(src_vis.contrast, &frame)
                 .then_some(src_vis.tone.palette);
             let extent = if src_vis.tone.global {
@@ -277,7 +371,7 @@ impl CimApp {
             };
             let cells_key = hash_of(|h| {
                 grid_key.hash(h);
-                curve.hash(h);
+                tone.hash(h);
                 palette.map(|p| p.id()).hash(h);
                 (extent.0.to_bits(), extent.1.to_bits()).hash(h);
                 (opts.centred, opts.inverted).hash(h);
@@ -309,7 +403,8 @@ impl CimApp {
                         grid_key,
                         grid,
                         cells_key,
-                        curve,
+                        tone,
+                        ops: sv.ops.clone(),
                         palette: palette.map(|p| Box::new(*p.table())),
                         extent,
                         centred: opts.centred,
@@ -369,5 +464,100 @@ impl CimApp {
         let [gx, gy] = sf::pick(&m.projected, pos)?;
         let ([x, y], _) = sv.probe(gx, gy)?;
         Some(Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::curve::Curve;
+    use crate::imageproc::{Ops, PaneOps};
+    use crate::media::{FrameData, Samples};
+
+    /// A dim 16-bit frame: values 1000..1255, nowhere near 65535.
+    fn dim() -> FrameData {
+        let v: Vec<u16> = (0..256).map(|i| 1000 + i as u16).collect();
+        FrameData::new([16, 16], 1, Samples::U16(v))
+    }
+
+    fn state() -> (PaneOps, media::ToneLut) {
+        Default::default()
+    }
+
+    /// The colours read off a rendered image are the curve's colours exactly
+    /// when each point is one pixel (with no operator library loaded the
+    /// render is the plain LUT one), and a block's under Max / Min are its
+    /// extreme pixel's.
+    #[test]
+    fn display_colours_match_the_render_they_are_read_from() {
+        let f = dim();
+        let curve = Curve::linear(1000.0, 1255.0);
+        let ops = Ops::default();
+        let grid = sf::build_grid(&f, [0, 0, 16, 16], 1, sf::CellValue::Mean);
+        let ext = f.value_extent();
+        let plain = surface_cells(
+            &grid,
+            &f,
+            CellTone::Curve(curve),
+            None,
+            ext,
+            false,
+            &mut state(),
+        );
+        let read = surface_cells(
+            &grid,
+            &f,
+            CellTone::Ops(curve, ops),
+            None,
+            ext,
+            false,
+            &mut state(),
+        );
+        assert_eq!(plain.base, read.base);
+        assert_eq!(plain.h, read.h);
+
+        let grid = sf::build_grid(&f, [0, 0, 16, 16], 4, sf::CellValue::Max);
+        let read = surface_cells(
+            &grid,
+            &f,
+            CellTone::Ops(curve, ops),
+            None,
+            ext,
+            false,
+            &mut state(),
+        );
+        let at = grid.at.as_ref().unwrap();
+        let map = curve.map_u8();
+        for (c, &[x, y]) in read.base.iter().zip(at) {
+            let g = map(1000.0 + (y * 16 + x) as f32);
+            assert_eq!(*c, egui::Color32::from_gray(g));
+        }
+    }
+
+    /// An operator tone whose operators can't run falls back to the default
+    /// Linear clip: a dim frame is spread over the levels instead of mapping
+    /// to black under the full 0..65535 window.
+    #[test]
+    fn an_operator_tone_without_its_operators_is_not_black() {
+        let f = dim();
+        let full = Curve::linear(0.0, 65535.0);
+        let lut_alpha = Ops {
+            lut_alpha: true,
+            ..Default::default()
+        };
+        let tone = cell_tone(ContrastMode::LutAlpha, full, lut_alpha, &f);
+        if crate::imageproc::ops_active(&f, lut_alpha) {
+            return; // a library is loaded: the operators' output is used instead
+        }
+        assert!(matches!(tone, CellTone::DefaultClip));
+        let grid = sf::build_grid(&f, [0, 0, 16, 16], 1, sf::CellValue::Mean);
+        let cells = surface_cells(&grid, &f, tone, None, f.value_extent(), false, &mut state());
+        let brightest = cells.base.iter().map(|c| c.r()).max().unwrap();
+        assert!(brightest > 200, "brightest level {brightest}");
+        // A Linear source keeps its own curve.
+        assert!(matches!(
+            cell_tone(ContrastMode::Linear, full, Ops::default(), &f),
+            CellTone::Curve(_)
+        ));
     }
 }

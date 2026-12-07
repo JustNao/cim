@@ -445,6 +445,56 @@ pub fn build_grid(frame: &FrameData, region: [usize; 4], factor: usize, cell: Ce
     }
 }
 
+/// Each grid point's colour read from `rgba`, a rendered 8-bit display image
+/// of the whole source frame (`width` pixels wide, 4 bytes a pixel) — what a
+/// Surface shows when its source runs the proprietary operators, whose output
+/// no tone curve describes. Under Mean a point is the average of its block's
+/// pixels; under Max / Min, the colour of the extreme pixel itself (`at`),
+/// as its height is that pixel's value.
+pub fn colors_from_display(grid: &Grid, rgba: &[u8], width: usize) -> Vec<Color32> {
+    let g = &grid.geom;
+    let [gw, gh] = g.dims;
+    let px = |x: usize, y: usize| -> [u8; 3] {
+        let o = (y * width + x) * 4;
+        match rgba.get(o..o + 3) {
+            Some(c) => [c[0], c[1], c[2]],
+            None => [0; 3],
+        }
+    };
+    if let Some(at) = &grid.at {
+        return at
+            .iter()
+            .map(|&[x, y]| {
+                let [r, gg, b] = px(x as usize, y as usize);
+                Color32::from_rgb(r, gg, b)
+            })
+            .collect();
+    }
+    let f = g.factor;
+    (0..gw * gh)
+        .into_par_iter()
+        .map(|k| {
+            let (bx, by) = (k % gw, k / gw);
+            let x0 = g.origin[0] + bx * f;
+            let y0 = g.origin[1] + by * f;
+            let x1 = g.origin[0] + ((bx + 1) * f).min(g.size[0]);
+            let y1 = g.origin[1] + ((by + 1) * f).min(g.size[1]);
+            let mut sum = [0u64; 3];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let c = px(x, y);
+                    for i in 0..3 {
+                        sum[i] += c[i] as u64;
+                    }
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)).max(1) as u64;
+            let avg = |i: usize| ((sum[i] + n / 2) / n) as u8;
+            Color32::from_rgb(avg(0), avg(1), avg(2))
+        })
+        .collect()
+}
+
 /// Every block's [`Block`]; the extreme tracked is the max when `max`, else
 /// the min.
 fn blocks<T: Copy + Into<f32> + Sync>(

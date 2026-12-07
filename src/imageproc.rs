@@ -909,7 +909,7 @@ pub struct Display {
 /// everywhere — the pane's tone decides both, `ops_active` weighs both, and a
 /// render job carries both — so they travel as one value rather than as a pair
 /// of bare bools that can be swapped at a call site without complaint.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Ops {
     /// Run LUT_ALPHA (only a LUT_ALPHA-tone pane sets it; masks never do).
     pub lut_alpha: bool,

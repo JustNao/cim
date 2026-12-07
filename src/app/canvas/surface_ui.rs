@@ -296,6 +296,10 @@ impl CimApp {
             Vec::new()
         };
         let src_dai_now = self.dai_rotation(src).to_radians();
+        // The export's own operator instances, for a source that runs them
+        // (`CellTone::Ops`): the draw owns them, one exported frame at a time.
+        let src_ops = self.ops_of(src);
+        let mut ops_state = Default::default();
 
         let draw = move |frame: &media::FrameData, f: usize| {
             let angle = dai.get(f).copied().unwrap_or(dai_now);
@@ -303,17 +307,26 @@ impl CimApp {
             let (under, over) = &frames[&angle.to_bits()];
             let [fw, fh] = frame.size;
             let factor = opts.grid.factor(fw, fh);
-            let (grid, curve) = crate::cpu::install(|| {
+            let palette = crate::tone::uses_colormap(contrast, frame).then_some(&*palette);
+            let extent = extent.unwrap_or_else(|| frame.value_extent());
+            let (grid, mut cells) = crate::cpu::install(|| {
                 let grid = sf::build_grid(frame, [0, 0, fw, fh], factor, opts.cell);
                 let curve = window.unwrap_or_else(|| {
                     let (lo, hi) = crate::tone::frame_bounds(frame, clip_pct, region);
                     crate::curve::Curve::linear(lo, hi)
                 });
-                (grid, curve)
+                let tone = crate::app::surface::cell_tone(contrast, curve, src_ops, frame);
+                let cells = crate::app::surface::surface_cells(
+                    &grid,
+                    frame,
+                    tone,
+                    palette,
+                    extent,
+                    opts.centred,
+                    &mut ops_state,
+                );
+                (grid, cells)
             });
-            let palette = crate::tone::uses_colormap(contrast, frame).then_some(&*palette);
-            let extent = extent.unwrap_or_else(|| frame.value_extent());
-            let mut cells = sf::tone_cells(&grid, curve, palette, extent, opts.centred);
             if opts.inverted {
                 cells.invert(opts.centred);
             }

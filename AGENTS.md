@@ -2453,8 +2453,16 @@ over as `docs/design/surface-3d/` (not in the tree).
      the footprint mean, `−1..=1` over the larger of its distances to the extent's ends,
      so values below the mean go below the base plane. Key: grid key, curve, palette,
      extent, centred.
-     (An operator tone — LUT_ALPHA / Boost — is spatial, so the surface shows its
-     linear window instead.)
+     A source that runs the **operators** (LUT_ALPHA / Boost / Details — `ops_active`)
+     has no curve describing its look, so its colours are read from the operators'
+     **8-bit output**: the build renders the whole source frame through
+     `PaneOps::render_display` (the pane's own instances, `SurfaceView::ops`, kept
+     across frames) and `surface::colors_from_display` takes each point's block mean,
+     or its extreme pixel's colour under Max / Min. An operator tone whose operators
+     can't run falls back to the **default Linear clip** — its own full-range window
+     left a dim 16-bit frame black. One decision (`app::surface::cell_tone` →
+     `CellTone`) and one render (`surface_cells`) serve the live build and the
+     export's per-frame draw, which owns its own instances. Heights stay raw values.
   3. **mesh** (`MeshCache`, built at draw time when the rect is known) — the projected
      points, the `Projector` and one `epaint::Mesh` behind an `Arc` (re-added each frame
      for free). Key: cells key, camera, centred, plot rect, drag stride.
