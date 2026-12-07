@@ -2474,7 +2474,10 @@ over as `docs/design/surface-3d/` (not in the tree).
   hide the surface above it) — its two front edges over it; the value axis at
   the far corner over the height range (ticks by quarters, no labels); `x · 2 560 px`
   / `y · 1 706 px` monospace labels on the front edges; the stats zone **draped** over
-  the surface in its cyan (`surface::drape`); the **orbit indicator** (top-right,
+  the surface in its cyan (`surface::drape`) — over the pixels it covers on the
+  *source* pane (`zone_quad`: the zone is viewer-aligned, so on a turned source its
+  corners go back through `pane_orient`, per frame in the export), clipped to the
+  footprint as a polygon; the **orbit indicator** (top-right,
   read-only axes + `az · el`); the **HUD** (bottom-left `Area`: Z slider + readout,
   the grid **slider** (1/1 → 1/32 by powers of two over `FACTORS`, showing the grid in
   use — Auto's too — until moved; steps finer than `finest_factor` allows are cut off:
