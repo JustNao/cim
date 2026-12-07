@@ -982,15 +982,16 @@ mod tests {
     }
 
     /// Fit shows every media whole: the synced panes share one view, so it fits
-    /// the union of their images — a wide one, a tall one and a turned one —
-    /// clear of the toolbar, each pane's header and footer, and the frame bar.
+    /// the union of their images — one turned 45°, whose turned outline is what
+    /// sets the zoom, and a tall one — clear of the toolbar, each pane's header
+    /// and footer, and the frame bar.
     #[test]
     fn fit_shows_each_media_whole_clear_of_its_bars() {
         let dir = testutil::fixture_dir("fit_each");
         let wide = dir.join("wide.tif");
         let tall = dir.join("tall.tif");
-        testutil::write_multipage_tiff_u16(&wide, &[[300, 100]; 2]);
-        testutil::write_multipage_tiff_u16(&tall, &[[120, 900]; 2]);
+        testutil::write_multipage_tiff_u16(&wide, &[[600, 500]; 2]);
+        testutil::write_multipage_tiff_u16(&tall, &[[120, 600]; 2]);
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
         let inputs = vec![cli::Input::Single(wide), cli::Input::Single(tall)];
         let mut app = CimApp::with_context(
@@ -1002,8 +1003,8 @@ mod tests {
         app.headless = true;
         assert!(screen.prepare(&mut app, false));
         app.show_chrome = true;
-        app.panes[1].sync_geometry = false;
-        app.set_rotation(1, 30.0);
+        app.panes[0].sync_geometry = false;
+        app.set_rotation(0, 45.0);
         app.shared_view.request_fit();
         screen.pass(&mut app, |_, _| {});
         screen.pass(&mut app, |_, _| {});
