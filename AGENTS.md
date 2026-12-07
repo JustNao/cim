@@ -1871,7 +1871,9 @@ pane's cursor in **image space** (only when it's over a real pixel, via
 pixel in the footer (`value_string`). So the same source pixel is read across all panes
 at once. The square is exactly the hovered pixel at every zoom, its corners mapped
 image→screen through the pane's own view and rotation so it sits on the pixel's edges; outline or filled per `config.cursor_square_filled` (the
-Settings checkbox beside *Cursor square*, shown only while that is on). The dot is **not** drawn on `cursor_pane` (its OS cursor already marks the
+Settings checkbox beside *Cursor square*, shown only while that is on); the outline is
+`config.cursor_square_width` points wide (the slider beside it, `CURSOR_WIDTH` 0.5–8,
+default **2**, over a dark halo 1.5 wider; hidden while filled). The dot is **not** drawn on `cursor_pane` (its OS cursor already marks the
 spot) and the whole dot is gated on `config.cursor_dot` (a Settings toggle); the
 per-pane footer values are always shown. In A/B the single footer (`draw_ab_footer`)
 shows the shared position with **both** A and B values, each preceded by its own native
@@ -3131,7 +3133,7 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; �
 ## 12. Settings & persistence (`settings.rs`)
 
 `Config { language, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
-cursor_dot, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
+cursor_dot, cursor_square_filled, cursor_square_width, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
 (`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
 own, colours as premultiplied `[r, g, b, a]`) (`header_parents` = how many

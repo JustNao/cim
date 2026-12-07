@@ -582,6 +582,9 @@ pub struct Config {
     /// Draw that square filled rather than as an outline.
     #[serde(default)]
     pub cursor_square_filled: bool,
+    /// The outline's width in screen points (`CURSOR_WIDTH`), when not filled.
+    #[serde(default = "default_cursor_width")]
+    pub cursor_square_width: f32,
     /// Show a thumbnail of the hovered frame above the frame bar's scrubber
     /// (see `app::preview`). On by default; worth turning off on a busy shared
     /// mount, where previewing a frame that isn't in memory costs a real read.
@@ -680,6 +683,13 @@ fn default_ui_scale() -> f32 {
     1.0
 }
 
+/// The cursor square's outline widths Settings offers, in points.
+pub const CURSOR_WIDTH: std::ops::RangeInclusive<f32> = 0.5..=8.0;
+
+fn default_cursor_width() -> f32 {
+    2.0
+}
+
 fn default_true() -> bool {
     true
 }
@@ -708,6 +718,7 @@ impl Default for Config {
             jp2_max_mp: default_jp2_max_mp(),
             cursor_dot: true,
             cursor_square_filled: false,
+            cursor_square_width: default_cursor_width(),
             timeline_preview: true,
             adaptive_render: true,
             cpp_lib_dir: String::new(),

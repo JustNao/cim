@@ -670,8 +670,9 @@ impl CimApp {
             // bright pixels.
             let ring =
                 |w: f32, c: Color32| egui::Shape::closed_line(corners.clone(), Stroke::new(w, c));
-            painter.add(ring(3.0, dark));
-            painter.add(ring(1.5, red));
+            let w = self.config.cursor_square_width;
+            painter.add(ring(w + 1.5, dark));
+            painter.add(ring(w, red));
         }
     }
 }

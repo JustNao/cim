@@ -1446,6 +1446,18 @@ impl CimApp {
                             t!("settings.cursor_square_filled"),
                         )
                         .on_hover_text(t!("settings.cursor_square_filled_hover"));
+                        // The outline's width; a filled square has none.
+                        if !self.config.cursor_square_filled {
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut self.config.cursor_square_width,
+                                    crate::settings::CURSOR_WIDTH,
+                                )
+                                .step_by(0.5)
+                                .suffix(" px"),
+                            )
+                            .on_hover_text(t!("settings.cursor_square_width_hover"));
+                        }
                     }
                 });
                 ui.checkbox(

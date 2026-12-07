@@ -563,6 +563,7 @@ settings.cursor_dot_hover: >-
   comparer le même endroit d'un panneau à l'autre.
 settings.cursor_square_filled: Plein
 settings.cursor_square_filled_hover: Dessiner le carré du curseur plein plutôt qu'en contour
+settings.cursor_square_width_hover: Épaisseur du contour du carré du curseur
 settings.timeline_preview: Aperçu au survol de la timeline
 settings.timeline_preview_hover: >-
   Survoler la barre de lecture affiche un petit aperçu de l'image sous le
