@@ -183,8 +183,9 @@ transform.global_stats: Statistiques globales
 transform.global_stats_hover: >-
   Étirer depuis le min/max de toutes les images de ce média en mémoire, au lieu
   des bornes de chaque image — une correspondance fixe pendant la lecture d'une
-  séquence. Remplace l'écrêtage ; les panneaux à bornes partagées suivent les
-  bornes globales du Contrôle
+  séquence. Avec l'écrêtage, un média entier écrête les valeurs de toutes ces
+  images ensemble ; un média flottant utilise leur min/max. Les panneaux à bornes
+  partagées suivent les bornes globales du Contrôle
 transform.share_clip: Bornes partagées
 transform.share_clip_hover: >-
   Appliquer la LUT exacte (lo/hi) du média Contrôle à tous les panneaux —

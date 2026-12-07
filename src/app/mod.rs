@@ -73,6 +73,9 @@ const PANE_BG: Color32 = Color32::from_gray(24);
 /// both treat the gesture as "clear". The profile line has its own threshold,
 /// in image space.
 const MIN_DRAG_PX: f32 = 4.0;
+/// Frames a Global statistics clip has counted per job on the counts worker
+/// (`drive_global_clips`): small enough that the clip follows as they land.
+const COUNTS_BATCH: usize = 16;
 /// The longest view command the View command window shows (characters); past
 /// it the window warns instead, while Copy still copies the whole line. cmd.exe's
 /// line limit, the shortest of the shells it may be pasted into.
@@ -1249,6 +1252,11 @@ struct Pane {
     /// chain again. `None` until a reload builds one, or after one stops
     /// validating.
     page_anchor: Option<media::PageAnchor>,
+    /// The frames in memory's summed level counts, for a Global statistics
+    /// clip (`drive_global_clips`); empty while the pane doesn't use one.
+    global_counts: media::CountsSum,
+    /// The media's `residency` the sum was last brought to.
+    global_seen: Option<u64>,
     /// Pan-velocity estimate for this pane's view centre, biasing the adaptive
     /// render region toward where the view is heading (see [`roi::PanVel`]).
     pan_vel: roi::PanVel,
@@ -2793,6 +2801,8 @@ impl CimApp {
         self.prefetch_playback();
         self.poll_decoding_all();
         self.enforce_cache_budget();
+        // After eviction, so the global clips count what is in memory now.
+        self.drive_global_clips();
 
         // Clamp `control` into range, then clamp the shared timeline to the
         // loop-driving sequence.

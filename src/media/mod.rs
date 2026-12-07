@@ -29,6 +29,7 @@ pub use loader::{
     decode_file, load, load_entry, load_ready, load_sequence, load_sequence_ready, PageTable,
     SeqReader,
 };
+pub use percentile::{CountsSum, LevelCounts};
 pub use render::{expand_gray16, Region, RgbaSink, ToneLut};
 pub use source::{DecodeReq, Media, TiffEntry};
 pub use stats::{generate_frame, reduce_frames, Reduce, ZoneStats};
@@ -216,6 +217,11 @@ pub struct FrameData {
     /// worth memoizing — [`percentile::FLOAT_BINS`] is 4096, so the table is
     /// 16 KiB whatever the image size.
     hist_float: OnceLock<Option<(Vec<u32>, u32)>>,
+    /// The per-value counts of an integer frame's colour samples, trimmed to
+    /// the values it holds ([`LevelCounts`]) — what a Global statistics clip
+    /// sums over every frame in memory. Computed off the UI thread, and only
+    /// for a pane that asks for it; `None` for a float frame.
+    counts: OnceLock<Option<Arc<LevelCounts>>>,
     /// Decoded from a 1-bit bilevel TIFF: a boolean mask. Rendered as pure
     /// black/white (false/true) rather than through the tone mapping, and
     /// available to tint another pane as an overlay.
@@ -240,6 +246,7 @@ impl FrameData {
             extent: OnceLock::new(),
             hist_int: OnceLock::new(),
             hist_float: OnceLock::new(),
+            counts: OnceLock::new(),
             mask: false,
         }
     }

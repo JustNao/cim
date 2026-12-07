@@ -173,8 +173,10 @@ transform.curve_hover: >-
 transform.global_stats: Global statistics
 transform.global_stats_hover: >-
   Stretch from the min/max over every frame of this media in memory, instead of
-  each frame's own bounds — one fixed mapping while a sequence plays. Replaces
-  the clip; Share clip panes follow the Control's global bounds
+  each frame's own bounds — one fixed mapping while a sequence plays. With the
+  clip on, an integer media clips the values of all those frames together; a
+  float media uses their min/max. Share clip panes follow the Control's global
+  bounds
 transform.share_clip: Share clip
 transform.share_clip_hover: >-
   Apply the Control media's exact LUT (lo/hi) to every pane — identical

@@ -749,6 +749,18 @@ impl Media {
     /// in memory, folded from each frame's memoized extent (computed by the
     /// decode worker, so this never scans pixels for a decoded frame). A still
     /// is its one frame. `None` when nothing is resident.
+    /// Every frame in memory (a still's one frame).
+    pub fn resident_frames_all(&self) -> Vec<Arc<FrameData>> {
+        match self.store() {
+            Ok(f) => f
+                .lru
+                .iter()
+                .filter_map(|&(_, i)| f.cache[i].clone())
+                .collect(),
+            Err(s) => vec![s.frame.clone()],
+        }
+    }
+
     pub fn resident_extent(&self) -> Option<(f32, f32)> {
         match self.store() {
             Ok(f) => f.resident_extent(),

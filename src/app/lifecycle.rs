@@ -841,6 +841,8 @@ impl CimApp {
             watch: Watch::default(),
             fast_jump: None,
             page_anchor: None,
+            global_counts: Default::default(),
+            global_seen: None,
         });
         // Complete a fast-scannable sequence's length in the background as soon as
         // it opens, so the scrubber shows the true length and any index is

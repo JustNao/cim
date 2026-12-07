@@ -1619,12 +1619,89 @@ impl CimApp {
     /// more specific request, as it is over the clip). `None` otherwise, or while
     /// nothing is resident. A fold over memoized per-frame extents, so cheap
     /// enough for `tone_sig` to call every frame.
+    ///
+    /// With the clip on, an integer media clips the **summed** level counts of
+    /// those frames (`drive_global_clips`) at the clip's percentile instead;
+    /// until any are counted it shows the min/max. A float media keeps min/max.
     pub(super) fn global_bounds(&self, idx: usize) -> Option<(f32, f32)> {
         let v = self.visual(idx);
         if v.contrast.full_range() || !v.tone.global || self.tone_region(idx).is_some() {
             return None;
         }
+        if self.wants_global_clip(idx) {
+            if let Some(b) = self.panes[idx]
+                .global_counts
+                .clip_bounds(v.tone.clip.percent)
+            {
+                return Some(b);
+            }
+        }
         self.panes[idx].media.resident_extent()
+    }
+
+    /// Whether pane `idx`'s Global statistics clip: on, with the clip on, over
+    /// integer samples (`media_is_integer`).
+    pub(super) fn wants_global_clip(&self, idx: usize) -> bool {
+        let v = self.visual(idx);
+        !v.contrast.full_range()
+            && v.tone.global
+            && v.tone.clip.enabled
+            && self.tone_region(idx).is_none()
+            && self.media_is_integer(idx)
+    }
+
+    /// Whether pane `idx`'s media holds integer samples, judged by the frame it
+    /// shows (the first in memory before that is decoded).
+    pub(super) fn media_is_integer(&self, idx: usize) -> bool {
+        let m = &self.panes[idx].media;
+        m.resident(self.frame_disp(idx))
+            .or_else(|| m.resident_frames_all().into_iter().next())
+            .is_some_and(|f| !f.is_float())
+    }
+
+    /// Keep each Global statistics clip's summed counts in step with the frames
+    /// in memory: add frames whose counts landed, drop evicted ones, and ask the
+    /// counts worker for those still missing. A pane that stops clipping
+    /// globally frees its sum.
+    pub(super) fn drive_global_clips(&mut self) {
+        let landed: HashSet<u64> = self
+            .work
+            .counts
+            .drain()
+            .into_iter()
+            .map(|(id, ())| id)
+            .collect();
+        for i in 0..self.panes.len() {
+            let id = self.panes[i].id;
+            if !self.wants_global_clip(i) {
+                if !self.panes[i].global_counts.is_empty() || self.panes[i].global_seen.is_some() {
+                    self.panes[i].global_counts = Default::default();
+                    self.panes[i].global_seen = None;
+                    self.work.counts.cancel(id);
+                }
+                continue;
+            }
+            let residency = self.panes[i].media.residency();
+            if self.panes[i].global_seen == Some(residency) && !landed.contains(&id) {
+                continue;
+            }
+            let frames = self.panes[i].media.resident_frames_all();
+            self.panes[i].global_counts.sync(&frames);
+            self.panes[i].global_seen = Some(residency);
+            if self.work.counts.in_flight(id) {
+                continue;
+            }
+            // A batch at a time, so the clip follows as the counts land.
+            let missing: Vec<_> = frames
+                .into_iter()
+                .filter(|f| f.level_counts_pending())
+                .take(COUNTS_BATCH)
+                .collect();
+            // The next batch is asked for when this one lands (`landed`).
+            if !missing.is_empty() {
+                self.work.counts.request(id, missing);
+            }
+        }
     }
 
     /// The Control media's global-statistics bounds, when it uses them — what a

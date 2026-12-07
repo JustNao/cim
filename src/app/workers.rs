@@ -43,6 +43,9 @@ pub(super) struct Workers {
     /// IFD offsets of the pages the panes show, for the View command window's
     /// *Add offsets* (`CimApp::drive_viewcmd_offsets`): header walks, file I/O.
     pub page_offsets: crate::worker::KeyedWorker<super::OffsetAsk, Result<u64, String>>,
+    /// Integer frames' level counts for the Global statistics clip
+    /// (`CimApp::drive_global_clips`), by pane id: whole-image scans.
+    pub counts: crate::worker::KeyedWorker<Vec<std::sync::Arc<crate::media::FrameData>>, ()>,
     /// Timeline hover-preview thumbnails. A pool of its own because the
     /// per-pane renderer's results gate the lock-step commit.
     pub thumbs: crate::thumbs::ThumbPool,
@@ -73,6 +76,16 @@ impl Workers {
             page_offsets: crate::worker::KeyedWorker::new(ctx.clone(), |ask: super::OffsetAsk| {
                 crate::media::page_offset(&ask.path, ask.origin, ask.page)
             }),
+            counts: crate::worker::KeyedWorker::new(
+                ctx.clone(),
+                |frames: Vec<std::sync::Arc<crate::media::FrameData>>| {
+                    crate::cpu::install(|| {
+                        for f in frames {
+                            f.level_counts();
+                        }
+                    })
+                },
+            ),
             thumbs: crate::thumbs::ThumbPool::new(ctx.clone()),
             thumb_cache: crate::thumbs::ThumbCache::default(),
             compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
@@ -108,6 +121,7 @@ impl Workers {
         self.watcher.cancel(id);
         self.dai.cancel(id);
         self.page_offsets.cancel(id);
+        self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
     }
 

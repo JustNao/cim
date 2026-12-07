@@ -1105,8 +1105,17 @@ tracks it.
 Plus a per-pane **Global statistics** toggle (`ToneOptions.global`, popup row between Clip
 and Share clip, `--global-stats`): a non-operator tone maps `[min, max]` over **every frame of
 its media in memory** (`Media::resident_extent`) instead of the frame's own bounds — one fixed
-stretch while a sequence plays. It overrides the clip (the clip row greys out) but not a region
-(`tone_region` still wins). `CimApp::global_bounds` is the one predicate, read by
+stretch while a sequence plays. On a **float** media it overrides the clip (the clip row
+greys out); on an **integer** one with the clip on it **clips every frame in memory together**
+(`wants_global_clip`): each frame's per-value counts, trimmed to the values it holds
+(`FrameData::level_counts` → `media::LevelCounts`, memoized), are computed off the UI thread
+on `Workers::counts` in batches of `COUNTS_BATCH`, and `drive_global_clips` (each `tick`, after
+eviction) keeps the pane's `media::CountsSum` in step with residency — adding frames whose
+counts landed, subtracting evicted ones, freeing the sum when the pane stops using it.
+`CountsSum::clip_bounds` walks the sum with the frame clip's own walk (`percentile_walk`), so
+one frame in memory gives exactly that frame's clip (`the_global_clip_is_the_clip_of_the_frames_pooled`,
+`a_global_clip_pools_the_frames_in_memory`); until a frame is counted it shows the min/max.
+Neither overrides a region (`tone_region` still wins). `CimApp::global_bounds` is the one predicate, read by
 `own_window` — so a **Share clip** pane whose Control is on global statistics locks to the
 Control's global bounds with no extra path. **Cached, never scanned on the UI thread:** each
 frame's sample extent is memoized on the frame (`FrameData::value_extent`, a `OnceLock`) and

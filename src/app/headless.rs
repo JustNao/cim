@@ -1029,6 +1029,77 @@ mod tests {
         }
     }
 
+    /// Global statistics with the clip on clips an integer media's frames in
+    /// memory together: the bounds reach the clip of the two pages pooled once
+    /// the counts worker has counted both.
+    #[test]
+    fn a_global_clip_pools_the_frames_in_memory() {
+        let dir = testutil::fixture_dir("global_clip");
+        let tif = dir.join("seq.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[40, 30]; 2]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(tif.clone())];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let started = Instant::now();
+        while app.panes[0].media.resident(1).is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "page 1 never decoded"
+            );
+            app.request(0, 1);
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let pages: Vec<_> = (0..2)
+            .map(|k| app.panes[0].media.resident(k).unwrap())
+            .collect();
+        let pooled = |p: f32| {
+            let mut v = Vec::new();
+            for f in &pages {
+                let crate::media::Samples::U16(s) = &f.samples else {
+                    panic!("u16 pages")
+                };
+                v.extend_from_slice(s);
+            }
+            crate::media::FrameData::new([40, 60], 1, crate::media::Samples::U16(v)).clip_bounds(p)
+        };
+        let pct = 2.0;
+        let tone = &mut app.visual_mut(0).tone;
+        tone.clip.enabled = true;
+        tone.clip.percent = pct;
+        tone.global = true;
+        assert!(app.wants_global_clip(0));
+        let started = Instant::now();
+        while app.global_bounds(0) != Some(pooled(pct)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{:?} != {:?}",
+                app.global_bounds(0),
+                pooled(pct)
+            );
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_ne!(
+            pooled(pct),
+            pages[0].clip_bounds(pct),
+            "the pool differs from one page"
+        );
+
+        // With the clip off it is the min/max again, and the sum is freed.
+        app.visual_mut(0).tone.clip.enabled = false;
+        screen.pass(&mut app, |_, _| {});
+        assert_eq!(app.global_bounds(0), app.panes[0].media.resident_extent());
+        assert!(app.panes[0].global_counts.is_empty());
+    }
+
     /// The View command window's *Add offsets* pins a multi-page TIFF to the
     /// page it shows by that page's IFD offset, and *Start at 0* makes that page
     /// the media's frame 0 and leaves `--frame` out — in the command only: the

@@ -217,7 +217,8 @@ impl CimApp {
                             if let Some(op) = super::op_params_panel::tunable_op(contrast) {
                                 self.draw_op_preset_row(ui, pane_id, op, &mut tone);
                             }
-                            draw_tone_options(ui, pane_id, contrast, &mut tone);
+                            let integer = self.media_is_integer(idx);
+                            draw_tone_options(ui, pane_id, contrast, &mut tone, integer);
 
                             // The operator's real name when `proprietary.yaml` gives
                             // it, else the toggle's short label.
@@ -561,11 +562,20 @@ fn op_input_hint() -> std::borrow::Cow<'static, str> {
 /// `Grid` (each row ends with `end_row`). Extend by adding a `match` arm or a
 /// row: each mode reads/writes its own sub-struct of `ToneOptions`, so options
 /// never collide across modes.
-fn draw_tone_options(ui: &mut egui::Ui, _pane_id: u64, mode: ContrastMode, tone: &mut ToneOptions) {
+///
+/// `integer`: the media holds integer samples, whose clip still applies under
+/// Global statistics (over every frame in memory together).
+fn draw_tone_options(
+    ui: &mut egui::Ui,
+    _pane_id: u64,
+    mode: ContrastMode,
+    tone: &mut ToneOptions,
+    integer: bool,
+) {
     match mode {
         // Linear and Colormap share the same bounds controls (clip + share);
         // Colormap additionally picks a palette.
-        ContrastMode::Linear => draw_clip_and_share(ui, tone),
+        ContrastMode::Linear => draw_clip_and_share(ui, tone, integer),
         ContrastMode::Colormap => {
             ui.label(t!("transform.palette"));
             egui::ComboBox::from_id_salt(("opt_palette", _pane_id))
@@ -577,7 +587,7 @@ fn draw_tone_options(ui: &mut egui::Ui, _pane_id: u64, mode: ContrastMode, tone:
                     }
                 });
             ui.end_row();
-            draw_clip_and_share(ui, tone);
+            draw_clip_and_share(ui, tone, integer);
         }
         // The operator tones' preset row (and the ⚙ to their parameters panel)
         // is drawn by the caller, which holds the app state it needs
@@ -592,20 +602,22 @@ fn draw_tone_options(ui: &mut egui::Ui, _pane_id: u64, mode: ContrastMode, tone:
 /// The clip toggle/percentile, the "Global statistics" and "Share clip" rows,
 /// shared by the Linear and Colormap tones (both stretch the native range the
 /// same way before display).
-fn draw_clip_and_share(ui: &mut egui::Ui, tone: &mut ToneOptions) {
+fn draw_clip_and_share(ui: &mut egui::Ui, tone: &mut ToneOptions, integer: bool) {
     // Clip toggle + its per-tail percentile (percentile greyed only when the
     // toggle is off). On for >8-bit by default, off for 8-bit (set in add_pane).
     // These are NOT greyed out under "Share clip": since Share clip rides the
     // Transformations sync, the clip toggle/percentile edited on any synced pane
     // is the very statistic the Control media derives its shared [lo, hi] from.
-    // Global statistics do replace the clip outright, so the row greys under them.
+    // Global statistics replace a float media's clip outright (its min/max), so
+    // the row greys under them; an integer media's clip then applies to every
+    // frame in memory together (`CimApp::global_bounds`).
     // A manual curve (edited on the histogram) replaces both: the row then says
     // so, and its Reset returns to the automatic curve.
     ui.label(t!("transform.clip"));
     if tone.curve.is_some() {
         ui.horizontal(|ui| draw_manual(ui, tone));
     } else {
-        ui.add_enabled_ui(!tone.global, |ui| {
+        ui.add_enabled_ui(!tone.global || integer, |ui| {
             ui.horizontal(|ui| draw_clip(ui, tone));
         });
     }
