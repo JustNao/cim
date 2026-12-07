@@ -348,6 +348,8 @@ surface.mean: Mean
 surface.max: Max
 surface.min: Min
 surface.centre: Centre on mean
+surface.invert: Invert Z
+surface.invert_hover: Turn the heights upside down, so low values stand up and high values lie on the base plane
 surface.centre_hover: Heights from the mean (the base plane); lower values go below it, and the view can go under the surface
 surface.reset: Reset
 surface.value: value

@@ -148,6 +148,9 @@ pub struct SurfaceOpts {
     /// values below it go down — negative outliers show (best seen from
     /// under the surface).
     pub centred: bool,
+    /// Heights upside down ([`Cells::invert`]): low values stand up — a dip
+    /// or a dark feature reads as a peak.
+    pub inverted: bool,
     pub camera: Camera,
 }
 
@@ -157,6 +160,7 @@ impl Default for SurfaceOpts {
             grid: GridSel::Auto,
             cell: CellValue::Mean,
             centred: false,
+            inverted: false,
             camera: Camera::default(),
         }
     }
@@ -165,7 +169,7 @@ impl Default for SurfaceOpts {
 impl SurfaceOpts {
     /// The options that differ from the defaults, as the comma-separated tail
     /// of a `compute:surface:<src>:<opts>` token (empty when all are default).
-    /// Words: `max` / `min`, `centred`, `g4` / `g8` / `g16`, and the camera's
+    /// Words: `max` / `min`, `centred`, `inv`, `g4` / `g8` / `g16`, and the camera's
     /// `az` / `el` / `z` / `zm` / `px` / `py` numbers.
     pub fn token(&self) -> String {
         let d = SurfaceOpts::default();
@@ -177,6 +181,9 @@ impl SurfaceOpts {
         }
         if self.centred {
             w.push("centred".into());
+        }
+        if self.inverted {
+            w.push("inv".into());
         }
         if let GridSel::Fixed(f) = self.grid {
             w.push(format!("g{f}"));
@@ -216,6 +223,7 @@ impl SurfaceOpts {
                 "max" => o.cell = CellValue::Max,
                 "min" => o.cell = CellValue::Min,
                 "centred" | "centered" => o.centred = true,
+                "inv" | "inverted" => o.inverted = true,
                 _ => {
                     if let Some(v) = num("zm") {
                         o.camera.zoom = v.clamp(0.05, 50.0);
@@ -525,6 +533,17 @@ fn blocks<T: Copy + Into<f32> + Sync>(
 pub struct Cells {
     pub h: Vec<f32>,
     pub base: Vec<Color32>,
+}
+
+impl Cells {
+    /// Turn the heights upside down (**Invert Z**): the highest value lies on
+    /// the base plane and the lowest at the top — `1 − h`, or `−h` centred, so
+    /// the surface keeps its range and holes stay holes.
+    pub fn invert(&mut self, centred: bool) {
+        for h in &mut self.h {
+            *h = if centred { -*h } else { 1.0 - *h };
+        }
+    }
 }
 
 /// Heights and base colours of `grid` under the source pane's tone `curve` (and
@@ -1297,6 +1316,27 @@ mod tests {
         assert_eq!(finest_factor(20_000, 20_000), 16);
     }
 
+    /// Invert Z turns the heights upside down within the same range: `1 − h`
+    /// (`−h` centred), holes kept; twice is the identity.
+    #[test]
+    fn invert_turns_the_heights_upside_down() {
+        let mut c = Cells {
+            h: vec![0.0, 0.25, 1.0, f32::NAN],
+            base: vec![Color32::BLACK; 4],
+        };
+        c.invert(false);
+        assert_eq!(&c.h[..3], &[1.0, 0.75, 0.0]);
+        assert!(c.h[3].is_nan());
+        let mut d = Cells {
+            h: vec![-1.0, 0.5],
+            base: vec![Color32::BLACK; 2],
+        };
+        d.invert(true);
+        assert_eq!(d.h, vec![1.0, -0.5]);
+        d.invert(true);
+        assert_eq!(d.h, vec![-1.0, 0.5]);
+    }
+
     #[test]
     fn options_round_trip_through_the_token() {
         let d = SurfaceOpts::default();
@@ -1306,6 +1346,7 @@ mod tests {
             grid: GridSel::Fixed(16),
             cell: CellValue::Max,
             centred: true,
+            inverted: true,
             camera: Camera {
                 az: 210.5,
                 el: -60.0,

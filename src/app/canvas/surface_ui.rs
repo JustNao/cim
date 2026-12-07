@@ -308,7 +308,10 @@ impl CimApp {
             });
             let palette = crate::tone::uses_colormap(contrast, frame).then_some(&*palette);
             let extent = extent.unwrap_or_else(|| frame.value_extent());
-            let cells = sf::tone_cells(&grid, curve, palette, extent, opts.centred);
+            let mut cells = sf::tone_cells(&grid, curve, palette, extent, opts.centred);
+            if opts.inverted {
+                cells.invert(opts.centred);
+            }
             let m = mesh_cache(&grid.geom, &cells, &camera, plot, opts.centred, 1, 0);
             let mut prims = under.clone();
             prims.push(egui::epaint::ClippedPrimitive {
@@ -692,6 +695,15 @@ fn hud(
                         ui.spacing_mut().slider_width = 90.0;
                         ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
                         ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
+                        ui.add_space(4.0);
+                        if ui
+                            .selectable_label(opts.inverted, t!("surface.invert"))
+                            .on_hover_text(t!("surface.invert_hover"))
+                            .clicked()
+                        {
+                            opts.inverted = !opts.inverted;
+                            grid_changed = true;
+                        }
                         sep(ui);
                         ui.label(t!("surface.grid"));
                         // A slider over the powers of two, 1/1 → 1/32: the

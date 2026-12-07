@@ -96,6 +96,7 @@ pub(super) struct SurfaceJob {
     palette: Option<Box<[[u8; 3]; 256]>>,
     extent: (f32, f32),
     centred: bool,
+    inverted: bool,
 }
 
 pub(super) struct SurfaceBuilt {
@@ -112,7 +113,10 @@ pub(super) fn build_surface(j: SurfaceJob) -> SurfaceBuilt {
         let [w, h] = j.frame.size;
         Arc::new(sf::build_grid(&j.frame, [0, 0, w, h], j.factor, j.cell))
     });
-    let cells = sf::tone_cells(&grid, j.curve, j.palette.as_deref(), j.extent, j.centred);
+    let mut cells = sf::tone_cells(&grid, j.curve, j.palette.as_deref(), j.extent, j.centred);
+    if j.inverted {
+        cells.invert(j.centred);
+    }
     SurfaceBuilt {
         f: j.f,
         grid_key: j.grid_key,
@@ -231,7 +235,7 @@ impl CimApp {
                 curve.hash(h);
                 palette.map(|p| p.id()).hash(h);
                 (extent.0.to_bits(), extent.1.to_bits()).hash(h);
-                opts.centred.hash(h);
+                (opts.centred, opts.inverted).hash(h);
             });
 
             let c = self.panes[i].compute.as_mut().unwrap();
@@ -264,6 +268,7 @@ impl CimApp {
                         palette: palette.map(|p| Box::new(*p.table())),
                         extent,
                         centred: opts.centred,
+                        inverted: opts.inverted,
                     }),
                 );
             }

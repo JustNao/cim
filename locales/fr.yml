@@ -358,6 +358,8 @@ surface.mean: Moyenne
 surface.max: Max
 surface.min: Min
 surface.centre: Centrer sur la moyenne
+surface.invert: Inverser Z
+surface.invert_hover: Retourner les hauteurs, pour que les valeurs basses se dressent et que les hautes reposent sur le plan de base
 surface.centre_hover: Hauteurs depuis la moyenne (le plan de base) ; les valeurs inférieures passent dessous, et la vue peut passer sous la surface
 surface.reset: Réinitialiser
 surface.value: valeur
