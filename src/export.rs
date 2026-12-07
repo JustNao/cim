@@ -151,8 +151,9 @@ pub enum ExportSource {
     },
 }
 
-/// A Surface pane's drawing of one source frame, as an RGB frame.
-pub type SurfaceDraw = Box<dyn FnMut(&FrameData) -> FrameData + Send>;
+/// A Surface pane's drawing of one source frame (and that frame's index in
+/// its source, which the DAI rotation is keyed on), as an RGB frame.
+pub type SurfaceDraw = Box<dyn FnMut(&FrameData, usize) -> FrameData + Send>;
 
 /// One decodable input of a [`ExportSource::Computed`]: a source, the timeline
 /// mapping that decides which of its frames is showing at position `t` (the same
@@ -349,8 +350,9 @@ fn decode_source(
         }
         // `idx` is the timeline position, as for `Computed`.
         ExportSource::Surface { input, draw } => {
-            let f = input.frame_at(idx)?;
-            Some(Arc::new(draw(&f)))
+            let i = input.index_at(idx);
+            let f = input.decode(i)?;
+            Some(Arc::new(draw(&f, i)))
         }
         ExportSource::Scaled { inner, size } => {
             let f = decode_source(inner, idx, reader, cur_file)?;

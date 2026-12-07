@@ -1,6 +1,7 @@
 //! A pane's DAI (auxiliary per-image information, [`crate::dai`]): requesting it
 //! off the UI thread when the media opens or reloads, applying what lands, and
-//! the one use of it so far — the camera rotation added to the display rotation.
+//! the one use of it so far — the camera rotation added to the display rotation
+//! (a Compute pane's taken from its sources).
 
 use super::*;
 
@@ -68,29 +69,76 @@ impl CimApp {
         }
     }
 
-    /// Whether pane `i` has DAI carrying a camera rotation (which is what shows
-    /// the Transformations panel's **with DAI** toggle).
+    /// Where pane `i`'s DAI camera rotation at its frame `frame` comes from:
+    /// `(pane, frame)` of the DAI read. A media pane's is its own. A Compute
+    /// pane has no DAI of its own and takes its sources': the first of its
+    /// inputs (A before B) whose DAI has a rotation, at the frame that input
+    /// shows there — a generated sequence's frame `frame` reads each input at
+    /// timeline position `frame`, a reduction its source's shown frame, and
+    /// chains are followed. A Surface reads its source at the frame it was
+    /// built from (its angle turns the azimuth, `surface_dai_deg`, not the
+    /// pane). Never an FFT: a spectrum's pixels are frequencies, not the
+    /// source's pixel positions. `None` when nothing it is drawn from has a
+    /// rotation.
+    pub(super) fn dai_origin(&self, i: usize, frame: usize) -> Option<(usize, usize)> {
+        self.dai_origin_at(i, frame, 0)
+    }
+
+    fn dai_origin_at(&self, i: usize, frame: usize, depth: usize) -> Option<(usize, usize)> {
+        let p = &self.panes[i];
+        let Some(c) = p.compute.as_ref() else {
+            return p
+                .dai
+                .as_ref()
+                .is_some_and(|d| d.has_rotation())
+                .then_some((i, frame));
+        };
+        if depth > self.panes.len() || !c.computed || matches!(c.kind, Reduce::Fft) {
+            return None;
+        }
+        let b = c.source_b.filter(|_| c.kind.is_binary());
+        [c.source_id, b]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.pane_idx(id))
+            .find_map(|j| {
+                let f = if c.kind.is_generated() {
+                    self.binary_input_frame(j, frame)
+                } else if c.kind.is_surface() {
+                    c.surface.shown.unwrap_or_else(|| self.frame_disp(j))
+                } else {
+                    self.frame_disp(j)
+                };
+                self.dai_origin_at(j, f, depth + 1)
+            })
+    }
+
+    /// Whether pane `i` has DAI carrying a camera rotation — its own, or for
+    /// a Compute pane its sources' (`dai_origin`) — which is what shows the
+    /// Transformations panel's **with DAI** toggle.
     pub(super) fn has_dai_rotation(&self, i: usize) -> bool {
-        self.panes[i].dai.as_ref().is_some_and(|d| d.has_rotation())
+        self.dai_origin(i, self.frame_disp(i)).is_some()
     }
 
     /// The DAI camera rotation of pane `i`'s frame `frame`, in degrees (0 when
-    /// it has none).
+    /// it has none), read where `dai_origin` says.
     pub(super) fn dai_rotation_at(&self, i: usize, frame: usize) -> f32 {
-        let p = &self.panes[i];
-        p.dai
-            .as_ref()
-            .and_then(|d| d.rotation_deg(&p.media, frame))
+        self.dai_origin(i, frame)
+            .and_then(|(j, f)| {
+                let p = &self.panes[j];
+                p.dai.as_ref()?.rotation_deg(&p.media, f)
+            })
             .unwrap_or(0.0)
     }
 
-    /// The DAI rotation pane `i` is drawn with right now, in degrees: 0 when the
-    /// **with DAI** toggle is off. Read for the frame the committed texture shows
-    /// (as `disp_size` is), so the angle turns with the image rather than ahead
-    /// of it while the next frame is still rendering.
+    /// The DAI rotation pane `i` is drawn with right now, in degrees: 0 when
+    /// the **with DAI** toggle is off, and for a Surface (whose image is not
+    /// turned — `surface_dai_deg`). Read for the frame the committed texture
+    /// shows (as `disp_size` is), so the angle turns with the image rather
+    /// than ahead of it while the next frame is still rendering.
     pub(super) fn dai_rotation(&self, i: usize) -> f32 {
         let p = &self.panes[i];
-        if !p.dai_rotate || p.dai.is_none() {
+        if !p.dai_rotate || self.is_surface(i) {
             return 0.0;
         }
         let frame = p
@@ -101,15 +149,28 @@ impl CimApp {
         self.dai_rotation_at(i, frame)
     }
 
+    /// The DAI rotation Surface pane `i` turns its footprint by, in degrees,
+    /// added to the camera's azimuth: its source's at the frame the surface
+    /// was built from, while **with DAI** is on. The x / y axes turn as the
+    /// 2D pane does, so the two show the same orientation.
+    pub(super) fn surface_dai_deg(&self, i: usize) -> f32 {
+        if !self.panes[i].dai_rotate {
+            return 0.0;
+        }
+        self.dai_rotation_at(i, 0)
+    }
+
     /// Pane `i`'s DAI rotation per source frame, in **radians**, for the export
     /// (`ExportPane::dai_rotation`) — empty when it adds none, so the export
     /// keeps its fixed-rotation path.
     pub(super) fn dai_rotation_track(&self, i: usize) -> Vec<f32> {
         let p = &self.panes[i];
-        if !p.dai_rotate || !self.has_dai_rotation(i) {
+        if !p.dai_rotate || self.is_surface(i) || !self.has_dai_rotation(i) {
             return Vec::new();
         }
-        (0..p.media.frame_count())
+        // Indexed as the export reads the pane's source: a generated Compute
+        // pane by timeline position, over the span `export_timeline` gives it.
+        (0..self.export_timeline(i).0)
             .map(|f| self.dai_rotation_at(i, f).to_radians())
             .collect()
     }

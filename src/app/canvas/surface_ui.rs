@@ -119,7 +119,10 @@ impl CimApp {
         }
 
         // ---- the mesh (rebuilt only when its key moves) ---------------------
-        let have = self.surface_mesh(idx, plot, &cam, opts.centred, coarse && dragging);
+        // The DAI camera rotation turns the footprint (the azimuth), not the
+        // user's camera: the HUD and the orbit readout keep the user's angle.
+        let shown_cam = self.surface_camera(idx, cam);
+        let have = self.surface_mesh(idx, plot, &shown_cam, opts.centred, coarse && dragging);
 
         // Double-click on the background (off the surface) resets the view.
         if resp.double_clicked()
@@ -173,6 +176,13 @@ impl CimApp {
         }
     }
 
+    /// `cam` as Surface pane `idx` is drawn with: its azimuth turned by the
+    /// DAI camera rotation of the frame shown (`surface_dai_deg`), so the
+    /// x / y axes turn as the source's 2D pane does.
+    pub(in crate::app) fn surface_camera(&self, idx: usize, cam: sf::Camera) -> sf::Camera {
+        turned(cam, self.surface_dai_deg(idx))
+    }
+
     /// The rect the surface is fitted into within its pane `cell`: the cell
     /// less the header, the footer and the HUD's room when the chrome shows.
     /// The export fits into the same one, so it lands where the pane shows it.
@@ -211,15 +221,25 @@ impl CimApp {
         let src = self.surface_source(idx)?;
         let opts = sv.opts;
         let plot = self.surface_plot(cell);
-        let proj = sf::Projector::new(&opts.camera, plot, geom.size, opts.centred);
         let w = ((cell.width() * k).round() as usize).max(1);
         let h = ((cell.height() * k).round() as usize).max(1);
         let clip = plot.expand(4.0).intersect(cell);
 
-        // The surface's frame, tessellated once. A painter only to lay the
-        // labels out (nothing is added to it).
+        // The DAI rotation of each of the source's frames (degrees), in the
+        // index space the export reads it in; past its end, the one shown.
+        let dai: Vec<f32> = if self.panes[idx].dai_rotate {
+            (0..self.export_timeline(src).0)
+                .map(|f| self.dai_rotation_at(src, f))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let dai_now = self.surface_dai_deg(idx);
+
+        // The surface's frame, tessellated once per DAI angle (it turns with
+        // the footprint). A painter only to lay the labels out (nothing is
+        // added to it).
         let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), cell);
-        let (under, over) = frame_shapes(&laid_out(&painter), &geom, &proj);
         let tess = |shapes: Vec<egui::Shape>| {
             let clipped = shapes
                 .into_iter()
@@ -227,7 +247,15 @@ impl CimApp {
                 .collect();
             ctx.tessellate(clipped, k)
         };
-        let (under, over) = (tess(under), tess(over));
+        let mut frames = std::collections::HashMap::new();
+        for a in dai.iter().copied().chain([dai_now]) {
+            frames.entry(a.to_bits()).or_insert_with(|| {
+                let proj =
+                    sf::Projector::new(&turned(opts.camera, a), plot, geom.size, opts.centred);
+                let (under, over) = frame_shapes(&laid_out(&painter), &geom, &proj);
+                (tess(under), tess(over))
+            });
+        }
         // After the layout: it is what puts the labels' glyphs in the atlas.
         let atlas = ctx.fonts(|f| f.image());
         let options = ctx.tessellation_options(|o| *o);
@@ -251,7 +279,10 @@ impl CimApp {
             .flatten();
         let zone = self.stats_region;
 
-        let draw = move |frame: &media::FrameData| {
+        let draw = move |frame: &media::FrameData, f: usize| {
+            let angle = dai.get(f).copied().unwrap_or(dai_now);
+            let camera = turned(opts.camera, angle);
+            let (under, over) = &frames[&angle.to_bits()];
             let [fw, fh] = frame.size;
             let factor = opts.grid.factor(fw, fh);
             let (grid, curve) = crate::cpu::install(|| {
@@ -265,7 +296,7 @@ impl CimApp {
             let palette = crate::tone::uses_colormap(contrast, frame).then_some(&*palette);
             let extent = extent.unwrap_or_else(|| frame.value_extent());
             let cells = sf::tone_cells(&grid, curve, palette, extent, opts.centred);
-            let m = mesh_cache(&grid.geom, &cells, &opts.camera, plot, opts.centred, 1, 0);
+            let m = mesh_cache(&grid.geom, &cells, &camera, plot, opts.centred, 1, 0);
             let mut prims = under.clone();
             prims.push(egui::epaint::ClippedPrimitive {
                 clip_rect: clip,
@@ -309,7 +340,8 @@ impl CimApp {
         let m = match sv.mesh.as_ref().filter(|m| m.plot == plot) {
             Some(m) => m,
             None => {
-                fresh = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 1, 0);
+                let cam = self.surface_camera(idx, sv.opts.camera);
+                fresh = mesh_cache(&geom, cells, &cam, plot, sv.opts.centred, 1, 0);
                 &fresh
             }
         };
@@ -333,7 +365,8 @@ impl CimApp {
             Some(m) => m,
             None => {
                 // The points are all the bounds need: no mesh.
-                fresh = mesh_cache(&geom, cells, &sv.opts.camera, plot, sv.opts.centred, 0, 0);
+                let cam = self.surface_camera(idx, sv.opts.camera);
+                fresh = mesh_cache(&geom, cells, &cam, plot, sv.opts.centred, 0, 0);
                 &fresh
             }
         };
@@ -521,6 +554,16 @@ impl CimApp {
 
 /// The read-only orbit indicator, top-right: the projected x / y / z axes in a
 /// circle, the angles under it.
+/// `cam` with its azimuth turned by `deg` (the DAI camera rotation): the
+/// footprint turns about z as the 2D pane turns on screen — the projection's
+/// azimuth rotates the x / y plane in the same sense as `rotate_around`.
+fn turned(mut cam: sf::Camera, deg: f32) -> sf::Camera {
+    if deg != 0.0 {
+        cam.az = (cam.az + deg).rem_euclid(360.0);
+    }
+    cam
+}
+
 fn orbit_indicator(
     painter: &egui::Painter,
     proj: &sf::Projector,

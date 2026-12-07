@@ -2229,6 +2229,14 @@ own, so a synced edit turns each pane relative to *its* camera. Export carries i
 source frame (`ExportPane::dai_rotation`, radians, added in `sampler`), since it varies
 along a sequence; `--dai-rotate` (per pane 1/0) round-trips the toggle, emitted only when
 one is off.
+A **Compute pane** has no DAI of its own and turns with its sources' (`dai_origin`): the
+first input (A before B) whose DAI has a rotation, read at the frame that input shows for
+the result's frame (a generated sequence's input at that timeline position, a reduction's
+source at its shown frame; chains followed). An **FFT** never does — its pixels are
+frequencies. A **Surface** turns its footprint instead: the angle is added to the
+camera's azimuth (`surface_camera` / `surface_dai_deg`, the HUD keeping the user's), and
+its export redraws the plate per distinct angle (`SurfaceDraw` takes the source frame
+index).
 
 **Region selection is viewer-aligned, not image-aligned.** The **export crop** and the
 **stats region** are both stored in the pane's *unrotated* view frame and converted with the

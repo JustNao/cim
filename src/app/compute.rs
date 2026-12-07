@@ -383,7 +383,7 @@ impl CimApp {
 
     /// The frame input pane `j` contributes to result frame `k`: what it shows
     /// at timeline position `k` (`frame_disp`'s rule, and the export's).
-    fn binary_input_frame(&self, j: usize, k: usize) -> usize {
+    pub(super) fn binary_input_frame(&self, j: usize, k: usize) -> usize {
         let p = &self.panes[j];
         crate::tone::synced_index(k, p.media.frame_count(), p.sync_temporal, p.frame)
     }

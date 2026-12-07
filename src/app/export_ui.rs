@@ -374,7 +374,7 @@ impl CimApp {
     /// and always follows `t` (each input's own sync flag then decides whether it
     /// moves). Without this a Compute pane would map every `t` to frame 0 and the
     /// exported video would hold one image.
-    fn export_timeline(&self, idx: usize) -> (usize, bool) {
+    pub(super) fn export_timeline(&self, idx: usize) -> (usize, bool) {
         let p = &self.panes[idx];
         let Some(c) = p
             .compute

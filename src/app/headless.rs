@@ -462,6 +462,63 @@ mod tests {
         assert_eq!(app.panes[2].media.frame_count(), 6);
     }
 
+    /// A Compute pane turns with its sources' DAI camera rotation: the first
+    /// input that has one (A, else B), read at the frame it shows for the
+    /// result's frame. An FFT never does — its pixels are frequencies.
+    #[test]
+    fn compute_panes_take_their_sources_dai_rotation() {
+        let dir = testutil::fixture_dir("compute_dai");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[16, 8]; 4]);
+        let png = testutil::write_png_run(&dir, 1, 16, 8);
+        let csv = dir.join("rot.csv");
+        std::fs::write(&csv, "frame;camRotation\n0;0.1\n1;0.2\n2;0.3\n3;0.4\n").unwrap();
+        let compute = |kind, a, b| cli::Input::Compute {
+            kind,
+            a,
+            b,
+            surface: None,
+            fft: Default::default(),
+        };
+        use crate::media::Reduce;
+        let inputs = vec![
+            cli::Input::Single(tif.clone()),
+            cli::Input::Single(png[0].clone()),
+            compute(Reduce::Sub, 0, Some(1)),
+            compute(Reduce::Add, 1, Some(0)),
+            compute(Reduce::Fft, 0, None),
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.panes[0].dai = crate::dai::load_file(&csv, &[tif])
+            .dai
+            .map(std::sync::Arc::new);
+        assert!(app.has_dai_rotation(0) && !app.has_dai_rotation(1));
+        for k in 0..4 {
+            let want = app.dai_rotation_at(0, k);
+            assert!((want - (0.1 * (k + 1) as f32).to_degrees()).abs() < 1e-3);
+            assert_eq!(app.dai_rotation_at(2, k), want, "A has it: frame {k}");
+            assert_eq!(app.dai_rotation_at(3, k), want, "only B has it: frame {k}");
+            assert_eq!(app.dai_rotation_at(4, k), 0.0, "an FFT never turns");
+        }
+        assert!(app.has_dai_rotation(2) && app.has_dai_rotation(3));
+        assert!(!app.has_dai_rotation(4));
+        // The export reads the same angles, frame by frame.
+        let track = app.dai_rotation_track(2);
+        assert_eq!(track.len(), 4);
+        assert!((track[2] - 0.3).abs() < 1e-6);
+        assert!(app.dai_rotation_track(4).is_empty());
+        app.panes[2].dai_rotate = false;
+        assert_eq!(app.dai_rotation(2), 0.0);
+    }
+
     /// An FFT pane is a generated sequence like Sub's: every frame of its
     /// source gets its spectrum (`fft::fft_frame`, the same frame bit for bit),
     /// one channel at the source's size, and the view command round-trips it.
