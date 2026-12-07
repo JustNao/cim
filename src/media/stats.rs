@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::{merge_hist, scan_band, FrameData, Sample, Samples, PAR_MIN_SCAN_PX};
+use super::{merge_hist, scan_band, FrameData, Pixels, Sample, Samples, Zone, PAR_MIN_SCAN_PX};
 
 /// Statistics of a frame's **levels** over the zone (the right-drag statistics
 /// region): its samples on a single-channel frame, the Rec. 709 luminance on a
@@ -432,15 +432,16 @@ impl FrameData {
         })
     }
 
-    /// Min/max of the colour samples within the pixel rectangle
-    /// `[x0, x1) × [y0, y1)` (NaN-skipping). Falls back to the nominal range for
-    /// an empty / all-NaN region. Bounds are assumed already clamped to size.
-    fn region_extent(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> (f32, f32) {
+    /// Min/max of the colour samples of the pixels `px` (NaN-skipping). Falls
+    /// back to the nominal range for an empty / all-NaN region. Bounds are
+    /// assumed already clamped to size.
+    fn region_extent(&self, px: &Pixels) -> (f32, f32) {
         let cc = self.color_channels();
         let w = self.size[0];
         let mut min = f32::INFINITY;
         let mut max = f32::NEG_INFINITY;
-        for y in y0..y1 {
+        for y in px.y0..px.y1 {
+            let (x0, x1) = px.row(y);
             for x in x0..x1 {
                 let base = (y * w + x) * self.channels;
                 for c in 0..cc {
@@ -473,44 +474,45 @@ impl FrameData {
         }
     }
 
-    /// Fold every **finite** level of the pixel rectangle `[x0, x1) × [y0, y1)`
-    /// into an accumulator, by row bands across cores past `PAR_MIN_SCAN_PX`.
+    /// Fold every **finite** level of the pixels `px` into an accumulator, by
+    /// row bands across cores past `PAR_MIN_SCAN_PX`.
     fn fold_zone<A: Send>(
         &self,
-        (x0, y0, x1, y1): (usize, usize, usize, usize),
+        px: &Pixels,
         empty: impl Fn() -> A + Sync + Send,
-        px: impl Fn(&mut A, f32) + Sync + Send,
+        take: impl Fn(&mut A, f32) + Sync + Send,
         merge: impl Fn(A, A) -> A + Sync + Send,
     ) -> A {
         let (w, ch) = (self.size[0], self.channels);
         let row = |mut acc: A, y: usize| {
+            let (x0, x1) = px.row(y);
             for x in x0..x1 {
                 let l = self.level_at((y * w + x) * ch);
                 if l.is_finite() {
-                    px(&mut acc, l);
+                    take(&mut acc, l);
                 }
             }
             acc
         };
-        let rows = y1.saturating_sub(y0);
-        if rows * x1.saturating_sub(x0) >= PAR_MIN_SCAN_PX {
-            (y0..y1)
+        let rows = px.y1.saturating_sub(px.y0);
+        if px.area() >= PAR_MIN_SCAN_PX {
+            (px.y0..px.y1)
                 .into_par_iter()
                 .with_min_len(scan_band(rows))
                 .fold(&empty, row)
                 .reduce(&empty, &merge)
         } else {
-            (y0..y1).fold(empty(), row)
+            (px.y0..px.y1).fold(empty(), row)
         }
     }
 
-    /// Mean / std / extent of the levels over the pixel rectangle
-    /// `[x0, x1) × [y0, y1)` — one pass, no histogram, so it stays cheap enough
-    /// for every pane's zone chip. `None` when the rectangle holds no finite
-    /// level.
-    pub fn zone_stats(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> Option<ZoneStats> {
+    /// Mean / std / extent of the levels over `zone`'s pixels — one pass, no
+    /// histogram, so it stays cheap enough for every pane's zone chip. `None`
+    /// when the zone holds no finite level.
+    pub fn zone_stats(&self, zone: &Zone) -> Option<ZoneStats> {
+        let px = Pixels::of(zone, self.size)?;
         let a = self.fold_zone(
-            (x0, y0, x1, y1),
+            &px,
             ZoneAcc::new,
             |a, l| {
                 let v = l as f64;
@@ -537,20 +539,16 @@ impl FrameData {
         })
     }
 
-    /// The levels over the pixel rectangle binned on the shared zone `axis`, so
+    /// The levels over `zone`'s pixels binned on the shared zone `axis`, so
     /// every media's line on the Zone statistics plot counts the same bins.
     /// Levels off the axis land in its end bins.
-    pub fn zone_hist(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        axis: &crate::histo::ZoneAxis,
-    ) -> Vec<u64> {
+    pub fn zone_hist(&self, zone: &Zone, axis: &crate::histo::ZoneAxis) -> Vec<u64> {
         let n = axis.n.max(1);
+        let Some(px) = Pixels::of(zone, self.size) else {
+            return vec![0; n];
+        };
         self.fold_zone(
-            (x0, y0, x1, y1),
+            &px,
             || vec![0u64; n],
             |b, l| b[axis.bin(l).min(n - 1)] += 1,
             |mut a, b| {
@@ -568,56 +566,37 @@ impl FrameData {
     /// Values elsewhere in the image that fall outside these bounds are clamped
     /// by the render (that is the whole point — the region drives the contrast,
     /// extremes outside it saturate to black/white).
-    pub fn region_display_bounds(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        clip: bool,
-        percent: f32,
-    ) -> (f32, f32) {
+    pub fn region_display_bounds(&self, px: &Pixels, clip: bool, percent: f32) -> (f32, f32) {
         if clip {
-            self.region_percentile_bounds(x0, y0, x1, y1, percent)
+            self.region_percentile_bounds(px, percent)
         } else {
-            self.region_extent(x0, y0, x1, y1)
+            self.region_extent(px)
         }
     }
 
     /// Region variant of [`FrameData::percentile_bounds`]: the `p`% and
-    /// `(100 - p)`% percentile values within the pixel rectangle.
-    fn region_percentile_bounds(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        p: f32,
-    ) -> (f32, f32) {
+    /// `(100 - p)`% percentile values within the pixels `px`.
+    fn region_percentile_bounds(&self, px: &Pixels, p: f32) -> (f32, f32) {
+        let full = self.region_extent(px);
         if self.is_float() {
-            return self.region_percentile_float(x0, y0, x1, y1, p);
+            // Bins across the region's value extent, mirroring
+            // [`FrameData::percentile_bounds_float`].
+            return self.percentile_rect_float(px, p, full);
         }
-        let full = self.region_extent(x0, y0, x1, y1);
-        self.percentile_rect_int(x0, y0, x1, y1, p, full)
-    }
-
-    /// Region percentile stretch for float frames (bins across the region's
-    /// value extent, mirroring [`FrameData::percentile_bounds_float`]).
-    fn region_percentile_float(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        p: f32,
-    ) -> (f32, f32) {
-        self.percentile_rect_float(x0, y0, x1, y1, p, self.region_extent(x0, y0, x1, y1))
+        self.percentile_rect_int(px, p, full)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The plain zone over the pixel rectangle `[x0, x1) × [y0, y1)`.
+    fn rect(x0: usize, y0: usize, x1: usize, y1: usize) -> Zone {
+        use eframe::egui::{Pos2, Rect};
+        let p = |x: usize, y: usize| Pos2::new(x as f32, y as f32);
+        Zone::plain(Rect::from_min_max(p(x0, y0), p(x1, y1)))
+    }
 
     /// The typed level histogram counts exactly what the per-sample formula
     /// does: every sample type, narrow and full ranges, alpha excluded, NaN
@@ -759,7 +738,7 @@ mod tests {
         let f = FrameData::new([3, 1], 1, Samples::U8(vec![255, 10, 20]));
 
         // Region = the last two pixels [1,3) x [0,1).
-        let s = f.zone_stats(1, 0, 3, 1).unwrap();
+        let s = f.zone_stats(&rect(1, 0, 3, 1)).unwrap();
         assert_eq!((s.count, s.min, s.max, s.integer), (2, 10.0, 20.0, true));
         assert_eq!(s.mean, 15.0);
         assert_eq!(s.std, 5.0); // population std of {10,20}
@@ -767,7 +746,7 @@ mod tests {
         // Linear (no clip) region bounds are the region's own min/max — the
         // bright pixel at x=0 is excluded, so it will clamp to white on render.
         assert_eq!(
-            f.region_display_bounds(1, 0, 3, 1, false, 0.01),
+            f.region_display_bounds(&Pixels::rect(1, 0, 3, 1), false, 0.01),
             (10.0, 20.0)
         );
 
@@ -784,26 +763,29 @@ mod tests {
             1,
             Samples::F32(vec![f32::NAN, 2.0, f32::INFINITY, 4.0]),
         );
-        let s = f.zone_stats(0, 0, 4, 1).unwrap();
+        let s = f.zone_stats(&rect(0, 0, 4, 1)).unwrap();
         assert_eq!(
             (s.count, s.mean, s.min, s.max, s.integer),
             (2, 3.0, 2.0, 4.0, false)
         );
         let all_bad = FrameData::new([2, 1], 1, Samples::F32(vec![f32::NAN, f32::NEG_INFINITY]));
-        assert_eq!(all_bad.zone_stats(0, 0, 2, 1), None);
+        assert_eq!(all_bad.zone_stats(&rect(0, 0, 2, 1)), None);
 
         let rgb = FrameData::new([1, 1], 3, Samples::U8(vec![100, 100, 100]));
-        assert!((rgb.zone_stats(0, 0, 1, 1).unwrap().mean - 100.0).abs() < 1e-3);
+        assert!((rgb.zone_stats(&rect(0, 0, 1, 1)).unwrap().mean - 100.0).abs() < 1e-3);
 
         let g = FrameData::new([4, 1], 1, Samples::U8(vec![10, 12, 12, 13]));
         let axis = crate::histo::ZoneAxis::union([(10.0, 13.0), (8.0, 11.0)], true).unwrap();
-        assert_eq!(g.zone_hist(0, 0, 4, 1, &axis), vec![0, 0, 1, 0, 2, 1]);
+        assert_eq!(
+            g.zone_hist(&rect(0, 0, 4, 1), &axis),
+            vec![0, 0, 1, 0, 2, 1]
+        );
         // A constant zone: one bin, no division by zero.
         let c = FrameData::new([2, 1], 1, Samples::U16(vec![7, 7]));
-        let s = c.zone_stats(0, 0, 2, 1).unwrap();
+        let s = c.zone_stats(&rect(0, 0, 2, 1)).unwrap();
         assert_eq!((s.std, s.min, s.max), (0.0, 7.0, 7.0));
         let axis = crate::histo::ZoneAxis::union([(s.min, s.max)], true).unwrap();
-        assert_eq!(c.zone_hist(0, 0, 2, 1, &axis), vec![2]);
+        assert_eq!(c.zone_hist(&rect(0, 0, 2, 1), &axis), vec![2]);
     }
 
     /// Reducing a stack of frames yields the per-pixel mean / median / std, and the
@@ -870,7 +852,7 @@ mod tests {
         let f = FrameData::new([20, 10], 1, Samples::U8(v));
         for p in [0.01f32, 0.5, 2.0, 25.0] {
             assert_eq!(
-                f.region_percentile_bounds(0, 0, 20, 10, p),
+                f.region_percentile_bounds(&Pixels::rect(0, 0, 20, 10), p),
                 f.percentile_bounds(p),
                 "u8 p={p}"
             );
@@ -878,14 +860,17 @@ mod tests {
         // Golden: 25% per tail of [0, 10, 20, 30] cuts to (10, 20).
         let g = FrameData::new([4, 1], 1, Samples::U8(vec![0, 10, 20, 30]));
         assert_eq!(g.percentile_bounds(25.0), (10.0, 20.0));
-        assert_eq!(g.region_percentile_bounds(0, 0, 4, 1, 25.0), (10.0, 20.0));
+        assert_eq!(
+            g.region_percentile_bounds(&Pixels::rect(0, 0, 4, 1), 25.0),
+            (10.0, 20.0)
+        );
 
         // Float path (separate binned implementation).
         let vf: Vec<f32> = (0..200).map(|i| -5.0 + (i % 100) as f32 * 0.25).collect();
         let ff = FrameData::new([20, 10], 1, Samples::F32(vf));
         for p in [0.01f32, 0.5, 2.0, 25.0] {
             assert_eq!(
-                ff.region_percentile_float(0, 0, 20, 10, p),
+                ff.region_percentile_bounds(&Pixels::rect(0, 0, 20, 10), p),
                 ff.percentile_bounds_float(p),
                 "f32 p={p}"
             );

@@ -18,6 +18,7 @@ mod render;
 mod source;
 mod stats;
 mod video;
+mod zone;
 
 pub use fastscan::{
     apply_offset_counts, availability as fast_jump_availability, check_ifd, fast_jump,
@@ -32,6 +33,7 @@ pub use render::{expand_gray16, Region, RgbaSink, ToneLut};
 pub use source::{DecodeReq, Media, TiffEntry};
 pub use stats::{generate_frame, reduce_frames, Reduce, ZoneStats};
 pub use video::VideoReader;
+pub use zone::{Pixels, PixelsKey, Zone};
 
 use std::sync::{Arc, OnceLock};
 

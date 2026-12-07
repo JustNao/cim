@@ -1201,6 +1201,65 @@ mod tests {
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
 
+    /// On a turned pane the zone stays square to the screen, so its chip —
+    /// and the region tone — read the turned pixels under the outline, not
+    /// the upright rectangle of the same numbers: checked against a naive
+    /// pixel-by-pixel test of where each pixel is shown.
+    #[test]
+    fn a_turned_pane_measures_the_pixels_under_its_zone() {
+        let dir = testutil::fixture_dir("headless_zone_turned");
+        let pngs = testutil::write_png_run(&dir, 1, 64, 48);
+        let inputs = pngs.into_iter().map(cli::Input::Single).collect();
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let theta = 30.0f32;
+        app.set_rotation(0, theta);
+        let rect = Rect::from_min_max(Pos2::new(10.0, 14.0), Pos2::new(44.0, 26.0));
+        app.set_stats_region(Some(rect));
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        let frame = app.panes[0].media.resident(0).expect("decoded");
+        let c = Pos2::new(32.0, 24.0);
+        let (sn, cs) = theta.to_radians().sin_cos();
+        let mut seen = Vec::new();
+        for y in 0..48 {
+            for x in 0..64 {
+                let d = Pos2::new(x as f32 + 0.5, y as f32 + 0.5) - c;
+                if rect.contains(c + Vec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs)) {
+                    seen.push(frame.intensity_at(x, y) as f64);
+                }
+            }
+        }
+        let z = app.panes[0]
+            .stats
+            .as_ref()
+            .and_then(|s| s.data)
+            .expect("chip");
+        let mean = seen.iter().sum::<f64>() / seen.len() as f64;
+        assert!(
+            z.count.abs_diff(seen.len() as u64) <= 2,
+            "{} vs {}",
+            z.count,
+            seen.len()
+        );
+        assert!((z.mean - mean).abs() < 1.0, "{} vs {mean}", z.mean);
+        // The upright rectangle holds other pixels: the test is not vacuous.
+        let upright = frame.zone_stats(&crate::media::Zone::plain(rect)).unwrap();
+        assert!((upright.mean - mean).abs() > 1.0 || upright.count != z.count);
+        // The region tone walks the same pixels.
+        app.panes[0].region_tone = true;
+        let zone = app.tone_region(0).expect("pinned");
+        assert_eq!(zone, app.zone_at(0, rect, 0));
+    }
+
     /// The zone chips read only the cheap per-pane statistics: the media's
     /// zone histograms are binned while the Zone statistics panel is open,
     /// never before, all on one axis. A pick (chip or row) selects the media —

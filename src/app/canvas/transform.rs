@@ -79,6 +79,24 @@ impl CimApp {
         )
     }
 
+    /// The stats zone or export crop `rect` — drawn in the pane's unrotated
+    /// view frame, square to the screen — as pane `idx` shows it on its frame
+    /// `frame`: under the pane's flip, rotation and that frame's DAI angle, so
+    /// a scan over it reads the pixels the outline covers.
+    pub(in crate::app) fn zone_at(&self, idx: usize, rect: Rect, frame: usize) -> media::Zone {
+        let dai = if self.panes[idx].dai_rotate && !self.is_surface(idx) {
+            self.dai_rotation_at(idx, frame)
+        } else {
+            0.0
+        };
+        let o = Orient::compose(
+            self.flip_of(idx),
+            self.rotation_of(idx).to_radians(),
+            dai.to_radians(),
+        );
+        media::Zone::new(rect, o.theta, o.flip)
+    }
+
     /// Screen position of image point `p` for pane `idx`, including the pane's
     /// flip and rotation about its image centre. Inverse of [`rot_screen_to_img`]. Because
     /// the view is a similarity (uniform scale + translate, no rotation), rotating

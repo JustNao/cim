@@ -6,7 +6,7 @@
 //! pane clip?*, *over what region?*, *which frame does it show at time `t`?* —
 //! and they used to answer them with hand-written mirrors of each other
 //! (`export::frame_bounds` "mirroring" `own_tone_bounds`, `src_index` mirroring
-//! `frame_disp`, and two byte-identical copies of `pixel_bounds`). A mirror only
+//! `frame_disp`, and two byte-identical copies of the region's pixel clamp, now `media::Zone::bounds`). A mirror only
 //! holds while someone maintains it, and drift here is invisible: the panes and
 //! the video simply disagree.
 //!
@@ -16,23 +16,8 @@
 //! module unifies the functions, not the ownership — it borrows nothing but a
 //! frame and plain parameters, so both callers can reach it.
 
-use eframe::egui::Rect;
-
-use crate::media::FrameData;
+use crate::media::{FrameData, Pixels, Zone};
 use crate::settings::{ContrastMode, ToneOptions};
-
-/// Clamp an image-space region to a frame's pixel grid, returning the integer
-/// half-open bounds `[x0, x1) × [y0, y1)`, or `None` if it doesn't cover at
-/// least one pixel (e.g. the region lies entirely outside this frame — pages
-/// can differ in size).
-pub fn pixel_bounds(reg: Rect, size: [usize; 2]) -> Option<(usize, usize, usize, usize)> {
-    let (w, h) = (size[0], size[1]);
-    let x0 = (reg.min.x.floor().max(0.0) as usize).min(w);
-    let y0 = (reg.min.y.floor().max(0.0) as usize).min(h);
-    let x1 = (reg.max.x.ceil().max(0.0) as usize).min(w);
-    let y1 = (reg.max.y.ceil().max(0.0) as usize).min(h);
-    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
-}
 
 /// The effective per-tail clip percentile for a pane's tone: `Some(pct)` clips
 /// that much off each tail, `None` maps the full range.
@@ -67,18 +52,9 @@ pub fn uses_colormap(contrast: ContrastMode, frame: &FrameData) -> bool {
 /// to those pixels: its min/max, or its per-tail percentile when `clip` is set.
 /// A region that doesn't cover a pixel of this frame falls back to whole-frame
 /// bounds rather than yielding nothing.
-pub fn frame_bounds(frame: &FrameData, clip: Option<f32>, region: Option<Rect>) -> (f32, f32) {
-    if let Some(reg) = region {
-        if let Some((x0, y0, x1, y1)) = pixel_bounds(reg, frame.size) {
-            return frame.region_display_bounds(
-                x0,
-                y0,
-                x1,
-                y1,
-                clip.is_some(),
-                clip.unwrap_or(DEFAULT_CLIP_PCT),
-            );
-        }
+pub fn frame_bounds(frame: &FrameData, clip: Option<f32>, region: Option<Zone>) -> (f32, f32) {
+    if let Some(px) = region.and_then(|z| Pixels::of(&z, frame.size)) {
+        return frame.region_display_bounds(&px, clip.is_some(), clip.unwrap_or(DEFAULT_CLIP_PCT));
     }
     match clip {
         Some(pct) => frame.clip_bounds(pct),
@@ -139,14 +115,14 @@ mod tests {
             assert_eq!(frame_bounds(&f, None, None), f.display_bounds(false));
             assert_eq!(frame_bounds(&f, Some(0.5), None), f.clip_bounds(0.5));
 
-            let reg = rect(0.0, 0.0, 2.0, 2.0);
+            let reg = Zone::plain(rect(0.0, 0.0, 2.0, 2.0));
             assert_eq!(
                 frame_bounds(&f, None, Some(reg)),
-                f.region_display_bounds(0, 0, 2, 2, false, DEFAULT_CLIP_PCT)
+                f.region_display_bounds(&Pixels::rect(0, 0, 2, 2), false, DEFAULT_CLIP_PCT)
             );
             assert_eq!(
                 frame_bounds(&f, Some(0.5), Some(reg)),
-                f.region_display_bounds(0, 0, 2, 2, true, 0.5)
+                f.region_display_bounds(&Pixels::rect(0, 0, 2, 2), true, 0.5)
             );
         }
     }
@@ -156,7 +132,7 @@ mod tests {
     #[test]
     fn a_region_outside_the_frame_falls_back_to_whole_frame() {
         let f = ramp_u16();
-        let away = rect(100.0, 100.0, 120.0, 120.0);
+        let away = Zone::plain(rect(100.0, 100.0, 120.0, 120.0));
         assert_eq!(frame_bounds(&f, None, Some(away)), f.display_bounds(false));
         assert_eq!(frame_bounds(&f, Some(0.5), Some(away)), f.clip_bounds(0.5));
     }

@@ -51,7 +51,7 @@ pub enum Window {
     /// while the cursor sweeps the scrubber.
     Compute {
         clip: Option<f32>,
-        region: Option<egui::Rect>,
+        region: Option<crate::media::Zone>,
     },
 }
 

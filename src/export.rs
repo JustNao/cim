@@ -219,11 +219,12 @@ pub struct ExportPane {
     /// curve / the live global window here once, fixed for the whole export.
     /// Otherwise `None`.
     pub window: Option<Curve>,
-    /// Region (full-image space) this pane's bounds are computed over, or `None`
-    /// for the whole frame — snapshotted from `CimApp::tone_region`, so a pane
-    /// whose tone is pinned to the stats region exports with the bounds it
-    /// displays rather than whole-frame ones.
-    pub region: Option<Rect>,
+    /// Region this pane's bounds are computed over, or `None` for the whole
+    /// frame — snapshotted from `CimApp::tone_region`, so a pane whose tone is
+    /// pinned to the stats region exports with the bounds it displays rather
+    /// than whole-frame ones. Its orientation is re-taken per exported frame
+    /// (`orientation`), as the DAI angle moves with the frame.
+    pub region: Option<crate::media::Zone>,
     /// Whether this pane follows the Control media's "Share clip" bounds. When
     /// set, `compose` rewrites `window` from `ExportPlan::control` each frame.
     pub share_clip: bool,
@@ -371,8 +372,9 @@ pub(crate) struct ControlBounds {
     /// range (also when the Control is LUT_ALPHA — full range, own contrast).
     clip: Option<f32>,
     /// Region (image space) the Control's bounds are computed over — the export
-    /// crop or its stats region — or `None` for the whole frame.
-    region: Option<Rect>,
+    /// crop or its stats region, as the Control pane shows it — or `None` for
+    /// the whole frame.
+    region: Option<crate::media::Zone>,
     /// The last computed `(idx, bounds)` so an unchanged source frame is reused.
     cur_idx: Option<usize>,
     cur_bounds: Option<(f32, f32)>,
@@ -565,7 +567,10 @@ impl ExportPane {
         let curve = match self.window {
             Some(win) => win,
             None => {
-                let (lo, hi) = frame_bounds(&frame, self.clip, self.region);
+                let region = self
+                    .region
+                    .map(|z| crate::media::Zone::new(z.rect, self.orientation(), self.flip));
+                let (lo, hi) = frame_bounds(&frame, self.clip, region);
                 Curve::linear(lo, hi)
             }
         };
@@ -603,22 +608,28 @@ impl ExportPane {
         self.cur_idx = self.raw_idx;
     }
 
-    /// Borrow the read-only slice of this pane the compositor samples through.
-    /// Cheap (a few copies plus two slice borrows), so it can be taken per call.
-    fn sampler(&self) -> PaneSampler<'_> {
-        // The DAI angle levels the raw image, before the flip, so a single
-        // mirrored axis reverses its sense (see the live view's `Orient::compose`).
+    /// The turn the current source frame is shown at, in radians, after the
+    /// flip: the user's rotation plus the frame's DAI angle. The DAI angle
+    /// levels the raw image, before the flip, so a single mirrored axis
+    /// reverses its sense (see the live view's `Orient::compose`).
+    fn orientation(&self) -> f32 {
         let dai = self
             .raw_idx
             .and_then(|i| self.dai_rotation.get(i))
             .copied()
             .unwrap_or(0.0);
-        let rotation = self.rotation
+        self.rotation
             + if self.flip[0] != self.flip[1] {
                 -dai
             } else {
                 dai
-            };
+            }
+    }
+
+    /// Borrow the read-only slice of this pane the compositor samples through.
+    /// Cheap (a few copies plus two slice borrows), so it can be taken per call.
+    fn sampler(&self) -> PaneSampler<'_> {
+        let rotation = self.orientation();
         PaneSampler {
             view: self.view,
             unrotation: (rotation != 0.0).then(|| (-rotation).sin_cos()),
@@ -985,7 +996,7 @@ impl ExportPlan {
         sync_temporal: bool,
         own_frame: usize,
         clip: Option<f32>,
-        region: Option<Rect>,
+        region: Option<crate::media::Zone>,
     ) {
         self.control = Some(ControlBounds {
             input: SourceInput::new(source, count, sync_temporal, own_frame),
@@ -1994,7 +2005,7 @@ mod tests {
         let compose_with = |region: Option<Rect>| {
             // Clip off: bounds are the region's plain extent.
             let mut p = pane(view_at(4.0, 4.0), ExportSource::Still(frame.clone()));
-            p.region = region;
+            p.region = region.map(crate::media::Zone::plain);
             single(p, rect(8.0, 8.0), [8, 8]).compose(0)
         };
 
@@ -2002,7 +2013,8 @@ mod tests {
         let whole = compose_with(None);
 
         // The bounds the live view would use for the same region, applied by hand.
-        let (lo, hi) = frame.region_display_bounds(0, 0, 4, 8, false, 0.01);
+        let (lo, hi) =
+            frame.region_display_bounds(&crate::media::Pixels::rect(0, 0, 4, 8), false, 0.01);
         let expect = |val: u8| (((val as f32 - lo) / (hi - lo)).clamp(0.0, 1.0) * 255.0) as u8;
         for y in 0..8 {
             for x in 0..4 {

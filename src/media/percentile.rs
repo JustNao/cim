@@ -6,7 +6,7 @@
 
 use rayon::prelude::*;
 
-use super::{merge_hist, scan_band, FrameData, Sample, Samples, PAR_MIN_SCAN_PX};
+use super::{merge_hist, scan_band, FrameData, Pixels, Sample, Samples, PAR_MIN_SCAN_PX};
 
 /// Float histogram resolution for the arithmetic (non-integer) percentile scan.
 pub(super) const FLOAT_BINS: usize = 4096;
@@ -26,7 +26,7 @@ pub(super) const FLOAT_BINS: usize = 4096;
 const HIST_CACHE_RATIO: usize = 16;
 
 impl FrameData {
-    /// Fold `take` over the rows of `[x0,x1) × [y0,y1)`, into a `(histogram,
+    /// Fold `take` over the rows of `px` (each with its run `[a, b)`), into a `(histogram,
     /// total)` accumulator built by `empty` — serially, or past
     /// [`PAR_MIN_SCAN_PX`] one band of rows per thread with the per-band
     /// histograms summed at the end.
@@ -41,18 +41,16 @@ impl FrameData {
     /// stays serial.
     fn scan_rows(
         &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
+        px: &Pixels,
         empty: impl Fn() -> (Vec<u32>, u32) + Sync + Send,
-        take: impl Fn((Vec<u32>, u32), usize) -> (Vec<u32>, u32) + Sync + Send,
+        take: impl Fn((Vec<u32>, u32), usize, (usize, usize)) -> (Vec<u32>, u32) + Sync + Send,
     ) -> (Vec<u32>, u32) {
-        let rows = y1.saturating_sub(y0);
-        if rows * x1.saturating_sub(x0) < PAR_MIN_SCAN_PX {
-            return (y0..y1).fold(empty(), take);
+        let rows = px.y1.saturating_sub(px.y0);
+        let take = |acc, y| take(acc, y, px.row(y));
+        if px.area() < PAR_MIN_SCAN_PX {
+            return (px.y0..px.y1).fold(empty(), take);
         }
-        (y0..y1)
+        (px.y0..px.y1)
             .into_par_iter()
             .with_min_len(scan_band(rows))
             .fold(&empty, take)
@@ -69,24 +67,19 @@ impl FrameData {
     /// own extent).
     pub(super) fn percentile_rect_int(
         &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
+        px: &Pixels,
         p: f32,
         fallback: (f32, f32),
     ) -> (f32, f32) {
         let nb = self.max_possible() as usize + 1;
         // A whole-image rectangle can reuse the memoized histogram; a region
         // (right-drag stats selection) bins its own pixels, and is small.
-        let cached = self
-            .covers_frame(x0, y0, x1, y1)
-            .then(|| self.full_hist_int());
+        let cached = self.covers_frame(px).then(|| self.full_hist_int());
         let owned;
         let (hist, total) = match &cached {
             Some(Some((h, t))) => (&h[..], *t),
             _ => {
-                owned = self.bin_rect_int(x0, y0, x1, y1, nb);
+                owned = self.bin_rect_int(px, nb);
                 (&owned.0[..], owned.1)
             }
         };
@@ -123,28 +116,21 @@ impl FrameData {
 
     /// Whether `[x0,x1) × [y0,y1)` is the whole image — the case whose histogram
     /// is memoized, since it is the one recomputed on every repaint.
-    fn covers_frame(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> bool {
-        x0 == 0 && y0 == 0 && x1 == self.size[0] && y1 == self.size[1]
+    fn covers_frame(&self, px: &Pixels) -> bool {
+        px.covers(self.size)
     }
 
     /// The per-value histogram of the rectangle's colour samples, and their
     /// count. Split out of [`percentile_rect_int`](Self::percentile_rect_int) so
     /// the *binning* (O(pixels)) can be memoized independently of the *walk*
     /// (O(bins)), which is what the percentile actually varies.
-    fn bin_rect_int(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        nb: usize,
-    ) -> (Vec<u32>, u32) {
+    fn bin_rect_int(&self, px: &Pixels, nb: usize) -> (Vec<u32>, u32) {
         let cc = self.color_channels();
         let w = self.size[0];
         let empty = || (vec![0u32; nb], 0u32);
         let ch = self.channels;
         // Typed per row (one match a row, not one a sample).
-        let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize| {
+        let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize, (x0, x1): (usize, usize)| {
             let row = (y * w + x0) * ch..(y * w + x1) * ch;
             let mut count = |s: u32| {
                 hist[s as usize] += 1;
@@ -157,7 +143,7 @@ impl FrameData {
             }
             (hist, total)
         };
-        self.scan_rows(x0, y0, x1, y1, empty, take)
+        self.scan_rows(px, empty, take)
     }
 
     /// The memoized whole-image integer histogram, or `None` for a frame too
@@ -174,27 +160,19 @@ impl FrameData {
             let nb = self.max_possible() as usize + 1;
             let [w, h] = self.size;
             (nb * std::mem::size_of::<u32>() <= self.byte_len() / HIST_CACHE_RATIO)
-                .then(|| self.bin_rect_int(0, 0, w, h, nb))
+                .then(|| self.bin_rect_int(&Pixels::rect(0, 0, w, h), nb))
         })
     }
 
     /// The float counterpart of [`bin_rect_int`](Self::bin_rect_int): bin the
     /// rectangle's colour samples across `[min, min + span]`, skipping NaN.
-    fn bin_rect_float(
-        &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        min: f32,
-        span: f32,
-    ) -> (Vec<u32>, u32) {
+    fn bin_rect_float(&self, px: &Pixels, min: f32, span: f32) -> (Vec<u32>, u32) {
         let last = (FLOAT_BINS - 1) as f32;
         let cc = self.color_channels();
         let w = self.size[0];
         let empty = || (vec![0u32; FLOAT_BINS], 0u32);
         let ch = self.channels;
-        let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize| {
+        let take = |(mut hist, mut total): (Vec<u32>, u32), y: usize, (x0, x1): (usize, usize)| {
             let row = (y * w + x0) * ch..(y * w + x1) * ch;
             let mut count = |s: f32| {
                 if s.is_nan() {
@@ -211,7 +189,7 @@ impl FrameData {
             }
             (hist, total)
         };
-        self.scan_rows(x0, y0, x1, y1, empty, take)
+        self.scan_rows(px, empty, take)
     }
 
     /// The memoized whole-image float histogram, over the frame's own value
@@ -225,7 +203,7 @@ impl FrameData {
                 return None;
             }
             let [w, h] = self.size;
-            Some(self.bin_rect_float(0, 0, w, h, min, max - min))
+            Some(self.bin_rect_float(&Pixels::rect(0, 0, w, h), min, max - min))
         })
     }
 
@@ -235,10 +213,7 @@ impl FrameData {
     /// percentiles collapse.
     pub(super) fn percentile_rect_float(
         &self,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
+        px: &Pixels,
         p: f32,
         extent: (f32, f32),
     ) -> (f32, f32) {
@@ -252,13 +227,13 @@ impl FrameData {
         // histogram, a region bins its own pixels. Binning depends on `extent`
         // as well as the pixels, and the memoized one is built over the frame's
         // own extent — so it is only reusable when this call uses that too.
-        let cached = (self.covers_frame(x0, y0, x1, y1) && extent == self.value_extent())
+        let cached = (self.covers_frame(px) && extent == self.value_extent())
             .then(|| self.full_hist_float());
         let owned;
         let (hist, total) = match &cached {
             Some(Some((h, t))) => (&h[..], *t),
             _ => {
-                owned = self.bin_rect_float(x0, y0, x1, y1, min, span);
+                owned = self.bin_rect_float(px, min, span);
                 (&owned.0[..], owned.1)
             }
         };
@@ -344,12 +319,12 @@ mod tests {
 
         let int_at = |t| {
             with_threads(t, || {
-                fi.percentile_rect_int(0, 0, DIM, DIM, 1.0, (0.0, 1.0))
+                fi.percentile_rect_int(&Pixels::rect(0, 0, DIM, DIM), 1.0, (0.0, 1.0))
             })
         };
         let float_at = |t| {
             with_threads(t, || {
-                ff.percentile_rect_float(0, 0, DIM, DIM, 1.0, (0.0, 65.535))
+                ff.percentile_rect_float(&Pixels::rect(0, 0, DIM, DIM), 1.0, (0.0, 65.535))
             })
         };
 
@@ -380,11 +355,11 @@ mod tests {
         let f = FrameData::new([DIM, DIM], 1, Samples::U16(v));
         // Warm the whole-image path first, so a leak would have something to
         // leak: the whole image spans both values and does not collapse.
-        let whole = f.percentile_rect_int(0, 0, DIM, DIM, 1.0, (7.0, 7.0));
+        let whole = f.percentile_rect_int(&Pixels::rect(0, 0, DIM, DIM), 1.0, (7.0, 7.0));
         assert_ne!(whole, (7.0, 7.0));
         for threads in [1, 2, 4, 8] {
             let got = with_threads(threads, || {
-                f.percentile_rect_int(DIM / 2, 0, DIM, DIM, 1.0, (7.0, 7.0))
+                f.percentile_rect_int(&Pixels::rect(DIM / 2, 0, DIM, DIM), 1.0, (7.0, 7.0))
             });
             // Every sampled value is 1000, so the two percentiles collapse and
             // the fallback comes back — proof the scan saw only the right half.

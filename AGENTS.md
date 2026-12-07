@@ -138,7 +138,7 @@ src/
                  the Compute worker.
   debug.rs       Opt-in pipeline profiler (CIM_DEBUG=1): per-stage timing rings.
   tone.rs        The display-bounds maths shared by the live view and the export
-                 (§10's parity rule, made structural): pixel_bounds, frame_bounds,
+                 (§10's parity rule, made structural): frame_bounds,
                  clip_pct, uses_colormap, synced_index. Borrows only a frame plus
                  plain parameters, so both sides can call it without either's state.
   view.rs        ViewTransform: zoom/pan/fit math (screen <-> image space).
@@ -2250,6 +2250,20 @@ rotated crop shows the rotated content, with the area outside the image left as 
 plain rectangle exactly as before — the crop is then clamped to the image bounds (dropping the
 background); a **rotated** crop is left un-clamped so it can include the background.
 
+**Every scan over a zone reads the pixels under its outline** (`media::Zone`,
+`media/zone.rs`). A zone (the stats zone, the export crop) is a rectangle in the pane's
+view frame plus the orientation the pane shows its image with — `CimApp::zone_at(idx,
+rect, frame)`: flip, rotation and that frame's DAI angle (`Orient::compose`). Unturned it
+is the plain pixel rectangle, every pixel it touches, as before; turned, the pixels whose
+centre the pane shows inside it, scanned row by row (`Zone::bounds` / `Zone::span`,
+through `media::Pixels`, which every zone scan — `zone_stats`, `zone_hist`,
+`region_display_bounds` and the percentile binning — walks). So the chip, the Zone
+statistics table and histogram, Measure (each frame with its own DAI angle) and the
+Local region tone (`tone_region`, oriented for `stage_target`; folded into `tone_sig`;
+re-oriented per exported frame by `ExportPane::orientation`) all measure what is outlined
+on screen. Cache keys take `Zone::pixels_key`: the pixel rectangle when plain, the exact
+zone when turned.
+
 **Intensity-profile line (shift + right-drag).** Holding **Shift** while right-dragging
 draws an editable **line** (`line_profile`, an image-space `{a, b}` like `stats_region`,
 so it **replicates on every pane** and can be edited from any of them). `line_input`
@@ -2674,7 +2688,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
 > side.** Where the two need the same maths, they call the same function — the tone
 > tail is one `imageproc::PaneOps::render_display` (§7), the Compute op is
 > `media::combine_frames`, and everything about *tone bounds and frame choice* is
-> `crate::tone` (§2): `frame_bounds`, `pixel_bounds`, `clip_pct`, `uses_colormap`
+> `crate::tone` (§2): `frame_bounds`, `clip_pct`, `uses_colormap`
 > and `synced_index` each have exactly one definition, called by
 > `own_tone_curve`/`stage`/`frame_disp`/`stage_target` on the view side and by
 > `ExportPane`/`ControlBounds` on the export side. The *region precedence* (export

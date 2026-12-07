@@ -1542,6 +1542,8 @@ impl CimApp {
                 }
             }
         }
+        // The region's pixels turn with the pane (`zone_at`).
+        self.tone_region(idx).map(|z| z.key()).hash(&mut h);
         // A Compute recompute swaps in new frame data at the same index/tone; the
         // generation makes `stage` re-render it (into `pending`, keeping the last
         // `tex`) instead of treating the texture as still current.
@@ -1648,20 +1650,19 @@ impl CimApp {
     /// The full-range tones are excluded throughout: the operators (LUT_ALPHA /
     /// Boost) run over the whole image with their own contrast, and Raw shows
     /// the samples untouched.
-    pub(super) fn tone_region(&self, idx: usize) -> Option<Rect> {
+    pub(super) fn tone_region(&self, idx: usize) -> Option<media::Zone> {
         if self.visual(idx).contrast.full_range() {
             return None;
         }
-        if self.export.show && self.export.local {
-            if let Some(reg) = self.export.region {
-                return Some(reg);
-            }
-        }
-        if self.panes[idx].region_tone {
-            self.stats_region
-        } else {
-            None
-        }
+        let rect = match self.export.region {
+            Some(reg) if self.export.show && self.export.local => reg,
+            _ if self.panes[idx].region_tone => self.stats_region?,
+            _ => return None,
+        };
+        // Both are drawn square to the screen: the pixels they cover are the
+        // ones under the outline on this pane as oriented for the frame it is
+        // about to show (`zone_at`).
+        Some(self.zone_at(idx, rect, self.stage_target(idx)))
     }
 
     /// The Control media's currently shown frame (its pane index + `Arc`), if

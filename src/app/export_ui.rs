@@ -24,7 +24,14 @@ pub(super) struct ExportRun {
 /// What `export_control_snapshot` hands to `ExportPlan::set_share_clip_control`:
 /// the Control media's `(source, frame count, temporal sync, own frame, clip
 /// percentile, region)`.
-type ControlSnapshot = (ExportSource, usize, bool, usize, Option<f32>, Option<Rect>);
+type ControlSnapshot = (
+    ExportSource,
+    usize,
+    bool,
+    usize,
+    Option<f32>,
+    Option<media::Zone>,
+);
 
 /// Pane geometry the label preview draws from, in **composition space** (the
 /// space `export_canvas` and the plan's cells live in). Built by

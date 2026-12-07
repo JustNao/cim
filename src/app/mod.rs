@@ -56,7 +56,6 @@ use crate::export::{
 };
 use crate::media::{self, Media, Reduce, ZoneStats};
 use crate::settings::{Action, Chord, Config, ContrastMode, ToneOptions};
-use crate::tone::pixel_bounds;
 use crate::view::ViewTransform;
 use export_ui::ExportRun;
 
@@ -622,25 +621,20 @@ struct HistCache {
     output: std::cell::Cell<Option<(Curve, [u64; 256])>>,
 }
 
-/// The pixel rectangle `(x0, y0, x1, y1)` a zone covers in one frame (`None`:
-/// none of it) — what the zone caches key on, so a live move / resize rescans
-/// as soon as it reaches another pixel, and a sub-pixel one doesn't.
-type ZoneBounds = Option<(usize, usize, usize, usize)>;
-
 /// Cached statistics for a pane's current view of the shared stats region
 /// (the zone chip and the Zone statistics table), keyed on the frame and the
 /// pixels the zone *as shown* covers — the live edit while one is dragged.
 /// `data` is `None` when the zone covers no finite level of the frame
 /// (outside it, or all NaN): no chip, no row.
 struct RegionStatsCache {
-    key: (usize, ZoneBounds), // (frame, pixels)
+    key: (usize, media::PixelsKey), // (frame, pixels)
     data: Option<ZoneStats>,
 }
 
 /// A pane's zone levels binned on the Zone statistics plot's shared axis —
 /// computed only while that panel is open.
 struct ZoneHistCache {
-    key: (usize, ZoneBounds, (u32, u32, usize)), // (frame, pixels, axis)
+    key: (usize, media::PixelsKey, (u32, u32, usize)), // (frame, pixels, axis)
     bins: Vec<u64>,
 }
 
@@ -1096,7 +1090,7 @@ pub(super) enum ToneWindow {
     /// `tone::frame_bounds(frame, clip, region)`, frame by frame.
     Frame {
         clip: Option<f32>,
-        region: Option<Rect>,
+        region: Option<media::Zone>,
     },
 }
 
@@ -2655,15 +2649,15 @@ impl CimApp {
         let Some(frame) = self.panes[idx].media.resident(f) else {
             return; // not decoded yet; keep any previous stats until it lands
         };
-        let bounds = pixel_bounds(reg, frame.size);
-        let key = (f, bounds);
+        // The pixels the zone outlines on this pane as it is oriented.
+        let zone = self.zone_at(idx, reg, f);
+        let key = (f, zone.pixels_key(frame.size));
         if self.panes[idx].stats.as_ref().map(|s| s.key) == Some(key) {
             return;
         }
         // On the budgeted pool: the scan splits across cores for a large zone,
         // on the UI thread (`crate::cpu`).
-        let data = bounds
-            .and_then(|(x0, y0, x1, y1)| crate::cpu::install(|| frame.zone_stats(x0, y0, x1, y1)));
+        let data = crate::cpu::install(|| frame.zone_stats(&zone));
         self.panes[idx].stats = Some(RegionStatsCache { key, data });
     }
 

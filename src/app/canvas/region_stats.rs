@@ -268,13 +268,14 @@ impl CimApp {
         let Some(frame) = self.panes[idx].media.resident(f) else {
             return; // not decoded yet; keep the last one until it lands
         };
-        let bounds = pixel_bounds(reg, frame.size);
-        let key = (f, bounds, axis.key());
+        let zone = self.zone_at(idx, reg, f);
+        let pixels = zone.pixels_key(frame.size);
+        let key = (f, pixels, axis.key());
         if self.panes[idx].zone_hist.as_ref().map(|h| h.key) == Some(key) {
             return;
         }
-        self.panes[idx].zone_hist = bounds.map(|(x0, y0, x1, y1)| {
-            let bins = crate::cpu::install(|| frame.zone_hist(x0, y0, x1, y1, axis));
+        self.panes[idx].zone_hist = pixels.0.map(|_| {
+            let bins = crate::cpu::install(|| frame.zone_hist(&zone, axis));
             ZoneHistCache { key, bins }
         });
     }

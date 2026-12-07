@@ -53,14 +53,18 @@ impl FrameData {
             return self.percentile_bounds_float(p);
         }
         let [w, h] = self.size;
-        self.percentile_rect_int(0, 0, w, h, p, (0.0, self.max_possible() as f32))
+        self.percentile_rect_int(
+            &super::Pixels::rect(0, 0, w, h),
+            p,
+            (0.0, self.max_possible() as f32),
+        )
     }
 
     /// The float-frame case of [`FrameData::percentile_bounds`]: bin across the
     /// whole image's value extent.
     pub(super) fn percentile_bounds_float(&self, p: f32) -> (f32, f32) {
         let [w, h] = self.size;
-        self.percentile_rect_float(0, 0, w, h, p, self.value_extent())
+        self.percentile_rect_float(&super::Pixels::rect(0, 0, w, h), p, self.value_extent())
     }
 
     /// Build the 8-bit RGBA buffer egui uploads as a texture (fresh allocation).

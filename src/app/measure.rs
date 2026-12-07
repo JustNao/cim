@@ -18,7 +18,7 @@ use super::canvas::{
 };
 use super::profile::line_cells;
 use super::*;
-use crate::media::FrameData;
+use crate::media::{FrameData, Zone};
 use crate::worker::KeyedWorker;
 
 /// The statistic plotted over time.
@@ -54,11 +54,11 @@ impl Metric {
     }
 }
 
-/// One frame to measure: the frame itself and the image-space zone (`None` =
-/// the whole frame).
+/// One frame to measure: the frame itself and the zone as its pane shows it
+/// on that frame (`zone_at`; `None` = the whole frame).
 pub(super) struct MeasureJob {
     frame: Arc<FrameData>,
-    zone: Option<Rect>,
+    zone: Option<Zone>,
 }
 
 /// What the worker hands back: the frame it measured (see [`Measured`]) and
@@ -68,21 +68,20 @@ type MeasureDone = (Weak<FrameData>, Option<ZoneStats>);
 fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
     let [w, h] = job.frame.size;
-    let bounds = match job.zone {
-        Some(r) => pixel_bounds(r, job.frame.size),
-        None => Some((0, 0, w, h)),
-    };
-    let stats = bounds
-        .and_then(|(x0, y0, x1, y1)| crate::cpu::install(|| job.frame.zone_stats(x0, y0, x1, y1)));
+    let zone = job.zone.unwrap_or_else(|| {
+        Zone::plain(Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(w as f32, h as f32),
+        ))
+    });
+    let stats = crate::cpu::install(|| job.frame.zone_stats(&zone));
     (src, stats)
 }
 
-/// A zone as a cache key (its exact bits), `None` for the whole frame.
-type ZoneKey = Option<[u32; 4]>;
-
-fn zone_key(zone: Option<Rect>) -> ZoneKey {
-    zone.map(|r| [r.min.x, r.min.y, r.max.x, r.max.y].map(f32::to_bits))
-}
+/// A pane's zone as a cache key, `None` for the whole frame: its exact bits
+/// under the pane's own orientation, and whether the DAI angle (which varies
+/// by frame, and so is each frame's own business) is added.
+type ZoneKey = Option<([u32; 6], bool)>;
 
 /// What one frame measured, and which decoded frame it was measured on: a
 /// frame decoded again (a reload, a Compute pane's new result) is another
@@ -152,7 +151,10 @@ impl CimApp {
     /// The shown frame jumps the queue.
     fn measure_series(&mut self, idx: usize, zone: Option<Rect>, len: usize) -> Vec<f32> {
         let id = self.panes[idx].id;
-        let key = zone_key(zone);
+        let key = zone.map(|r| {
+            let own = Zone::new(r, self.rotation_of(idx).to_radians(), self.flip_of(idx));
+            (own.key(), self.panes[idx].dai_rotate)
+        });
         let metric = self.measure.metric;
         let shown = self.frame_disp(idx);
         if self.measure.series.get(&id).is_some_and(|s| s.zone != key) {
@@ -180,6 +182,7 @@ impl CimApp {
                     if let Some(frame) = resident {
                         let k = (id, f);
                         if !self.measure.worker.in_flight(k) {
+                            let zone = zone.map(|r| self.zone_at(idx, r, f));
                             let job = MeasureJob { frame, zone };
                             if f == shown {
                                 self.measure.worker.request_urgent(k, job);
