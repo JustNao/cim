@@ -4,8 +4,8 @@
 //! library exports parameters (`draw_op_preset_row`, which also switches
 //! presets without opening the panel) — and docked to the
 //! Transformations panel's right edge, like the export preview to the Export
-//! panel. A preset dropdown — the library's presets, then the user's own (✏
-//! rename, 🗑 delete) — picks a starting point, and every parameter is listed
+//! panel. A preset dropdown — the library's presets, then the user's own (
+//! a pen to rename, a cross to delete) — picks a starting point, and every parameter is listed
 //! below it to edit. It follows the selected pane and writes its effective
 //! Visualization set, so it rides the tone sync like every other tone option.
 //!
@@ -362,15 +362,13 @@ impl CimApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .button(t!("op_params.delete"))
+                                    if super::hist_lut::close_button(ui)
                                         .on_hover_text(t!("op_params.delete_hover"))
                                         .clicked()
                                     {
                                         delete = Some(p.id);
                                     }
-                                    if ui
-                                        .button(t!("op_params.rename_button"))
+                                    if super::hist_lut::edit_button(ui)
                                         .on_hover_text(t!("op_params.rename_hover"))
                                         .clicked()
                                     {

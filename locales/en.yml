@@ -224,9 +224,7 @@ op_params.modified: "%{name} (modified)"
 op_params.reset: Reset
 op_params.reset_hover: Back to the library's default preset
 op_params.rename: Name
-op_params.rename_button: Rename
 op_params.rename_hover: Rename this preset
-op_params.delete: Delete
 op_params.delete_hover: Delete this preset
 op_params.save_as: Save as…
 op_params.save_as_hover: Save these values as one of your presets

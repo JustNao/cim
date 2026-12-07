@@ -1423,8 +1423,15 @@ pub(crate) fn close_button(ui: &mut egui::Ui) -> egui::Response {
     icon_button(ui, Icon::Close, false, true, ICON_SMALL)
 }
 
+/// A painted pen (rename), framed only while hovered like [`close_button`].
+pub(crate) fn edit_button(ui: &mut egui::Ui) -> egui::Response {
+    icon_button(ui, Icon::Edit, false, true, ICON_SMALL)
+}
+
 #[derive(Clone, Copy)]
 enum Icon {
+    /// A pen (rename); framed only while hovered.
+    Edit,
     Reset,
     PopOut,
     /// A trash can (remove a point).
@@ -1473,7 +1480,7 @@ fn icon_button(
         )
     };
     let p = ui.painter();
-    if !matches!(icon, Icon::Close) || hovered {
+    if !matches!(icon, Icon::Close | Icon::Edit) || hovered {
         p.rect(
             rect,
             0.0,
@@ -1524,6 +1531,26 @@ fn icon_button(
             p.line_segment([c + Vec2::new(-0.5, 0.5), tip], s);
             p.line_segment([tip, tip + Vec2::new(-4.0, 0.0)], s);
             p.line_segment([tip, tip + Vec2::new(0.0, 4.0)], s);
+        }
+        Icon::Edit => {
+            // A pen lying bottom-left to top-right: a slim barrel, a cap line
+            // near its top end and a pointed nib at the bottom.
+            let along = Vec2::new(1.0, -1.0).normalized();
+            let across = Vec2::new(along.y, -along.x) * 1.8;
+            let nib = c + Vec2::new(-5.0, 5.0);
+            let base = nib + along * 3.0;
+            let top = c + Vec2::new(4.5, -4.5);
+            p.add(egui::Shape::closed_line(
+                vec![base + across, top + across, top - across, base - across],
+                s,
+            ));
+            let cap = top - along * 2.5;
+            p.line_segment([cap + across, cap - across], s);
+            p.add(egui::Shape::convex_polygon(
+                vec![base + across, nib, base - across],
+                ink,
+                Stroke::NONE,
+            ));
         }
         Icon::Close => {
             let d = 4.0;

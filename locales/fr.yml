@@ -234,9 +234,7 @@ op_params.modified: "%{name} (modifié)"
 op_params.reset: Réinit.
 op_params.reset_hover: Revenir au préréglage par défaut de la bibliothèque
 op_params.rename: Nom
-op_params.rename_button: Renommer
 op_params.rename_hover: Renommer ce préréglage
-op_params.delete: Supprimer
 op_params.delete_hover: Supprimer ce préréglage
 op_params.save_as: Enregistrer sous…
 op_params.save_as_hover: Enregistrer ces valeurs comme un de vos préréglages
