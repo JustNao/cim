@@ -1906,7 +1906,7 @@ half. It is drawn last in `draw_central`, so it covers the pane bars like a curs
 the hovered pane's OS cursor is hidden (`CursorIcon::None`) and the factor is shown
 under its lens. It hides (the OS cursor returns) over a pane's header/footer, the A/B
 footer, or any non-background layer (windows, toolbar, frame bar). The shared cursor's
-square is drawn magnified inside the lens (also on the hovered pane), when it fits.
+square is not drawn in the lens: it would hide the very pixels being magnified.
 The lens is a textured triangle fan: a circle in **image space** clipped to each texture's
 image rect (`clip_to_rect`), its vertices mapped by the pane's own view + orientation and
 then scaled about the cursor — exact on a turned or mirrored pane, since the mapping is

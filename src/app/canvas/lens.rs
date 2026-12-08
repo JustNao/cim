@@ -153,35 +153,6 @@ impl CimApp {
             painter.add(egui::Shape::mesh(mesh));
         }
 
-        // The shared cursor's square, magnified with the pixels it marks —
-        // on the hovered pane too, where the lens hides the OS cursor. Left out
-        // once it no longer fits in the lens.
-        if let Some(ci) = self.cursor_img.filter(|_| self.config.cursor_dot) {
-            let c = Vec2::new(ci.x.floor() + 0.5, ci.y.floor() + 0.5);
-            let half = crate::settings::cursor_size(self.config.cursor_square_size) as f32 / 2.0;
-            let corners: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                .iter()
-                .map(|&(dx, dy)| to_screen(self, c + Vec2::new(dx, dy) * half))
-                .collect();
-            if corners.iter().all(|p| p.distance(centre) < LENS_RADIUS) {
-                let red = Color32::from_rgb(235, 40, 40);
-                let dark = Color32::from_black_alpha(160);
-                if self.config.cursor_square_filled {
-                    painter.add(egui::Shape::convex_polygon(
-                        corners,
-                        red,
-                        Stroke::new(1.0_f32, dark),
-                    ));
-                } else {
-                    let ring = |w: f32, c: Color32| {
-                        egui::Shape::closed_line(corners.clone(), Stroke::new(w, c))
-                    };
-                    painter.add(ring(3.0, dark));
-                    painter.add(ring(1.5, red));
-                }
-            }
-        }
-
         painter.circle_stroke(centre, LENS_RADIUS, Stroke::new(2.0_f32, Color32::BLACK));
         // The magnification, under the lens the cursor drives.
         if hovered {
