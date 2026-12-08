@@ -55,7 +55,19 @@ pub(super) struct DaiPanel {
     /// table takes the whole window.
     list_hidden: bool,
     /// The lane whose grip is being dragged to reorder the graph.
-    lane_drag: Option<usize>,
+    lane_drag: Option<LaneDrag>,
+    /// Until this time (`InputState::time`) the lanes glide into place: the
+    /// moment after a drop. Otherwise they snap, so a resize never lags.
+    lane_settle: f64,
+}
+
+/// A lane held by its grip.
+#[derive(Clone, Copy)]
+struct LaneDrag {
+    /// Its slot when the drag began.
+    from: usize,
+    /// The pointer's height below the lane's top, kept while it moves.
+    grab: f32,
 }
 
 /// The shortest a graph lane gets; more lanes than fit scroll.
@@ -70,6 +82,8 @@ const LANE_HEAD: f32 = 16.0;
 /// height of the fold button at its middle.
 const DIVIDER_W: f32 = 12.0;
 const DIVIDER_BUTTON_H: f32 = 40.0;
+/// Seconds a lane takes to slide to a new slot.
+const LANE_GLIDE: f32 = 0.12;
 /// The graph's line, every lane alike: the lanes are told apart by place and
 /// name, and the media palette stays meaning "this pane".
 const LINE: Color32 = Color32::from_rgb(90, 160, 240);
@@ -360,40 +374,30 @@ impl CimApp {
         if right - left < 10.0 || lane_h < 2.0 * LANE_HEAD {
             return out;
         }
-        // Lane `k`'s whole strip, and the part its data is drawn in.
-        let lane_rect = |k: usize| {
-            let top = rect.top() + k as f32 * (lane_h + LANE_GAP);
-            Rect::from_min_max(
-                Pos2::new(rect.left(), top),
-                Pos2::new(rect.right(), top + lane_h),
-            )
-        };
-        let plot_of = |k: usize| {
-            let r = lane_rect(k);
-            Rect::from_min_max(
-                Pos2::new(left, r.top() + LANE_HEAD),
-                Pos2::new(right, r.bottom() - 4.0),
-            )
-        };
-        let grip_of = |k: usize| {
+        // Slot `s`'s strip: where the `s`-th lane sits at rest.
+        let slot_top = |s: usize| rect.top() + s as f32 * (lane_h + LANE_GAP);
+        let slot_rect = |s: usize| {
             Rect::from_min_size(
-                Pos2::new(left, lane_rect(k).top()),
-                Vec2::new(14.0, LANE_HEAD),
+                Pos2::new(rect.left(), slot_top(s)),
+                Vec2::new(rect.width(), lane_h),
             )
         };
-        let lane_at = |y: f32| {
+        let slot_at = |y: f32| {
             (((y - rect.top()) / (lane_h + LANE_GAP)).floor().max(0.0) as usize).min(n - 1)
         };
-        let all_y = rect.top()..=lane_rect(n - 1).bottom();
+        let all_y = rect.top()..=slot_rect(n - 1).bottom();
         let full = (-0.5, span as f64 - 0.5);
         let (mut lo, mut hi) = self.dai_panel.x_range.unwrap_or(full);
         let px_per = |lo: f64, hi: f64| (right - left) as f64 / (hi - lo);
         let x_at = |sx: f32, lo: f64, hi: f64| lo + (sx - left) as f64 / px_per(lo, hi);
-        let on_grip = |p: Pos2| n > 1 && (0..n).any(|k| grip_of(k).contains(p));
+        let grip_in =
+            |r: Rect| Rect::from_min_size(Pos2::new(left, r.top()), Vec2::new(14.0, LANE_HEAD));
+        let on_grip = |p: Pos2| n > 1 && (0..n).any(|s| grip_in(slot_rect(s)).contains(p));
 
         // ---- Interaction: wheel zoom, drag pan, right / Shift drag select,
         // a grip drag reorders the lanes ----
         let shift = ui.input(|i| i.modifiers.shift);
+        let now = ui.input(|i| i.time);
         let hover = resp.hover_pos().filter(|p| (left..=right).contains(&p.x));
         if let Some(p) = hover {
             let d = ui.input(|i| {
@@ -417,10 +421,24 @@ impl CimApp {
         let press = resp.interact_pointer_pos();
         if resp.drag_started_by(PointerButton::Primary) && !shift {
             if let Some(p) = press.filter(|&p| on_grip(p)) {
-                self.dai_panel.lane_drag = Some(lane_at(p.y));
+                let from = slot_at(p.y);
+                self.dai_panel.lane_drag = Some(LaneDrag {
+                    from,
+                    grab: p.y - slot_top(from),
+                });
             }
         }
-        let dragging_lane = self.dai_panel.lane_drag.filter(|_| resp.dragged());
+        // Where the dragged lane is drawn (under the pointer, kept inside the
+        // graph) and the slot it would land in: the one its middle is over.
+        let drag = self
+            .dai_panel
+            .lane_drag
+            .filter(|_| resp.dragged() || resp.drag_stopped())
+            .and_then(|d| {
+                let p = ui.ctx().pointer_latest_pos()?;
+                let top = (p.y - d.grab).clamp(slot_top(0), slot_top(n - 1));
+                Some((d.from, top, slot_at(top + lane_h / 2.0)))
+            });
         let selecting = resp.dragged_by(PointerButton::Secondary)
             || (shift && resp.dragged_by(PointerButton::Primary));
         if (resp.drag_started_by(PointerButton::Secondary)
@@ -442,9 +460,10 @@ impl CimApp {
         }
         let pointer_x = press.map(|p| x_at(p.x, lo, hi));
         if resp.drag_stopped() {
-            if let (Some(from), Some(p)) = (self.dai_panel.lane_drag.take(), press) {
-                let to = lane_at(p.y);
-                if to != from {
+            if self.dai_panel.lane_drag.take().is_some() {
+                // The lanes glide from where the drag left them into place.
+                self.dai_panel.lane_settle = now + LANE_GLIDE as f64;
+                if let Some((from, _, to)) = drag.filter(|&(from, _, to)| to != from) {
                     out.reorder = Some((from, to));
                 }
             }
@@ -467,6 +486,8 @@ impl CimApp {
         if !resp.dragged() && !resp.drag_stopped() {
             self.dai_panel.lane_drag = None; // a drag that ended elsewhere
         }
+        // During the drag (not the release frame, where it is the drop).
+        let dragging = drag.filter(|_| !resp.drag_stopped());
         if self
             .dai_panel
             .x_range
@@ -480,6 +501,35 @@ impl CimApp {
             }
         }
 
+        // ---- Where each lane is drawn: its slot at rest; while a lane is
+        // dragged, the others in the slots the drop would give them, so the
+        // gap left open is where it lands — every move animated, keyed by the
+        // column's name so it carries across the reorder ----
+        let glide = dragging.is_some() || now < self.dai_panel.lane_settle;
+        let tops: Vec<f32> = (0..n)
+            .map(|k| {
+                let (target, time) = match drag {
+                    Some((from, top, _)) if k == from => (top, 0.0),
+                    Some((from, _, to)) => (slot_top(preview_slot(k, from, to)), LANE_GLIDE),
+                    None => (slot_top(k), if glide { LANE_GLIDE } else { 0.0 }),
+                };
+                let id = egui::Id::unique(("dai_lane", names.get(k).copied().unwrap_or("")));
+                ui.ctx().animate_value_with_time(id, target, time)
+            })
+            .collect();
+        let lane_rect = |k: usize| {
+            Rect::from_min_size(
+                Pos2::new(rect.left(), tops[k]),
+                Vec2::new(rect.width(), lane_h),
+            )
+        };
+        let plot_in = |r: Rect| {
+            Rect::from_min_max(
+                Pos2::new(left, r.top() + LANE_HEAD),
+                Pos2::new(right, r.bottom() - 4.0),
+            )
+        };
+
         // ---- Frames in view, the shared x axis ----
         let first = lo.ceil().max(0.0) as usize;
         let last = (hi.floor().max(0.0) as usize).min(span - 1);
@@ -488,24 +538,17 @@ impl CimApp {
         let axis = Color32::from_gray(150);
         let font = FontId::proportional(10.0);
         painter.rect_filled(rect, 0.0, Color32::from_gray(27));
-        for k in 0..n {
-            painter.rect_filled(lane_rect(k), 0.0, Color32::from_gray(16));
-        }
         let xticks = nice_ticks(lo.max(0.0), hi, 8);
-        for &v in &xticks.values {
-            if v.fract() != 0.0 || v < lo || v > hi {
-                continue; // frames are whole
-            }
-            let x = sx(v);
-            for k in 0..n {
-                let p = plot_of(k);
-                painter.line_segment(
-                    [Pos2::new(x, p.top()), Pos2::new(x, p.bottom())],
-                    (1.0, grid),
-                );
-            }
+        let ticks: Vec<(f64, f32)> = xticks
+            .values
+            .iter()
+            .filter(|&&v| v.fract() == 0.0 && v >= lo && v <= hi) // frames are whole
+            .map(|&v| (v, sx(v)))
+            .collect();
+        let xs: Vec<f32> = ticks.iter().map(|&(_, x)| x).collect();
+        for &(v, x) in &ticks {
             painter.text(
-                Pos2::new(x, lane_rect(n - 1).bottom() + 3.0),
+                Pos2::new(x, *all_y.end() + 3.0),
                 Align2::CENTER_TOP,
                 fmt_tick(v, xticks.step),
                 font.clone(),
@@ -513,16 +556,28 @@ impl CimApp {
             );
         }
         // The frame the readouts give: the hovered one, else the playhead's.
-        let read_f = match hover.filter(|_| !selecting && dragging_lane.is_none()) {
+        let read_f = match hover.filter(|_| !selecting && dragging.is_none()) {
             Some(p) => (x_at(p.x, lo, hi).round().max(0.0) as usize).min(span - 1),
             None => current.min(span - 1),
         };
+        let cur_x = sx(current as f64);
+        let playhead_in_view = (left..=right).contains(&cur_x);
 
-        // ---- Each lane: its own y axis, the series, name and readout ----
-        for (k, key) in keys.iter().enumerate() {
-            let plot = plot_of(k);
-            let Some((_, values)) = self.dai_panel.series.iter().find(|(s, _)| s == key) else {
-                continue;
+        // ---- One lane: background, its own y axis, the series, name and
+        // readout, and its stretch of the playhead ----
+        let draw_lane = |k: usize, lifted: bool| {
+            let lane = lane_rect(k);
+            let plot = plot_in(lane);
+            painter.rect_filled(lane, 0.0, Color32::from_gray(16));
+            for &x in &xs {
+                painter.line_segment(
+                    [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
+                    (1.0, grid),
+                );
+            }
+            let Some((_, values)) = self.dai_panel.series.iter().find(|(s, _)| *s == keys[k])
+            else {
+                return;
             };
             let (ymin, ymax) = y_range(&values[first.min(last)..=last]);
             let sy = |y: f64| plot.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * plot.height();
@@ -546,16 +601,25 @@ impl CimApp {
             }
             let lane_painter = painter.with_clip_rect(plot.expand(1.0));
             draw_series(&lane_painter, plot, values, first, last, lo, hi, &sx, &sy);
+            if playhead_in_view {
+                painter.line_segment(
+                    [
+                        Pos2::new(cur_x, lane.top()),
+                        Pos2::new(cur_x, lane.bottom()),
+                    ],
+                    (1.5, PLAYHEAD),
+                );
+            }
             let v = values[read_f];
-            if v.is_finite() && hover.is_some() && !selecting && dragging_lane.is_none() {
+            if v.is_finite() && hover.is_some() && !selecting && dragging.is_none() {
                 painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
             }
             // The head strip: grip and name at the left, the readout at the right.
-            let head_y = lane_rect(k).top() + LANE_HEAD / 2.0;
+            let head_y = lane.top() + LANE_HEAD / 2.0;
             let mut name_x = plot.left() + 2.0;
             if n > 1 {
-                let g = grip_of(k);
-                let hot = dragging_lane == Some(k) || hover.is_some_and(|p| g.contains(p));
+                let g = grip_in(lane);
+                let hot = lifted || (dragging.is_none() && hover.is_some_and(|p| g.contains(p)));
                 painter.text(
                     g.left_center() + Vec2::new(2.0, 0.0),
                     Align2::LEFT_CENTER,
@@ -572,7 +636,6 @@ impl CimApp {
                 FontId::proportional(11.0),
                 TEXT_DEFAULT,
             );
-            let v = values[read_f];
             let text = format!(
                 "#{read_f}  {}",
                 if v.is_finite() {
@@ -588,18 +651,21 @@ impl CimApp {
                 FontId::monospace(11.0),
                 TEXT_DEFAULT,
             );
-        }
+            if lifted {
+                painter.rect_stroke(lane, 0.0, (1.5, ACCENT), egui::StrokeKind::Inside);
+            }
+        };
 
-        // ---- Playhead, selection band, hover line, lane drop target ----
-        let cur_x = sx(current as f64);
-        if (left..=right).contains(&cur_x) {
-            painter.line_segment(
-                [
-                    Pos2::new(cur_x, *all_y.start()),
-                    Pos2::new(cur_x, *all_y.end()),
-                ],
-                (1.5, PLAYHEAD),
-            );
+        // ---- The lanes, the dragged one last (over the others) with the slot
+        // it will take marked under it ----
+        let lifted = dragging.map(|(from, ..)| from);
+        for k in (0..n).filter(|&k| Some(k) != lifted) {
+            draw_lane(k, false);
+        }
+        if let Some((_, _, to)) = dragging {
+            let slot = slot_rect(to).shrink(1.0);
+            painter.rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.12));
+            painter.rect_stroke(slot, 0.0, (1.0, ACCENT), egui::StrokeKind::Inside);
         }
         if let (Some(a), true) = (self.dai_panel.select_from, selecting) {
             if let Some(b) = pointer_x {
@@ -612,17 +678,9 @@ impl CimApp {
                 );
             }
         }
-        if let Some(from) = dragging_lane {
+        if let Some(k) = lifted {
+            draw_lane(k, true);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(p) = ui.ctx().pointer_latest_pos() {
-                let to = lane_at(p.y);
-                painter.rect_stroke(
-                    lane_rect(to).shrink(1.0),
-                    0.0,
-                    (1.5, if to == from { axis } else { ACCENT }),
-                    egui::StrokeKind::Inside,
-                );
-            }
         } else if let Some(p) = hover.filter(|_| !selecting) {
             if on_grip(p) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -911,6 +969,20 @@ fn draw_series(
     }
 }
 
+/// The slot lane `k` takes when lane `from` is moved to slot `to` — the
+/// order [`move_column`] then makes, so the preview is the result.
+fn preview_slot(k: usize, from: usize, to: usize) -> usize {
+    if k == from {
+        return to;
+    }
+    let s = if k > from { k - 1 } else { k };
+    if s >= to {
+        s + 1
+    } else {
+        s
+    }
+}
+
 /// Move column `from` to where `to` is in the selection: before it when
 /// moving up, after it when moving down — the dropped lane takes the place
 /// of the one it was dropped on.
@@ -958,6 +1030,20 @@ mod tests {
         assert_eq!(c, cols(&["d", "b", "c", "a"]));
         move_column(&mut c, "x", "b"); // gone meanwhile: nothing moves
         assert_eq!(c, cols(&["d", "b", "c", "a"]));
+    }
+
+    #[test]
+    fn the_drag_preview_is_the_order_the_drop_makes() {
+        let names = ["a", "b", "c", "d"];
+        for from in 0..4 {
+            for to in 0..4 {
+                let mut cols: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+                move_column(&mut cols, names[from], names[to]);
+                for (k, name) in names.iter().enumerate() {
+                    assert_eq!(cols[preview_slot(k, from, to)], *name, "{from}->{to}");
+                }
+            }
+        }
     }
 
     #[test]

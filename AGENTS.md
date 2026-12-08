@@ -2706,7 +2706,12 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `#frame value` readout per lane (the hovered frame, else the playhead's). Lanes are
   at least `LANE_MIN_H` tall; more scroll by the scrollbar only (the wheel zooms). A
   lane's ⠿ grip drags it onto another (`move_column`: it takes that lane's place, in
-  `columns`, so the table follows). Every lane draws the same line colour: the media
+  `columns`, so the table follows). The drag is live: the held lane follows the pointer,
+  drawn last with an accent outline, the others slide (`LANE_GLIDE`, egui's
+  `animate_value_with_time` keyed by column name) to the slots the drop would give them
+  (`preview_slot`, tested to equal `move_column`'s order), and the open slot is tinted.
+  After the drop they glide into place until `lane_settle`; otherwise they snap, so a
+  resize never lags. Every lane draws the same line colour: the media
   palette keeps meaning "this pane". Text columns are left out of the graph (a note
   says so). A button at the middle of the list/view divider (`divider`) folds the
   column list away (`list_hidden`). **Follow** keeps the view on the current
