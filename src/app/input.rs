@@ -126,6 +126,13 @@ impl CimApp {
                     ov.shown = !ov.shown;
                 }
             }
+            // Every use starts afresh at the default magnification.
+            Action::ToggleLens => {
+                self.lens = match self.lens {
+                    Some(_) => None,
+                    None => Some(canvas::LENS_DEFAULT),
+                };
+            }
             Action::SelectMedia(i) if i < n => {
                 self.focus_media(i);
                 self.mode = Mode::Single;
@@ -329,6 +336,7 @@ impl CimApp {
             // Capture the pressed key together with the modifiers held at that
             // moment, so a chord like Ctrl+Shift+R can be bound (egui emits no
             // Key event for a bare modifier, so the first Key event is the one).
+            // A spare mouse button (middle, side buttons) binds the same way.
             let hit = ctx.input(|i| {
                 i.events.iter().find_map(|e| match e {
                     egui::Event::Key {
@@ -336,12 +344,18 @@ impl CimApp {
                         pressed: true,
                         modifiers,
                         ..
-                    } => Some((*key, *modifiers)),
+                    } => Some((Trigger::Key(*key), *modifiers)),
+                    egui::Event::PointerButton {
+                        button,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Trigger::mouse(*button).map(|t| (t, *modifiers)),
                     _ => None,
                 })
             });
             if let Some((k, m)) = hit {
-                if k != Key::Escape {
+                if k != Trigger::Key(Key::Escape) {
                     // Live immediately; persisted only on an explicit Save.
                     self.config
                         .keybindings

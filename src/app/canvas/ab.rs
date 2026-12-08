@@ -39,6 +39,10 @@ impl CimApp {
             let clip = if p.x < split_x { left } else { right };
             self.cursor_img = self.hover_img_pos(side, img, self.bleed(clip), p);
             self.cursor_pane = self.cursor_img.map(|_| side);
+            // Not over the footer, whose cursor is the bar's.
+            if !(self.show_chrome && footer.contains(p)) {
+                self.set_lens_at(side, img, self.bleed(clip), p);
+            }
         }
 
         // Both sides share the full image area as their coordinate frame; the
@@ -108,6 +112,9 @@ impl CimApp {
                             Action::PrevFrame
                         };
                         self.apply_action(step, ctx);
+                    } else if self.lens.is_some() {
+                        // The lens' magnification, not the view's.
+                        self.lens_wheel(scroll, zoom_speed(ctx));
                     } else if let Some(pos) = ptr {
                         let side = if pos.x < split_x { a } else { b };
                         let speed = zoom_speed(ctx);

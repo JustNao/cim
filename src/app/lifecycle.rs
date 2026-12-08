@@ -837,6 +837,7 @@ impl CimApp {
             region_want: None,
             region_show: None,
             region_ahead: Vec::new(),
+            lens_key: None,
             eager: Eager::Off,
             watch: Watch::default(),
             fast_jump: None,

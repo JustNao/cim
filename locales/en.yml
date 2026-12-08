@@ -621,6 +621,7 @@ action.reload_all: Reload all media from disk
 action.hide_media: Hide focused media
 action.toggle_chrome: Show/hide all UI elements (fullscreen)
 action.toggle_overlay: Show/hide the selected media's overlay
+action.toggle_lens: Show/hide the magnifying glass
 action.select_media: Select media %{n}
 
 # ---- transient status line & modals ----------------------------------------

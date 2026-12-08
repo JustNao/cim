@@ -203,6 +203,7 @@ src/
       mod.rs         Layout core: draw_central, draw_pane, grid, reorder, export
                      crop overlay.
       chrome.rs      Per-pane header/footer/error text, shared-cursor square.
+      lens.rs        Magnifying glass (lens over every pane at the cursor).
       transform.rs   Rotation-aware image<->screen math + region selection +
                      angle/paint helpers.
       ab.rs          A/B wipe view.
@@ -1893,6 +1894,33 @@ shows the shared position with **both** A and B values, each preceded by its own
 format (`kind_label`, shared with `draw_footer`) — the two media may differ in depth,
 which is exactly what A/B is for.
 
+**Magnifying glass (`canvas/lens.rs`, `Action::ToggleLens`, default middle click).** A
+toggle: on, a round lens (`LENS_RADIUS` points, thin black rim) replaces the cursor over
+the panes and shows what is under it at `CimApp.lens` × **each pane's own zoom** —
+`LENS_DEFAULT` (x4) on every use; while it is on the wheel changes the factor
+(`lens_wheel`, x1–x64, same speed as zooming; Ctrl+wheel still scrubs) instead of the view.
+It is replicated on every image pane (not a Surface or a Compute form) at the shared
+cursor, centred where each pane maps that image point — `lens_at`, which unlike
+`cursor_img` is also set off the image's pixels — and in A/B each side draws it in its
+half. It is drawn last in `draw_central`, so it covers the pane bars like a cursor;
+the hovered pane's OS cursor is hidden (`CursorIcon::None`) and the factor is shown
+under its lens. It hides (the OS cursor returns) over a pane's header/footer, the A/B
+footer, or any non-background layer (windows, toolbar, frame bar). The shared cursor's
+square is drawn magnified inside the lens (also on the hovered pane), when it fits.
+The lens is a textured triangle fan: a circle in **image space** clipped to each texture's
+image rect (`clip_to_rect`), its vertices mapped by the pane's own view + orientation and
+then scaled about the cursor — exact on a turned or mirrored pane, since the mapping is
+affine. Its pixels come from a **lens patch** (`lens_patch`): a region of the frame and
+tone the pane's committed texture shows (`front.shown` / `front.sig`), at full resolution
+until the lens itself minifies (then `roi_step` of its own magnification), sized and
+snapped like an adaptive region (`region_dims`/`region_origin`, so a moving lens reuses
+it), rendered inline through `render_region` and cached in the `RegionCache` under the
+pane's id; `Pane.lens_key` protects it like a shown region. Drawing from the displayed
+textures instead would magnify their decimation when zoomed out. An **operator pane**
+is the exception — its output depends on its whole input, so a patch would tone
+differently — and its lens draws from the base and region on screen. The mask overlay
+is drawn over either.
+
 Both footers, and every layout's image backdrop and right-drag threshold, are driven by
 shared values rather than per-path literals: `PANE_BG` and `MIN_DRAG_PX` in `app/mod.rs`.
 Both had silently drifted (gray 24 vs 18; a per-axis 4 px test for the export crop
@@ -3277,8 +3305,11 @@ config storing a bare key name still parses (a no-modifier chord). Matching is
 **exact** (`Chord::pressed` — key **and** modifier set), so `R` (reload focused) and
 `Ctrl+R` (reload all) stay distinct; rebinding captures the key press together with
 the modifiers held at that moment (`Chord::from_modifiers`, egui emits no Key event
-for a bare modifier). Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media
-1–5 on the (AZERTY) digit row, 6–12 unbound (the 6 key is `-`, Zoom out), Fit unbound.
+for a bare modifier). The input may also be a **spare mouse button** (`Trigger::Mouse`:
+`MiddleClick`, `Mouse4`, `Mouse5` — never the primary/secondary buttons, which pan and
+draw), matched on its press events and captured the same way when rebinding; a mouse
+chord never yields to a text field. Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media
+1–5 on the (AZERTY) digit row, the magnifying glass on `MiddleClick`, 6–12 unbound (the 6 key is `-`, Zoom out), Fit unbound.
 The defaults skip `set`'s uniqueness, so `default_bindings_are_unique` guards them.
 The pane header also has a **Reload** button (left of Hide). New default bindings do
 **not** retroactively apply to a saved config (shows `—` until rebound).

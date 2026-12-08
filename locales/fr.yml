@@ -640,6 +640,7 @@ action.reload_all: Recharger tous les médias depuis le disque
 action.hide_media: Masquer le média sélectionné
 action.toggle_chrome: Afficher / masquer toute l'interface (plein écran)
 action.toggle_overlay: Afficher / masquer la superposition du média sélectionné
+action.toggle_lens: Afficher / masquer la loupe
 action.select_media: Sélectionner le média %{n}
 
 # ---- notifications & fenêtres modales --------------------------------------

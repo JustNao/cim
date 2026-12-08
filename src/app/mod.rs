@@ -55,7 +55,7 @@ use crate::export::{
     LabelBitmap, LabelStyle, SourceInput, TiffWriter,
 };
 use crate::media::{self, Media, Reduce, ZoneStats};
-use crate::settings::{Action, Chord, Config, ContrastMode, ToneOptions};
+use crate::settings::{Action, Chord, Config, ContrastMode, ToneOptions, Trigger};
 use crate::view::ViewTransform;
 use export_ui::ExportRun;
 
@@ -1284,6 +1284,9 @@ struct Pane {
     /// rebuilt every update: protected from the cache's retirement and
     /// eviction until they are shown or no longer upcoming.
     region_ahead: Vec<roi::RegionKey>,
+    /// The full-resolution patch the magnifying glass is drawing from on this
+    /// pane (`canvas::lens`), protected like the shown region while it is.
+    lens_key: Option<roi::RegionKey>,
 }
 
 /// A pane's auto-reload file-watch state: watch the source file(s) on disk and
@@ -1513,6 +1516,15 @@ pub struct CimApp {
     /// The pane the cursor is over (the source of `cursor_img`). The red dot is
     /// **not** drawn on it — its own OS cursor already marks the spot.
     cursor_pane: Option<usize>,
+    /// The magnifying glass: `Some(factor)` while it is on (`Action::ToggleLens`),
+    /// the magnification over each pane's own zoom; the wheel changes it, and
+    /// every use starts again at `canvas::LENS_DEFAULT`.
+    lens: Option<f32>,
+    /// Where the lens is centred this frame: the hovered pane, the screen area
+    /// mapping it, and the image point under the cursor — unlike `cursor_img`,
+    /// also off the image's pixels, so the lens follows the cursor anywhere
+    /// over a pane. `None` while the cursor is over no pane, or over a bar.
+    lens_at: Option<(usize, Rect, Vec2)>,
     drag_src: Option<usize>,
     /// Alt-drag rotation in progress: (pane idx, screen pivot = image centre,
     /// pointer angle at grab, pane rotation° at grab). Photoshop-style — the pane
@@ -1790,6 +1802,8 @@ impl CimApp {
             last_area: Rect::NOTHING,
             cursor_img: None,
             cursor_pane: None,
+            lens: None,
+            lens_at: None,
             drag_src: None,
             rotate_drag: None,
             manager_drag: None,

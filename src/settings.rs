@@ -59,6 +59,9 @@ pub enum Action {
     HideMedia,
     ToggleChrome,
     ToggleOverlay,
+    /// Show / hide the magnifying glass (the lens that replaces the cursor
+    /// over the panes).
+    ToggleLens,
     SelectMedia(usize),
 }
 
@@ -92,6 +95,7 @@ impl Action {
             Action::HideMedia => "hide_media".into(),
             Action::ToggleChrome => "toggle_chrome".into(),
             Action::ToggleOverlay => "toggle_overlay".into(),
+            Action::ToggleLens => "toggle_lens".into(),
             Action::SelectMedia(i) => format!("select_media_{}", i + 1),
         }
     }
@@ -135,42 +139,92 @@ impl Action {
             Action::HideMedia,
             Action::ToggleChrome,
             Action::ToggleOverlay,
+            Action::ToggleLens,
         ];
         v.extend((0..12).map(Action::SelectMedia));
         v
     }
 }
 
-/// A bindable shortcut: a key plus optional modifiers (Ctrl / Shift / Alt).
-/// `ctrl` maps to egui's cross-platform `command` (Ctrl on Windows/Linux, ⌘ on
-/// macOS). Serialised as a `Ctrl+Shift+Key` string, so a pre-modifier config
-/// storing a bare key name (e.g. `"Tab"`) still parses as a no-modifier chord.
+/// What a shortcut is pressed with: a keyboard key, or one of the mouse
+/// buttons that don't already drive the view (the middle button and the two
+/// side buttons — the primary and secondary buttons pan and draw).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trigger {
+    Key(Key),
+    Mouse(egui::PointerButton),
+}
+
+/// The mouse buttons a shortcut may use, with their stored / displayed names.
+const MOUSE_TRIGGERS: [(egui::PointerButton, &str); 3] = [
+    (egui::PointerButton::Middle, "MiddleClick"),
+    (egui::PointerButton::Extra1, "Mouse4"),
+    (egui::PointerButton::Extra2, "Mouse5"),
+];
+
+impl Trigger {
+    /// A mouse button as a trigger, or `None` for the buttons the view owns.
+    pub fn mouse(b: egui::PointerButton) -> Option<Self> {
+        MOUSE_TRIGGERS
+            .iter()
+            .any(|&(m, _)| m == b)
+            .then_some(Trigger::Mouse(b))
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Trigger::Key(k) => k.name(),
+            Trigger::Mouse(b) => MOUSE_TRIGGERS
+                .iter()
+                .find_map(|&(m, n)| (m == b).then_some(n))
+                .unwrap_or("?"),
+        }
+    }
+
+    fn from_name(s: &str) -> Option<Self> {
+        MOUSE_TRIGGERS
+            .iter()
+            .find_map(|&(m, n)| n.eq_ignore_ascii_case(s).then_some(Trigger::Mouse(m)))
+            .or_else(|| Key::from_name(s).map(Trigger::Key))
+    }
+}
+
+/// A bindable shortcut: a key (or a spare mouse button, [`Trigger`]) plus
+/// optional modifiers (Ctrl / Shift / Alt). `ctrl` maps to egui's
+/// cross-platform `command` (Ctrl on Windows/Linux, ⌘ on macOS). Serialised as
+/// a `Ctrl+Shift+Key` string, so a pre-modifier config storing a bare key name
+/// (e.g. `"Tab"`) still parses as a no-modifier chord.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Chord {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
-    pub key: Key,
+    pub input: Trigger,
 }
 
 impl Chord {
     /// A key with no modifiers.
     pub fn plain(key: Key) -> Self {
+        Self::plain_input(Trigger::Key(key))
+    }
+
+    /// A key or mouse button with no modifiers.
+    pub fn plain_input(input: Trigger) -> Self {
         Self {
             ctrl: false,
             shift: false,
             alt: false,
-            key,
+            input,
         }
     }
 
-    /// Build from a captured key-press event's modifier state.
-    pub fn from_modifiers(key: Key, m: egui::Modifiers) -> Self {
+    /// Build from a captured press's modifier state.
+    pub fn from_modifiers(input: Trigger, m: egui::Modifiers) -> Self {
         Self {
             ctrl: m.command,
             shift: m.shift,
             alt: m.alt,
-            key,
+            input,
         }
     }
 
@@ -186,7 +240,7 @@ impl Chord {
         if self.alt {
             s.push_str("Alt+");
         }
-        s.push_str(self.key.name());
+        s.push_str(self.input.name());
         s
     }
 
@@ -194,21 +248,21 @@ impl Chord {
     /// so an older single-key config still loads.
     pub fn from_name(s: &str) -> Option<Self> {
         let (mut ctrl, mut shift, mut alt) = (false, false, false);
-        let mut key = None;
+        let mut input = None;
         for part in s.split('+') {
             let p = part.trim();
             match p.to_ascii_lowercase().as_str() {
                 "ctrl" | "control" | "cmd" | "command" => ctrl = true,
                 "shift" => shift = true,
                 "alt" | "option" => alt = true,
-                _ => key = Key::from_name(p),
+                _ => input = Trigger::from_name(p),
             }
         }
         Some(Self {
             ctrl,
             shift,
             alt,
-            key: key?,
+            input: input?,
         })
     }
 
@@ -220,10 +274,18 @@ impl Chord {
         let mods = i.modifiers.command == self.ctrl
             && i.modifiers.shift == self.shift
             && i.modifiers.alt == self.alt;
-        if mods {
-            i.num_presses(self.key)
-        } else {
-            0
+        if !mods {
+            return 0;
+        }
+        match self.input {
+            Trigger::Key(k) => i.num_presses(k),
+            Trigger::Mouse(b) => i
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(e, egui::Event::PointerButton { button, pressed: true, .. } if *button == b)
+                })
+                .count(),
         }
     }
 
@@ -231,8 +293,12 @@ impl Chord {
     /// fire while one is being typed in: a bare key or Shift+key types a
     /// character, Space / arrows / Home / End move the caret (egui's
     /// `conflicts_with_text_editing`), and Ctrl+A/C/V/X/Z/Y select, copy,
-    /// paste and undo. Everything else — Ctrl+R, Alt+F, F5 … — stays live.
+    /// paste and undo. Everything else — Ctrl+R, Alt+F, F5 … — stays live, and
+    /// so does a mouse button, which types nothing.
     pub fn yields_to_text_edit(&self) -> bool {
+        let Trigger::Key(key) = self.input else {
+            return false;
+        };
         let mods = egui::Modifiers {
             alt: self.alt,
             ctrl: self.ctrl,
@@ -240,11 +306,8 @@ impl Chord {
             command: self.ctrl,
             ..Default::default()
         };
-        let editing = matches!(
-            self.key,
-            Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y
-        );
-        egui::KeyboardShortcut::new(mods, self.key).conflicts_with_text_editing()
+        let editing = matches!(key, Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y);
+        egui::KeyboardShortcut::new(mods, key).conflicts_with_text_editing()
             || (!self.ctrl && !self.alt)
             || (self.ctrl && !self.alt && editing)
     }
@@ -319,9 +382,14 @@ impl Default for Keybindings {
                 ctrl: true,
                 shift: false,
                 alt: false,
-                key: Key::R,
+                input: Trigger::Key(Key::R),
             }
             .name(),
+        );
+        // The magnifying glass on the middle mouse button.
+        map.insert(
+            Action::ToggleLens.id(),
+            Chord::plain_input(Trigger::Mouse(egui::PointerButton::Middle)).name(),
         );
         Self {
             map,
@@ -804,6 +872,24 @@ mod tests {
         for live in ["Ctrl+R", "Alt+F", "Ctrl+Shift+S", "Ctrl+Alt+C"] {
             assert!(!c(live).yields_to_text_edit(), "{live}");
         }
+    }
+
+    /// The spare mouse buttons bind like keys: stored by name, with
+    /// modifiers, and the magnifying glass is on the middle one by default.
+    #[test]
+    fn mouse_buttons_bind_as_shortcuts() {
+        let middle = Chord::from_name("MiddleClick").unwrap();
+        assert_eq!(middle.input, Trigger::Mouse(egui::PointerButton::Middle));
+        let side = Chord::from_name("Ctrl+Mouse5").unwrap();
+        assert!(side.ctrl);
+        assert_eq!(Chord::from_name(&side.name()), Some(side));
+        assert!(!middle.yields_to_text_edit());
+        // The buttons that pan and draw stay the view's.
+        assert_eq!(Trigger::mouse(egui::PointerButton::Primary), None);
+        assert_eq!(
+            Keybindings::default().chord_for(Action::ToggleLens),
+            Some(middle)
+        );
     }
 
     /// The export settings survive a save/load, a config from before they were

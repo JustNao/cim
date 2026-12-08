@@ -628,7 +628,7 @@ impl CimApp {
         self.panes
             .iter()
             .flat_map(|p| {
-                [p.region_show, p.region_want]
+                [p.region_show, p.region_want, p.lens_key]
                     .into_iter()
                     .flatten()
                     .chain(p.region_ahead.iter().copied())

@@ -10,7 +10,9 @@ pub(in crate::app) use compare::{
 };
 mod compute_ui;
 mod hist_lut;
+mod lens;
 pub(crate) use hist_lut::{close_button, segmented, LutState, MUTED};
+pub(in crate::app) use lens::LENS_DEFAULT;
 mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::OpPanel;
@@ -61,6 +63,7 @@ impl CimApp {
         // replicate it (red dot + per-pane pixel value).
         self.cursor_img = None;
         self.cursor_pane = None;
+        self.lens_at = None;
         // The stats region's size box goes on the first pane drawn this pass.
         self.stats_edit.box_drawn = false;
 
@@ -100,6 +103,9 @@ impl CimApp {
                 self.cursor_img =
                     hover.and_then(|p| self.hover_img_pos(idx, area, self.bleed(area), p));
                 self.cursor_pane = self.cursor_img.map(|_| idx);
+                if let Some(p) = hover {
+                    self.set_lens_at(idx, area, self.bleed(area), p);
+                }
                 self.draw_pane(ui, ctx, idx, area);
             }
             Mode::Grid => {
@@ -124,6 +130,9 @@ impl CimApp {
                             break;
                         }
                     }
+                    for &(idx, cell) in &cells {
+                        self.set_lens_at(idx, cell, self.bleed(cell), p);
+                    }
                 }
                 for &(idx, cell) in &cells {
                     self.draw_pane(ui, ctx, idx, cell);
@@ -145,6 +154,30 @@ impl CimApp {
         if drawing {
             ctx.set_cursor_image(Some(precise_cursor()));
         }
+
+        // The magnifying glass, over everything the panes drew, on each pane
+        // with its own mapping (A/B: each side in its half).
+        let lensed: Vec<(usize, Rect, Rect)> = match self.mode {
+            Mode::Ab => {
+                let n = self.panes.len();
+                let split_x = area.min.x + self.ab_split.clamp(0.02, 0.98) * area.width();
+                let (a, b) = (self.slot_a.min(n - 1), self.slot_b.min(n - 1));
+                vec![
+                    (
+                        a,
+                        area,
+                        Rect::from_min_max(area.min, Pos2::new(split_x, area.max.y)),
+                    ),
+                    (
+                        b,
+                        area,
+                        Rect::from_min_max(Pos2::new(split_x, area.min.y), area.max),
+                    ),
+                ]
+            }
+            _ => shown.iter().map(|&(i, cell, _)| (i, cell, cell)).collect(),
+        };
+        self.draw_lens(ui, ctx, &lensed, !drawing);
     }
 
     /// Apply the pending placement (x1 on first draw, or the Fit command) of
@@ -442,6 +475,10 @@ impl CimApp {
             && ctx
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|p| header_strip.contains(p) || footer_strip.contains(p));
+        // Over a bar the cursor is the bar's, so no lens.
+        if over_chrome && self.lens_at.is_some_and(|(i, ..)| i == idx) {
+            self.lens_at = None;
+        }
         if resp.hovered() && !over_chrome {
             let scroll = wheel_delta(ctx);
             if scroll != 0.0 {
@@ -456,6 +493,9 @@ impl CimApp {
                         Action::PrevFrame
                     };
                     self.apply_action(step, ctx);
+                } else if self.lens.is_some() {
+                    // The lens' magnification, not the view's.
+                    self.lens_wheel(scroll, zoom_speed(ctx));
                 } else {
                     let anchor = ctx
                         .input(|i| i.pointer.hover_pos())
