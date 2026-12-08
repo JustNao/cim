@@ -1699,4 +1699,74 @@ mod tests {
             "window width drifted {first} -> {last}: {widths:?}"
         );
     }
+
+    /// A panel moved into the view takes the cell after the panes', in the
+    /// grid and beside a Single view alike, gives it back when closed, and its
+    /// centred content settles (no frame-to-frame drift).
+    #[test]
+    fn a_panel_in_the_view_takes_a_cell() {
+        use super::dock::PanelKind;
+        let dir = testutil::fixture_dir("headless_dock");
+        let pngs = testutil::write_png_run(&dir, 2, 96, 64);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config {
+                max_columns: 3,
+                ..Config::default()
+            },
+            Preload::start(pngs.iter().map(|p| cli::Input::Single(p.clone())).collect()),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.mode = Mode::Grid;
+        app.show_help = true;
+        screen.pass(&mut app, |_, _| {});
+        let area = app.last_area;
+        let halves = app.grid_cells(&[0, 1], area);
+        assert!((halves[0].1.width() - area.width() / 2.0).abs() < 1.0);
+
+        app.toggle_dock(PanelKind::Help);
+        let docked = egui::Id::unique(("docked_panel", PanelKind::Help));
+        let mut rects = Vec::new();
+        for _ in 0..6 {
+            screen.pass(&mut app, |_, ctx| {
+                rects.push(ctx.memory(|m| m.area_rect(docked)))
+            });
+        }
+        // Three slots: the two panes, then the panel.
+        let thirds = app.grid_cells(&[0, 1], area);
+        assert!((thirds[1].1.width() - area.width() / 3.0).abs() < 1.0);
+        let cell = app.panel_cell(PanelKind::Help).expect("in the view");
+        assert!((cell.min.x - thirds[1].1.max.x).abs() < 1.0);
+        let shown = rects.last().unwrap().expect("drawn in its cell");
+        assert!(
+            (shown.min - cell.min).length() < 1.0,
+            "{shown:?} at {cell:?}"
+        );
+        assert_eq!(rects[rects.len() - 2], rects[rects.len() - 1], "settled");
+        // The panes' own cells really shrank.
+        assert!((app.panes[1].cell.width() - area.width() / 3.0).abs() < 1.0);
+
+        // Single: the view and the panel share the area.
+        app.mode = Mode::Single;
+        screen.pass(&mut app, |_, _| {});
+        assert!((app.panes[app.current].cell.width() - area.width() / 2.0).abs() < 1.0);
+        assert!((app.single_area().width() - area.width() / 2.0).abs() < 1.0);
+
+        // Closed, it gives the cell back; reopened, it takes it again.
+        app.show_help = false;
+        screen.pass(&mut app, |_, _| {});
+        assert_eq!(app.panes[app.current].cell, area);
+        app.show_help = true;
+        screen.pass(&mut app, |_, _| {});
+        assert!(app.panel_cell(PanelKind::Help).is_some());
+
+        // Moved back out: a window again.
+        app.toggle_dock(PanelKind::Help);
+        screen.pass(&mut app, |_, _| {});
+        assert!(app.panel_cell(PanelKind::Help).is_none());
+        assert_eq!(app.panes[app.current].cell, area);
+    }
 }

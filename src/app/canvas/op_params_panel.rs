@@ -256,6 +256,13 @@ impl CimApp {
         }
     }
 
+    /// Whether the panel shows for pane `idx`: open, for an operator that
+    /// runs there and has parameters.
+    pub(in crate::app) fn op_panel_shown(&self, idx: usize) -> bool {
+        self.panel_op(idx)
+            .is_some_and(|op| crate::imageproc::schema(op).is_some())
+    }
+
     /// Draw the panel docked beside the Transformations panel (`panel`) for
     /// pane `idx`, when it is open and the operator it is for has parameters.
     /// Returns the panel's rect when it was drawn.
@@ -268,6 +275,14 @@ impl CimApp {
         let op = self.panel_op(idx)?;
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
+        if let Some(cell) = self.panel_cell(PanelKind::OpParams) {
+            show_docked(ctx, PanelKind::OpParams, cell, None, |ui| {
+                ui.set_width(width);
+                self.draw_op_params(ui, idx, op, &schema);
+            });
+            // In the view: nothing for the LUT editor to dock beside.
+            return None;
+        }
         let r = egui::Area::new(Id::unique("op_params_panel"))
             .fade_in(false)
             .fixed_pos(dock_beside(ctx, panel, width))
@@ -311,6 +326,7 @@ impl CimApp {
                 {
                     self.op_panel.open = None;
                 }
+                self.dock_toggle_button(ui, PanelKind::OpParams);
             });
         });
         ui.separator();

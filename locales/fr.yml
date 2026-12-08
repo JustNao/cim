@@ -261,6 +261,8 @@ op_params.remove_row: Retirer cette ligne
 transform.reset: Réinit.
 transform.histogram: Histogramme
 window.close: Fermer
+window.dock: Placer dans la vue
+window.undock: Remettre en fenêtre
 lut.title: Éditeur de LUT
 lut.close: Fermer
 lut.open_hover: Ouvrir l'éditeur de LUT à côté de ce panneau (préréglages, histogramme de sortie, table des points)

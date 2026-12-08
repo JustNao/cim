@@ -25,15 +25,17 @@ impl CimApp {
         // No pane to configure — still show the window (with a hint) so the
         // toolbar toggle has a visible effect.
         if self.panes.is_empty() {
+            let mut dock = self.dock(PanelKind::Transform, t!("transform.title"));
             egui::Window::new(t!("transform.title"))
                 .fade_in(false)
                 .fade_out(false)
                 .id(egui::Id::unique(TRANSFORM_WINDOW))
                 .default_pos(window_pos(ctx, 290.0))
                 .resizable(false)
-                .show_closable(ctx, &mut open, |ui| {
+                .show_panel(ctx, &mut open, &mut dock, |ui| {
                     ui.label(t!("transform.no_media"));
                 });
+            self.apply_dock(dock);
             self.show_transform = open;
             return;
         }
@@ -112,6 +114,7 @@ impl CimApp {
         let mut vis_sync_changed = false;
         let mut geo_sync_changed = false;
 
+        let mut dock = self.dock(PanelKind::Transform, t!("transform.title"));
         let shown = egui::Window::new(t!("transform.title"))
             .fade_in(false)
             .fade_out(false)
@@ -125,7 +128,7 @@ impl CimApp {
             .scroll(false)
             .resizable([true, false])
             .default_width(290.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 // The current media's name, so it's clear which pane the panel
                 // is acting on (it follows the selection).
                 ui.label(
@@ -451,6 +454,7 @@ impl CimApp {
                 ui.separator();
                 self.draw_hist_section(ui, idx, contrast, &mut tone);
             });
+        self.apply_dock(dock);
         self.show_transform = open;
 
         // Reconcile the Visualization edits (overlay + tone), unless the Sync

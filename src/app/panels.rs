@@ -631,13 +631,14 @@ impl CimApp {
         let mut open = self.show_viewcmd;
         self.drive_viewcmd_offsets();
         let cmd = self.view_command();
+        let mut dock = self.dock(PanelKind::ViewCmd, t!("viewcmd.title"));
         egui::Window::new(t!("viewcmd.title"))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(560.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 ui.label(t!("viewcmd.intro"));
                 ui.add_space(4.0);
                 let len = cmd.chars().count();
@@ -670,6 +671,7 @@ impl CimApp {
                     self.copy_view_command(ui.ctx());
                 }
             });
+        self.apply_dock(dock);
         if !open {
             // The rewrites are for this window's command: closing it leaves
             // the shortcut copying the plain one again.
@@ -821,13 +823,14 @@ impl CimApp {
     pub(super) fn draw_debug(&mut self, ctx: &egui::Context) {
         use crate::debug::Stage;
         let mut open = self.show_debug;
+        let mut dock = self.dock(PanelKind::Debug, t!("debug.title"));
         egui::Window::new(t!("debug.title"))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 440.0))
             .resizable(true)
             .default_width(440.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(t!("debug.intro"));
                     if ui
@@ -930,6 +933,7 @@ impl CimApp {
                     ));
                 }
             });
+        self.apply_dock(dock);
         self.show_debug = open;
     }
 
@@ -966,6 +970,7 @@ impl CimApp {
         let mut rows_bottom = 0.0;
         let mut do_move: Option<(usize, usize)> = None;
 
+        let mut dock = self.dock(PanelKind::Manager, t!("manager.title"));
         egui::Window::new(t!("manager.title"))
             .fade_in(false)
             .fade_out(false)
@@ -975,7 +980,7 @@ impl CimApp {
             // kicks in once the list is taller than the screen).
             .resizable([true, false])
             .default_width(560.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 if self.panes.is_empty() {
                     ui.label(t!("manager.empty"));
                     return;
@@ -1407,6 +1412,7 @@ impl CimApp {
                     }
                 }
             });
+        self.apply_dock(dock);
         self.show_manager = open;
 
         if let Some((from, to)) = do_move {
@@ -1448,6 +1454,7 @@ impl CimApp {
 
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        let mut dock = self.dock(PanelKind::Settings, t!("settings.title"));
         egui::Window::new(t!("settings.title"))
             .fade_in(false)
             .fade_out(false)
@@ -1458,7 +1465,7 @@ impl CimApp {
             // `Resize` keeps the larger of its size and the content's), so a
             // wide default left empty space right of every row.
             .default_width(240.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 ui.heading(t!("settings.interface"));
                 ui.horizontal(|ui| {
                     ui.label(t!("settings.language"));
@@ -1757,6 +1764,7 @@ impl CimApp {
                     );
                 });
             });
+        self.apply_dock(dock);
         self.show_settings = open;
     }
 }

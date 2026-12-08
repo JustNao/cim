@@ -53,6 +53,7 @@ pub(super) fn load() -> Result<String, String> {
 impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
+        let mut dock = self.dock(PanelKind::Help, t!("help.title"));
         egui::Window::new(t!("help.title"))
             .fade_in(false)
             .fade_out(false)
@@ -60,7 +61,7 @@ impl CimApp {
             .resizable(true)
             .default_width(620.0)
             .default_height(560.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 ui.horizontal(|ui| {
                     if ui
                         .button(t!("help.reload"))
@@ -88,6 +89,7 @@ impl CimApp {
                         }
                     });
             });
+        self.apply_dock(dock);
         self.show_help = open;
     }
 }

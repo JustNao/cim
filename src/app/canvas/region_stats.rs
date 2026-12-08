@@ -391,6 +391,7 @@ impl CimApp {
         let mut pick = None;
         // Resizable both ways: the width goes to the names (ellipsized to fit)
         // and the plot, extra height to the plot.
+        let mut dock = self.dock(PanelKind::Zone, t!("zone.title"));
         egui::Window::new(t!("zone.title"))
             .fade_in(false)
             .fade_out(false)
@@ -401,7 +402,7 @@ impl CimApp {
             .default_width(ZONE_W)
             .default_height(ZONE_DEFAULT_H + table_h)
             .min_width(ZONE_MIN_W)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let w = ui.available_width();
                 // A hovered table row singles its media's line out.
                 let hovered = media_table_hovered(ui);
@@ -476,6 +477,7 @@ impl CimApp {
                 pick = media_table(ui, w, &cols, &table);
             });
         self.zone_log = log;
+        self.apply_dock(dock);
         if !open {
             self.zone_panel = false;
         }

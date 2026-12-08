@@ -11,7 +11,7 @@ pub(in crate::app) use compare::{
 mod compute_ui;
 mod hist_lut;
 mod lens;
-pub(crate) use hist_lut::{close_button, segmented, LutState, MUTED};
+pub(crate) use hist_lut::{close_button, dock_button, segmented, LutState, MUTED};
 pub(in crate::app) use lens::LENS_DEFAULT;
 mod line_profile;
 mod op_params_panel;
@@ -64,6 +64,9 @@ impl CimApp {
             self.bleed = Some((area, window));
         }
         self.last_area = area;
+        // With panels in the view, a Single or A/B view (or a grid's hint)
+        // takes the first cell; the panels take the next (`dock`).
+        let area = self.main_area();
         // Recomputed below from whichever pane the cursor is over; the panes then
         // replicate it (red dot + per-pane pixel value).
         self.cursor_img = None;
@@ -330,34 +333,6 @@ impl CimApp {
             }
             self.region_edit(ui, EditTarget::Export, idx, img_area, img_area, full);
         }
-    }
-
-    pub(super) fn grid_cells(&self, vis: &[usize], area: Rect) -> Vec<(usize, Rect)> {
-        let n = vis.len();
-        let cols = self.config.max_columns.max(1).min(n).max(1);
-        let rows = n.div_ceil(cols);
-        // Column/row edges snapped to the physical pixel grid, so cells tile with
-        // no gap and every shared boundary is exact. A fractional edge would make
-        // two adjacent cells' fills anti-alias against each other, leaving a
-        // faint seam right under a pane's footer (visible only where a bright
-        // image sits in the next row — hence never on the bottom row).
-        let ppp = self.ppp.max(0.01);
-        let snap = |v: f32| (v * ppp).round() / ppp;
-        let x_edge = |c: usize| snap(area.min.x + area.width() * c as f32 / cols as f32);
-        let y_edge = |r: usize| snap(area.min.y + area.height() * r as f32 / rows as f32);
-        let mut cells = Vec::with_capacity(n);
-        for (k, &idx) in vis.iter().enumerate() {
-            let r = k / cols;
-            let c = k % cols;
-            cells.push((
-                idx,
-                Rect::from_min_max(
-                    Pos2::new(x_edge(c), y_edge(r)),
-                    Pos2::new(x_edge(c + 1), y_edge(r + 1)),
-                ),
-            ));
-        }
-        cells
     }
 
     /// The grid's panes, each laid out (and interacting) in its own cell.

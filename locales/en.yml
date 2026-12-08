@@ -252,6 +252,8 @@ op_params.remove_row: Remove this row
 transform.reset: Reset
 transform.histogram: Histogram
 window.close: Close
+window.dock: Move into the view
+window.undock: Move back to a window
 lut.title: LUT editor
 lut.close: Close
 lut.open_hover: Open the LUT editor beside this panel (presets, output histogram, points table)

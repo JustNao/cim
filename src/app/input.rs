@@ -89,11 +89,11 @@ impl CimApp {
                 self.view_mut(self.current).actual_size(size);
             }
             Action::ZoomIn if n > 0 => {
-                let a = self.last_area;
+                let a = self.main_area();
                 self.view_mut(self.current).zoom_at(1.25, a.center(), a);
             }
             Action::ZoomOut if n > 0 => {
-                let a = self.last_area;
+                let a = self.main_area();
                 self.view_mut(self.current)
                     .zoom_at(1.0 / 1.25, a.center(), a);
             }

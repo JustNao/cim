@@ -637,7 +637,7 @@ impl CimApp {
     /// scaling the text by the full output height (as if the cell were the whole
     /// frame) undersizes it by the row count and drags the margins with it.
     fn preview_geom(&self, idx: usize) -> Option<PreviewGeom> {
-        let area = self.last_area;
+        let area = self.single_area();
         // With a crop every pane's view is `region_view(reg)`, so the crop fills
         // its cell exactly 1:1 — the cell *is* the crop.
         if let Some(reg) = self.export.region {
@@ -706,7 +706,7 @@ impl CimApp {
                 let cell = self.export_grid_cell(idx);
                 (cell, -self.pane_content_in(idx, cell).min.to_vec2())
             }
-            Mode::Single | Mode::Ab => (self.last_area, Vec2::ZERO),
+            Mode::Single | Mode::Ab => (self.single_area(), Vec2::ZERO),
         }
     }
 
@@ -718,7 +718,7 @@ impl CimApp {
         if self.panes.is_empty() {
             return None;
         }
-        let area = self.last_area;
+        let area = self.single_area();
         let n = self.panes.len();
         let r = match self.export.mode {
             Mode::Single => {
@@ -1338,7 +1338,12 @@ impl CimApp {
         ));
         parts.push(format!("--label-anchor {}", st.anchor.token()));
         parts.push(format!("--label-margin {}", st.margin));
-        let a = self.last_area;
+        // What the replay lays the view out in: a Single or A/B export's
+        // own area — the first cell, with panels in the view — or the grid's.
+        let a = match self.export.mode {
+            Mode::Grid => self.last_area,
+            Mode::Single | Mode::Ab => self.single_area(),
+        };
         parts.push(format!(
             "--canvas {},{},{}",
             a.width(),
@@ -1521,6 +1526,14 @@ impl CimApp {
     /// when there's no room on the right), top-aligned with it, and framed with
     /// no margin so the image runs to its edges.
     fn draw_export_preview_window(&mut self, ctx: &egui::Context, panel: Rect) {
+        if let Some(cell) = self.panel_cell(PanelKind::ExportPreview) {
+            show_docked(ctx, PanelKind::ExportPreview, cell, None, |ui| {
+                ui.set_width(PREVIEW_W);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.draw_export_preview(ui);
+            });
+            return;
+        }
         egui::Area::new(Id::unique("export_preview"))
             .fade_in(false)
             .fixed_pos(dock_beside(ctx, panel, PREVIEW_W))
@@ -1567,6 +1580,9 @@ impl CimApp {
                             }
                         });
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.dock_toggle_button(ui, PanelKind::ExportPreview);
+                });
             })
         });
         let Some(idx) = idx else {
@@ -1709,13 +1725,14 @@ impl CimApp {
         let (start, end) = self.export_frames();
         let total = end - start + 1;
 
+        let mut dock = self.dock(PanelKind::Export, t!("export.title"));
         let shown = egui::Window::new(t!("export.title"))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
             .resizable(true)
             .default_width(240.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 if ui
                     .add_enabled(!running, egui::Button::new(t!("export.import")))
                     .on_hover_text(t!("export.import_hover"))
@@ -1996,6 +2013,7 @@ impl CimApp {
         }
         // Closing via the window's ✕ (rather than the toolbar toggle) must still
         // tear down an in-progress region selection, or it stays stuck on.
+        self.apply_dock(dock);
         if self.export.show && !open {
             self.cancel_region_select();
         }

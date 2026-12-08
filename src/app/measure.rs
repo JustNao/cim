@@ -326,6 +326,7 @@ impl CimApp {
         let mut pick = None;
         let mut seek = None;
         let mut metric = self.measure.metric;
+        let mut dock = self.dock(PanelKind::Measure, t!("measure.title"));
         egui::Window::new(t!("measure.title"))
             .fade_in(false)
             .fade_out(false)
@@ -336,7 +337,7 @@ impl CimApp {
             .default_width(560.0)
             .default_height(380.0 + table_h)
             .min_width(320.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(
@@ -380,6 +381,7 @@ impl CimApp {
                 pick = media_table(ui, w, &cols, &table);
             });
         self.measure.metric = metric;
+        self.apply_dock(dock);
         if !open {
             self.measure.show = false;
             // Nothing waits on the queued frames any more.

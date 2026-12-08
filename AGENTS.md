@@ -197,6 +197,8 @@ src/
     decode.rs    Decode plumbing, cache-budget eviction, lock-step texture
                  staging/commit (refresh_textures/stage/pane_texture).
     input.rs     apply_action (keybindings), advance_playback, handle_input.
+    dock.rs      Panels moved into the view: PanelKind, the cell layout around the
+                 panes, the docked drawing, the windows' move/close buttons (§18).
     util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
                  preview_slot, glide_to, shapes_mark + shift_shapes / wheel
                  input / ellipsize).
@@ -3748,13 +3750,31 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   square). Don't add `.rounding(…)` with a non-zero value. Circles stay where a circle *is*
   the mark (curve handles, plot points, the A/B knob, the peak dot): the rule is about
   boxes, not dots.
-- **One close button.** Every panel that can be closed uses the app's painted cross,
-  framed only while hovered (`canvas::close_button`). An `egui::Window` gets it through
-  `ShowClosable::show_closable(ctx, &mut open, …)` (`app/util.rs`) **instead of**
-  `.open(&mut open).show(ctx, …)`: the window is shown without egui's own button and the
-  cross is drawn and hit-tested afterwards on the window's layer, where egui would put its
-  button — title, collapse and dragging stay egui's. A docked `Area` panel (LUT editor,
-  operator parameters) puts `close_button` at the right end of its header row.
+- **One close button, one move button, no collapse.** Every panel that can be closed uses
+  the app's painted cross, framed only while hovered (`canvas::close_button`), and has a
+  painted **move** button beside it (`canvas::dock_button`) in place of egui's collapse. An
+  `egui::Window` gets both through `ShowPanel::show_panel(ctx, &mut open, &mut dock, …)`
+  (`app/dock.rs`) **instead of** `.open(&mut open).show(ctx, …)`, with
+  `let mut dock = self.dock(PanelKind::…, title)` before and `self.apply_dock(dock)` after
+  (the content borrows the app in between): the window is shown non-collapsible without
+  egui's button, and the cross and the move button are drawn and hit-tested afterwards on
+  the window's layer, where egui would put its button — title and dragging stay egui's. A
+  side `Area` panel docked beside another (LUT editor, operator parameters, export preview)
+  puts `close_button` (where it has one) and `dock_toggle_button` at the right end of its
+  header row.
+- **Panels in the view (`app/dock.rs`).** The move button takes a panel out of its window
+  into a cell of the view, after the panes' (`CimApp::docked`, in the order they were
+  moved): the grid lays out `shown panes + panels` slots (`layout_slots`; `grid_cells`
+  returns the panes' first ones), and Single / A/B take the first of `1 + panels` slots
+  (`main_area` / `single_area` — the export's Single/A/B layout and its `--canvas` use the
+  latter, so a replay sees the same pane area). Each panel is independent, the side panels
+  too. A docked panel draws on the background order (`show_docked`) so floating windows
+  stay over it: a header (title, move-out, close) for a window, then its content centred
+  in the rest of the cell by last frame's size (`centered`) inside a two-way `ScrollArea`.
+  A closed panel gives its cell back (`panel_open`) and takes it again when reopened. The
+  docked set is per session, not persisted. Known gap: a Grid export's `--canvas` replay
+  has no panels, so its cells (and the content they show) differ from the view's while
+  panels are docked.
 - **Only symbols the UI fonts can draw.** The fonts are egui's defaults plus the
   small `assets/cimicons.ttf` fallback (`app::app_fonts`) — far from all of Unicode. A
   missing glyph renders as a box or garbage, and it has bitten more than once: `→` (missing

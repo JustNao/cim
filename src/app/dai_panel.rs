@@ -108,6 +108,7 @@ impl CimApp {
             Some(i) => t!("dai.title", name = self.pane_name(i)).into_owned(),
             None => t!("toolbar.dai").into_owned(),
         };
+        let mut dock = self.dock(PanelKind::Dai, title.clone());
         egui::Window::new(title)
             .fade_in(false)
             .fade_out(false)
@@ -120,7 +121,7 @@ impl CimApp {
                 900.0,
                 (ctx.content_rect().height() * 0.6).min(480.0),
             ))
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let Some(i) = idx else {
                     ui.label(t!("dai.none"));
                     return;
@@ -149,6 +150,7 @@ impl CimApp {
                     ui.vertical(|ui| self.draw_dai_column(ui, i, &dai));
                 });
             });
+        self.apply_dock(dock);
         self.dai_panel.show = open;
     }
 

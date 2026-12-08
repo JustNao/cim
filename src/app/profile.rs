@@ -94,6 +94,7 @@ impl CimApp {
         let mut pick = None;
         let mut clear = false;
         let mut hover = None;
+        let mut dock = self.dock(PanelKind::Profile, t!("profile.title"));
         egui::Window::new(t!("profile.title"))
             .fade_in(false)
             .fade_out(false)
@@ -104,7 +105,7 @@ impl CimApp {
             .default_width(560.0)
             .default_height(380.0 + table_h)
             .min_width(320.0)
-            .show_closable(ctx, &mut open, |ui| {
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
                 // The plot takes the height the table and the button leave.
@@ -135,6 +136,7 @@ impl CimApp {
                 clear = ui.button(t!("profile.clear_line")).clicked();
             });
         self.line_hover = hover;
+        self.apply_dock(dock);
         if clear || !open {
             self.line_profile = None;
         }

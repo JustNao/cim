@@ -328,6 +328,13 @@ impl CimApp {
     /// The LUT editor, docked beside `anchor` (the Transformations panel, or
     /// the operator-parameters panel already docked to it), for pane `idx`.
     pub(crate) fn draw_lut_editor_window(&mut self, ctx: &egui::Context, anchor: Rect, idx: usize) {
+        if let Some(cell) = self.panel_cell(PanelKind::LutEditor) {
+            show_docked(ctx, PanelKind::LutEditor, cell, None, |ui| {
+                ui.set_width(EDITOR_W);
+                self.draw_lut_editor(ui, idx);
+            });
+            return;
+        }
         let id = Id::unique("lut_editor");
         // The frame's stroke makes the window a little wider than its content;
         // dock by the width it really had, so on the left it keeps the gap.
@@ -364,6 +371,7 @@ impl CimApp {
                         if close_button(ui).on_hover_text(t!("lut.close")).clicked() {
                             self.config.lut_editor = false;
                         }
+                        self.dock_toggle_button(ui, PanelKind::LutEditor);
                     });
                 });
             });
@@ -1430,8 +1438,21 @@ pub(crate) fn edit_button(ui: &mut egui::Ui) -> egui::Response {
     icon_button(ui, Icon::Edit, false, true, ICON_SMALL)
 }
 
+/// A panel's move button, framed only while hovered like [`close_button`]:
+/// a grid with one cell filled (into the view), or, `docked`, a box with an
+/// arrow leaving it (back to a window).
+pub(crate) fn dock_button(ui: &mut egui::Ui, docked: bool) -> egui::Response {
+    let icon = if docked { Icon::Undock } else { Icon::Dock };
+    icon_button(ui, icon, false, true, ICON_SMALL)
+}
+
 #[derive(Clone, Copy)]
 enum Icon {
+    /// A 2x2 grid with one cell filled (move a panel into the view); framed
+    /// only while hovered.
+    Dock,
+    /// [`Icon::PopOut`], framed only while hovered (move a panel back out).
+    Undock,
     /// A pen (rename); framed only while hovered.
     Edit,
     Reset,
@@ -1482,7 +1503,7 @@ fn icon_button(
         )
     };
     let p = ui.painter();
-    if !matches!(icon, Icon::Close | Icon::Edit) || hovered {
+    if !matches!(icon, Icon::Close | Icon::Edit | Icon::Dock | Icon::Undock) || hovered {
         p.rect(
             rect,
             0.0,
@@ -1522,7 +1543,14 @@ fn icon_button(
                 Stroke::NONE,
             ));
         }
-        Icon::PopOut => {
+        Icon::Dock => {
+            let b = Rect::from_center_size(c, Vec2::splat(10.0));
+            p.rect_stroke(b, 0.0, s, egui::StrokeKind::Middle);
+            p.line_segment([Pos2::new(c.x, b.top()), Pos2::new(c.x, b.bottom())], s);
+            p.line_segment([Pos2::new(b.left(), c.y), Pos2::new(b.right(), c.y)], s);
+            p.rect_filled(Rect::from_min_max(c, b.max), 0.0, ink);
+        }
+        Icon::PopOut | Icon::Undock => {
             // A box with an arrow leaving its top-right corner.
             let b = Rect::from_center_size(c + Vec2::new(-1.0, 1.0), Vec2::splat(9.0));
             p.line_segment([b.left_top(), Pos2::new(b.center().x, b.top())], s);
