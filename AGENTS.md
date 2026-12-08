@@ -197,8 +197,9 @@ src/
     decode.rs    Decode plumbing, cache-budget eviction, lock-step texture
                  staging/commit (refresh_textures/stage/pane_texture).
     input.rs     apply_action (keybindings), advance_playback, handle_input.
-    util.rs      Small stateless helpers (remap / drop_target / wheel input /
-                 ellipsize).
+    util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
+                 preview_slot, glide_to, shapes_mark + shift_shapes / wheel
+                 input / ellipsize).
     canvas/      Central image area, split by feature:
       mod.rs         Layout core: draw_central, draw_pane, grid, reorder, export
                      crop overlay.
@@ -221,8 +222,8 @@ src/
                         camera input.
     preview.rs   Timeline hover preview: which pane/frame, the substituted tone,
                  the cold-frame dwell policy, and the box above the scrubber (§8.1).
-    panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows via
-                 `drop_target` + `remap_move`), settings, view-command, frame bar.
+    panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows, live:
+                 see "Live drag-to-reorder", §9), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
     export_ui.rs Export panel UI + building ExportPlan from live app state;
@@ -1812,10 +1813,30 @@ flicker, all fixed together:
 ## 9. Modes & central drawing (`app/canvas/`)
 
 `Mode = Grid | Single | Ab`. `draw_central` dispatches: **Grid** lays out
-`grid_cells` and `draw_pane` per cell (ctrl-drag reorders via `drag_src` +
-`finish_reorder`); **Single** fills with `current`; **A/B wipe** (`draw_ab`) splits
+`grid_cells` and `draw_pane` per cell (`draw_grid_panes`; ctrl-drag reorders via
+`drag_src` + `finish_reorder`, live — below); **Single** fills with `current`; **A/B wipe** (`draw_ab`) splits
 `slot_a`/`slot_b` at `ab_split` (draggable divider), pan/zoom acting on the side
 under the cursor.
+
+**Live drag-to-reorder** (the pane grid, the Media manager rows, the DAI lanes; pieces in
+`util.rs`). While an item is held everything is drawn as if it were already dropped:
+the others glide (`GLIDE`, 0.12 s, `glide_to` = egui's `animate_value_with_time`
+keyed by the pane id or column name, so the glide carries across the reorder) to the
+slots the drop would give them (`preview_slot`, tested to equal `remove`+`insert` and
+`remap_move`), the held one follows the pointer at the point it was grabbed
+(`drag_grab`, `manager_grab`), outlined in `ACCENT` and drawn over the rest, and the
+slot it lands in stays open, tinted. The drop is a **move** (`remove` then `insert`,
+the others shift) — the grid used to swap two panes. After it the items glide into
+place until `drag_settle` / `manager_settle` / `lane_settle`; otherwise they snap, so a
+resize never lags. Items are laid out and interact where they really are: only their
+**painted shapes** move — `shapes_mark` brackets what one paints on its layer and
+`shift_shapes` translates that range of the layer's `PaintList` (`lift` re-adds it last,
+over everything). So a pane keeps its real `cell`, which its renders are sized against,
+however far its picture glides; the grid's cursor dot and lens are off during the drag,
+the pictures not being where their cells are. The Media manager marks a row's end
+*before* `end_row`, which paints the next row's stripe, so the stripes stay put as the
+slots. The grid's slot is the cell nearest the held pane's middle; a list's, the row or
+lane its middle is over.
 
 **Pane names:** every place the UI names a pane — header, A/B tags and pickers, frame
 bar, media manager, Compute / overlay source pickers, line profile, export labels —
@@ -1872,7 +1893,7 @@ stay readable, and the title's tooltip then leads with the whole name), `draw_fo
 below, whose own `Frame` border — drawn inside the bar since egui 0.31 — divides them).
 While a right-drag shape is drawn (stats zone, new profile line) or the export crop is
 being selected, the cursor is `util::precise_cursor`: a custom-bitmap crosshair with an
-open centre, so the pixel under the hotspot stays visible. Borders show **only during ctrl-drag**; focus is
+open centre, so the pixel under the hotspot stays visible. Borders show **only during ctrl-drag** (the held pane and its landing cell); focus is
 the header tint. While `selecting_region` (export crop) the left button still pans and
 the wheel zooms; the **right** button draws the crop (so reorder/click-focus/stats-region
 are suppressed).

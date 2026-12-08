@@ -958,10 +958,12 @@ impl CimApp {
         let shared_rotation = self.shared_rotation;
         let shared_flip = self.shared_flip;
 
-        // Row drag-to-reorder: rows collects each media row's (vec index, screen
-        // y-band) so a drop can be mapped to a target; do_move carries the
-        // resolved (from, to) out to be applied after the window closes.
-        let mut rows: Vec<(usize, egui::Rangef)> = Vec::new();
+        // Row drag-to-reorder (live, see `util::shift_shapes`): rows collects
+        // each media row's top and the shapes it painted, so the rows can be
+        // shown where the drop would put them; do_move carries the resolved
+        // (from, to) out to be applied after the window closes.
+        let mut rows: Vec<Row> = Vec::new();
+        let mut rows_bottom = 0.0;
         let mut do_move: Option<(usize, usize)> = None;
 
         egui::Window::new(t!("manager.title"))
@@ -1140,6 +1142,8 @@ impl CimApp {
                                 let mut to_remove = None;
                                 let mut to_reload = None;
                                 for i in 0..self.panes.len() {
+                                    let row_top = ui.cursor().top();
+                                    let row_start = shapes_mark(ui);
                                     let count = self.panes[i].media.frame_count();
                                     let resident = self.panes[i].media.resident_count();
 
@@ -1166,8 +1170,10 @@ impl CimApp {
                                     }
                                     if handle.drag_started() {
                                         self.manager_drag = Some(i);
+                                        self.manager_grab = ctx
+                                            .pointer_interact_pos()
+                                            .map_or(0.0, |p| p.y - row_top);
                                     }
-                                    rows.push((i, handle.rect.y_range()));
 
                                     let name = self.pane_name(i);
                                     ui.label(name);
@@ -1297,8 +1303,18 @@ impl CimApp {
                                             to_remove = Some(i);
                                         }
                                     });
+                                    // Marked before `end_row`, which paints the
+                                    // *next* row's stripe: the stripes stay put,
+                                    // as the slots the rows move between.
+                                    rows.push(Row {
+                                        id: self.panes[i].id,
+                                        top: row_top,
+                                        start: row_start,
+                                        end: shapes_mark(ui),
+                                    });
                                     ui.end_row();
                                 }
+                                rows_bottom = ui.cursor().top();
 
                                 if let Some(i) = to_remove {
                                     self.deferred.push(Deferred::Remove(i));
@@ -1309,36 +1325,85 @@ impl CimApp {
                             });
                     });
 
-                // Drag-reorder feedback + drop resolution. While a ⠿ handle is
-                // held, draw an amber insertion marker on the target row; on
-                // release, record the move to apply once the window closes.
-                if let Some(from) = self.manager_drag {
+                // Live drag-reorder: while a ⠿ handle is held, the rows are
+                // shown as if it were dropped — the others in the slots the drop
+                // would give them, the held one under the pointer, over them —
+                // and on release the move is recorded, to be applied once the
+                // window closes. After it, the rows glide into place.
+                let now = ctx.input(|i| i.time);
+                let n = rows.len();
+                let slot_top = |k: usize| rows[k].top;
+                let slot_bottom = |k: usize| rows.get(k + 1).map_or(rows_bottom, |r| r.top);
+                let drag = self.manager_drag.filter(|&f| f < n).and_then(|from| {
+                    let p = ctx.pointer_latest_pos()?;
+                    let h = slot_bottom(from) - slot_top(from);
+                    let y = (p.y - self.manager_grab).clamp(slot_top(0), slot_top(n - 1));
+                    let mid = y + h / 2.0;
+                    let to = (0..n).rev().find(|&k| slot_top(k) <= mid).unwrap_or(0);
+                    Some((from, y, to))
+                });
+                let glide = drag.is_some() || now < self.manager_settle;
+                let layer = ui.layer_id();
+                let mut lifted = None;
+                for (k, row) in rows.iter().enumerate() {
+                    let (target, time) = match drag {
+                        Some((from, y, _)) if k == from => (y, 0.0),
+                        Some((from, _, to)) => (slot_top(preview_slot(k, from, to)), GLIDE),
+                        None => (row.top, if glide { GLIDE } else { 0.0 }),
+                    };
+                    let at = glide_to(
+                        ctx,
+                        Id::unique(("manager_row", row.id)),
+                        Pos2::new(0.0, target),
+                        time,
+                    );
+                    let offset = Vec2::new(0.0, at.y - row.top);
+                    if drag.is_some_and(|(from, ..)| from == k) {
+                        lifted = Some((row, offset));
+                    } else {
+                        shift_shapes(ctx, layer, row.start, row.end, offset, false);
+                    }
+                }
+                if let Some((_, _, to)) = drag {
+                    // The slot the row lands in, open under it.
+                    let slot = Rect::from_x_y_ranges(
+                        ui.max_rect().x_range(),
+                        slot_top(to)..=slot_bottom(to),
+                    );
+                    ui.painter()
+                        .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
+                    ui.painter()
+                        .rect_stroke(slot, 0.0, (1.0, ACCENT), egui::StrokeKind::Inside);
+                }
+                if let Some((row, offset)) = lifted {
+                    // The held row, outlined, over everything.
+                    let mark = shapes_mark(ui);
+                    let band = Rect::from_x_y_ranges(
+                        ui.max_rect().x_range(),
+                        row.top
+                            ..=rows
+                                .iter()
+                                .find(|r| r.top > row.top)
+                                .map_or(rows_bottom, |r| r.top),
+                    );
+                    ui.painter().rect_filled(band, 0.0, Color32::from_gray(27));
+                    let behind = shapes_mark(ui);
+                    shift_shapes(ctx, layer, row.start, row.end, offset, true);
+                    ui.painter().rect_stroke(
+                        band.translate(offset),
+                        0.0,
+                        (1.5, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                    // The backing plate goes with the row, under it.
+                    shift_shapes(ctx, layer, mark, behind, offset, false);
+                }
+                if self.manager_drag.is_some() {
                     ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                    let ptr = ctx.input(|i| i.pointer.interact_pos());
-                    let target = ptr.and_then(|p| drop_target(&rows, p.y));
-                    // Tint the row in motion so it's clear which one is dragging.
-                    if let Some(&(_, band)) = rows.iter().find(|(idx, _)| *idx == from) {
-                        ui.painter().rect_filled(
-                            Rect::from_x_y_ranges(ui.max_rect().x_range(), band),
-                            0.0,
-                            Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 80),
-                        );
-                    }
-                    if let Some(to) = target {
-                        if to != from {
-                            if let Some(&(_, band)) = rows.iter().find(|(idx, _)| *idx == to) {
-                                let y = if to > from { band.max } else { band.min };
-                                ui.painter().hline(
-                                    ui.max_rect().x_range(),
-                                    y,
-                                    Stroke::new(2.0_f32, Color32::from_rgb(240, 200, 80)),
-                                );
-                            }
-                        }
-                    }
                     if ctx.input(|i| i.pointer.any_released()) {
-                        do_move = target.map(|to| (from, to));
+                        do_move = drag.map(|(from, _, to)| (from, to));
                         self.manager_drag = None;
+                        self.manager_settle = now + GLIDE as f64;
                     }
                 }
             });
@@ -1724,4 +1789,13 @@ fn draw_gpu_status(ui: &mut egui::Ui, on: bool) {
     if !any {
         ui.weak(t!("settings.gpu_none"));
     }
+}
+
+/// One Media-manager row as laid out: its pane, its top, and the shapes it
+/// painted (`util::shapes_mark`), which a drag moves.
+struct Row {
+    id: u64,
+    top: f32,
+    start: egui::layers::ShapeIdx,
+    end: egui::layers::ShapeIdx,
 }

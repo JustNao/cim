@@ -121,8 +121,13 @@ impl CimApp {
                     return;
                 }
                 let cells = self.grid_cells(&vis, area);
-                // The cursor's image position comes from whichever cell it's over.
-                if let Some(p) = hover {
+                // A Ctrl-drag in progress: the held pane, where it is drawn and
+                // the slot it would land in.
+                let drag = self.pane_drag(ctx, &cells);
+                // The cursor's image position comes from whichever cell it's over
+                // (none while a pane is held: the pictures are not where their
+                // cells are).
+                if let Some(p) = hover.filter(|_| drag.is_none()) {
                     for &(idx, cell) in &cells {
                         if let Some(ci) = self.hover_img_pos(idx, cell, self.bleed(cell), p) {
                             self.cursor_img = Some(ci);
@@ -134,11 +139,8 @@ impl CimApp {
                         self.set_lens_at(idx, cell, self.bleed(cell), p);
                     }
                 }
-                for &(idx, cell) in &cells {
-                    self.draw_pane(ui, ctx, idx, cell);
-                }
-                self.draw_reorder_borders(ui, ctx, &cells);
-                self.finish_reorder(ctx, &cells);
+                self.draw_grid_panes(ui, ctx, &cells, drag);
+                self.finish_reorder(ctx, &cells, drag);
             }
             Mode::Ab => self.draw_ab(ui, ctx, area),
         }
@@ -353,23 +355,130 @@ impl CimApp {
         cells
     }
 
-    pub(super) fn finish_reorder(&mut self, ctx: &egui::Context, cells: &[(usize, Rect)]) {
-        let Some(src) = self.drag_src else { return };
-        if !ctx.input(|i| i.pointer.any_released()) {
-            return;
+    /// The grid's panes, each laid out (and interacting) in its own cell.
+    /// While one is held (`drag`: its slot, where it is drawn, the slot it
+    /// would land in) the pictures move as if it were dropped: the others glide
+    /// to the cells the drop would give them, the held one follows the pointer
+    /// over them, outlined, and the cell it lands in stays open. After the drop
+    /// they glide into place. Only the painted shapes move (see
+    /// `util::shift_shapes`), so each pane's `cell` — what its renders are sized
+    /// against — stays its real one.
+    fn draw_grid_panes(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        cells: &[(usize, Rect)],
+        drag: Option<(usize, Pos2, usize)>,
+    ) {
+        if let Some((_, _, to)) = drag {
+            let slot = cells[to].1;
+            ui.painter().rect_filled(slot, 0.0, PANE_BG);
+            ui.painter()
+                .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
+            ui.painter().rect_stroke(
+                slot.shrink(1.0),
+                0.0,
+                (2.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
         }
-        if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
-            if let Some(&(dst, _)) = cells.iter().find(|(_, r)| r.contains(pos)) {
-                if dst != src {
-                    self.panes.swap(src, dst);
-                    remap(&mut self.current, src, dst);
-                    remap(&mut self.control, src, dst);
-                    remap(&mut self.slot_a, src, dst);
-                    remap(&mut self.slot_b, src, dst);
-                }
+        let now = ctx.input(|i| i.time);
+        let glide = drag.is_some() || now < self.drag_settle;
+        let layer = ui.layer_id();
+        let mut lifted = None;
+        for (k, &(idx, cell)) in cells.iter().enumerate() {
+            let start = shapes_mark(ui);
+            self.draw_pane(ui, ctx, idx, cell);
+            let end = shapes_mark(ui);
+            let (target, time) = match drag {
+                Some((from, at, _)) if k == from => (at, 0.0),
+                Some((from, _, to)) => (cells[preview_slot(k, from, to)].1.min, GLIDE),
+                None => (cell.min, if glide { GLIDE } else { 0.0 }),
+            };
+            let at = glide_to(
+                ctx,
+                Id::unique(("pane_glide", self.panes[idx].id)),
+                target,
+                time,
+            );
+            let offset = at - cell.min;
+            if drag.is_some_and(|(from, ..)| from == k) {
+                lifted = Some((start, end, offset, cell));
+            } else {
+                shift_shapes(ctx, layer, start, end, offset, false);
             }
         }
+        if let Some((start, end, offset, cell)) = lifted {
+            shift_shapes(ctx, layer, start, end, offset, true);
+            ui.painter().rect_stroke(
+                cell.translate(offset).shrink(1.0),
+                0.0,
+                (2.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
+
+    /// The Ctrl-drag in progress over the grid `cells`: the held pane's slot,
+    /// where its picture goes (under the pointer, kept inside the grid) and the
+    /// slot it would land in (the cell nearest its middle).
+    fn pane_drag(
+        &self,
+        ctx: &egui::Context,
+        cells: &[(usize, Rect)],
+    ) -> Option<(usize, Pos2, usize)> {
+        let src = self.drag_src?;
+        let from = cells.iter().position(|&(i, _)| i == src)?;
+        let p = ctx.pointer_latest_pos()?;
+        let size = cells[from].1.size();
+        let bounds = cells.iter().fold(Rect::NOTHING, |r, &(_, c)| r.union(c));
+        let hi = (bounds.max - size).max(bounds.min);
+        let at = (p - self.drag_grab).clamp(bounds.min, hi);
+        let mid = at + size / 2.0;
+        let to = (0..cells.len()).min_by(|&a, &b| {
+            cells[a]
+                .1
+                .center()
+                .distance_sq(mid)
+                .total_cmp(&cells[b].1.center().distance_sq(mid))
+        })?;
+        Some((from, at, to))
+    }
+
+    /// Start a Ctrl-drag of pane `idx`, held where the pointer is in `cell`.
+    pub(super) fn start_pane_drag(&mut self, ctx: &egui::Context, idx: usize, cell: Rect) {
+        self.drag_src = Some(idx);
+        self.drag_grab = ctx
+            .pointer_interact_pos()
+            .map_or(Vec2::ZERO, |p| p - cell.min);
+    }
+
+    /// On release, move the held pane to the slot it was shown landing in
+    /// (`remove` then `insert`: the others shift, as the drag showed them).
+    pub(super) fn finish_reorder(
+        &mut self,
+        ctx: &egui::Context,
+        cells: &[(usize, Rect)],
+        drag: Option<(usize, Pos2, usize)>,
+    ) {
+        if self.drag_src.is_none() || !ctx.input(|i| i.pointer.any_released()) {
+            return;
+        }
+        if let Some((from, _, to)) = drag.filter(|&(from, _, to)| from != to) {
+            let (src, dst) = (cells[from].0, cells[to].0);
+            let p = self.panes.remove(src);
+            self.panes.insert(dst, p);
+            remap_move(&mut self.current, src, dst);
+            if let Some(p) = &mut self.pending_current {
+                remap_move(p, src, dst);
+            }
+            remap_move(&mut self.control, src, dst);
+            remap_move(&mut self.slot_a, src, dst);
+            remap_move(&mut self.slot_b, src, dst);
+        }
         self.drag_src = None;
+        self.drag_settle = ctx.input(|i| i.time) + GLIDE as f64;
     }
 
     /// Where a pane laid out in `cell` may paint: `cell`, with each side that
@@ -517,7 +626,7 @@ impl CimApp {
                     self.rotate_drag = Some((idx, pivot, ang, self.rotation_of(idx)));
                 }
             } else if ctrl {
-                self.drag_src = Some(idx);
+                self.start_pane_drag(ctx, idx, cell);
             }
         }
         if let Some((ridx, pivot, start_ang, start_rot)) = self.rotate_drag {
@@ -576,10 +685,6 @@ impl CimApp {
             // bar's own border (see `draw_footer`).
             self.draw_footer(ui, idx, footer_strip, bot_in == 0.0);
         }
-
-        // The ctrl-drag reorder border is drawn in a separate pass over all
-        // cells (`draw_reorder_borders`), after every pane, so it can't be
-        // painted over by a later-drawn neighbour.
     }
 
     /// Pane `idx`'s committed adaptive viewport region — its texture and the
@@ -633,38 +738,5 @@ impl CimApp {
         paint_rotated_about(painter, tex, rect, orient, pivot);
     }
 
-    /// Reorder feedback borders for the grid, drawn in one pass **after** every
-    /// pane so no later-drawn neighbour can cover an earlier pane's outline.
-    /// Inset inside the cell so the whole outline stays visible even with no gap
-    /// between cells — blue on the pane being moved, green on the pane it would
-    /// swap with.
-    pub(super) fn draw_reorder_borders(
-        &self,
-        ui: &egui::Ui,
-        ctx: &egui::Context,
-        cells: &[(usize, Rect)],
-    ) {
-        let Some(src) = self.drag_src else { return };
-        let bw = 2.0;
-        let ptr = ctx.input(|i| i.pointer.interact_pos());
-        for &(idx, cell) in cells {
-            let color = if idx == src {
-                Color32::from_rgb(120, 170, 240)
-            } else if ptr.is_some_and(|p| cell.contains(p)) {
-                Color32::from_rgb(120, 210, 120)
-            } else {
-                continue;
-            };
-            // Inset by a full stroke width so the outline sits clear of the cell
-            // edges (and the screen edge for the outermost panes).
-            let border = cell.shrink(bw);
-            ui.painter().rect_stroke(
-                border,
-                0.0,
-                Stroke::new(bw, color),
-                egui::StrokeKind::Middle,
-            );
-        }
-    }
     // ---- compute pane controls -------------------------------------------
 }

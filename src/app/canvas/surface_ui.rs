@@ -101,7 +101,7 @@ impl CimApp {
             }
         }
         if !over_chrome && ctrl && resp.drag_started_by(PointerButton::Primary) {
-            self.drag_src = Some(idx); // Ctrl-drag reorders, as on any pane
+            self.start_pane_drag(ctx, idx, cell); // Ctrl-drag reorders, as on any pane
         }
         let dragging = resp.dragged_by(PointerButton::Primary) && self.drag_src.is_none();
         if dragging {

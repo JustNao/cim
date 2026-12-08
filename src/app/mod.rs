@@ -1526,12 +1526,22 @@ pub struct CimApp {
     /// over a pane. `None` while the cursor is over no pane, or over a bar.
     lens_at: Option<(usize, Rect, Vec2)>,
     drag_src: Option<usize>,
+    /// Where the pointer held the dragged pane: its offset from the cell's
+    /// top-left, kept while the pane follows the pointer.
+    drag_grab: Vec2,
+    /// Until this time (`InputState::time`) the grid's panes glide into place
+    /// after a drop; otherwise they snap, so a resize never lags.
+    drag_settle: f64,
     /// Alt-drag rotation in progress: (pane idx, screen pivot = image centre,
     /// pointer angle at grab, pane rotation° at grab). Photoshop-style — the pane
     /// spins to follow the cursor around its centre.
     rotate_drag: Option<(usize, Pos2, f32, f32)>,
     /// Row being dragged to reorder in the ☰ Media manager (a pane vec index).
     manager_drag: Option<usize>,
+    /// The pointer's height below the dragged row's top.
+    manager_grab: f32,
+    /// Until this time the Media manager's rows glide into place after a drop.
+    manager_settle: f64,
     /// A pane title being renamed in place (double-click on the header title):
     /// the pane's id and the text being edited. Committed on Enter or when the
     /// field loses focus, dropped on Escape.
@@ -1805,8 +1815,12 @@ impl CimApp {
             lens: None,
             lens_at: None,
             drag_src: None,
+            drag_grab: Vec2::ZERO,
+            drag_settle: 0.0,
             rotate_drag: None,
             manager_drag: None,
+            manager_grab: 0.0,
+            manager_settle: 0.0,
             renaming: None,
             deferred: Vec::new(),
             pending_open: None,

@@ -1,6 +1,6 @@
-//! Small stateless helpers shared across the app modules: pane-vec index
-//! remapping for reorder, drag drop-target hit-testing, wheel/zoom input
-//! reading, and string ellipsizing.
+//! Small helpers shared across the app modules: pane-vec index remapping for
+//! reorder, the live drag-to-reorder pieces (preview order, glide, moving an
+//! item's painted shapes), wheel/zoom input reading, and string ellipsizing.
 
 use super::*;
 
@@ -63,15 +63,6 @@ impl ShowClosable for egui::Window<'_> {
     }
 }
 
-/// Update an index after `panes.swap(src, dst)`.
-pub(super) fn remap(v: &mut usize, src: usize, dst: usize) {
-    if *v == src {
-        *v = dst;
-    } else if *v == dst {
-        *v = src;
-    }
-}
-
 /// Update an index after moving the pane at `from` to index `to`
 /// (`remove(from)` then `insert(to)`) — the reorder used by the Media manager.
 pub(super) fn remap_move(v: &mut usize, from: usize, to: usize) {
@@ -84,20 +75,87 @@ pub(super) fn remap_move(v: &mut usize, from: usize, to: usize) {
     }
 }
 
-/// The Media-manager row (its pane vec index) that a drop at screen-`y` targets:
-/// the row directly under the cursor, else the nearest one (so drops in the gaps
-/// or past either end still resolve).
-pub(super) fn drop_target(rows: &[(usize, egui::Rangef)], y: f32) -> Option<usize> {
-    if let Some(&(idx, _)) = rows.iter().find(|(_, band)| band.contains(y)) {
-        return Some(idx);
+// ---- Live drag-to-reorder (the DAI lanes, the Media manager, the pane grid) ----
+//
+// While an item is held, everything is drawn as if it were already dropped:
+// the others slide to the slots the drop would give them, the held one follows
+// the pointer over them, and the slot it lands in stays open. Items are laid
+// out (and interact) where they really are; only their *painted shapes* move
+// (`shift_shapes`), so a pane keeps its real cell — what its renders are sized
+// against — however far its picture glides.
+
+/// Seconds an item takes to slide to a new place.
+pub(super) const GLIDE: f32 = 0.12;
+
+/// The slot item `k` takes when item `from` is moved to slot `to` — the order
+/// `remove(from)` then `insert(to)` makes, so the preview is the result.
+pub(super) fn preview_slot(k: usize, from: usize, to: usize) -> usize {
+    if k == from {
+        return to;
     }
-    rows.iter()
-        .min_by(|a, b| {
-            (a.1.center() - y)
-                .abs()
-                .total_cmp(&(b.1.center() - y).abs())
-        })
-        .map(|&(idx, _)| idx)
+    let s = if k > from { k - 1 } else { k };
+    if s >= to {
+        s + 1
+    } else {
+        s
+    }
+}
+
+/// Where to show something whose place is `target`: animated towards it over
+/// `time` seconds (0 snaps), per `id` — key it by what the item *is*, not its
+/// index, so the glide carries across the reorder.
+pub(super) fn glide_to(ctx: &egui::Context, id: Id, target: Pos2, time: f32) -> Pos2 {
+    Pos2::new(
+        ctx.animate_value_with_time(id.with("x"), target.x, time),
+        ctx.animate_value_with_time(id.with("y"), target.y, time),
+    )
+}
+
+/// The index the next shape painted on `ui`'s layer will get: bracket what an
+/// item paints with two of these to move it with [`shift_shapes`].
+pub(super) fn shapes_mark(ui: &egui::Ui) -> egui::layers::ShapeIdx {
+    ui.ctx().graphics(|g| {
+        g.get(ui.layer_id())
+            .map_or(egui::layers::ShapeIdx(0), |l| l.next_idx())
+    })
+}
+
+/// Move the shapes `start..end` of `layer` by `offset`. `lift` also takes them
+/// out of their place in the paint order and puts them last, so the item is
+/// drawn over everything painted after it (the one being dragged).
+pub(super) fn shift_shapes(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    start: egui::layers::ShapeIdx,
+    end: egui::layers::ShapeIdx,
+    offset: Vec2,
+    lift: bool,
+) {
+    if offset == Vec2::ZERO && !lift {
+        return;
+    }
+    let shift = egui::emath::TSTransform::from_translation(offset);
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        let (a, b) = (start.0, end.0.min(list.next_idx().0));
+        if a >= b {
+            return;
+        }
+        if lift {
+            let moved: Vec<_> = list.all_entries().skip(a).take(b - a).cloned().collect();
+            for i in a..b {
+                list.reset_shape(egui::layers::ShapeIdx(i));
+            }
+            let from = list.next_idx();
+            for c in moved {
+                list.add(c.clip_rect, c.shape);
+            }
+            let to = list.next_idx();
+            list.transform_range(from, to, shift);
+        } else {
+            list.transform_range(egui::layers::ShapeIdx(a), egui::layers::ShapeIdx(b), shift);
+        }
+    });
 }
 
 /// Zoom sensitivity per scroll unit; Shift doubles it.
@@ -211,6 +269,26 @@ pub(super) fn dock_beside(ctx: &egui::Context, panel: Rect, width: f32) -> Pos2 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drag_preview_is_the_order_the_drop_makes() {
+        for from in 0..5 {
+            for to in 0..5 {
+                let mut v: Vec<usize> = (0..5).collect();
+                let item = v.remove(from);
+                v.insert(to, item);
+                for k in 0..5 {
+                    assert_eq!(v[preview_slot(k, from, to)], k, "{from}->{to}");
+                }
+                // And the indices kept elsewhere follow the same move.
+                for k in 0..5 {
+                    let mut i = k;
+                    remap_move(&mut i, from, to);
+                    assert_eq!(i, preview_slot(k, from, to));
+                }
+            }
+        }
+    }
 
     #[test]
     fn with_parent_dirs_prefixes_the_last_folders() {

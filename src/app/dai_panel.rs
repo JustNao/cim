@@ -82,8 +82,6 @@ const LANE_HEAD: f32 = 16.0;
 /// height of the fold button at its middle.
 const DIVIDER_W: f32 = 12.0;
 const DIVIDER_BUTTON_H: f32 = 40.0;
-/// Seconds a lane takes to slide to a new slot.
-const LANE_GLIDE: f32 = 0.12;
 /// The graph's line, every lane alike: the lanes are told apart by place and
 /// name, and the media palette stays meaning "this pane".
 const LINE: Color32 = Color32::from_rgb(90, 160, 240);
@@ -316,12 +314,6 @@ impl CimApp {
                     self.dai_panel.series.push((*key, values));
                 }
             }
-            let hint = if lanes.len() > 1 {
-                t!("dai.plot_hint_lanes")
-            } else {
-                t!("dai.plot_hint")
-            };
-            ui.weak(hint);
             if lanes.len() < sel.len() {
                 ui.weak(t!("dai.text_in_table"));
             }
@@ -468,7 +460,7 @@ impl CimApp {
         if resp.drag_stopped() {
             if self.dai_panel.lane_drag.take().is_some() {
                 // The lanes glide from where the drag left them into place.
-                self.dai_panel.lane_settle = now + LANE_GLIDE as f64;
+                self.dai_panel.lane_settle = now + GLIDE as f64;
                 if let Some((from, _, to)) = drag.filter(|&(from, _, to)| to != from) {
                     out.reorder = Some((from, to));
                 }
@@ -516,8 +508,8 @@ impl CimApp {
             .map(|k| {
                 let (target, time) = match drag {
                     Some((from, top, _)) if k == from => (top, 0.0),
-                    Some((from, _, to)) => (slot_top(preview_slot(k, from, to)), LANE_GLIDE),
-                    None => (slot_top(k), if glide { LANE_GLIDE } else { 0.0 }),
+                    Some((from, _, to)) => (slot_top(preview_slot(k, from, to)), GLIDE),
+                    None => (slot_top(k), if glide { GLIDE } else { 0.0 }),
                 };
                 let id = egui::Id::unique(("dai_lane", names.get(k).copied().unwrap_or("")));
                 ui.ctx().animate_value_with_time(id, target, time)
@@ -974,20 +966,6 @@ fn draw_series(
             }
         }
         flush(&mut run);
-    }
-}
-
-/// The slot lane `k` takes when lane `from` is moved to slot `to` — the
-/// order [`move_column`] then makes, so the preview is the result.
-fn preview_slot(k: usize, from: usize, to: usize) -> usize {
-    if k == from {
-        return to;
-    }
-    let s = if k > from { k - 1 } else { k };
-    if s >= to {
-        s + 1
-    } else {
-        s
     }
 }
 
