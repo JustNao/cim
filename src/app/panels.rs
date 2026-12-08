@@ -631,7 +631,7 @@ impl CimApp {
         let mut open = self.show_viewcmd;
         self.drive_viewcmd_offsets();
         let cmd = self.view_command();
-        let mut dock = self.dock(PanelKind::ViewCmd, t!("viewcmd.title"));
+        let mut dock = self.dock(ctx, PanelKind::ViewCmd, t!("viewcmd.title"));
         egui::Window::new(t!("viewcmd.title"))
             .fade_in(false)
             .fade_out(false)
@@ -823,7 +823,7 @@ impl CimApp {
     pub(super) fn draw_debug(&mut self, ctx: &egui::Context) {
         use crate::debug::Stage;
         let mut open = self.show_debug;
-        let mut dock = self.dock(PanelKind::Debug, t!("debug.title"));
+        let mut dock = self.dock(ctx, PanelKind::Debug, t!("debug.title"));
         egui::Window::new(t!("debug.title"))
             .fade_in(false)
             .fade_out(false)
@@ -970,7 +970,7 @@ impl CimApp {
         let mut rows_bottom = 0.0;
         let mut do_move: Option<(usize, usize)> = None;
 
-        let mut dock = self.dock(PanelKind::Manager, t!("manager.title"));
+        let mut dock = self.dock(ctx, PanelKind::Manager, t!("manager.title"));
         egui::Window::new(t!("manager.title"))
             .fade_in(false)
             .fade_out(false)
@@ -1454,7 +1454,7 @@ impl CimApp {
 
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
-        let mut dock = self.dock(PanelKind::Settings, t!("settings.title"));
+        let mut dock = self.dock(ctx, PanelKind::Settings, t!("settings.title"));
         egui::Window::new(t!("settings.title"))
             .fade_in(false)
             .fade_out(false)

@@ -53,7 +53,7 @@ pub(super) fn load() -> Result<String, String> {
 impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        let mut dock = self.dock(PanelKind::Help, t!("help.title"));
+        let mut dock = self.dock(ctx, PanelKind::Help, t!("help.title"));
         egui::Window::new(t!("help.title"))
             .fade_in(false)
             .fade_out(false)

@@ -94,7 +94,7 @@ impl CimApp {
         let mut pick = None;
         let mut clear = false;
         let mut hover = None;
-        let mut dock = self.dock(PanelKind::Profile, t!("profile.title"));
+        let mut dock = self.dock(ctx, PanelKind::Profile, t!("profile.title"));
         egui::Window::new(t!("profile.title"))
             .fade_in(false)
             .fade_out(false)

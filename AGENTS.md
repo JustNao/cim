@@ -3763,15 +3763,27 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   puts `close_button` (where it has one) and `dock_toggle_button` at the right end of its
   header row.
 - **Panels in the view (`app/dock.rs`).** The move button takes a panel out of its window
-  into a cell of the view, after the panes' (`CimApp::docked`, in the order they were
-  moved): the grid lays out `shown panes + panels` slots (`layout_slots`; `grid_cells`
-  returns the panes' first ones), and Single / A/B take the first of `1 + panels` slots
-  (`main_area` / `single_area` — the export's Single/A/B layout and its `--canvas` use the
-  latter, so a replay sees the same pane area). Each panel is independent, the side panels
-  too. A docked panel draws on the background order (`show_docked`) so floating windows
-  stay over it: a header (title, move-out, close) for a window, then its content centred
-  in the rest of the cell by last frame's size (`centered`) inside a two-way `ScrollArea`.
-  A closed panel gives its cell back (`panel_open`) and takes it again when reopened. The
+  into a cell of the view (`CimApp::docked`: each panel with its place among the view's
+  items). The view's items are `Slot`s — the shown panes in a grid, else `Main` (the
+  Single / A/B view, or a grid's hint) — with the open docked panels inserted at their
+  places (`slot_order`), laid out as one grid (`layout_slots`); `grid_cells` returns the
+  panes' cells, `main_area` / `single_area` the single view's (the export's Single/A/B
+  layout and its `--canvas` use `single_area`, so a replay sees the same pane area). A
+  newly moved panel goes last. Each panel is independent, the side panels too.
+  **Dragging a panel** by its background — anywhere no widget is: its header, margins,
+  around the content (an interact sensed first, so widgets win; the title label is not
+  selectable) — moves it to another cell, like a pane's Ctrl-drag: `show_docked` leaves
+  the start in temp memory, `drive_panel_drag` (top of `draw_central`) takes it up and on
+  release moves the panel in the slot order (`remove` + `insert`; the open panels' places
+  become their new indices). While held it follows the pointer (`panel_drag_preview`, the
+  `pane_drag` maths over every slot) on the middle order, outlined; the panes glide to the
+  slots the drop would give them (`draw_grid_panes` takes per-pane targets), and so does
+  the single view's picture (`glide_main`), with their floating areas; the landing slot
+  stays open and tinted. A pane's Ctrl-drag still moves panes among the panes' cells only.
+  A docked panel draws on the background order (`show_docked`) so floating windows stay
+  over it: a header (title, move-out, close) for a window, then its content centred in the
+  rest of the cell by last frame's size (`centered`) inside a two-way `ScrollArea`. A
+  closed panel gives its cell back (`panel_open`) and takes it again when reopened. The
   docked set is per session, not persisted. Known gap: a Grid export's `--canvas` replay
   has no panels, so its cells (and the content they show) differ from the view's while
   panels are docked.

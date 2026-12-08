@@ -33,13 +33,41 @@ pub(super) enum PanelKind {
     Debug,
 }
 
+/// An item of the view's layout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Slot {
+    /// A shown pane of the grid.
+    Pane(usize),
+    /// The single view (Single, A/B), or a grid's hint when no pane shows.
+    Main,
+    Panel(PanelKind),
+}
+
+/// Where a panel in the view draws this frame (`CimApp::panel_place`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Placed {
+    pub rect: Rect,
+    /// The top-left of the cell it is shown in (`rect` before the bars'
+    /// insets): what a grab is measured from, as the layout's cells are.
+    pub origin: Pos2,
+    /// Being dragged: drawn over everything else.
+    pub held: bool,
+}
+
+/// The temp-memory key `show_docked` leaves a drag start under, for
+/// `CimApp::drive_panel_drag` to take up: the panel, and where in its cell it
+/// was grabbed.
+fn drag_start_id() -> Id {
+    Id::unique("panel_drag_start")
+}
+
 /// A floating window's place, read before it is drawn (`CimApp::dock`) and
 /// written back after (`CimApp::apply_dock`) — the window's content borrows the
 /// app in between.
 pub(super) struct Dock {
     kind: PanelKind,
-    /// The cell it is drawn in, when it is in the view.
-    cell: Option<Rect>,
+    /// Where it is drawn, when it is in the view.
+    cell: Option<Placed>,
     title: String,
     /// The move button was pressed.
     toggle: bool,
@@ -73,12 +101,15 @@ impl CimApp {
     }
 
     /// The panels in the view that are open, in their cells' order.
-    fn docked_open(&self) -> Vec<PanelKind> {
-        self.docked
+    fn docked_open(&self) -> Vec<(PanelKind, usize)> {
+        let mut v: Vec<_> = self
+            .docked
             .iter()
             .copied()
-            .filter(|&k| self.panel_open(k))
-            .collect()
+            .filter(|&(k, _)| self.panel_open(k))
+            .collect();
+        v.sort_by_key(|&(_, at)| at);
+        v
     }
 
     /// `n` cells tiling `area`: `max_columns` across, rows as needed, filled
@@ -107,22 +138,48 @@ impl CimApp {
             .collect()
     }
 
-    /// How many cells the view's own content takes before the panels': every
-    /// shown pane in the grid (one, for the hint, when none is), else one.
-    fn main_slots(&self, mode: Mode, shown: usize) -> usize {
-        match mode {
-            Mode::Grid => shown.max(1),
-            Mode::Single | Mode::Ab => 1,
+    /// The view's items in slot order: the shown panes `vis` (a grid) or the
+    /// single view (`None`, also a grid showing no pane), with the open panels
+    /// in the view inserted at their places.
+    fn slot_order(&self, vis: Option<&[usize]>) -> Vec<Slot> {
+        let mut order: Vec<Slot> = match vis {
+            Some(v) if !v.is_empty() => v.iter().map(|&i| Slot::Pane(i)).collect(),
+            _ => vec![Slot::Main],
+        };
+        for (k, at) in self.docked_open() {
+            order.insert(at.min(order.len()), Slot::Panel(k));
+        }
+        order
+    }
+
+    /// The view's items laid out in the layout area, as `slot_order`.
+    fn slots(&self, vis: Option<&[usize]>) -> Vec<(Slot, Rect)> {
+        let order = self.slot_order(vis);
+        let rects = self.layout_slots(order.len(), self.last_area);
+        order.into_iter().zip(rects).collect()
+    }
+
+    /// What the current mode lays out: the shown panes in a grid, else the
+    /// single view — with the panels in the view among them.
+    pub(super) fn view_slots(&self) -> Vec<(Slot, Rect)> {
+        match self.mode {
+            Mode::Grid => self.slots(Some(&self.visible_indices())),
+            Mode::Single | Mode::Ab => self.slots(None),
         }
     }
 
-    /// The grid's cells for the shown panes `vis`, in `area`, leaving the
-    /// slots after them to the panels in the view.
+    /// The grid's cells for the shown panes `vis`, in `area`, around the
+    /// cells of the panels in the view.
     pub(super) fn grid_cells(&self, vis: &[usize], area: Rect) -> Vec<(usize, Rect)> {
-        let n = self.main_slots(Mode::Grid, vis.len()) + self.docked_open().len();
-        vis.iter()
-            .copied()
-            .zip(self.layout_slots(n, area))
+        let order = self.slot_order(Some(vis));
+        let rects = self.layout_slots(order.len(), area);
+        order
+            .into_iter()
+            .zip(rects)
+            .filter_map(|(s, r)| match s {
+                Slot::Pane(i) => Some((i, r)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -137,58 +194,152 @@ impl CimApp {
     }
 
     /// The area a Single or A/B view takes: the whole area, or with panels
-    /// in the view the first cell, before theirs. (The export's, too, for
-    /// those layouts, whatever the view's own mode.)
+    /// in the view its own cell among theirs. (The export's, too, for those
+    /// layouts, whatever the view's own mode.)
     pub(super) fn single_area(&self) -> Rect {
-        let k = self.docked_open().len();
-        if k == 0 {
-            return self.last_area;
-        }
-        self.layout_slots(1 + k, self.last_area)[0]
-    }
-
-    /// The cell of each panel in the view, after the view's own.
-    pub(super) fn panel_cells(&self) -> Vec<(PanelKind, Rect)> {
-        let docked = self.docked_open();
-        if docked.is_empty() {
-            return Vec::new();
-        }
-        let shown = self.panes.iter().filter(|p| p.visible).count();
-        let main = self.main_slots(self.mode, shown);
-        let slots = self.layout_slots(main + docked.len(), self.last_area);
-        docked
+        self.slots(None)
             .into_iter()
-            .zip(slots.into_iter().skip(main))
-            .collect()
+            .find(|(s, _)| *s == Slot::Main)
+            .map_or(self.last_area, |(_, r)| r)
     }
 
-    /// The part of panel `kind`'s cell it draws in — clear of the global bars
-    /// covering the window's edges — when it is in the view.
+    /// Panel `kind`'s layout cell, when it is in the view and open.
+    #[cfg(test)]
     pub(super) fn panel_cell(&self, kind: PanelKind) -> Option<Rect> {
-        if !self.docked.contains(&kind) {
-            return None;
-        }
-        let cell = self.panel_cells().into_iter().find(|&(k, _)| k == kind)?.1;
-        let (top, bot) = self.chrome_insets(cell);
-        Some(Rect::from_min_max(
-            Pos2::new(cell.min.x, cell.min.y + top),
-            Pos2::new(cell.max.x, cell.max.y - bot),
-        ))
+        self.view_slots()
+            .into_iter()
+            .find(|(s, _)| *s == Slot::Panel(kind))
+            .map(|(_, r)| r)
     }
 
-    /// Move panel `kind` into the view, or out of it back to its window.
-    pub(super) fn toggle_dock(&mut self, kind: PanelKind) {
-        if let Some(i) = self.docked.iter().position(|&k| k == kind) {
-            self.docked.remove(i);
-        } else {
-            self.docked.push(kind);
+    /// Where panel `kind` draws this frame, when it is in the view: its
+    /// cell, or where a drag shows it — under the pointer while held, gliding
+    /// to the cell the drop would give it while another item is held, and
+    /// after a drop — less the strips the global bars cover at the window's
+    /// edges (by its real cell's place).
+    pub(super) fn panel_place(
+        &self,
+        ctx: &egui::Context,
+    ) -> impl Fn(PanelKind) -> Option<Placed> + '_ {
+        let slots = self.view_slots();
+        let drag = self.panel_drag_preview(ctx, &slots);
+        let now = ctx.input(|i| i.time);
+        let settling = now < self.drag_settle;
+        let ctx = ctx.clone();
+        move |kind| {
+            let k = slots.iter().position(|(s, _)| *s == Slot::Panel(kind))?;
+            let cell = slots[k].1;
+            let held = drag.is_some_and(|(from, ..)| from == k);
+            let (target, time) = match drag {
+                Some((from, at, _)) if k == from => (at, 0.0),
+                Some((from, _, to)) => (slots[preview_slot(k, from, to)].1.min, GLIDE),
+                None => (cell.min, if settling { GLIDE } else { 0.0 }),
+            };
+            let at = glide_to(&ctx, Id::unique(("panel_glide", kind)), target, time);
+            let (top, bot) = self.chrome_insets(cell);
+            let shown = Rect::from_min_size(at, cell.size());
+            Some(Placed {
+                origin: at,
+                rect: Rect::from_min_max(
+                    Pos2::new(shown.min.x, shown.min.y + top),
+                    Pos2::new(shown.max.x, shown.max.y - bot),
+                ),
+                held,
+            })
         }
+    }
+
+    /// Where panel `kind` draws this frame (`panel_place`).
+    pub(super) fn panel_placed(&self, ctx: &egui::Context, kind: PanelKind) -> Option<Placed> {
+        self.panel_place(ctx)(kind)
+    }
+
+    /// The panel drag in progress over the view's `slots`: the held panel's
+    /// slot, where its picture goes (under the pointer, kept inside the view)
+    /// and the slot it would land in (the cell nearest its middle) — the pane
+    /// grid's `pane_drag`, for a panel.
+    pub(super) fn panel_drag_preview(
+        &self,
+        ctx: &egui::Context,
+        slots: &[(Slot, Rect)],
+    ) -> Option<(usize, Pos2, usize)> {
+        let (kind, grab) = self.panel_drag?;
+        let from = slots.iter().position(|(s, _)| *s == Slot::Panel(kind))?;
+        let p = ctx.pointer_latest_pos()?;
+        let size = slots[from].1.size();
+        let bounds = slots.iter().fold(Rect::NOTHING, |r, &(_, c)| r.union(c));
+        let hi = (bounds.max - size).max(bounds.min);
+        let at = (p - grab).clamp(bounds.min, hi);
+        let mid = at + size / 2.0;
+        let to = (0..slots.len()).min_by(|&a, &b| {
+            slots[a]
+                .1
+                .center()
+                .distance_sq(mid)
+                .total_cmp(&slots[b].1.center().distance_sq(mid))
+        })?;
+        Some((from, at, to))
+    }
+
+    /// Take up a panel drag `show_docked` started last frame, and on release
+    /// move the held panel to the slot it was shown landing in (`remove` then
+    /// `insert`, the others shift); then everything glides into place. Run at
+    /// the top of the view's layout, so the frame lays out the result.
+    pub(super) fn drive_panel_drag(&mut self, ctx: &egui::Context) {
+        let start = ctx.data_mut(|d| {
+            let s = d.get_temp::<(PanelKind, Vec2)>(drag_start_id());
+            d.remove::<(PanelKind, Vec2)>(drag_start_id());
+            s
+        });
+        if let Some(start) = start {
+            if self.docked.iter().any(|&(k, _)| k == start.0) && self.drag_src.is_none() {
+                self.panel_drag = Some(start);
+            }
+        }
+        if self.panel_drag.is_none() || !ctx.input(|i| i.pointer.any_released()) {
+            return;
+        }
+        let slots = self.view_slots();
+        if let Some((from, _, to)) = self.panel_drag_preview(ctx, &slots) {
+            let mut order: Vec<Slot> = slots.into_iter().map(|(s, _)| s).collect();
+            let held = order.remove(from);
+            order.insert(to, held);
+            // Every open panel's place is its index in the new order, which is
+            // exactly where `slot_order` inserts it back.
+            for (at, s) in order.iter().enumerate() {
+                if let Slot::Panel(k) = s {
+                    if let Some(d) = self.docked.iter_mut().find(|(d, _)| d == k) {
+                        d.1 = at;
+                    }
+                }
+            }
+        }
+        self.panel_drag = None;
+        self.drag_settle = ctx.input(|i| i.time) + GLIDE as f64;
+    }
+
+    /// Move panel `kind` into the view (after everything else), or out of it
+    /// back to its window.
+    pub(super) fn toggle_dock(&mut self, kind: PanelKind) {
+        if let Some(i) = self.docked.iter().position(|&(k, _)| k == kind) {
+            self.docked.remove(i);
+            if self.panel_drag.is_some_and(|(k, _)| k == kind) {
+                self.panel_drag = None;
+            }
+        } else {
+            self.docked.push((kind, usize::MAX));
+        }
+    }
+
+    /// Whether panel `kind` is in the view (open or not).
+    pub(super) fn is_docked(&self, kind: PanelKind) -> bool {
+        self.docked.iter().any(|&(k, _)| k == kind)
     }
 
     /// A side panel's move button, for its own header (laid out right to
     /// left, after its close button): into the view, or back out.
     pub(super) fn dock_toggle_button(&mut self, ui: &mut egui::Ui, kind: PanelKind) {
-        let docked = self.docked.contains(&kind);
+        let docked = self.is_docked(kind);
         let hover = if docked {
             t!("window.undock")
         } else {
@@ -203,10 +354,15 @@ impl CimApp {
     }
 
     /// Window `kind`'s place this frame, titled `title` when in the view.
-    pub(super) fn dock(&self, kind: PanelKind, title: impl Into<String>) -> Dock {
+    pub(super) fn dock(
+        &self,
+        ctx: &egui::Context,
+        kind: PanelKind,
+        title: impl Into<String>,
+    ) -> Dock {
         Dock {
             kind,
-            cell: self.panel_cell(kind),
+            cell: self.panel_placed(ctx, kind),
             title: title.into(),
             toggle: false,
         }
@@ -317,14 +473,21 @@ pub(super) struct Header<'a> {
 pub(super) fn show_docked<R>(
     ctx: &egui::Context,
     kind: PanelKind,
-    cell: Rect,
+    placed: Placed,
     header: Option<&mut Header<'_>>,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let id = Id::unique(("docked_panel", kind));
+    let cell = placed.rect;
+    // Held, it is drawn over everything (the panes it passes, other panels).
+    let order = if placed.held {
+        egui::Order::Middle
+    } else {
+        egui::Order::Background
+    };
     egui::Area::new(id)
         .fade_in(false)
-        .order(egui::Order::Background)
+        .order(order)
         .fixed_pos(cell.min)
         .movable(false)
         .constrain(false)
@@ -332,6 +495,19 @@ pub(super) fn show_docked<R>(
             ui.set_clip_rect(cell);
             ui.set_min_size(cell.size());
             ui.set_max_size(cell.size());
+            // Dragging the panel by its background (wherever no widget is: the
+            // header, the margins, around the content) moves it to another
+            // cell — sensed first, so every widget over it wins.
+            let grab = ui.interact(cell, id.with("drag"), Sense::drag());
+            if grab.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(p) = grab.interact_pointer_pos() {
+                    let start = (kind, p - placed.origin);
+                    ctx.data_mut(|d| d.insert_temp(drag_start_id(), start));
+                }
+            }
+            if placed.held || grab.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
             let painter = ui.painter();
             painter.rect_filled(cell, 0.0, PANE_BG);
             let mut body = cell;
@@ -357,14 +533,31 @@ pub(super) fn show_docked<R>(
                 }
                 hui.add_space(6.0);
                 hui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(h.title).strong()).truncate());
+                    // Not selectable: a drag on the title moves the panel.
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(h.title).strong())
+                            .truncate()
+                            .selectable(false),
+                    );
                 });
                 body.min.y = strip.max.y;
+                if !placed.held
+                    && grab.hovered()
+                    && ctx.pointer_hover_pos().is_some_and(|p| strip.contains(p))
+                {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                }
             }
+            // Held, outlined like a held pane.
+            let (width, color) = if placed.held {
+                (2.0, ACCENT)
+            } else {
+                (1.0, CHROME_BORDER)
+            };
             ui.painter().rect_stroke(
                 cell,
                 0.0,
-                Stroke::new(1.0_f32, CHROME_BORDER),
+                Stroke::new(width, color),
                 egui::StrokeKind::Inside,
             );
             let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));

@@ -326,7 +326,7 @@ impl CimApp {
         let mut pick = None;
         let mut seek = None;
         let mut metric = self.measure.metric;
-        let mut dock = self.dock(PanelKind::Measure, t!("measure.title"));
+        let mut dock = self.dock(ctx, PanelKind::Measure, t!("measure.title"));
         egui::Window::new(t!("measure.title"))
             .fade_in(false)
             .fade_out(false)

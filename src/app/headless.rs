@@ -111,7 +111,18 @@ impl Screen {
     /// context has its fonts — the export's labels are rasterized from them).
     /// The pass's output (shapes, texture uploads) has nowhere to go: dropped.
     fn pass(&self, app: &mut CimApp, then: impl FnOnce(&mut CimApp, &egui::Context)) {
+        self.pass_with(app, Vec::new(), then);
+    }
+
+    /// [`Screen::pass`], with input `events` (pointer moves, presses…).
+    fn pass_with(
+        &self,
+        app: &mut CimApp,
+        events: Vec<egui::Event>,
+        then: impl FnOnce(&mut CimApp, &egui::Context),
+    ) {
         let mut raw = egui::RawInput {
+            events,
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
                 self.inner.get().map_or(self.size, |r| r.size()),
@@ -1742,17 +1753,53 @@ mod tests {
         assert!((cell.min.x - thirds[1].1.max.x).abs() < 1.0);
         let shown = rects.last().unwrap().expect("drawn in its cell");
         assert!(
-            (shown.min - cell.min).length() < 1.0,
+            (shown.min.x - cell.min.x).abs() < 1.0 && shown.min.y >= cell.min.y,
             "{shown:?} at {cell:?}"
         );
         assert_eq!(rects[rects.len() - 2], rects[rects.len() - 1], "settled");
         // The panes' own cells really shrank.
         assert!((app.panes[1].cell.width() - area.width() / 3.0).abs() < 1.0);
 
+        // Dragged by its header onto the first pane's cell: it takes that
+        // slot and the panes shift right, as a pane's drag would.
+        let grab = Pos2::new(shown.center().x, shown.min.y + 10.0);
+        let target = thirds[0].1.center() + Vec2::new(0.0, 10.0 - cell.height() / 2.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: grab,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        screen.pass_with(
+            &mut app,
+            vec![egui::Event::PointerMoved(grab), press(true)],
+            |_, _| {},
+        );
+        for k in 1..=4 {
+            let p = grab + (target - grab) * (k as f32 / 4.0);
+            screen.pass_with(&mut app, vec![egui::Event::PointerMoved(p)], |_, _| {});
+        }
+        assert!(app.panel_drag.is_some(), "the drag was taken up");
+        let release = egui::Event::PointerButton {
+            pos: target,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        screen.pass_with(&mut app, vec![release], |_, _| {});
+        screen.pass(&mut app, |_, _| {});
+        assert!(app.panel_drag.is_none());
+        let moved = app.panel_cell(PanelKind::Help).unwrap();
+        assert!((moved.min.x - area.min.x).abs() < 1.0, "{moved:?}");
+        let shifted = app.grid_cells(&[0, 1], area);
+        assert!((shifted[0].1.min.x - thirds[1].1.min.x).abs() < 1.0);
+
         // Single: the view and the panel share the area.
         app.mode = Mode::Single;
         screen.pass(&mut app, |_, _| {});
         assert!((app.panes[app.current].cell.width() - area.width() / 2.0).abs() < 1.0);
+        // ...in the order the drag left: the panel first.
+        assert!(app.single_area().min.x > area.center().x - 1.0);
         assert!((app.single_area().width() - area.width() / 2.0).abs() < 1.0);
 
         // Closed, it gives the cell back; reopened, it takes it again.

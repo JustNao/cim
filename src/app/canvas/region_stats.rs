@@ -391,7 +391,7 @@ impl CimApp {
         let mut pick = None;
         // Resizable both ways: the width goes to the names (ellipsized to fit)
         // and the plot, extra height to the plot.
-        let mut dock = self.dock(PanelKind::Zone, t!("zone.title"));
+        let mut dock = self.dock(ctx, PanelKind::Zone, t!("zone.title"));
         egui::Window::new(t!("zone.title"))
             .fade_in(false)
             .fade_out(false)

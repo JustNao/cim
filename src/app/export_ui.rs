@@ -1526,7 +1526,7 @@ impl CimApp {
     /// when there's no room on the right), top-aligned with it, and framed with
     /// no margin so the image runs to its edges.
     fn draw_export_preview_window(&mut self, ctx: &egui::Context, panel: Rect) {
-        if let Some(cell) = self.panel_cell(PanelKind::ExportPreview) {
+        if let Some(cell) = self.panel_placed(ctx, PanelKind::ExportPreview) {
             show_docked(ctx, PanelKind::ExportPreview, cell, None, |ui| {
                 ui.set_width(PREVIEW_W);
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -1725,7 +1725,7 @@ impl CimApp {
         let (start, end) = self.export_frames();
         let total = end - start + 1;
 
-        let mut dock = self.dock(PanelKind::Export, t!("export.title"));
+        let mut dock = self.dock(ctx, PanelKind::Export, t!("export.title"));
         let shown = egui::Window::new(t!("export.title"))
             .fade_in(false)
             .fade_out(false)

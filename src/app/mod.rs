@@ -26,7 +26,7 @@ mod watch;
 use util::*;
 mod decode;
 mod dock;
-use dock::{show_docked, PanelKind, ShowPanel};
+use dock::{show_docked, PanelKind, ShowPanel, Slot};
 mod export_ui;
 pub mod headless;
 mod help;
@@ -1402,8 +1402,12 @@ pub struct CimApp {
     viewcmd: ViewCmdOpts,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
-    /// The panels moved into the view, in their cells' order (`dock`).
-    docked: Vec<PanelKind>,
+    /// The panels moved into the view, each with its place among the
+    /// view's items (`dock::slot_order`).
+    docked: Vec<(PanelKind, usize)>,
+    /// The panel in the view being dragged to another cell, and where in its
+    /// cell it was grabbed (`dock::drive_panel_drag`).
+    panel_drag: Option<(PanelKind, Vec2)>,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
     /// The loaded help document (`Ok` text, or the error explaining where it was
@@ -1781,6 +1785,7 @@ impl CimApp {
             viewcmd: ViewCmdOpts::default(),
             show_help: false,
             docked: Vec::new(),
+            panel_drag: None,
             dai_panel: Default::default(),
             help_doc: None,
             rebinding: None,

@@ -64,9 +64,15 @@ impl CimApp {
             self.bleed = Some((area, window));
         }
         self.last_area = area;
+        // A panel in the view picked up or dropped: lay this frame out with it.
+        self.drive_panel_drag(ctx);
         // With panels in the view, a Single or A/B view (or a grid's hint)
-        // takes the first cell; the panels take the next (`dock`).
+        // takes its own cell among theirs (`dock`).
         let area = self.main_area();
+        // A panel being dragged across the view: the view's items, the held
+        // panel's slot, where it is drawn and the slot it would land in.
+        let slots = self.view_slots();
+        let panel_drag = self.panel_drag_preview(ctx, &slots);
         // Recomputed below from whichever pane the cursor is over; the panes then
         // replicate it (red dot + per-pane pixel value).
         self.cursor_img = None;
@@ -86,7 +92,11 @@ impl CimApp {
             return;
         }
 
-        let hover = ctx.input(|i| i.pointer.hover_pos());
+        // No pane reads the cursor while a panel is held: the pictures are not
+        // where their cells are.
+        let hover = ctx
+            .input(|i| i.pointer.hover_pos())
+            .filter(|_| panel_drag.is_none());
         // Place the views waiting for it (first draw at x1, or a Fit) now that
         // every displayed pane's cell is known.
         let shown: Vec<(usize, Rect, bool)> = match self.mode {
@@ -114,7 +124,9 @@ impl CimApp {
                 if let Some(p) = hover {
                     self.set_lens_at(idx, area, self.bleed(area), p);
                 }
+                let start = shapes_mark(ui);
                 self.draw_pane(ui, ctx, idx, area);
+                self.glide_main(ui, ctx, &slots, panel_drag, start, &[idx]);
             }
             Mode::Grid => {
                 let vis = self.visible_indices();
@@ -147,10 +159,42 @@ impl CimApp {
                         self.set_lens_at(idx, cell, self.bleed(cell), p);
                     }
                 }
-                self.draw_grid_panes(ui, ctx, &cells, drag);
+                // Where each pane's picture goes: under the pointer while held,
+                // else to the cell the drop would give it (a pane's drop, or a
+                // panel's among every item), gliding; after a drop, gliding
+                // into place.
+                let now = ctx.input(|i| i.time);
+                let settle = if now < self.drag_settle { GLIDE } else { 0.0 };
+                let moves: Vec<(Pos2, f32)> = cells
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(idx, cell))| match (drag, panel_drag) {
+                        (Some((from, at, _)), _) if k == from => (at, 0.0),
+                        (Some((from, _, to)), _) => (cells[preview_slot(k, from, to)].1.min, GLIDE),
+                        (None, Some((from, _, to))) => {
+                            let i = slots
+                                .iter()
+                                .position(|(s, _)| *s == Slot::Pane(idx))
+                                .unwrap_or(from);
+                            (slots[preview_slot(i, from, to)].1.min, GLIDE)
+                        }
+                        (None, None) => (cell.min, settle),
+                    })
+                    .collect();
+                let open = drag
+                    .map(|(_, _, to)| cells[to].1)
+                    .or(panel_drag.map(|(_, _, to)| slots[to].1));
+                let held = drag.map(|(from, ..)| from);
+                self.draw_grid_panes(ui, ctx, &cells, &moves, held, open);
                 self.finish_reorder(ctx, &cells, drag);
             }
-            Mode::Ab => self.draw_ab(ui, ctx, area),
+            Mode::Ab => {
+                let start = shapes_mark(ui);
+                self.draw_ab(ui, ctx, area);
+                let n = self.panes.len();
+                let sides = [self.slot_a.min(n - 1), self.slot_b.min(n - 1)];
+                self.glide_main(ui, ctx, &slots, panel_drag, start, &sides);
+            }
         }
 
         self.region_overlay(ui, ctx, area);
@@ -348,33 +392,20 @@ impl CimApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         cells: &[(usize, Rect)],
-        drag: Option<(usize, Pos2, usize)>,
+        moves: &[(Pos2, f32)],
+        held: Option<usize>,
+        open: Option<Rect>,
     ) {
-        if let Some((_, _, to)) = drag {
-            let slot = cells[to].1;
-            ui.painter().rect_filled(slot, 0.0, PANE_BG);
-            ui.painter()
-                .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
-            ui.painter().rect_stroke(
-                slot.shrink(1.0),
-                0.0,
-                (2.0, ACCENT),
-                egui::StrokeKind::Inside,
-            );
+        if let Some(slot) = open {
+            paint_open_slot(ui, slot);
         }
-        let now = ctx.input(|i| i.time);
-        let glide = drag.is_some() || now < self.drag_settle;
         let layer = ui.layer_id();
         let mut lifted = None;
         for (k, &(idx, cell)) in cells.iter().enumerate() {
             let start = shapes_mark(ui);
             self.draw_pane(ui, ctx, idx, cell);
             let end = shapes_mark(ui);
-            let (target, time) = match drag {
-                Some((from, at, _)) if k == from => (at, 0.0),
-                Some((from, _, to)) => (cells[preview_slot(k, from, to)].1.min, GLIDE),
-                None => (cell.min, if glide { GLIDE } else { 0.0 }),
-            };
+            let (target, time) = moves[k];
             let at = glide_to(
                 ctx,
                 Id::unique(("pane_glide", self.panes[idx].id)),
@@ -382,9 +413,9 @@ impl CimApp {
                 time,
             );
             let offset = at - cell.min;
-            let held = drag.is_some_and(|(from, ..)| from == k);
-            self.shift_pane_areas(ctx, idx, offset, held);
-            if held {
+            let is_held = held == Some(k);
+            self.shift_pane_areas(ctx, idx, offset, is_held);
+            if is_held {
                 lifted = Some((start, end, offset, cell));
             } else {
                 shift_shapes(ctx, layer, start, end, offset, false);
@@ -399,6 +430,43 @@ impl CimApp {
                 egui::StrokeKind::Inside,
             );
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
+
+    /// The single view's picture (pane `panes` — A/B has two — painted from
+    /// shape `start` on), moved out of the way of a panel dragged across the
+    /// view: gliding to the cell the drop would give it, and into place after
+    /// the drop. Its input stays where its cell really is, as a pane's does.
+    pub(super) fn glide_main(
+        &self,
+        ui: &egui::Ui,
+        ctx: &egui::Context,
+        slots: &[(Slot, Rect)],
+        panel_drag: Option<(usize, Pos2, usize)>,
+        start: egui::layers::ShapeIdx,
+        panes: &[usize],
+    ) {
+        let Some(k) = slots.iter().position(|(s, _)| *s == Slot::Main) else {
+            return;
+        };
+        let cell = slots[k].1;
+        let (target, time) = match panel_drag {
+            Some((from, _, to)) => {
+                paint_open_slot_under(ui, start, slots[to].1);
+                (slots[preview_slot(k, from, to)].1.min, GLIDE)
+            }
+            None if ctx.input(|i| i.time) < self.drag_settle => (cell.min, GLIDE),
+            None => (cell.min, 0.0),
+        };
+        let at = glide_to(ctx, Id::unique("main_glide"), target, time);
+        let offset = at - cell.min;
+        if offset == Vec2::ZERO {
+            return;
+        }
+        let end = shapes_mark(ui);
+        shift_shapes(ctx, ui.layer_id(), start, end, offset, false);
+        for &idx in panes {
+            self.shift_pane_areas(ctx, idx, offset, false);
         }
     }
 
@@ -740,4 +808,26 @@ impl CimApp {
     }
 
     // ---- compute pane controls -------------------------------------------
+}
+
+/// The slot a held item would land in: left open, tinted and outlined.
+fn paint_open_slot(ui: &egui::Ui, slot: Rect) {
+    ui.painter().rect_filled(slot, 0.0, PANE_BG);
+    ui.painter()
+        .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
+    ui.painter().rect_stroke(
+        slot.shrink(1.0),
+        0.0,
+        (2.0, ACCENT),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// [`paint_open_slot`] under what was painted from shape `start` on: the
+/// picture that glides away from the slot stays over it.
+fn paint_open_slot_under(ui: &egui::Ui, start: egui::layers::ShapeIdx, slot: Rect) {
+    let end = shapes_mark(ui);
+    paint_open_slot(ui, slot);
+    // Lift the picture back over the slot just painted.
+    shift_shapes(ui.ctx(), ui.layer_id(), start, end, Vec2::ZERO, true);
 }

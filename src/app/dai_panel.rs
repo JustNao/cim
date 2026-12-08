@@ -108,7 +108,7 @@ impl CimApp {
             Some(i) => t!("dai.title", name = self.pane_name(i)).into_owned(),
             None => t!("toolbar.dai").into_owned(),
         };
-        let mut dock = self.dock(PanelKind::Dai, title.clone());
+        let mut dock = self.dock(ctx, PanelKind::Dai, title.clone());
         egui::Window::new(title)
             .fade_in(false)
             .fade_out(false)

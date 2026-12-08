@@ -25,7 +25,7 @@ impl CimApp {
         // No pane to configure — still show the window (with a hint) so the
         // toolbar toggle has a visible effect.
         if self.panes.is_empty() {
-            let mut dock = self.dock(PanelKind::Transform, t!("transform.title"));
+            let mut dock = self.dock(ctx, PanelKind::Transform, t!("transform.title"));
             egui::Window::new(t!("transform.title"))
                 .fade_in(false)
                 .fade_out(false)
@@ -114,7 +114,7 @@ impl CimApp {
         let mut vis_sync_changed = false;
         let mut geo_sync_changed = false;
 
-        let mut dock = self.dock(PanelKind::Transform, t!("transform.title"));
+        let mut dock = self.dock(ctx, PanelKind::Transform, t!("transform.title"));
         let shown = egui::Window::new(t!("transform.title"))
             .fade_in(false)
             .fade_out(false)

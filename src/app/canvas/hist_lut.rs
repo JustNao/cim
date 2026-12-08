@@ -328,7 +328,7 @@ impl CimApp {
     /// The LUT editor, docked beside `anchor` (the Transformations panel, or
     /// the operator-parameters panel already docked to it), for pane `idx`.
     pub(crate) fn draw_lut_editor_window(&mut self, ctx: &egui::Context, anchor: Rect, idx: usize) {
-        if let Some(cell) = self.panel_cell(PanelKind::LutEditor) {
+        if let Some(cell) = self.panel_placed(ctx, PanelKind::LutEditor) {
             show_docked(ctx, PanelKind::LutEditor, cell, None, |ui| {
                 ui.set_width(EDITOR_W);
                 self.draw_lut_editor(ui, idx);

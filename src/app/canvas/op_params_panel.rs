@@ -275,7 +275,7 @@ impl CimApp {
         let op = self.panel_op(idx)?;
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
-        if let Some(cell) = self.panel_cell(PanelKind::OpParams) {
+        if let Some(cell) = self.panel_placed(ctx, PanelKind::OpParams) {
             show_docked(ctx, PanelKind::OpParams, cell, None, |ui| {
                 ui.set_width(width);
                 self.draw_op_params(ui, idx, op, &schema);
