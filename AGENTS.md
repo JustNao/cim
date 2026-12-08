@@ -2705,7 +2705,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   stay readable, all on one frame axis with one playhead, one hover line, and a
   `#frame value` readout per lane (the hovered frame, else the playhead's). Lanes are
   at least `LANE_MIN_H` tall; more scroll by the scrollbar only (the wheel zooms). A
-  lane's ⠿ grip drags it onto another (`move_column`: it takes that lane's place, in
+  lane's gutter (the strip left of its plot, under its y labels, with a ⠿ grip at its
+  left edge) drags it onto another (`move_column`: it takes that lane's place, in
   `columns`, so the table follows). The drag is live: the held lane follows the pointer,
   drawn last with an accent outline, the others slide (`LANE_GLIDE`, egui's
   `animate_value_with_time` keyed by column name) to the slots the drop would give them

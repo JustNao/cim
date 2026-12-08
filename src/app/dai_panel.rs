@@ -8,8 +8,8 @@
 //! same columns on screen, which is the usual way to compare two acquisitions.
 //! Several columns can be selected (Ctrl + click): the table shows them side by
 //! side, the graph stacks a lane per numeric column — each on its own y range,
-//! all on one frame axis with one playhead, reordered by dragging a lane's ⠿
-//! grip. A button on the divider folds the column list away. **Follow** keeps the view on the
+//! all on one frame axis with one playhead, reordered by dragging a lane by
+//! its left margin (⠿). A button on the divider folds the column list away. **Follow** keeps the view on the
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
@@ -76,7 +76,7 @@ const LANE_MIN_H: f32 = 70.0;
 const LANE_GAP: f32 = 2.0;
 /// Under the last lane, the frame axis labels.
 const AXIS_H: f32 = 18.0;
-/// Above a lane's data, the strip its name (and grip) and readout sit in.
+/// Above a lane's data, the strip its name and readout sit in.
 const LANE_HEAD: f32 = 16.0;
 /// The divider between the column list and the view: its width, and the
 /// height of the fold button at its middle.
@@ -390,15 +390,21 @@ impl CimApp {
         let (mut lo, mut hi) = self.dai_panel.x_range.unwrap_or(full);
         let px_per = |lo: f64, hi: f64| (right - left) as f64 / (hi - lo);
         let x_at = |sx: f32, lo: f64, hi: f64| lo + (sx - left) as f64 / px_per(lo, hi);
-        let grip_in =
-            |r: Rect| Rect::from_min_size(Pos2::new(left, r.top()), Vec2::new(14.0, LANE_HEAD));
+        // A lane's handle: the whole gutter left of its plot, under its y labels.
+        let grip_in = |r: Rect| {
+            Rect::from_min_max(
+                Pos2::new(rect.left(), r.top()),
+                Pos2::new(left - 1.0, r.bottom()),
+            )
+        };
         let on_grip = |p: Pos2| n > 1 && (0..n).any(|s| grip_in(slot_rect(s)).contains(p));
 
         // ---- Interaction: wheel zoom, drag pan, right / Shift drag select,
         // a grip drag reorders the lanes ----
         let shift = ui.input(|i| i.modifiers.shift);
         let now = ui.input(|i| i.time);
-        let hover = resp.hover_pos().filter(|p| (left..=right).contains(&p.x));
+        let raw_hover = resp.hover_pos();
+        let hover = raw_hover.filter(|p| (left..=right).contains(&p.x));
         if let Some(p) = hover {
             let d = ui.input(|i| {
                 let s = raw_scroll(i);
@@ -569,6 +575,23 @@ impl CimApp {
             let lane = lane_rect(k);
             let plot = plot_in(lane);
             painter.rect_filled(lane, 0.0, Color32::from_gray(16));
+            // The gutter is the lane's handle: lit under the pointer, with its
+            // grip at the left edge.
+            if n > 1 {
+                let g = grip_in(lane);
+                let hot =
+                    lifted || (dragging.is_none() && raw_hover.is_some_and(|p| g.contains(p)));
+                if hot {
+                    painter.rect_filled(g, 0.0, Color32::from_gray(30));
+                }
+                painter.text(
+                    Pos2::new(g.left() + 4.0, g.center().y),
+                    Align2::LEFT_CENTER,
+                    "⠿",
+                    FontId::proportional(12.0),
+                    if hot { TEXT_BUTTON_HOVER } else { axis },
+                );
+            }
             for &x in &xs {
                 painter.line_segment(
                     [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
@@ -614,23 +637,10 @@ impl CimApp {
             if v.is_finite() && hover.is_some() && !selecting && dragging.is_none() {
                 painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
             }
-            // The head strip: grip and name at the left, the readout at the right.
+            // The head strip: the name at the left, the readout at the right.
             let head_y = lane.top() + LANE_HEAD / 2.0;
-            let mut name_x = plot.left() + 2.0;
-            if n > 1 {
-                let g = grip_in(lane);
-                let hot = lifted || (dragging.is_none() && hover.is_some_and(|p| g.contains(p)));
-                painter.text(
-                    g.left_center() + Vec2::new(2.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    "⠿",
-                    FontId::proportional(12.0),
-                    if hot { TEXT_BUTTON_HOVER } else { axis },
-                );
-                name_x = g.right() + 2.0;
-            }
             painter.text(
-                Pos2::new(name_x, head_y),
+                Pos2::new(plot.left() + 2.0, head_y),
                 Align2::LEFT_CENTER,
                 names[k],
                 FontId::proportional(11.0),
@@ -681,17 +691,15 @@ impl CimApp {
         if let Some(k) = lifted {
             draw_lane(k, true);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if let Some(p) = hover.filter(|_| !selecting) {
-            if on_grip(p) {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            } else {
-                let x = sx(read_f as f64);
-                painter.line_segment(
-                    [Pos2::new(x, *all_y.start()), Pos2::new(x, *all_y.end())],
-                    (1.0, Color32::from_gray(200)),
-                );
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
+        } else if raw_hover.is_some_and(|p| !selecting && on_grip(p)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        } else if hover.is_some() && !selecting {
+            let x = sx(read_f as f64);
+            painter.line_segment(
+                [Pos2::new(x, *all_y.start()), Pos2::new(x, *all_y.end())],
+                (1.0, Color32::from_gray(200)),
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         out
     }
