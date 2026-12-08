@@ -2646,6 +2646,11 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   by `raw`). Components split on `_ - . space` and at letter↔digit
   changes, case-insensitively; `seqA_1` vs `seqA_2` never match. On equal affinity a
   multi-frame media prefers the csv, a still the yaml.
+  **When nothing in its own folder matches**, a file named `img_<name>` looks in a
+  `DAI` folder **beside its folder** (`shots/img_car.tif` → `DAI/dai_car.csv`;
+  `dai::Rule::Sibling`): the `img_` / `dai_` prefixes (any case) are set aside and the
+  rest compared by the same rules, so one `dai_car.csv` also covers a run of
+  `img_car_0001.tif`, …. Files without the prefix never look there.
 - **Binding** (`Binding`): a yaml is a `Record` for every page of its file; a csv is `Rows`
   counted from page 0 of the **first of the media's files its name fits** — so one csv
   beside a numbered run or a folder covers the whole run (row = global frame − that

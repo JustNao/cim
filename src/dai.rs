@@ -8,7 +8,8 @@
 //! for a single image (one flat-or-nested dictionary). The file is matched by
 //! name: the same stem (`seqA.tif` → `seqA.csv`, or `seqA_dai.csv`), or one
 //! whose name components are a prefix of the other's (`seqA_variation.tif` →
-//! `seqA.csv`).
+//! `seqA.csv`). Failing that, an image named `img_<name>` reads its DAI from
+//! a `DAI` folder beside its own: `shots/img_car.tif` → `DAI/dai_car.csv`.
 //!
 //! DAI is an **opportunity, never a requirement**: a media without one is not
 //! an error, and nothing here reports a missing file. Only a file that *was*
@@ -642,18 +643,24 @@ pub struct Loaded {
 /// media is multi-frame, which makes a csv the preferred match over a yaml of
 /// equal name affinity (and the reverse for a still).
 pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
-    let mut listings: HashMap<PathBuf, Listing> = HashMap::new();
+    let mut listings: HashMap<(PathBuf, Rule), Listing> = HashMap::new();
     let mut tables: Vec<Table> = Vec::new();
     let mut by_path: HashMap<PathBuf, Option<usize>> = HashMap::new();
     let mut errors = Vec::new();
     let mut files = Vec::with_capacity(paths.len());
     let mut first_of: HashMap<usize, usize> = HashMap::new();
     for (k, path) in paths.iter().enumerate() {
-        let dir = dai_dir(path);
-        let candidates = listings
-            .entry(dir.clone())
-            .or_insert_with(|| Listing::new(list_dai(&dir)));
-        let Some(found) = best_match(path, candidates, sequence) else {
+        // Beside the file first; then, for an `img_` file, the sibling `DAI`
+        // folder.
+        let found = [Rule::Beside, Rule::Sibling].into_iter().find_map(|rule| {
+            rule.media_key(stem_of(path))?;
+            let dir = rule.dir(path);
+            let candidates = listings
+                .entry((dir.clone(), rule))
+                .or_insert_with(|| Listing::new(list_dai(&dir), rule));
+            Some((best_match(path, candidates, sequence)?, rule))
+        });
+        let Some((found, rule)) = found else {
             files.push(Binding::None);
             continue;
         };
@@ -678,12 +685,11 @@ pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
             Some(t) => Binding::Rows {
                 table: t,
                 first_file: *first_of.entry(t).or_insert_with(|| {
-                    let dai = found.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                    let dai = rule.dai_key(stem_of(&found)).unwrap_or("");
                     paths[..k]
                         .iter()
                         .position(|p| {
-                            p.file_stem()
-                                .and_then(|s| s.to_str())
+                            rule.media_key(stem_of(p))
                                 .is_some_and(|s| affinity(s, dai).is_some())
                         })
                         .unwrap_or(k)
@@ -702,6 +708,64 @@ fn dai_dir(path: &Path) -> PathBuf {
     match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
         _ => PathBuf::from("."),
+    }
+}
+
+/// A file's stem as text (empty when it has none, or isn't UTF-8).
+fn stem_of(path: &Path) -> &str {
+    path.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+}
+
+/// `name` without the ASCII `prefix`, compared case-insensitively.
+fn strip_prefix_ci<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    let at = prefix.len();
+    (name.is_char_boundary(at) && name[..at].eq_ignore_ascii_case(prefix)).then(|| &name[at..])
+}
+
+/// Where a media file's DAI may be, and which part of the two names is compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Rule {
+    /// In the file's own folder, whole names compared.
+    Beside,
+    /// `<folder>/img_<name>.ext` → `<folder>/../DAI/dai_<name>.csv`: the `img_`
+    /// and `dai_` prefixes are set aside and the rest compared as `Beside`
+    /// compares whole names — so `dai_car.csv` also covers a run of
+    /// `img_car_0001.tif`, … as `car.csv` beside it would.
+    Sibling,
+}
+
+impl Rule {
+    const MEDIA_PREFIX: &str = "img_";
+    const DAI_PREFIX: &str = "dai_";
+    const DAI_FOLDER: &str = "DAI";
+
+    fn dir(self, path: &Path) -> PathBuf {
+        let own = dai_dir(path);
+        match self {
+            Rule::Beside => own,
+            Rule::Sibling => match own.parent() {
+                Some(d) if !d.as_os_str().is_empty() => d.join(Self::DAI_FOLDER),
+                // `.` (a bare file name) or a root: go up lexically.
+                _ => own.join("..").join(Self::DAI_FOLDER),
+            },
+        }
+    }
+
+    /// The part of a media stem this rule compares (`None`: the rule doesn't
+    /// apply to it).
+    fn media_key(self, stem: &str) -> Option<&str> {
+        match self {
+            Rule::Beside => Some(stem),
+            Rule::Sibling => strip_prefix_ci(stem, Self::MEDIA_PREFIX).filter(|s| !s.is_empty()),
+        }
+    }
+
+    /// The part of a DAI stem this rule compares (`None`: not a candidate).
+    fn dai_key(self, stem: &str) -> Option<&str> {
+        match self {
+            Rule::Beside => Some(stem),
+            Rule::Sibling => strip_prefix_ci(stem, Self::DAI_PREFIX).filter(|s| !s.is_empty()),
+        }
     }
 }
 
@@ -823,27 +887,32 @@ fn first_component(stem: &str) -> Option<String> {
 struct Listing {
     files: Vec<PathBuf>,
     by_first: HashMap<String, Vec<usize>>,
+    rule: Rule,
 }
 
 impl Listing {
-    fn new(files: Vec<PathBuf>) -> Listing {
+    fn new(files: Vec<PathBuf>, rule: Rule) -> Listing {
         let mut by_first: HashMap<String, Vec<usize>> = HashMap::new();
         for (k, f) in files.iter().enumerate() {
-            let first = f
-                .file_stem()
-                .and_then(|s| s.to_str())
+            let first = rule
+                .dai_key(stem_of(f))
                 .and_then(|s| first_component(dai_core(s).0));
             if let Some(first) = first {
                 by_first.entry(first).or_default().push(k); // stays sorted
             }
         }
-        Listing { files, by_first }
+        Listing {
+            files,
+            by_first,
+            rule,
+        }
     }
 }
 
 /// The best DAI file for the media file `path` among `candidates`.
 fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathBuf> {
-    let stem = path.file_stem()?.to_str()?;
+    let rule = candidates.rule;
+    let stem = rule.media_key(path.file_stem()?.to_str()?)?;
     let bucket = candidates.by_first.get(&first_component(stem)?)?;
     let preferred = if sequence { Kind::Csv } else { Kind::Yaml };
     bucket
@@ -851,7 +920,7 @@ fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathB
         .map(|&k| &candidates.files[k])
         .filter(|c| c.as_path() != path)
         .filter_map(|c| {
-            let score = affinity(stem, c.file_stem()?.to_str()?)?;
+            let score = affinity(stem, rule.dai_key(c.file_stem()?.to_str()?)?)?;
             Some(((score, Kind::of(c)? == preferred), c))
         })
         // `max_by_key` keeps the last of equals; candidates are sorted, so
@@ -1190,15 +1259,30 @@ after: 7
             .map(PathBuf::from)
             .collect();
         assert_eq!(
-            best_match(Path::new("d/seqA.tif"), &Listing::new(tagged.clone()), true).unwrap(),
+            best_match(
+                Path::new("d/seqA.tif"),
+                &Listing::new(tagged.clone(), Rule::Beside),
+                true
+            )
+            .unwrap(),
             Path::new("d/seqA_dai.csv")
         );
         assert_eq!(
-            best_match(Path::new("d/img.png"), &Listing::new(tagged.clone()), false).unwrap(),
+            best_match(
+                Path::new("d/img.png"),
+                &Listing::new(tagged.clone(), Rule::Beside),
+                false
+            )
+            .unwrap(),
             Path::new("d/img.dai")
         );
         assert_eq!(
-            best_match(Path::new("d/pic.png"), &Listing::new(tagged.clone()), false).unwrap(),
+            best_match(
+                Path::new("d/pic.png"),
+                &Listing::new(tagged.clone(), Rule::Beside),
+                false
+            )
+            .unwrap(),
             Path::new("d/pic.dai2")
         );
         assert_eq!(affinity("seq.versionA", "other.raw"), None);
@@ -1211,7 +1295,7 @@ after: 7
         assert_eq!(
             best_match(
                 Path::new("d/seq.versionA.tif"),
-                &Listing::new(raw.clone()),
+                &Listing::new(raw.clone(), Rule::Beside),
                 true
             )
             .unwrap(),
@@ -1226,7 +1310,9 @@ after: 7
         .iter()
         .map(PathBuf::from)
         .collect();
-        let pick = |p: &str, seq| best_match(Path::new(p), &Listing::new(c.clone()), seq).unwrap();
+        let pick = |p: &str, seq| {
+            best_match(Path::new(p), &Listing::new(c.clone(), Rule::Beside), seq).unwrap()
+        };
         assert_eq!(
             pick("d/seqA_variation.tif", true),
             Path::new("d/seqA_variation.csv")
@@ -1234,7 +1320,12 @@ after: 7
         assert_eq!(pick("d/seqA.tif", true), Path::new("d/seqA.csv"));
         assert_eq!(pick("d/seqA.tif", false), Path::new("d/seqA.yaml"));
         assert_eq!(pick("d/seqA_other.tif", true), Path::new("d/seqA.csv"));
-        assert!(best_match(Path::new("d/seqC.tif"), &Listing::new(c.clone()), true).is_none());
+        assert!(best_match(
+            Path::new("d/seqC.tif"),
+            &Listing::new(c.clone(), Rule::Beside),
+            true
+        )
+        .is_none());
     }
 
     /// One csv beside a multi-page TIFF gives each page its own row.
@@ -1258,6 +1349,72 @@ after: 7
         );
         assert_eq!(dai.rotation_deg(&media, 2), None); // empty cell
         assert_eq!(dai.rotation_deg(&media, 9), None); // no such row
+    }
+
+    /// `<folder>/img_<name>` reads `<folder>/../DAI/dai_<name>.csv` when
+    /// nothing beside it matches: one TIFF, a numbered run sharing one csv, a
+    /// bare file name, and a file without the `img_` prefix never looking.
+    #[test]
+    fn img_files_read_the_sibling_dai_folder() {
+        let root = fixture_dir("dai_sibling");
+        let (shots, dais) = (root.join("shots"), root.join("DAI"));
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&dais).unwrap();
+        let csv = |name: &str, rows: &[&str]| {
+            let body: String = rows.iter().map(|r| format!("{r};\n")).collect();
+            std::fs::write(dais.join(name), format!("camRotation;\n{body}")).unwrap();
+        };
+        let deg = |r: f64| Some(r.to_degrees() as f32);
+
+        let tif = shots.join("img_car.tif");
+        write_multipage_tiff_u16(&tif, &[[4, 4]; 2]);
+        csv("dai_car.csv", &["0.5", "0.25"]);
+        csv("dai_bus.csv", &["9"]);
+        let media = crate::media::load(&tif).unwrap();
+        let dai = load(std::slice::from_ref(&tif), true).dai.unwrap();
+        assert_eq!(dai.tables[0].path, dais.join("dai_car.csv"));
+        assert_eq!(dai.rotation_deg(&media, 1), deg(0.25));
+
+        // A run of `img_run_k` files, one `dai_run.csv` for all of them.
+        let files: Vec<PathBuf> = write_png_run(&shots, 3, 4, 4)
+            .into_iter()
+            .enumerate()
+            .map(|(k, f)| {
+                let to = shots.join(format!("img_run_{k:03}.png"));
+                std::fs::rename(&f, &to).unwrap();
+                to
+            })
+            .collect();
+        csv("dai_run.csv", &["0", "0.1", "0.2"]);
+        let media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        let dai = load(&files, true).dai.unwrap();
+        for f in 0..3 {
+            assert_eq!(
+                dai.rotation_deg(&media, f),
+                deg(f as f64 * 0.1),
+                "frame {f}"
+            );
+        }
+
+        // A DAI file beside the image comes first.
+        std::fs::write(shots.join("img_car.csv"), "camRotation;\n1;\n2;\n").unwrap();
+        let dai = load(std::slice::from_ref(&tif), true).dai.unwrap();
+        assert_eq!(dai.tables[0].path, shots.join("img_car.csv"));
+
+        // Only `img_` files look there.
+        let plain = shots.join("car.tif");
+        write_multipage_tiff_u16(&plain, &[[4, 4]; 1]);
+        assert!(load(&[plain], true).dai.is_none());
+
+        // A bare file name (run from its own folder) goes up from `.`.
+        assert_eq!(
+            Rule::Sibling.dir(Path::new("img_car.tif")),
+            Path::new("./../DAI")
+        );
+        assert_eq!(
+            Rule::Sibling.dir(Path::new("a/b/img_car.tif")),
+            Path::new("a/DAI")
+        );
     }
 
     /// A numbered still run: per-image yamls win over a run-wide csv, and with
@@ -1416,7 +1573,7 @@ after: 7
             .collect();
         let mut sorted = files.clone();
         sorted.sort();
-        let listing = Listing::new(sorted.clone());
+        let listing = Listing::new(sorted.clone(), Rule::Beside);
         let media = [
             "seqA.tif",
             "SeqA_variation.tif",
