@@ -53,35 +53,15 @@ impl CimApp {
     pub(super) fn draw_central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let window = ui.available_rect_before_wrap();
         let mut area = window;
-        // In the UI-hidden fullscreen, lay out in the screen rect the images had
-        // before it, so entering and leaving it never moves them; the panes still
-        // paint out to the window's edges (`bleed`), over the strips fullscreen
-        // gained (title bar, taskbar).
+        // While the UI-hidden overlay is up, lay out in the screen rect the
+        // images had before it, so they sit on the same pixels in either window;
+        // in the overlay the panes still paint out to its edges (`bleed`), over
+        // the strips this window does not cover (title bar, taskbar).
         self.bleed = None;
         if let Some(pinned) = self.chrome_fullscreen {
-            let (origin, now) = ctx.input(|i| {
-                let origin = i.viewport().inner_rect.map(|r| r.min.to_vec2());
-                (origin, i.time)
-            });
+            let origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min.to_vec2()));
             area = pinned.translate(-origin.unwrap_or_default());
-            // Leaving: the pin goes once the window is back where it was (the
-            // pinned rect is the whole window again), not when it was asked to
-            // leave — the passes drawn before then would lay out in the whole
-            // screen and shift the images.
-            let near = |a: Pos2, b: Pos2| (a - b).length() < 0.5;
-            let back = near(area.min, window.min) && near(area.max, window.max);
-            if self.chrome_leaving && (back || now >= self.chrome_settle) {
-                self.chrome_fullscreen = None;
-                self.chrome_leaving = false;
-                area = window;
-            } else {
-                self.bleed = Some((area, window));
-            }
-        }
-        // A fullscreen switch may still be moving the window, and a move
-        // alone repaints nothing; the layout above depends on where it is.
-        if ctx.input(|i| i.time) < self.chrome_settle {
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            self.bleed = Some((area, window));
         }
         self.last_area = area;
         // A panel in the view picked up or dropped: lay this frame out with it.

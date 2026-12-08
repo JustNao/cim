@@ -1626,16 +1626,16 @@ mod tests {
         assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
     }
 
-    /// The Transformations window keeps the width it opens at: a panel whose
-    /// content asked for the window's whole width used to grow it a little
-    /// every pass until it hit the screen edge (and then could not be
-    /// resized back), since egui 0.35 sizes a window to at least its content.
-    /// Hiding the UI goes fullscreen, which moves and grows the client area
-    /// (the title bar and taskbar go): the image must stay put on screen, on the
-    /// way in and on the way out.
+    /// Hiding the UI puts an image-only window over the whole monitor
+    /// (`overlay`), whose client area starts higher and is taller than this
+    /// window's (no title bar, no taskbar). Pinned to the screen rect the image
+    /// area had, the panes it draws put the image on the very same pixels, and
+    /// paint out to its edges; showing the UI again leaves the image where it
+    /// was. (The overlay's own window needs a real backend: here the pinned
+    /// layout is drawn in a window reporting the overlay's client rect.)
     #[test]
-    fn the_ui_hidden_fullscreen_never_moves_the_image() {
-        let dir = testutil::fixture_dir("headless_chrome_fullscreen");
+    fn the_ui_hidden_overlay_never_moves_the_image() {
+        let dir = testutil::fixture_dir("headless_chrome_overlay");
         let pngs = testutil::write_png_run(&dir, 1, 96, 64);
         let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
         let mut app = CimApp::with_context(
@@ -1658,36 +1658,32 @@ mod tests {
         };
         screen.pass(&mut app, |_, _| {});
         let before = on_screen(&mut app, windowed);
-        // Hide: the window then turns fullscreen.
+        // Hide: the bars go, the layout is pinned, and the overlay draws it.
         screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
-        screen.pass(&mut app, |_, _| {});
+        assert!(!app.show_chrome);
+        app.pin_layout(windowed);
         screen.inner.set(Some(full));
         screen.pass(&mut app, |_, _| {});
-        assert_eq!(on_screen(&mut app, full), before, "moved going fullscreen");
-        // ...yet the pane paints (and pans) out to the window's edges, over the
-        // strips fullscreen gained.
+        assert_eq!(on_screen(&mut app, full), before, "moved in the overlay");
+        // ...yet the pane paints (and pans) out to the overlay's edges, over
+        // the strips this window does not cover.
         assert_eq!(
             app.bleed(app.last_area),
             Rect::from_min_size(Pos2::ZERO, full.size())
         );
-        // Show: the window comes back.
+        // Show: the overlay goes, uncovering this window.
         screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
-        // The window leaves fullscreen only after the passes that asked it to:
-        // those still show the image where it was.
-        assert_eq!(on_screen(&mut app, full), before, "moved asking to leave");
-        screen.pass(&mut app, |_, _| {});
-        assert_eq!(on_screen(&mut app, full), before, "moved before leaving");
+        app.chrome_fullscreen = None;
         screen.inner.set(Some(windowed));
         screen.pass(&mut app, |_, _| {});
-        assert_eq!(
-            on_screen(&mut app, windowed),
-            before,
-            "moved leaving fullscreen"
-        );
-        // Back where it was: the pin is gone.
-        assert!(app.chrome_fullscreen.is_none() && app.bleed.is_none());
+        assert_eq!(on_screen(&mut app, windowed), before, "moved coming back");
+        assert!(app.bleed.is_none());
     }
 
+    /// The Transformations window keeps the width it opens at: a panel whose
+    /// content asked for the window's whole width used to grow it a little
+    /// every pass until it hit the screen edge (and then could not be
+    /// resized back), since egui 0.35 sizes a window to at least its content.
     #[test]
     fn the_transform_panel_does_not_grow() {
         let dir = testutil::fixture_dir("headless_transform_width");

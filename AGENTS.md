@@ -197,6 +197,8 @@ src/
     decode.rs    Decode plumbing, cache-budget eviction, lock-step texture
                  staging/commit (refresh_textures/stage/pane_texture).
     input.rs     apply_action (keybindings), advance_playback, handle_input.
+    overlay.rs   The image-only fullscreen window over the app's while the UI is
+                 hidden (`Action::ToggleChrome`): opened hidden, revealed once drawn.
     dock.rs      Panels moved into the view: PanelKind, the cell layout around the
                  panes, the docked drawing, the windows' move/close buttons (§18).
     util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
@@ -1871,22 +1873,35 @@ Per pane: the image fills the **whole cell**; the header (top, `HEADER_H`) and f
 edges, so showing/hiding them never moves the image. All chrome — these pane bars
 plus the global toolbar and frame bar — hides together via **`Action::ToggleChrome`**
 (default `A`, transient, always back on at startup) for an image-only view, which
-also takes the window **fullscreen** (left on showing the UI again only if hiding
-entered it). Fullscreen moves and grows the client area (title bar and taskbar go),
-so while it lasts the panes lay out in the **screen rect the image area had just
-before** (`chrome_fullscreen`, translated by the viewport's `inner_rect` each pass):
-the images never move between the modes, yet each pane whose side lies on that area's
-edge **paints, pans and hovers out to the window's edge** (`CimApp::bleed`), so the
-strips fullscreen gained show the image too (guarded by
-`headless::the_ui_hidden_fullscreen_never_moves_the_image`). Showing the UI keeps
-the pin until the window is **back** where it was (`chrome_leaving`: the pinned rect
-is the whole window again, or `CHROME_SETTLE` runs out) — dropping it on the toggle
-made the passes drawn before the window left fullscreen lay out in the whole screen,
-the occasional ~8 px jump (half the title bar + taskbar) seen on Windows and X11/VNC
-alike. For `CHROME_SETTLE` after each switch the app also repaints itself: the pinned
-layout depends on the window's position, and egui-winit repaints nothing on a bare
-`Moved`. (Doing the switch in one Win32 `SetWindowPos` made things worse — the
-compositor showed the old frame at the new client origin — and was dropped.) Every
+also puts a borderless **fullscreen overlay window** over the app's window
+(`app/overlay.rs`, an immediate egui viewport drawing `draw_central`): the panes there
+lay out in the **screen rect the image area had** (`chrome_fullscreen`, translated by
+the drawing viewport's `inner_rect`), so the images sit on the very same pixels, and
+each pane whose side lies on that area's edge **paints, pans and hovers out to the
+overlay's edge** (`CimApp::bleed`) over the strips the app's window doesn't cover
+(title bar, taskbar) — guarded by `headless::the_ui_hidden_overlay_never_moves_the_image`.
+**No window that is on screen moves**: taking the app's own window fullscreen did,
+and a window that moves shows its last frame at its new place until it draws the next
+(DWM gets geometry and frame separately; X11 carries the pixels along) — a one-frame
+~23 px jump on ~1 switch in 7, on Windows and over VNC alike, which no reordering of
+layout or present fixed. The overlay opens hidden and is revealed only once it has
+drawn at its final place; taking it down uncovers the app's window, which drew a fresh
+frame just before and never moved. Windows: created as an ordinary window over the
+app's client area (so on its monitor; one created fullscreen or undecorated keeps a
+DWM frame line), cloaked (`set_window_cloak`) and turned fullscreen while hidden, then
+uncloaked with a frame drawn there (shown uncloaked, a new window can flash white or
+black). winit activates a window it makes fullscreen, and the taskbar decides whether
+to step aside only on activation — while cloaked it didn't — so `reveal` activates the
+app's window and then the overlay again, the overlay topmost meanwhile so nothing comes
+to the front. X11: fullscreen on a hidden window applies only once it is mapped, so the
+overlay is created undecorated on the monitor's own rect (`monitor_rect`, from the
+root's position and `monitor_size` — egui knows no monitor position), where fullscreen
+moves nothing; winit's X windows have no background, so once mapped it keeps the
+pixels under it (the same image) until it draws. (Measured on Windows with a 12 ms
+screen-sampling script: 0 jumps, blanks or flashes in 160 switches; the X11 path is
+reasoned from winit's source, not run.) While it is up the app's window stops drawing
+its panes (`Overlay::Open`) and the overlay runs `handle_input`, as it has the
+keyboard. Every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.

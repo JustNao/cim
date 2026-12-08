@@ -18,6 +18,7 @@ mod dai;
 mod dai_panel;
 mod lifecycle;
 mod measure;
+mod overlay;
 mod surface;
 pub use lifecycle::Preload;
 mod util;
@@ -1499,22 +1500,21 @@ pub struct CimApp {
     /// without moving the images. Transient (always back on at startup); every
     /// keyboard shortcut still works while hidden.
     show_chrome: bool,
-    /// Set while hiding the UI (`Action::ToggleChrome`) has put the window
-    /// fullscreen: the image area's rect **in screen coordinates** just before,
-    /// which the panes keep laying out in so the images don't move. Showing the
-    /// UI again leaves fullscreen only when this is set.
+    /// Set while hiding the UI (`Action::ToggleChrome`) has the image-only
+    /// overlay up: the image area's rect **in screen coordinates** just before,
+    /// which the panes keep laying out in — in whichever window draws them — so
+    /// the images don't move.
     chrome_fullscreen: Option<Rect>,
-    /// Set while showing the UI again has asked the window to leave that
-    /// fullscreen: `chrome_fullscreen` keeps pinning the layout until the
-    /// window is back where it was (or `chrome_settle` runs out), else the
-    /// passes drawn before it leaves would lay out in the whole screen and
-    /// shift the images.
-    chrome_leaving: bool,
-    /// Until when (`i.time`) the window may still be moving after a
-    /// fullscreen switch. The pinned layout depends on the window's position,
-    /// and a move alone repaints nothing (egui-winit ignores `Moved`), so the
-    /// app repaints itself until then.
-    chrome_settle: f64,
+    /// The image-only fullscreen window over this one while the UI is hidden
+    /// (`overlay::Overlay`), with this window's client rect when it opened and
+    /// its monitor's (screen points), which it opens on.
+    overlay: overlay::Overlay,
+    overlay_at: Rect,
+    overlay_rect: Rect,
+    /// The overlay's native window while it is cloaked (Windows; `overlay`),
+    /// and this window's.
+    overlay_hwnd: Option<isize>,
+    root_hwnd: Option<isize>,
     /// This pass's `(layout area, window area)` while `chrome_fullscreen` pins
     /// the layout: panes paint out to the window's edges (`CimApp::bleed`).
     bleed: Option<(Rect, Rect)>,
@@ -1699,6 +1699,7 @@ impl CimApp {
         #[cfg(windows)]
         {
             app.cloaked_hwnd = cloaked_hwnd;
+            app.root_hwnd = cloaked_hwnd;
         }
         app
     }
@@ -1830,8 +1831,11 @@ impl CimApp {
             quit_on_dismiss: false,
             show_chrome: true,
             chrome_fullscreen: None,
-            chrome_leaving: false,
-            chrome_settle: 0.0,
+            overlay: overlay::Overlay::Off,
+            overlay_at: Rect::NOTHING,
+            overlay_rect: Rect::NOTHING,
+            overlay_hwnd: None,
+            root_hwnd: None,
             bleed: None,
             toolbar_h: 0.0,
             framebar_h: 0.0,
@@ -3116,8 +3120,12 @@ impl CimApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
-                self.draw_central(ui, ctx);
+                // Under the open overlay the panes would only be drawn unseen.
+                if self.overlay != overlay::Overlay::Open {
+                    self.draw_central(ui, ctx);
+                }
             });
+        self.show_overlay(ctx);
 
         if self.show_manager {
             self.draw_manager(ctx);
@@ -3280,7 +3288,7 @@ fn wrap180(mut d: f32) -> f32 {
 /// once a real frame has been presented, this hides the startup race where the
 /// window becomes visible before its first GL swap and the DWM shows it white.
 #[cfg(windows)]
-fn set_window_cloak(hwnd: isize, cloak: bool) {
+pub(super) fn set_window_cloak(hwnd: isize, cloak: bool) {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(
