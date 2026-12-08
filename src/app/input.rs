@@ -458,10 +458,19 @@ impl CimApp {
     /// only if hiding entered it. While that fullscreen lasts the image area is
     /// pinned to the screen rect it had before (`chrome_fullscreen`), so the
     /// images don't move: the strips fullscreen gains (title bar, taskbar) stay
-    /// empty.
+    /// empty. Leaving keeps the pin until the window is back (`chrome_leaving`).
     pub(super) fn toggle_chrome(&mut self, ctx: &egui::Context) {
         self.show_chrome = !self.show_chrome;
+        let now = ctx.input(|i| i.time);
         if !self.show_chrome {
+            if self.chrome_leaving {
+                // Hidden again before the window was back: stay fullscreen,
+                // on the same pin.
+                self.chrome_leaving = false;
+                self.chrome_settle = now + CHROME_SETTLE;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                return;
+            }
             let (already, inner) = ctx.input(|i| {
                 let v = i.viewport();
                 (v.fullscreen.unwrap_or(false), v.inner_rect)
@@ -470,13 +479,21 @@ impl CimApp {
                 self.chrome_fullscreen = Some(inner.map_or(self.last_area, |r| {
                     self.last_area.translate(r.min.to_vec2())
                 }));
+                self.chrome_settle = now + CHROME_SETTLE;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
             }
-        } else if self.chrome_fullscreen.take().is_some() {
+        } else if self.chrome_fullscreen.is_some() && !self.chrome_leaving {
+            self.chrome_leaving = true;
+            self.chrome_settle = now + CHROME_SETTLE;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
     }
 }
+
+/// How long (s) after a fullscreen switch the window may still be moving or
+/// resizing: the app repaints through it, and leaving drops the pin by then
+/// even if the window never came back to exactly where it was.
+pub(super) const CHROME_SETTLE: f64 = 1.0;
 
 #[cfg(test)]
 mod tests {

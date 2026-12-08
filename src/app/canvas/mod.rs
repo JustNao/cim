@@ -59,9 +59,29 @@ impl CimApp {
         // gained (title bar, taskbar).
         self.bleed = None;
         if let Some(pinned) = self.chrome_fullscreen {
-            let origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min.to_vec2()));
+            let (origin, now) = ctx.input(|i| {
+                let origin = i.viewport().inner_rect.map(|r| r.min.to_vec2());
+                (origin, i.time)
+            });
             area = pinned.translate(-origin.unwrap_or_default());
-            self.bleed = Some((area, window));
+            // Leaving: the pin goes once the window is back where it was (the
+            // pinned rect is the whole window again), not when it was asked to
+            // leave — the passes drawn before then would lay out in the whole
+            // screen and shift the images.
+            let near = |a: Pos2, b: Pos2| (a - b).length() < 0.5;
+            let back = near(area.min, window.min) && near(area.max, window.max);
+            if self.chrome_leaving && (back || now >= self.chrome_settle) {
+                self.chrome_fullscreen = None;
+                self.chrome_leaving = false;
+                area = window;
+            } else {
+                self.bleed = Some((area, window));
+            }
+        }
+        // A fullscreen switch may still be moving the window, and a move
+        // alone repaints nothing; the layout above depends on where it is.
+        if ctx.input(|i| i.time) < self.chrome_settle {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         self.last_area = area;
         // A panel in the view picked up or dropped: lay this frame out with it.

@@ -1878,13 +1878,15 @@ before** (`chrome_fullscreen`, translated by the viewport's `inner_rect` each pa
 the images never move between the modes, yet each pane whose side lies on that area's
 edge **paints, pans and hovers out to the window's edge** (`CimApp::bleed`), so the
 strips fullscreen gained show the image too (guarded by
-`headless::the_ui_hidden_fullscreen_never_moves_the_image`). A one-frame ~8 px jump can
-still show now and then (~1 switch in 20), ~170 ms after a switch: measured as
-on-screen content, not an app frame (every egui pass's geometry is consistent), and it
-survives disabling DWM transitions. Doing the switch in one Win32 `SetWindowPos`
-instead of winit's two steps (with or without `WS_MAXIMIZE`, `SWP_NOCOPYBITS`) made it
-**worse** — the compositor then shows the old frame at the new client origin, a 23 px
-jump — so it was dropped; every
+`headless::the_ui_hidden_fullscreen_never_moves_the_image`). Showing the UI keeps
+the pin until the window is **back** where it was (`chrome_leaving`: the pinned rect
+is the whole window again, or `CHROME_SETTLE` runs out) — dropping it on the toggle
+made the passes drawn before the window left fullscreen lay out in the whole screen,
+the occasional ~8 px jump (half the title bar + taskbar) seen on Windows and X11/VNC
+alike. For `CHROME_SETTLE` after each switch the app also repaints itself: the pinned
+layout depends on the window's position, and egui-winit repaints nothing on a bare
+`Moved`. (Doing the switch in one Win32 `SetWindowPos` made things worse — the
+compositor showed the old frame at the new client origin — and was dropped.) Every
 shortcut still works while hidden (old configs' `toggle_headers` binding is migrated
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.

@@ -1672,6 +1672,11 @@ mod tests {
         );
         // Show: the window comes back.
         screen.pass(&mut app, |app, ctx| app.toggle_chrome(ctx));
+        // The window leaves fullscreen only after the passes that asked it to:
+        // those still show the image where it was.
+        assert_eq!(on_screen(&mut app, full), before, "moved asking to leave");
+        screen.pass(&mut app, |_, _| {});
+        assert_eq!(on_screen(&mut app, full), before, "moved before leaving");
         screen.inner.set(Some(windowed));
         screen.pass(&mut app, |_, _| {});
         assert_eq!(
@@ -1679,6 +1684,8 @@ mod tests {
             before,
             "moved leaving fullscreen"
         );
+        // Back where it was: the pin is gone.
+        assert!(app.chrome_fullscreen.is_none() && app.bleed.is_none());
     }
 
     #[test]

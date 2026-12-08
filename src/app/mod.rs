@@ -1504,6 +1504,17 @@ pub struct CimApp {
     /// which the panes keep laying out in so the images don't move. Showing the
     /// UI again leaves fullscreen only when this is set.
     chrome_fullscreen: Option<Rect>,
+    /// Set while showing the UI again has asked the window to leave that
+    /// fullscreen: `chrome_fullscreen` keeps pinning the layout until the
+    /// window is back where it was (or `chrome_settle` runs out), else the
+    /// passes drawn before it leaves would lay out in the whole screen and
+    /// shift the images.
+    chrome_leaving: bool,
+    /// Until when (`i.time`) the window may still be moving after a
+    /// fullscreen switch. The pinned layout depends on the window's position,
+    /// and a move alone repaints nothing (egui-winit ignores `Moved`), so the
+    /// app repaints itself until then.
+    chrome_settle: f64,
     /// This pass's `(layout area, window area)` while `chrome_fullscreen` pins
     /// the layout: panes paint out to the window's edges (`CimApp::bleed`).
     bleed: Option<(Rect, Rect)>,
@@ -1819,6 +1830,8 @@ impl CimApp {
             quit_on_dismiss: false,
             show_chrome: true,
             chrome_fullscreen: None,
+            chrome_leaving: false,
+            chrome_settle: 0.0,
             bleed: None,
             toolbar_h: 0.0,
             framebar_h: 0.0,
