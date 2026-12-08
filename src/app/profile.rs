@@ -172,22 +172,6 @@ pub(super) fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
     [mean, var.sqrt(), lo, hi].map(|v| fmt_value(v as f32, integer))
 }
 
-/// Draw `text` anchored at `pos` over a dark box, so a crosshair readout stays
-/// legible on top of the axis tick label it covers.
-pub(super) fn label_box(
-    painter: &egui::Painter,
-    pos: Pos2,
-    align: Align2,
-    text: String,
-    font: FontId,
-    color: Color32,
-) {
-    let galley = painter.layout_no_wrap(text, font, color);
-    let rect = align.anchor_size(pos, galley.size());
-    painter.rect_filled(rect.expand(2.0), 0.0, Color32::from_black_alpha(220));
-    painter.galley(rect.min, galley, color);
-}
-
 /// Axis ticks: the values (multiples of `step`) and the step itself, which
 /// sets how many decimals a label needs.
 pub(super) struct Ticks {

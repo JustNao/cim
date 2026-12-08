@@ -6,12 +6,14 @@
 //! It tracks `current` like the Transformations panel. The columns are kept by
 //! **name**, so switching to another media with the same DAI layout keeps the
 //! same columns on screen, which is the usual way to compare two acquisitions.
-//! Several columns can be selected (Ctrl + click) and read side by side in the
-//! table; the graph plots the last one picked. **Follow** keeps the view on the
+//! Several columns can be selected (Ctrl + click): the table shows them side by
+//! side, the graph stacks a lane per numeric column — each on its own y range,
+//! all on one frame axis with one playhead, reordered by dragging a lane's ⠿
+//! grip. A button on the divider folds the column list away. **Follow** keeps the view on the
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
-use super::profile::{fmt_tick, label_box, nice_ticks};
+use super::profile::{fmt_tick, nice_ticks};
 use super::*;
 use crate::dai::{ColType, Dai};
 use std::sync::Arc;
@@ -28,7 +30,8 @@ pub(super) struct DaiPanel {
     /// The column-name search field.
     query: String,
     /// The selected columns, by name (see the module docs), in the order they
-    /// were picked: the table shows them all, the graph the last.
+    /// were picked (or the lanes were dragged into): the table's columns and
+    /// the graph's lanes, top to bottom.
     columns: Vec<String>,
     /// The **Follow** toggle: keep the view on the current frame.
     follow: bool,
@@ -43,12 +46,34 @@ pub(super) struct DaiPanel {
     select_from: Option<f64>,
     /// The pane the range above belongs to; another pane resets it.
     pane: Option<u64>,
-    /// The selected column as numbers per frame (NaN where it has none), keyed
-    /// by what it was built from — rebuilt only when that changes.
-    series: Option<(SeriesKey, Vec<f64>)>,
+    /// Each graphed column as numbers per frame (NaN where it has none), keyed
+    /// by what it was built from — one is rebuilt only when its key changes.
+    series: Vec<(SeriesKey, Vec<f64>)>,
     /// Scroll the table to this row on its next draw.
     scroll_to: Option<usize>,
+    /// The column list folded away by the divider's button: the graph or
+    /// table takes the whole window.
+    list_hidden: bool,
+    /// The lane whose grip is being dragged to reorder the graph.
+    lane_drag: Option<usize>,
 }
+
+/// The shortest a graph lane gets; more lanes than fit scroll.
+const LANE_MIN_H: f32 = 70.0;
+/// The gap between two lanes.
+const LANE_GAP: f32 = 2.0;
+/// Under the last lane, the frame axis labels.
+const AXIS_H: f32 = 18.0;
+/// Above a lane's data, the strip its name (and grip) and readout sit in.
+const LANE_HEAD: f32 = 16.0;
+/// The divider between the column list and the view: its width, and the
+/// height of the fold button at its middle.
+const DIVIDER_W: f32 = 12.0;
+const DIVIDER_BUTTON_H: f32 = 40.0;
+/// The graph's line, every lane alike: the lanes are told apart by place and
+/// name, and the media palette stays meaning "this pane".
+const LINE: Color32 = Color32::from_rgb(90, 160, 240);
+const PLAYHEAD: Color32 = Color32::from_rgb(240, 180, 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SeriesKey {
@@ -99,12 +124,16 @@ impl CimApp {
                 }
                 ui.horizontal_top(|ui| {
                     let list_h = ui.available_height();
-                    ui.vertical(|ui| {
-                        ui.set_width(240.0);
-                        ui.set_min_height(list_h);
-                        self.draw_dai_columns(ui, &dai);
-                    });
-                    ui.separator();
+                    if !self.dai_panel.list_hidden {
+                        ui.vertical(|ui| {
+                            ui.set_width(240.0);
+                            ui.set_min_height(list_h);
+                            self.draw_dai_columns(ui, &dai);
+                        });
+                    }
+                    if divider(ui, list_h, self.dai_panel.list_hidden) {
+                        self.dai_panel.list_hidden = !self.dai_panel.list_hidden;
+                    }
                     ui.vertical(|ui| self.draw_dai_column(ui, i, &dai));
                 });
             });
@@ -181,18 +210,23 @@ impl CimApp {
             .iter()
             .filter_map(|name| dai.columns.iter().position(|c| c.name == *name))
             .collect();
-        // The graph plots the column picked last.
-        let Some(&k) = sel.last() else {
+        let Some(&first) = sel.first() else {
             ui.weak(t!("dai.no_column"));
             return;
         };
-        let col = &dai.columns[k];
+        // The graph has a lane per numeric column, in the selection's order.
+        let lanes: Vec<usize> = sel
+            .iter()
+            .copied()
+            .filter(|&k| dai.columns[k].ty.numeric())
+            .collect();
         let span = dai.span(&self.panes[i].media).max(1);
-        let numeric = col.ty.numeric();
+        let numeric = !lanes.is_empty();
         let current = self.frame_disp(i);
         let graph = numeric && !self.dai_panel.table;
         ui.horizontal(|ui| {
-            if graph || sel.len() == 1 {
+            if sel.len() == 1 {
+                let col = &dai.columns[first];
                 ui.strong(&col.name);
                 ui.weak(type_label(col.ty));
             } else {
@@ -243,31 +277,59 @@ impl CimApp {
                 self.dai_panel.scroll_to = Some(current);
             }
         }
-        if numeric && !self.dai_panel.table {
-            let key = SeriesKey {
-                pane: self.panes[i].id,
-                dai: Arc::as_ptr(dai) as usize,
-                column: k,
-                span,
-            };
-            if self
-                .dai_panel
-                .series
-                .as_ref()
-                .is_none_or(|(k, _)| *k != key)
-            {
-                let media = &self.panes[i].media;
-                let values = (0..span)
-                    .map(|f| {
-                        dai.value(media, f, k)
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(f64::NAN)
-                    })
-                    .collect();
-                self.dai_panel.series = Some((key, values));
+        if graph {
+            let keys: Vec<SeriesKey> = lanes
+                .iter()
+                .map(|&k| SeriesKey {
+                    pane: self.panes[i].id,
+                    dai: Arc::as_ptr(dai) as usize,
+                    column: k,
+                    span,
+                })
+                .collect();
+            // Keep the series still graphed, build the new ones.
+            self.dai_panel.series.retain(|(k, _)| keys.contains(k));
+            for key in &keys {
+                if self.dai_panel.series.iter().all(|(k, _)| k != key) {
+                    let media = &self.panes[i].media;
+                    let values = (0..span)
+                        .map(|f| {
+                            dai.value(media, f, key.column)
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(f64::NAN)
+                        })
+                        .collect();
+                    self.dai_panel.series.push((*key, values));
+                }
             }
-            ui.weak(t!("dai.plot_hint"));
-            if let Some(target) = self.draw_dai_graph(ui, span, current) {
+            let hint = if lanes.len() > 1 {
+                t!("dai.plot_hint_lanes")
+            } else {
+                t!("dai.plot_hint")
+            };
+            ui.weak(hint);
+            if lanes.len() < sel.len() {
+                ui.weak(t!("dai.text_in_table"));
+            }
+            let names: Vec<&str> = lanes
+                .iter()
+                .map(|&k| dai.columns[k].name.as_str())
+                .collect();
+            let avail = ui.available_height().max(160.0);
+            let out = egui::ScrollArea::vertical()
+                .id_salt("dai_lanes")
+                // The wheel zooms the graph: only the scrollbar scrolls the lanes.
+                .scroll_source(egui::containers::scroll_area::ScrollSource::SCROLL_BAR)
+                .auto_shrink([false, false])
+                .max_height(avail)
+                .show(ui, |ui| {
+                    self.draw_dai_graph(ui, &names, &keys, avail, span, current)
+                })
+                .inner;
+            if let Some((from, to)) = out.reorder {
+                move_column(&mut self.dai_panel.columns, names[from], names[to]);
+            }
+            if let Some(target) = out.jump {
                 self.dai_jump(i, target);
             }
         } else if let Some(target) = self.draw_dai_table(ui, i, dai, &sel, span, current) {
@@ -275,27 +337,64 @@ impl CimApp {
         }
     }
 
-    /// The graph of the cached series over `x_range`. Returns a clicked frame.
-    fn draw_dai_graph(&mut self, ui: &mut egui::Ui, span: usize, current: usize) -> Option<usize> {
-        let size = Vec2::new(ui.available_width(), ui.available_height().max(160.0));
+    /// The graph: a lane per column, each on its own y range (its values in
+    /// view), all on one frame axis over `x_range` with one playhead. Returns a
+    /// clicked frame and a lane dragged by its grip onto another.
+    fn draw_dai_graph(
+        &mut self,
+        ui: &mut egui::Ui,
+        names: &[&str],
+        keys: &[SeriesKey],
+        avail: f32,
+        span: usize,
+        current: usize,
+    ) -> GraphOut {
+        let mut out = GraphOut::default();
+        let n = keys.len().max(1);
+        let need = n as f32 * LANE_MIN_H + (n - 1) as f32 * LANE_GAP + AXIS_H;
+        let size = Vec2::new(ui.available_width(), avail.max(need));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(16));
-        let plot = Rect::from_min_max(
-            Pos2::new(rect.left() + 70.0, rect.top() + 8.0),
-            Pos2::new(rect.right() - 10.0, rect.bottom() - 22.0),
-        );
-        if !plot.is_positive() {
-            return None;
+        let lane_h = (rect.height() - AXIS_H - (n - 1) as f32 * LANE_GAP) / n as f32;
+        let (left, right) = (rect.left() + 70.0, rect.right() - 10.0);
+        if right - left < 10.0 || lane_h < 2.0 * LANE_HEAD {
+            return out;
         }
+        // Lane `k`'s whole strip, and the part its data is drawn in.
+        let lane_rect = |k: usize| {
+            let top = rect.top() + k as f32 * (lane_h + LANE_GAP);
+            Rect::from_min_max(
+                Pos2::new(rect.left(), top),
+                Pos2::new(rect.right(), top + lane_h),
+            )
+        };
+        let plot_of = |k: usize| {
+            let r = lane_rect(k);
+            Rect::from_min_max(
+                Pos2::new(left, r.top() + LANE_HEAD),
+                Pos2::new(right, r.bottom() - 4.0),
+            )
+        };
+        let grip_of = |k: usize| {
+            Rect::from_min_size(
+                Pos2::new(left, lane_rect(k).top()),
+                Vec2::new(14.0, LANE_HEAD),
+            )
+        };
+        let lane_at = |y: f32| {
+            (((y - rect.top()) / (lane_h + LANE_GAP)).floor().max(0.0) as usize).min(n - 1)
+        };
+        let all_y = rect.top()..=lane_rect(n - 1).bottom();
         let full = (-0.5, span as f64 - 0.5);
         let (mut lo, mut hi) = self.dai_panel.x_range.unwrap_or(full);
-        let px_per = |lo: f64, hi: f64| plot.width() as f64 / (hi - lo);
-        let x_at = |sx: f32, lo: f64, hi: f64| lo + (sx - plot.left()) as f64 / px_per(lo, hi);
+        let px_per = |lo: f64, hi: f64| (right - left) as f64 / (hi - lo);
+        let x_at = |sx: f32, lo: f64, hi: f64| lo + (sx - left) as f64 / px_per(lo, hi);
+        let on_grip = |p: Pos2| n > 1 && (0..n).any(|k| grip_of(k).contains(p));
 
-        // ---- Interaction: wheel zoom, drag pan, right / Shift drag select ----
+        // ---- Interaction: wheel zoom, drag pan, right / Shift drag select,
+        // a grip drag reorders the lanes ----
         let shift = ui.input(|i| i.modifiers.shift);
-        let hover = resp.hover_pos().filter(|p| plot.x_range().contains(p.x));
+        let hover = resp.hover_pos().filter(|p| (left..=right).contains(&p.x));
         if let Some(p) = hover {
             let d = ui.input(|i| {
                 let s = raw_scroll(i);
@@ -315,15 +414,25 @@ impl CimApp {
                 self.dai_panel.x_range = Some((lo, hi));
             }
         }
+        let press = resp.interact_pointer_pos();
+        if resp.drag_started_by(PointerButton::Primary) && !shift {
+            if let Some(p) = press.filter(|&p| on_grip(p)) {
+                self.dai_panel.lane_drag = Some(lane_at(p.y));
+            }
+        }
+        let dragging_lane = self.dai_panel.lane_drag.filter(|_| resp.dragged());
         let selecting = resp.dragged_by(PointerButton::Secondary)
             || (shift && resp.dragged_by(PointerButton::Primary));
         if (resp.drag_started_by(PointerButton::Secondary)
             || (shift && resp.drag_started_by(PointerButton::Primary)))
-            && resp.interact_pointer_pos().is_some()
+            && press.is_some()
         {
-            let p = resp.interact_pointer_pos().unwrap_or_default();
+            let p = press.unwrap_or_default();
             self.dai_panel.select_from = Some(x_at(p.x, lo, hi));
-        } else if resp.dragged_by(PointerButton::Primary) && self.dai_panel.select_from.is_none() {
+        } else if resp.dragged_by(PointerButton::Primary)
+            && self.dai_panel.select_from.is_none()
+            && self.dai_panel.lane_drag.is_none()
+        {
             let dx = resp.drag_delta().x as f64 / px_per(lo, hi);
             if dx != 0.0 {
                 self.dai_panel.follow = false; // panning away from the playhead
@@ -331,8 +440,14 @@ impl CimApp {
                 self.dai_panel.x_range = Some((lo, hi));
             }
         }
-        let pointer_x = resp.interact_pointer_pos().map(|p| x_at(p.x, lo, hi));
+        let pointer_x = press.map(|p| x_at(p.x, lo, hi));
         if resp.drag_stopped() {
+            if let (Some(from), Some(p)) = (self.dai_panel.lane_drag.take(), press) {
+                let to = lane_at(p.y);
+                if to != from {
+                    out.reorder = Some((from, to));
+                }
+            }
             if let (Some(a), Some(b)) = (self.dai_panel.select_from.take(), pointer_x) {
                 if ((b - a) * px_per(lo, hi)).abs() as f32 >= MIN_SELECT_PX {
                     // Following, the selection sets the width; the playhead
@@ -349,6 +464,9 @@ impl CimApp {
                 }
             }
         }
+        if !resp.dragged() && !resp.drag_stopped() {
+            self.dai_panel.lane_drag = None; // a drag that ended elsewhere
+        }
         if self
             .dai_panel
             .x_range
@@ -356,58 +474,22 @@ impl CimApp {
         {
             self.dai_panel.x_range = None; // zoomed all the way out: the default
         }
-        let mut jump = None;
-        if resp.clicked() {
+        if resp.clicked() && !press.is_some_and(on_grip) {
             if let Some(x) = pointer_x {
-                jump = Some((x.round().max(0.0) as usize).min(span - 1));
+                out.jump = Some((x.round().max(0.0) as usize).min(span - 1));
             }
         }
 
-        // ---- Data in view ----
-        let Some((_, values)) = &self.dai_panel.series else {
-            return jump;
-        };
+        // ---- Frames in view, the shared x axis ----
         let first = lo.ceil().max(0.0) as usize;
         let last = (hi.floor().max(0.0) as usize).min(span - 1);
-        let (mut ymin, mut ymax) = (f64::INFINITY, f64::NEG_INFINITY);
-        for &v in &values[first.min(last)..=last] {
-            if v.is_finite() {
-                ymin = ymin.min(v);
-                ymax = ymax.max(v);
-            }
-        }
-        if !ymin.is_finite() {
-            (ymin, ymax) = (0.0, 1.0);
-        } else if ymax <= ymin {
-            (ymin, ymax) = (ymin - 0.5, ymax + 0.5);
-        } else {
-            let pad = (ymax - ymin) * 0.05;
-            (ymin, ymax) = (ymin - pad, ymax + pad);
-        }
-        let sx = |x: f64| plot.left() + ((x - lo) * px_per(lo, hi)) as f32;
-        let sy = |y: f64| plot.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * plot.height();
-
-        // ---- Axes ----
+        let sx = |x: f64| left + ((x - lo) * px_per(lo, hi)) as f32;
         let grid = Color32::from_gray(40);
         let axis = Color32::from_gray(150);
         let font = FontId::proportional(10.0);
-        let yticks = nice_ticks(ymin, ymax, 6);
-        for &v in &yticks.values {
-            let y = sy(v);
-            if y < plot.top() - 0.5 || y > plot.bottom() + 0.5 {
-                continue;
-            }
-            painter.line_segment(
-                [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
-                (1.0, grid),
-            );
-            painter.text(
-                Pos2::new(plot.left() - 4.0, y),
-                Align2::RIGHT_CENTER,
-                fmt_tick(v, yticks.step),
-                font.clone(),
-                axis,
-            );
+        painter.rect_filled(rect, 0.0, Color32::from_gray(27));
+        for k in 0..n {
+            painter.rect_filled(lane_rect(k), 0.0, Color32::from_gray(16));
         }
         let xticks = nice_ticks(lo.max(0.0), hi, 8);
         for &v in &xticks.values {
@@ -415,87 +497,114 @@ impl CimApp {
                 continue; // frames are whole
             }
             let x = sx(v);
-            painter.line_segment(
-                [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-                (1.0, grid),
-            );
+            for k in 0..n {
+                let p = plot_of(k);
+                painter.line_segment(
+                    [Pos2::new(x, p.top()), Pos2::new(x, p.bottom())],
+                    (1.0, grid),
+                );
+            }
             painter.text(
-                Pos2::new(x, plot.bottom() + 3.0),
+                Pos2::new(x, lane_rect(n - 1).bottom() + 3.0),
                 Align2::CENTER_TOP,
                 fmt_tick(v, xticks.step),
                 font.clone(),
                 axis,
             );
         }
+        // The frame the readouts give: the hovered one, else the playhead's.
+        let read_f = match hover.filter(|_| !selecting && dragging_lane.is_none()) {
+            Some(p) => (x_at(p.x, lo, hi).round().max(0.0) as usize).min(span - 1),
+            None => current.min(span - 1),
+        };
 
-        // ---- The series: a polyline when sparse, a min/max envelope per pixel
-        // column when there are more frames than pixels ----
-        let line = Color32::from_rgb(90, 160, 240);
-        let n = last + 1 - first.min(last + 1);
-        if n as f32 > plot.width() * 1.5 {
-            let cols = plot.width().floor() as usize;
-            for c in 0..cols {
-                let a = x_at(plot.left() + c as f32, lo, hi)
-                    .ceil()
-                    .max(first as f64) as usize;
-                let b = (x_at(plot.left() + c as f32 + 1.0, lo, hi).ceil() as usize).min(last + 1);
-                let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
-                for &v in values.get(a..b).unwrap_or(&[]) {
-                    if v.is_finite() {
-                        mn = mn.min(v);
-                        mx = mx.max(v);
-                    }
-                }
-                if mn.is_finite() {
-                    let x = plot.left() + c as f32 + 0.5;
-                    painter.line_segment(
-                        [Pos2::new(x, sy(mx) - 0.5), Pos2::new(x, sy(mn) + 0.5)],
-                        (1.0, line),
-                    );
-                }
-            }
-        } else {
-            let mut run: Vec<Pos2> = Vec::new();
-            let flush = |run: &mut Vec<Pos2>| {
-                if run.len() > 1 {
-                    painter.add(egui::Shape::line(std::mem::take(run), (1.5, line)));
-                } else {
-                    run.clear();
-                }
+        // ---- Each lane: its own y axis, the series, name and readout ----
+        for (k, key) in keys.iter().enumerate() {
+            let plot = plot_of(k);
+            let Some((_, values)) = self.dai_panel.series.iter().find(|(s, _)| s == key) else {
+                continue;
             };
-            let dots = (n as f32) < plot.width() / 6.0;
-            for (f, &v) in values.iter().enumerate().take(last + 1).skip(first) {
-                if v.is_finite() {
-                    let p = Pos2::new(sx(f as f64), sy(v));
-                    if dots {
-                        painter.circle_filled(p, 2.5, line);
-                    }
-                    run.push(p);
-                } else {
-                    flush(&mut run);
+            let (ymin, ymax) = y_range(&values[first.min(last)..=last]);
+            let sy = |y: f64| plot.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * plot.height();
+            let yticks = nice_ticks(ymin, ymax, ((plot.height() / 28.0) as usize).clamp(2, 6));
+            for &v in &yticks.values {
+                let y = sy(v);
+                if y < plot.top() - 0.5 || y > plot.bottom() + 0.5 {
+                    continue;
                 }
+                painter.line_segment(
+                    [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
+                    (1.0, grid),
+                );
+                painter.text(
+                    Pos2::new(plot.left() - 4.0, y),
+                    Align2::RIGHT_CENTER,
+                    fmt_tick(v, yticks.step),
+                    font.clone(),
+                    axis,
+                );
             }
-            flush(&mut run);
+            let lane_painter = painter.with_clip_rect(plot.expand(1.0));
+            draw_series(&lane_painter, plot, values, first, last, lo, hi, &sx, &sy);
+            let v = values[read_f];
+            if v.is_finite() && hover.is_some() && !selecting && dragging_lane.is_none() {
+                painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
+            }
+            // The head strip: grip and name at the left, the readout at the right.
+            let head_y = lane_rect(k).top() + LANE_HEAD / 2.0;
+            let mut name_x = plot.left() + 2.0;
+            if n > 1 {
+                let g = grip_of(k);
+                let hot = dragging_lane == Some(k) || hover.is_some_and(|p| g.contains(p));
+                painter.text(
+                    g.left_center() + Vec2::new(2.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    "⠿",
+                    FontId::proportional(12.0),
+                    if hot { TEXT_BUTTON_HOVER } else { axis },
+                );
+                name_x = g.right() + 2.0;
+            }
+            painter.text(
+                Pos2::new(name_x, head_y),
+                Align2::LEFT_CENTER,
+                names[k],
+                FontId::proportional(11.0),
+                TEXT_DEFAULT,
+            );
+            let v = values[read_f];
+            let text = format!(
+                "#{read_f}  {}",
+                if v.is_finite() {
+                    crate::dai::fmt_float(v)
+                } else {
+                    "—".into()
+                }
+            );
+            painter.text(
+                Pos2::new(plot.right(), head_y),
+                Align2::RIGHT_CENTER,
+                text,
+                FontId::monospace(11.0),
+                TEXT_DEFAULT,
+            );
         }
 
-        // ---- Playhead, selection band, hover readout ----
+        // ---- Playhead, selection band, hover line, lane drop target ----
         let cur_x = sx(current as f64);
-        if plot.x_range().contains(cur_x) {
+        if (left..=right).contains(&cur_x) {
             painter.line_segment(
                 [
-                    Pos2::new(cur_x, plot.top()),
-                    Pos2::new(cur_x, plot.bottom()),
+                    Pos2::new(cur_x, *all_y.start()),
+                    Pos2::new(cur_x, *all_y.end()),
                 ],
-                (1.5, Color32::from_rgb(240, 180, 60)),
+                (1.5, PLAYHEAD),
             );
         }
         if let (Some(a), true) = (self.dai_panel.select_from, selecting) {
             if let Some(b) = pointer_x {
                 let (x0, x1) = (sx(a.min(b)), sx(a.max(b)));
-                let band = Rect::from_x_y_ranges(
-                    x0.max(plot.left())..=x1.min(plot.right()),
-                    plot.y_range(),
-                );
+                let band = Rect::from_x_y_ranges(x0.max(left)..=x1.min(right), all_y.clone());
                 painter.rect_filled(
                     band,
                     0.0,
@@ -503,39 +612,30 @@ impl CimApp {
                 );
             }
         }
-        if let Some(p) = hover.filter(|_| !selecting) {
-            let f = (x_at(p.x, lo, hi).round().max(0.0) as usize).min(span - 1);
-            let x = sx(f as f64);
-            let cross = Color32::from_gray(200);
-            painter.line_segment(
-                [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-                (1.0, cross),
-            );
-            let v = values[f];
-            if v.is_finite() {
-                painter.circle_filled(Pos2::new(x, sy(v)), 3.5, line);
+        if let Some(from) = dragging_lane {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(p) = ui.ctx().pointer_latest_pos() {
+                let to = lane_at(p.y);
+                painter.rect_stroke(
+                    lane_rect(to).shrink(1.0),
+                    0.0,
+                    (1.5, if to == from { axis } else { ACCENT }),
+                    egui::StrokeKind::Inside,
+                );
             }
-            let text = format!(
-                "#{f}  {}",
-                if v.is_finite() {
-                    crate::dai::fmt_float(v)
-                } else {
-                    "—".into()
-                }
-            );
-            let align = if x > plot.center().x {
-                Align2::RIGHT_TOP
+        } else if let Some(p) = hover.filter(|_| !selecting) {
+            if on_grip(p) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             } else {
-                Align2::LEFT_TOP
-            };
-            let at = Pos2::new(
-                x + if x > plot.center().x { -6.0 } else { 6.0 },
-                plot.top() + 4.0,
-            );
-            label_box(&painter, at, align, text, font, cross);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                let x = sx(read_f as f64);
+                painter.line_segment(
+                    [Pos2::new(x, *all_y.start()), Pos2::new(x, *all_y.end())],
+                    (1.0, Color32::from_gray(200)),
+                );
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
         }
-        jump
+        out
     }
 
     /// The selected columns as a table — `frame | value | value …` —
@@ -684,6 +784,147 @@ fn clamp_range(lo: f64, hi: f64, span: usize) -> (f64, f64) {
     (lo, lo + w)
 }
 
+/// What a graph draw asks of its caller.
+#[derive(Default)]
+struct GraphOut {
+    /// A frame clicked: jump there.
+    jump: Option<usize>,
+    /// Lane `.0` dropped on lane `.1`: move its column there.
+    reorder: Option<(usize, usize)>,
+}
+
+/// The divider between the column list and the view, `h` tall, with a button
+/// at its middle that folds the list away (`hidden`: brings it back). Returns
+/// whether the button was clicked.
+fn divider(ui: &mut egui::Ui, h: f32, hidden: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(DIVIDER_W, h), Sense::hover());
+    let painter = ui.painter_at(rect);
+    let line = Color32::from_gray(60);
+    painter.line_segment([rect.center_top(), rect.center_bottom()], (1.0, line));
+    let button = Rect::from_center_size(rect.center(), Vec2::new(DIVIDER_W, DIVIDER_BUTTON_H));
+    let resp = ui
+        .interact(button, egui::Id::unique("dai_list_fold"), Sense::click())
+        .on_hover_text(if hidden {
+            t!("dai.list_show")
+        } else {
+            t!("dai.list_hide")
+        });
+    let (fill, ink) = if resp.hovered() {
+        (BUTTON_HOVER_FILL, TEXT_BUTTON_HOVER)
+    } else {
+        (Color32::from_gray(50), TEXT_BUTTON)
+    };
+    painter.rect_filled(button, 0.0, fill);
+    // A chevron towards where the list goes: left to fold, right to unfold.
+    let c = button.center();
+    let d = if hidden { 2.0 } else { -2.0 };
+    painter.add(egui::Shape::line(
+        vec![
+            Pos2::new(c.x - d, c.y - 4.0),
+            Pos2::new(c.x + d, c.y),
+            Pos2::new(c.x - d, c.y + 4.0),
+        ],
+        (1.3, ink),
+    ));
+    resp.clicked()
+}
+
+/// A lane's y range: its finite values padded by 5 %, a flat series opened
+/// to ±0.5, and 0..1 when it has none.
+fn y_range(values: &[f64]) -> (f64, f64) {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in values {
+        if v.is_finite() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if !lo.is_finite() {
+        (0.0, 1.0)
+    } else if hi <= lo {
+        (lo - 0.5, hi + 0.5)
+    } else {
+        let pad = (hi - lo) * 0.05;
+        (lo - pad, hi + pad)
+    }
+}
+
+/// One lane's series over frames `first..=last`: a polyline when sparse (with
+/// dots when very sparse), a min/max envelope per pixel column when there are
+/// more frames than pixels.
+#[allow(clippy::too_many_arguments)]
+fn draw_series(
+    painter: &egui::Painter,
+    plot: Rect,
+    values: &[f64],
+    first: usize,
+    last: usize,
+    lo: f64,
+    hi: f64,
+    sx: &dyn Fn(f64) -> f32,
+    sy: &dyn Fn(f64) -> f32,
+) {
+    let x_at = |px: f32| lo + (px - plot.left()) as f64 * (hi - lo) / plot.width() as f64;
+    let n = last + 1 - first.min(last + 1);
+    if n as f32 > plot.width() * 1.5 {
+        let cols = plot.width().floor() as usize;
+        for c in 0..cols {
+            let a = x_at(plot.left() + c as f32).ceil().max(first as f64) as usize;
+            let b = (x_at(plot.left() + c as f32 + 1.0).ceil() as usize).min(last + 1);
+            let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &v in values.get(a..b).unwrap_or(&[]) {
+                if v.is_finite() {
+                    mn = mn.min(v);
+                    mx = mx.max(v);
+                }
+            }
+            if mn.is_finite() {
+                let x = plot.left() + c as f32 + 0.5;
+                painter.line_segment(
+                    [Pos2::new(x, sy(mx) - 0.5), Pos2::new(x, sy(mn) + 0.5)],
+                    (1.0, LINE),
+                );
+            }
+        }
+    } else {
+        let mut run: Vec<Pos2> = Vec::new();
+        let flush = |run: &mut Vec<Pos2>| {
+            if run.len() > 1 {
+                painter.add(egui::Shape::line(std::mem::take(run), (1.5, LINE)));
+            } else {
+                run.clear();
+            }
+        };
+        let dots = (n as f32) < plot.width() / 6.0;
+        for (f, &v) in values.iter().enumerate().take(last + 1).skip(first) {
+            if v.is_finite() {
+                let p = Pos2::new(sx(f as f64), sy(v));
+                if dots {
+                    painter.circle_filled(p, 2.5, LINE);
+                }
+                run.push(p);
+            } else {
+                flush(&mut run);
+            }
+        }
+        flush(&mut run);
+    }
+}
+
+/// Move column `from` to where `to` is in the selection: before it when
+/// moving up, after it when moving down — the dropped lane takes the place
+/// of the one it was dropped on.
+fn move_column(cols: &mut Vec<String>, from: &str, to: &str) {
+    let (Some(a), Some(b)) = (
+        cols.iter().position(|c| c == from),
+        cols.iter().position(|c| c == to),
+    ) else {
+        return;
+    };
+    let item = cols.remove(a);
+    cols.insert(b, item);
+}
+
 fn type_label(ty: ColType) -> std::borrow::Cow<'static, str> {
     match ty {
         ColType::Int => t!("dai.type_int"),
@@ -705,5 +946,25 @@ mod tests {
         assert_eq!(clamp_range(10.0, 10.5, 100), (8.25, 12.25)); // MIN_SPAN wide
         assert_eq!(clamp_range(-1e9, 1e9, 100), (-0.5, 99.5));
         assert_eq!(clamp_range(0.0, 1.0, 2), (-0.5, 1.5)); // shorter than MIN_SPAN
+    }
+
+    #[test]
+    fn a_dropped_lane_takes_the_place_of_the_one_it_lands_on() {
+        let cols = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut c = cols(&["a", "b", "c", "d"]);
+        move_column(&mut c, "a", "c"); // down: after c
+        assert_eq!(c, cols(&["b", "c", "a", "d"]));
+        move_column(&mut c, "d", "b"); // up: before b
+        assert_eq!(c, cols(&["d", "b", "c", "a"]));
+        move_column(&mut c, "x", "b"); // gone meanwhile: nothing moves
+        assert_eq!(c, cols(&["d", "b", "c", "a"]));
+    }
+
+    #[test]
+    fn a_lane_range_pads_and_survives_flat_or_empty_series() {
+        assert_eq!(y_range(&[f64::NAN]), (0.0, 1.0));
+        assert_eq!(y_range(&[2.0, 2.0]), (1.5, 2.5));
+        let (lo, hi) = y_range(&[0.0, f64::NAN, 10.0]);
+        assert!((lo + 0.5).abs() < 1e-12 && (hi - 10.5).abs() < 1e-12);
     }
 }

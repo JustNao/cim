@@ -213,8 +213,12 @@ dai.table: Tableau
 dai.whole: Séquence entière
 dai.whole_hover: Afficher à nouveau toutes les images sur l'axe x
 dai.plot_hint: "Molette : zoom · glisser : déplacer · clic droit glissé (ou Maj+glisser) : zoomer sur une partie · clic : aller à cette image"
+dai.plot_hint_lanes: "Molette : zoom · glisser : déplacer · clic droit glissé (ou Maj+glisser) : zoomer sur une partie · glisser ⠿ : réordonner les courbes · clic : aller à cette image"
+dai.text_in_table: Les colonnes de texte ne sont que dans le tableau
+dai.list_hide: Masquer la liste des colonnes
+dai.list_show: Afficher la liste des colonnes
 dai.jump_hover: Aller à cette image
-dai.multi_hint: "Ctrl+clic : plusieurs colonnes (tableau)"
+dai.multi_hint: "Ctrl+clic : plusieurs colonnes"
 dai.n_columns: "%{n} colonnes"
 dai.frame: Image
 dai.follow: Suivre

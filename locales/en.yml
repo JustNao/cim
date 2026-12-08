@@ -204,8 +204,12 @@ dai.table: Table
 dai.whole: Whole sequence
 dai.whole_hover: Show every frame on the x axis again
 dai.plot_hint: "Wheel: zoom · drag: pan · right-drag (or Shift+drag): zoom to a part · click: go to that frame"
+dai.plot_hint_lanes: "Wheel: zoom · drag: pan · right-drag (or Shift+drag): zoom to a part · drag ⠿: reorder the lanes · click: go to that frame"
+dai.text_in_table: Text columns are in the table only
+dai.list_hide: Hide the column list
+dai.list_show: Show the column list
 dai.jump_hover: Go to this frame
-dai.multi_hint: "Ctrl+click: several columns (table)"
+dai.multi_hint: "Ctrl+click: several columns"
 dai.n_columns: "%{n} columns"
 dai.frame: Frame
 dai.follow: Follow

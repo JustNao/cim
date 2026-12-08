@@ -2700,7 +2700,16 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   follows `current` and keeps the selected columns **by name**, so switching to a media
   with the same layout keeps them. Ctrl+click selects several: the table shows them side
   by side (sticky header, horizontal scroll for many, truncated cells with the full value
-  on hover), the graph plots the last one picked. **Follow** keeps the view on the current
+  on hover), the graph **stacks a lane per numeric column** in selection order — each
+  lane on its own y range (its values in view), so columns of wildly different scales
+  stay readable, all on one frame axis with one playhead, one hover line, and a
+  `#frame value` readout per lane (the hovered frame, else the playhead's). Lanes are
+  at least `LANE_MIN_H` tall; more scroll by the scrollbar only (the wheel zooms). A
+  lane's ⠿ grip drags it onto another (`move_column`: it takes that lane's place, in
+  `columns`, so the table follows). Every lane draws the same line colour: the media
+  palette keeps meaning "this pane". Text columns are left out of the graph (a note
+  says so). A button at the middle of the list/view divider (`divider`) folds the
+  column list away (`list_hidden`). **Follow** keeps the view on the current
   frame — the table scrolls to it whenever it moves (`followed`), a zoomed graph keeps its
   width centred on it (wheel zoom and a selection then centre on the playhead too); a
   drag-pan of the graph or a wheel over the table turns it off. The column list is filtered and ranked by
@@ -2709,7 +2718,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   longer — those rows are still its pages): wheel zooms x about the cursor, drag pans,
   right-drag / Shift+drag zooms to a part, **Whole sequence** resets (`x_range = None`,
   also reached by zooming fully out), more frames than pixels draw a per-column min/max
-  envelope. The series is cached per (pane, `Arc<Dai>`, column, span). The table is
+  envelope. Each lane's series is cached per (pane, `Arc<Dai>`, column, span); only a new key is built. The table is
   virtualised (`show_rows`). Clicking a frame in either jumps there through `dai_jump`:
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
   never a decode sweep.
