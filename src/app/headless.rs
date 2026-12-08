@@ -1877,5 +1877,16 @@ mod tests {
             screen.pass(&mut app, |_, _| {});
         }
         assert_eq!(rect(&screen, &mut app).min, after.min);
+
+        // The parent moved into the view and back out: the editor snaps back
+        // beside it.
+        app.toggle_dock(PanelKind::Transform);
+        screen.pass(&mut app, |_, _| {});
+        app.toggle_dock(PanelKind::Transform);
+        assert!(app.side_attached(PanelKind::LutEditor), "re-attached");
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert_eq!(rect(&screen, &mut app).min, before.min);
     }
 }

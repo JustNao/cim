@@ -33,6 +33,17 @@ pub(super) enum PanelKind {
     Debug,
 }
 
+impl PanelKind {
+    /// The side panels that open beside this panel.
+    pub(super) fn side_panels(self) -> &'static [PanelKind] {
+        match self {
+            PanelKind::Transform => &[PanelKind::OpParams, PanelKind::LutEditor],
+            PanelKind::Export => &[PanelKind::ExportPreview],
+            _ => &[],
+        }
+    }
+}
+
 /// An item of the view's layout.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Slot {
@@ -323,8 +334,12 @@ impl CimApp {
     pub(super) fn toggle_dock(&mut self, kind: PanelKind) {
         if let Some(i) = self.docked.iter().position(|&(k, _)| k == kind) {
             self.docked.remove(i);
-            // Out of the view, a side panel goes back beside its parent.
+            // Out of the view, a side panel goes back beside its parent; and a
+            // parent floating again takes its side panels back beside it.
             self.side_free.remove(&kind);
+            for side in kind.side_panels() {
+                self.side_free.remove(side);
+            }
             if self.panel_drag.is_some_and(|(k, _)| k == kind) {
                 self.panel_drag = None;
             }
