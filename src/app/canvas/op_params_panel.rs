@@ -283,16 +283,20 @@ impl CimApp {
             // In the view: nothing for the LUT editor to dock beside.
             return None;
         }
-        let r = egui::Area::new(Id::unique("op_params_panel"))
-            .fade_in(false)
-            .fixed_pos(dock_beside(ctx, panel, width))
+        let id = Id::unique("op_params_panel");
+        let r = self
+            .side_area(PanelKind::OpParams, id, dock_beside(ctx, panel, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_width(width);
                     self.draw_op_params(ui, idx, op, &schema);
                 });
             });
-        Some(r.response.rect)
+        self.side_dragged(PanelKind::OpParams, &r.response);
+        // Dragged away, it is no longer beside the panel for the LUT editor
+        // to dock beside.
+        self.side_attached(PanelKind::OpParams)
+            .then_some(r.response.rect)
     }
 
     fn draw_op_params(&mut self, ui: &mut egui::Ui, idx: usize, op: Op, schema: &Schema) {

@@ -1816,4 +1816,66 @@ mod tests {
         assert!(app.panel_cell(PanelKind::Help).is_none());
         assert_eq!(app.panes[app.current].cell, area);
     }
+
+    /// A side panel (here the LUT editor) sits beside its parent until it is
+    /// dragged, then stays where it was left when the parent moves.
+    #[test]
+    fn a_side_panel_can_be_dragged_away() {
+        use super::dock::PanelKind;
+        let dir = testutil::fixture_dir("headless_side_drag");
+        let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.show_transform = true;
+        app.config.lut_editor = true;
+        let lut = egui::Id::unique("lut_editor");
+        let rect = |screen: &Screen, app: &mut CimApp| {
+            let mut r = None;
+            screen.pass(app, |_, ctx| r = ctx.memory(|m| m.area_rect(lut)));
+            r.expect("the LUT editor is shown")
+        };
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        let before = rect(&screen, &mut app);
+        assert!(app.side_attached(PanelKind::LutEditor));
+
+        // Grab its header's empty middle and drag it down by 100.
+        let grab = Pos2::new(before.center().x, before.min.y + 12.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        screen.pass_with(
+            &mut app,
+            vec![egui::Event::PointerMoved(grab), button(grab, true)],
+            |_, _| {},
+        );
+        let mut end = grab;
+        for k in 1..=4 {
+            end = grab + Vec2::new(0.0, 25.0 * k as f32);
+            screen.pass_with(&mut app, vec![egui::Event::PointerMoved(end)], |_, _| {});
+        }
+        screen.pass_with(&mut app, vec![button(end, false)], |_, _| {});
+        let after = rect(&screen, &mut app);
+        assert!(
+            !app.side_attached(PanelKind::LutEditor),
+            "detached by the drag"
+        );
+        assert!(after.min.y > before.min.y + 50.0, "{before:?} -> {after:?}");
+        // It stays there over the following frames, no longer pulled back.
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert_eq!(rect(&screen, &mut app).min, after.min);
+    }
 }

@@ -3762,6 +3762,12 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   side `Area` panel docked beside another (LUT editor, operator parameters, export preview)
   puts `close_button` (where it has one) and `dock_toggle_button` at the right end of its
   header row.
+- **Side panels float free once dragged.** The LUT editor, the operator parameters and the
+  export preview open beside their parent (`dock_beside`) and follow it; dragging one by
+  its background (`side_area` — a movable `Area` held at `current_pos` while attached)
+  detaches it (`side_dragged` → `CimApp::side_free`), and it then stays where it was left,
+  like a window (a detached operator panel no longer widens the LUT editor's anchor).
+  Moving it into the view and back out re-attaches it. Per session.
 - **Panels in the view (`app/dock.rs`).** The move button takes a panel out of its window
   into a cell of the view (`CimApp::docked`: each panel with its place among the view's
   items). The view's items are `Slot`s — the shown panes in a grid, else `Main` (the

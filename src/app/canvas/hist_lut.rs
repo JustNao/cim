@@ -341,9 +341,8 @@ impl CimApp {
         let width = ctx
             .memory(|m| m.area_rect(id))
             .map_or(EDITOR_W, |r| r.width().max(EDITOR_W));
-        egui::Area::new(id)
-            .fade_in(false)
-            .fixed_pos(dock_beside(ctx, anchor, width))
+        let shown = self
+            .side_area(PanelKind::LutEditor, id, dock_beside(ctx, anchor, width))
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style())
                     .inner_margin(0.0)
@@ -352,6 +351,7 @@ impl CimApp {
                         self.draw_lut_editor(ui, idx);
                     });
             });
+        self.side_dragged(PanelKind::LutEditor, &shown.response);
     }
 
     fn draw_lut_editor(&mut self, ui: &mut egui::Ui, idx: usize) {

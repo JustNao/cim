@@ -1408,6 +1408,9 @@ pub struct CimApp {
     /// The panel in the view being dragged to another cell, and where in its
     /// cell it was grabbed (`dock::drive_panel_drag`).
     panel_drag: Option<(PanelKind, Vec2)>,
+    /// The side panels dragged away from the panel they dock beside
+    /// (`dock::side_area`): they float where the user left them.
+    side_free: HashSet<PanelKind>,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
     /// The loaded help document (`Ok` text, or the error explaining where it was
@@ -1786,6 +1789,7 @@ impl CimApp {
             show_help: false,
             docked: Vec::new(),
             panel_drag: None,
+            side_free: HashSet::new(),
             dai_panel: Default::default(),
             help_doc: None,
             rebinding: None,

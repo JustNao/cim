@@ -323,12 +323,41 @@ impl CimApp {
     pub(super) fn toggle_dock(&mut self, kind: PanelKind) {
         if let Some(i) = self.docked.iter().position(|&(k, _)| k == kind) {
             self.docked.remove(i);
+            // Out of the view, a side panel goes back beside its parent.
+            self.side_free.remove(&kind);
             if self.panel_drag.is_some_and(|(k, _)| k == kind) {
                 self.panel_drag = None;
             }
         } else {
             self.docked.push((kind, usize::MAX));
         }
+    }
+
+    /// The floating area of side panel `kind` (one docked beside another
+    /// panel: the LUT editor, the operator parameters, the export preview):
+    /// held beside its parent at `beside` until the user drags it away, then
+    /// left where they put it, as a window is. Pass its response to
+    /// [`CimApp::side_dragged`].
+    pub(super) fn side_area(&self, kind: PanelKind, id: Id, beside: Pos2) -> egui::Area {
+        let area = egui::Area::new(id).fade_in(false).movable(true);
+        if self.side_free.contains(&kind) {
+            area.default_pos(beside)
+        } else {
+            area.current_pos(beside)
+        }
+    }
+
+    /// Note a drag of side panel `kind`'s area: from then on it floats free
+    /// of its parent (until it is moved into the view and back out).
+    pub(super) fn side_dragged(&mut self, kind: PanelKind, area: &egui::Response) {
+        if area.dragged() {
+            self.side_free.insert(kind);
+        }
+    }
+
+    /// Whether side panel `kind` still sits beside its parent.
+    pub(super) fn side_attached(&self, kind: PanelKind) -> bool {
+        !self.side_free.contains(&kind)
     }
 
     /// Whether panel `kind` is in the view (open or not).

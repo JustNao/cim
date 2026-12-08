@@ -1534,9 +1534,13 @@ impl CimApp {
             });
             return;
         }
-        egui::Area::new(Id::unique("export_preview"))
-            .fade_in(false)
-            .fixed_pos(dock_beside(ctx, panel, PREVIEW_W))
+        let id = Id::unique("export_preview");
+        let shown = self
+            .side_area(
+                PanelKind::ExportPreview,
+                id,
+                dock_beside(ctx, panel, PREVIEW_W),
+            )
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style())
                     .inner_margin(0.0)
@@ -1546,6 +1550,7 @@ impl CimApp {
                         self.draw_export_preview(ui);
                     });
             });
+        self.side_dragged(PanelKind::ExportPreview, &shown.response);
     }
 
     fn draw_export_preview(&mut self, ui: &mut egui::Ui) {
