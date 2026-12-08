@@ -44,6 +44,11 @@ pub(in crate::app) use transform::*;
 
 use super::*;
 
+/// The floating areas a pane owns, by the name its `Area` id pairs with the
+/// pane's id: they move with the pane while it is reordered
+/// (`shift_pane_areas`). A new per-pane `Area` belongs here.
+const PANE_AREAS: [&str; 3] = ["compute_ctrl", "fft_hud", "surface_hud"];
+
 impl CimApp {
     pub(super) fn draw_central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let window = ui.available_rect_before_wrap();
@@ -402,7 +407,9 @@ impl CimApp {
                 time,
             );
             let offset = at - cell.min;
-            if drag.is_some_and(|(from, ..)| from == k) {
+            let held = drag.is_some_and(|(from, ..)| from == k);
+            self.shift_pane_areas(ctx, idx, offset, held);
+            if held {
                 lifted = Some((start, end, offset, cell));
             } else {
                 shift_shapes(ctx, layer, start, end, offset, false);
@@ -417,6 +424,25 @@ impl CimApp {
                 egui::StrokeKind::Inside,
             );
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
+
+    /// Move pane `idx`'s own floating areas — a Compute pane's form or status,
+    /// the FFT and Surface HUDs — with its picture, by `offset` (`held`: also
+    /// over the other panes' areas). Their input stays where the pane really is,
+    /// as the pane's does.
+    fn shift_pane_areas(&self, ctx: &egui::Context, idx: usize, offset: Vec2, held: bool) {
+        if offset == Vec2::ZERO && !held {
+            return;
+        }
+        let id = self.panes[idx].id;
+        let shift = egui::emath::TSTransform::from_translation(offset);
+        for name in PANE_AREAS {
+            let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique((name, id)));
+            ctx.transform_layer_shapes(layer, shift);
+            if held {
+                ctx.move_to_top(layer);
+            }
         }
     }
 
