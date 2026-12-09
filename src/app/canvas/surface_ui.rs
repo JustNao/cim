@@ -84,13 +84,7 @@ impl CimApp {
         if resp.hovered() && !over_chrome {
             let scroll = wheel_delta(ctx);
             if scroll != 0.0 {
-                if ctrl {
-                    let step = if scroll > 0.0 {
-                        Action::NextFrame
-                    } else {
-                        Action::PrevFrame
-                    };
-                    self.apply_action(step, ctx);
+                if self.wheel_scrub(scroll, ctx) {
                 } else {
                     // About the pane centre: the pan scales with the zoom.
                     let k = (scroll * zoom_speed(ctx)).exp();

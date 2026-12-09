@@ -761,8 +761,9 @@ Frames are held at native bit depth and never freed by decode alone. Guard:
     `Eager::Offsets`** (sets `load_cache_exhausted`) rather than stopping — so length
     discovery **continues with metadata-only probes (headers alone)** while eviction
     keeps memory bounded. Decoding just stops adding frames the cache can't hold.
-    - **Fast-forward stride** (`fast_forward`, ≥1, the `FF` field right of the Load all
-      button): decode only **1 of every `fast_forward` frames**; the `ff-1` between are
+    - **Fast-forward stride** (`Playback::stride`: the user's `fast_forward` while the
+      frame bar's **Step** toggle is on, else 1 — `step_on`, so it switches off and back
+      without retyping; editing the value turns it on): decode only **1 of every `fast_forward` frames**; the `ff-1` between are
       **skimmed by a header probe** (`probe`, never decoded) — to skim a huge sequence
       fast and low-memory. Applies to **both**: "Load all" (`(0..known).step_by(ff)` +
       a probed frontier) *and* **playback** (§8 — `advance_playback` steps by `ff`;
@@ -1657,11 +1658,12 @@ for the longer sequence's end, which the loop never needs. The pane
 being waited on catches up by **probe**, not decode (`catching_up`, §4), and a
 fast-scannable one usually needs no wait at all — the background offset scan (§4)
 completes its length outright. **The manual next/previous-frame controls obey the same window**
-(`apply_action(NextFrame/PrevFrame)`, shared by the keys, the Ctrl+wheel scrub, and the
-frame-bar Prev/Next buttons via `ui.ctx()`), applied to the **transport's** timeline
-(above): stepping inside `[lo, hi]` moves one frame;
-at an edge a sub-range wraps to the other edge, a full range wraps only once the real end
-is known. **Steps queue:** each starts from `step_origin` — a pending seek's target when
+(`apply_action(NextFrame/PrevFrame)` → `step_frames(stride, forward)`, shared by the keys,
+the wheel scrub, and the frame-bar Prev/Next buttons via `ui.ctx()`), applied to the
+**transport's** timeline (above): stepping inside `[lo, hi]` moves one **stride** (the
+Step value while it is on, else one frame); a stride that would overshoot an edge stops on
+it, and from the edge a sub-range wraps to the other edge, a full range wraps only once
+the real end is known. **Steps queue:** each starts from `step_origin` — a pending seek's target when
 there is one, else the playhead — so pressing Next `n` times moves `n` frames however
 slowly they load; a step past the discovered frontier arms `pending_seek` there (on the
 shared timeline — a pane's own playhead still holds at its frontier), which `drive_seek`
@@ -1689,8 +1691,14 @@ rate the sequence actually plays at rather than the display's commit rate. With 
 (clamped to the window end), skimming those in between; `prefetch_playback` strides to
 match and `ensure_lookahead` probes (headers) rather than decoding the jumped-over
 frontier frames, so playback skims a big sequence without reading every frame.
-The frame bar reads, left to right: transport, loop window, then `fps` slider · **Step**
-(the stride) · Load all / Load offset; on the right, **`(N Hz)`** — the rate new frames
+**Reverse** (`Playback::reverse`, the toggle right of Step) plays backward: each step goes
+`stride` frames back, stopping on the window's start and wrapping (or stopping) from it.
+Where a step lands is one definition, `input::Walk::land`, which `advance_playback` and the
+frames prefetched / rendered ahead of it (`upcoming`) both call, so they agree in either
+direction.
+The frame bar reads, left to right: transport (Play's hover names the wheel scrub), loop
+window, then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
+offset (the media's name is in its header, not here); on the right, **`(N Hz)`** — the rate new frames
 actually reach the screen (`Playback.shown`, a `ShownRate` fed by each lock-step commit
 over the last second; a re-render of the same frame doesn't count), against the `fps`
 asked for — then the frame readout.
@@ -1861,10 +1869,11 @@ The name survives reloads and round-trips through the view command (`--name N=TE
 An un-renamed export label still drops the file extension; a user-given name is
 used as typed.
 
-**Wheel:** over a pane the wheel **zooms** (about the cursor), but with **Ctrl held it
-scrubs the sequence** a frame at a time (up = next, down = previous) — routed through
-`apply_action(NextFrame/PrevFrame)`, so it steps the shared timeline exactly like the
-next/prev-frame keys (same frontier-hold / wrap-at-end). Reads the raw wheel events (`util::raw_scroll`, always
+**Wheel:** over a pane the wheel **zooms** (about the cursor), but it **scrubs the
+sequence** with a modifier (`wheel_scrub`): **Ctrl** a frame at a time, **Shift** by the
+Step value (whether Step is on or not); up goes back, down forward — routed through
+`step_frames`, so it steps the transport's timeline exactly like the next/prev-frame keys
+(same frontier-hold / wrap-at-end). Reads the raw wheel events (`util::raw_scroll`, always
 populated even under Ctrl); egui's own Ctrl-scroll UI-zoom is never applied (the app pins
 `zoom_factor` to `config.ui_scale` each frame). Works in Grid/Single and both A/B sides.
 

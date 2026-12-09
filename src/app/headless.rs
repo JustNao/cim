@@ -1237,6 +1237,52 @@ mod tests {
         assert!(moved >= 9, "a new frame on only {moved} of 10 updates");
     }
 
+    /// Next / previous step by the Step stride while it is on, and one frame
+    /// while it is off; a stride stops on the sequence's end and wraps from it.
+    #[test]
+    fn next_and_previous_follow_the_step() {
+        let dir = testutil::fixture_dir("headless_step");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[8, 8]; 20]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        for _ in 0..500 {
+            if app.transport_at_end() {
+                break;
+            }
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.transport_at_end() && app.transport_len() == 20);
+        let ctx = screen.ctx.clone();
+        let step = |app: &mut CimApp, a: Action| {
+            app.apply_action(a, &ctx);
+            app.transport_frame()
+        };
+        assert_eq!(step(&mut app, Action::NextFrame), 1); // Step off
+        app.playback.fast_forward = 5;
+        assert_eq!(step(&mut app, Action::NextFrame), 2); // still off
+        app.playback.step_on = true;
+        assert_eq!(step(&mut app, Action::NextFrame), 7);
+        assert_eq!(step(&mut app, Action::PrevFrame), 2);
+        assert_eq!(step(&mut app, Action::PrevFrame), 0); // onto the start
+        assert_eq!(step(&mut app, Action::PrevFrame), 19); // wrap
+        assert_eq!(step(&mut app, Action::NextFrame), 0); // wrap
+        app.set_transport_frame(17);
+        assert_eq!(step(&mut app, Action::NextFrame), 19); // onto the end
+                                                           // Shift+wheel's stride, Step on or off.
+        app.playback.step_on = false;
+        app.step_frames(app.playback.fast_forward, false);
+        assert_eq!(app.transport_frame(), 14);
+    }
+
     /// Frames rendered ahead of playback: once the queue has filled, a due step
     /// finds its frame already rendered and never waits for a render — which is
     /// what lets rendering's throughput, not its latency, set the frame rate.

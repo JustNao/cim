@@ -103,15 +103,8 @@ impl CimApp {
             if resp.hovered() {
                 let scroll = wheel_delta(ctx);
                 if scroll != 0.0 {
-                    if ctx.input(|i| i.modifiers.ctrl) {
-                        // Ctrl + wheel scrubs the sequence (up = next, down = prev)
-                        // instead of zooming — matches the grid/single pane path.
-                        let step = if scroll > 0.0 {
-                            Action::NextFrame
-                        } else {
-                            Action::PrevFrame
-                        };
-                        self.apply_action(step, ctx);
+                    // Ctrl / Shift + wheel scrubs, as on the grid/single panes.
+                    if self.wheel_scrub(scroll, ctx) {
                     } else if self.lens.is_some() {
                         // The lens' magnification, not the view's.
                         self.lens_wheel(scroll, zoom_speed(ctx));

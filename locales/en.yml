@@ -38,6 +38,7 @@ toolbar.debug_hover: Per-stage timing (from read to display)
 
 # ---- bottom frame bar ------------------------------------------------------
 frame_bar.play: Play
+frame_bar.play_hover: "Over an image: Ctrl+scroll steps one frame, Shift+scroll by the Step value"
 frame_bar.pause: Pause
 frame_bar.prev: Prev
 frame_bar.next: Next
@@ -58,7 +59,10 @@ frame_bar.load_offsets_hover: >-
   pressure)
 frame_bar.load_offsets_slow: "Fast offset discovery isn't available here: %{reason}"
 frame_bar.step: Step
-frame_bar.step_hover: Fast-forward stride
+frame_bar.step_hover: Frames per step, while Step is on (editing it turns Step on)
+frame_bar.step_toggle_hover: "Step by the value on the right: playback, Load all and next / previous. Off: every frame"
+frame_bar.reverse: Reverse
+frame_bar.reverse_hover: Play backward
 frame_bar.frame: frame
 frame_bar.shown_hz: "(%{hz} Hz)"
 frame_bar.shown_hz_hover: Playback rate actually reached, measured — the fps slider on the left is the rate asked for. Past what the display can show, frames are skipped to keep it

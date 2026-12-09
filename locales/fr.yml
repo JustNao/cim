@@ -37,6 +37,7 @@ toolbar.debug_hover: Temps par étape (de la lecture à l'affichage)
 
 # ---- barre de lecture (bas) ------------------------------------------------
 frame_bar.play: Lire
+frame_bar.play_hover: "Sur une image : Ctrl+molette avance d'une image, Maj+molette de la valeur du Pas"
 frame_bar.pause: Pause
 frame_bar.prev: Préc.
 frame_bar.next: Suiv.
@@ -57,7 +58,10 @@ frame_bar.load_offsets_hover: >-
   décodage de pixels, aucune pression sur le cache)
 frame_bar.load_offsets_slow: "La découverte rapide des offsets n'est pas possible ici : %{reason}"
 frame_bar.step: Pas
-frame_bar.step_hover: Pas d'avance rapide
+frame_bar.step_hover: Images par pas, quand Pas est actif (la modifier active Pas)
+frame_bar.step_toggle_hover: "Avancer de la valeur à droite : lecture, Tout charger et image suivante / précédente. Inactif : chaque image"
+frame_bar.reverse: Inverser
+frame_bar.reverse_hover: Lire à l'envers
 frame_bar.frame: image
 frame_bar.shown_hz: "(%{hz} Hz)"
 frame_bar.shown_hz_hover: Cadence de lecture réellement atteinte, mesurée — le curseur fps à gauche est la cadence demandée. Au-delà de ce que l'écran peut afficher, des images sont sautées pour la tenir

@@ -822,8 +822,15 @@ struct Playback {
     /// probe (never decoded), to skim a huge sequence quickly. Affects **both**
     /// "Load all" (`drive_eager`) and **playback** (`advance_playback` steps by
     /// `fast_forward`; `prefetch_playback` / `ensure_lookahead` skim to match).
-    /// `1` = decode every frame (no skimming).
+    /// `1` = decode every frame (no skimming). The **user's** value: it applies
+    /// only while `step_on` — read the stride through [`Playback::stride`].
     fast_forward: usize,
+    /// The Step toggle: `fast_forward` applies while on, else every frame
+    /// (stride 1), so a stride can be switched on and off without retyping it.
+    step_on: bool,
+    /// Play backward: each step goes `stride` frames back, wrapping (or
+    /// stopping) at the window's start.
+    reverse: bool,
     /// During playback, the candidate next shared frame being pre-rendered while
     /// the panes still show `shared_frame`. The timeline only advances to it once
     /// **every** on-screen pane has that frame ready (`refresh_textures` commits
@@ -849,6 +856,18 @@ struct Playback {
     /// The rate new frames actually reach the screen, for the frame bar's Hz
     /// readout — against `fps`, the rate asked for.
     shown: ShownRate,
+}
+
+impl Playback {
+    /// Frames per step: the user's `fast_forward` while the Step toggle is on,
+    /// else 1.
+    fn stride(&self) -> usize {
+        if self.step_on {
+            self.fast_forward.max(1)
+        } else {
+            1
+        }
+    }
 }
 
 /// Measures how many **new** frames the lock-step commit puts on screen per
@@ -912,7 +931,9 @@ impl Default for Playback {
             fps: 25.0,
             accum: 0.0,
             last_tick: None,
-            fast_forward: 1,
+            fast_forward: 5,
+            step_on: false,
+            reverse: false,
             prefetch: None,
             prefetch_steps: 1,
             steps_per_commit: 1.0,

@@ -660,17 +660,10 @@ impl CimApp {
         if resp.hovered() && !over_chrome {
             let scroll = wheel_delta(ctx);
             if scroll != 0.0 {
-                if ctrl {
-                    // Ctrl + wheel scrubs the sequence a frame at a time (up =
-                    // next, down = previous) instead of zooming — same stepping as
-                    // the next/prev-frame keys (advances the transport's timeline —
-                    // the focused pane's own when it is temporally unsynced).
-                    let step = if scroll > 0.0 {
-                        Action::NextFrame
-                    } else {
-                        Action::PrevFrame
-                    };
-                    self.apply_action(step, ctx);
+                // Ctrl / Shift + wheel scrubs the sequence instead of zooming —
+                // the next/prev-frame stepping, on the transport's timeline (the
+                // focused pane's own when it is temporally unsynced).
+                if self.wheel_scrub(scroll, ctx) {
                 } else if self.lens.is_some() {
                     // The lens' magnification, not the view's.
                     self.lens_wheel(scroll, zoom_speed(ctx));

@@ -239,11 +239,6 @@ impl CimApp {
         let len = self.transport_len();
         let at_end = self.transport_at_end();
         let cur = self.transport();
-        let name = if cur < self.panes.len() {
-            self.pane_name(cur)
-        } else {
-            String::new()
-        };
 
         ui.horizontal(|ui| {
             // --- transport group ---
@@ -254,7 +249,7 @@ impl CimApp {
             };
             if ui
                 .button(play)
-                .on_hover_text(self.hover_for(Action::PlayPause, ""))
+                .on_hover_text(self.hover_for(Action::PlayPause, &t!("frame_bar.play_hover")))
                 .clicked()
             {
                 self.playback.playing = !self.playback.playing;
@@ -320,8 +315,16 @@ impl CimApp {
                     .fixed_decimals(0),
             );
             // Fast-forward stride: decode 1 of every N frames, skim the N-1 in
-            // between by header only. Affects Load all and playback. 1 = every frame.
-            ui.label(t!("frame_bar.step"));
+            // between by header only. Affects Load all, playback and the
+            // next/previous steps. The toggle switches it on and off (off = every
+            // frame) without losing the value; editing the value switches it on.
+            if ui
+                .selectable_label(self.playback.step_on, t!("frame_bar.step"))
+                .on_hover_text(t!("frame_bar.step_toggle_hover"))
+                .clicked()
+            {
+                self.playback.step_on = !self.playback.step_on;
+            }
             let mut ff = self.playback.fast_forward.max(1);
             if ui
                 .add(
@@ -333,6 +336,15 @@ impl CimApp {
                 .changed()
             {
                 self.playback.fast_forward = ff.max(1);
+                self.playback.step_on = true;
+            }
+            if ui
+                .selectable_label(self.playback.reverse, t!("frame_bar.reverse"))
+                .on_hover_text(t!("frame_bar.reverse_hover"))
+                .clicked()
+            {
+                self.playback.reverse = !self.playback.reverse;
+                self.playback.prefetch = None; // a step under way went the other way
             }
             // While a bulk load runs, offer Stop; otherwise Load all / Load offsets.
             if self.decoding_all {
@@ -386,8 +398,6 @@ impl CimApp {
                     self.load_offsets();
                 }
             }
-            ui.separator();
-            ui.strong(ellipsize(&name, 80));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // 0-based: current index over the last discovered index.
                 let last = len.saturating_sub(1);

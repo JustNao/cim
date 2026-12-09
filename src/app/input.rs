@@ -15,6 +15,67 @@ impl CimApp {
         }
     }
 
+    /// Step the transport `s` frames forward or back, within the active loop
+    /// window (the same one playback obeys), not the whole timeline — and on
+    /// the timeline the transport drives, which is the focused pane's own when
+    /// it is temporally unsynced (§8). A stride that would overshoot the
+    /// window's edge stops on it; from the edge it wraps.
+    ///
+    /// Steps **queue**: a step starts from the frame the timeline is already
+    /// heading to (a pending seek), not the one on screen, so pressing `n`
+    /// times moves `n` strides however slowly they load. One past the
+    /// discovered frontier arms a seek there, which rides the frontier
+    /// (headers only) and lands on it.
+    pub(super) fn step_frames(&mut self, s: usize, forward: bool) {
+        let s = s.max(1);
+        self.playback.prefetch = None; // a step abandons any in-flight playback step
+        let tl = self.transport_len();
+        let (lo, hi) = self.loop_bounds(tl);
+        let full = self.playback.loop_range.is_none();
+        let known_end = !full || self.transport_at_end();
+        let f = self.step_origin();
+        if forward {
+            if lo <= f && f + s <= hi {
+                self.transport_seek(f + s);
+            } else if lo <= f && f < hi && known_end {
+                self.transport_seek(hi); // the short stride onto a real end
+            } else if known_end {
+                // Wrap: at a sub-range's edge, or the full range's once its
+                // length is known.
+                self.transport_seek(lo);
+            } else if !self.transport_own() {
+                self.seek_to(f + s); // past the frontier: queue it
+            }
+            // else (a pane's own playhead) hold at the frontier; lookahead
+            // extends it shortly
+        } else if f > hi && full {
+            self.seek_to(f.saturating_sub(s).max(lo)); // past the frontier: stays queued
+        } else if lo + s <= f && f <= hi {
+            self.transport_seek(f - s);
+        } else if lo < f && f <= hi {
+            self.transport_seek(lo);
+        } else if known_end {
+            self.transport_seek(hi); // wrap, as forward
+        }
+    }
+
+    /// The wheel over a pane, if it scrubs the timeline rather than zooming:
+    /// with **Ctrl** a frame at a time, with **Shift** by the Step value (on or
+    /// off) — up goes back, down forward, like scrolling down a list of frames.
+    /// `true` when it scrubbed.
+    pub(super) fn wheel_scrub(&mut self, scroll: f32, ctx: &egui::Context) -> bool {
+        let m = ctx.input(|i| i.modifiers);
+        let s = if m.ctrl {
+            1
+        } else if m.shift {
+            self.playback.fast_forward.max(1)
+        } else {
+            return false;
+        };
+        self.step_frames(s, scroll < 0.0);
+        true
+    }
+
     pub(super) fn apply_action(&mut self, action: Action, ctx: &egui::Context) {
         let n = self.panes.len();
         match action {
@@ -36,48 +97,9 @@ impl CimApp {
             Action::PrevMedia if n > 0 => {
                 self.focus_media((self.pending_current.unwrap_or(self.current) + n - 1) % n)
             }
-            Action::NextFrame => {
-                // Step within the active loop window (the same one playback
-                // obeys), not the whole timeline — and on the timeline the
-                // transport drives, which is the focused pane's own when it is
-                // temporally unsynced (§8).
-                //
-                // Steps **queue**: a step starts from the frame the timeline is
-                // already heading to (a pending seek), not the one on screen, so
-                // pressing `n` times moves `n` frames however slowly they load.
-                // One past the discovered frontier arms a seek there, which
-                // rides the frontier (headers only) and lands on it.
-                self.playback.prefetch = None; // a step abandons any in-flight playback step
-                let tl = self.transport_len();
-                let (lo, hi) = self.loop_bounds(tl);
-                let full = self.playback.loop_range.is_none();
-                let f = self.step_origin();
-                if lo <= f && f < hi {
-                    self.transport_seek(f + 1);
-                } else if !full || self.transport_at_end() {
-                    // Wrap: at a sub-range's edge, or the full range's once its
-                    // length is known.
-                    self.transport_seek(lo);
-                } else if !self.transport_own() {
-                    self.seek_to(f + 1); // past the frontier: queue it
-                }
-                // else (a pane's own playhead) hold at the frontier; lookahead
-                // extends it shortly
-            }
-            Action::PrevFrame => {
-                self.playback.prefetch = None; // a step abandons any in-flight playback step
-                let tl = self.transport_len();
-                let (lo, hi) = self.loop_bounds(tl);
-                let full = self.playback.loop_range.is_none();
-                let f = self.step_origin();
-                if f > hi && f > lo && full {
-                    self.seek_to(f - 1); // still past the frontier: stays queued
-                } else if lo < f && f <= hi {
-                    self.transport_seek(f - 1);
-                } else if !full || self.transport_at_end() {
-                    self.transport_seek(hi); // wrap, as for NextFrame
-                }
-            }
+            // By the Step stride, like playback.
+            Action::NextFrame => self.step_frames(self.playback.stride(), true),
+            Action::PrevFrame => self.step_frames(self.playback.stride(), false),
             Action::ResetView => {
                 self.shared_view.request_fit();
                 for p in &mut self.panes {
@@ -245,34 +267,17 @@ impl CimApp {
         // Fast-forward: advance by `ff` frames per step, skimming the ones in
         // between (they're never staged, and the frontier is discovered by header
         // only — see `ensure_lookahead`). `1` = play every frame.
-        let ff = self.playback.fast_forward.max(1);
+        let ff = self.playback.stride();
         let f = self.transport_frame();
-        let looping = self.playback.loop_playback;
-        let land = |steps: usize| {
-            let ff = ff * steps;
-            if f < lo {
-                Land::To(lo) // jump into the window
-            } else if f + ff <= hi {
-                Land::To(f + ff) // a full stride fits inside the discovered window
-            } else if f < hi && (!full || at_end) {
-                // The stride would overshoot, but the window end is a *real*
-                // boundary (a sub-range, or the true end of a fully-discovered
-                // sequence): take the final short stride onto it.
-                Land::To(hi)
-            } else if full && !at_end {
-                // The stride would run past the still-undiscovered frontier.
-                // Hold rather than clamp onto it — clamping would land on (and
-                // decode) every frontier frame one at a time and defeat the
-                // stride. `ensure_lookahead` keeps probing the frontier `ff`
-                // ahead (headers only), so once `f + ff` is discovered the
-                // full-stride branch above fires.
-                Land::Hold
-            } else if looping {
-                Land::To(lo) // wrap to the window start
-            } else {
-                Land::Stop // stop on the last frame of the window
-            }
+        let walk = Walk {
+            lo,
+            hi,
+            full,
+            at_end,
+            looping: self.playback.loop_playback,
+            reverse: self.playback.reverse,
         };
+        let land = |steps: usize| walk.land(f, ff * steps);
         // Several steps due: land on the furthest of them already rendered
         // (`render_ahead` renders the frames the commits have been taking,
         // which jitter around the average). The steps not taken stay owed, so
@@ -432,8 +437,73 @@ impl CimApp {
     }
 }
 
+/// The loop window a playback step walks, and how: `[lo, hi]` (`full` = the
+/// whole sequence, whose `hi` is only the frontier until `at_end`).
+pub(super) struct Walk {
+    pub(super) lo: usize,
+    pub(super) hi: usize,
+    pub(super) full: bool,
+    pub(super) at_end: bool,
+    pub(super) looping: bool,
+    pub(super) reverse: bool,
+}
+
+impl Walk {
+    /// Where a stride of `s` frames from `f` lands. One definition for
+    /// `advance_playback` and the frames prefetched / rendered ahead of it
+    /// (`upcoming`), so they never disagree.
+    pub(super) fn land(&self, f: usize, s: usize) -> Land {
+        let Walk {
+            lo,
+            hi,
+            full,
+            at_end,
+            looping,
+            reverse,
+        } = *self;
+        if reverse {
+            return if f > hi {
+                Land::To(hi) // jump into the window
+            } else if f >= lo + s {
+                Land::To(f - s)
+            } else if f > lo {
+                Land::To(lo) // the start is always a real boundary
+            } else if looping {
+                // Wrap to the window end — while the end is undiscovered, the
+                // frontier, which is known.
+                Land::To(hi)
+            } else {
+                Land::Stop
+            };
+        }
+        if f < lo {
+            Land::To(lo) // jump into the window
+        } else if f + s <= hi {
+            Land::To(f + s) // a full stride fits inside the discovered window
+        } else if f < hi && (!full || at_end) {
+            // The stride would overshoot, but the window end is a *real*
+            // boundary (a sub-range, or the true end of a fully-discovered
+            // sequence): take the final short stride onto it.
+            Land::To(hi)
+        } else if full && !at_end {
+            // The stride would run past the still-undiscovered frontier.
+            // Hold rather than clamp onto it — clamping would land on (and
+            // decode) every frontier frame one at a time and defeat the
+            // stride. `ensure_lookahead` keeps probing the frontier `s`
+            // ahead (headers only), so once `f + s` is discovered the
+            // full-stride branch above fires.
+            Land::Hold
+        } else if looping {
+            Land::To(lo) // wrap to the window start
+        } else {
+            Land::Stop // stop on the last frame of the window
+        }
+    }
+}
+
 /// Where a playback step lands (`advance_playback`).
-enum Land {
+#[derive(Debug, PartialEq)]
+pub(super) enum Land {
     To(usize),
     /// Hold at the still-undiscovered frontier.
     Hold,
@@ -482,6 +552,44 @@ mod tests {
         }
         // 10 s of updates → ~1500 frames.
         assert!((1490..=1510).contains(&frames), "{frames}");
+    }
+
+    /// Forward, a stride stops on a real end and wraps from it, and holds at
+    /// an undiscovered frontier; backward it mirrors that from the start.
+    #[test]
+    fn a_stride_walks_the_window_both_ways() {
+        let w = |reverse, at_end| Walk {
+            lo: 2,
+            hi: 20,
+            full: false,
+            at_end,
+            looping: true,
+            reverse,
+        };
+        let fwd = w(false, true);
+        assert_eq!(fwd.land(0, 5), Land::To(2)); // into the window
+        assert_eq!(fwd.land(10, 5), Land::To(15));
+        assert_eq!(fwd.land(18, 5), Land::To(20)); // short stride onto the end
+        assert_eq!(fwd.land(20, 5), Land::To(2)); // wrap
+        let back = w(true, true);
+        assert_eq!(back.land(30, 5), Land::To(20)); // into the window
+        assert_eq!(back.land(15, 5), Land::To(10));
+        assert_eq!(back.land(4, 5), Land::To(2)); // short stride onto the start
+        assert_eq!(back.land(2, 5), Land::To(20)); // wrap
+        let stop = Walk {
+            looping: false,
+            ..w(true, true)
+        };
+        assert_eq!(stop.land(2, 1), Land::Stop);
+        // The whole sequence, its end not found yet: forward holds at the
+        // frontier, backward wraps onto it (it is known).
+        let open = |reverse| Walk {
+            lo: 0,
+            full: true,
+            ..w(reverse, false)
+        };
+        assert_eq!(open(false).land(18, 5), Land::Hold);
+        assert_eq!(open(true).land(0, 5), Land::To(20));
     }
 
     /// A display that keeps up still steps one frame at a time, and a stall

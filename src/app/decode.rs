@@ -255,7 +255,7 @@ impl CimApp {
                 Eager::Off => continue,
                 Eager::Full => {
                     let known = self.panes[i].media.frame_count();
-                    let ff = self.playback.fast_forward.max(1);
+                    let ff = self.playback.stride();
                     let mut pending = false;
                     // Decode 1 of every `ff` frames (all of them when ff == 1). The
                     // frames in between are never decoded — they're discovered as
@@ -365,7 +365,7 @@ impl CimApp {
         // fast-forward stride the window is measured in strides, so the next
         // strided target (`frame + ff`) is always already known and
         // `advance_playback` can skim rather than landing on every frontier frame.
-        let ff = self.playback.fast_forward.max(1);
+        let ff = self.playback.stride();
         let margin = if self.playback.playing {
             ff * FRONTIER_PROBES + 1
         } else {
@@ -480,7 +480,15 @@ impl CimApp {
         let (lo, hi) = self.loop_bounds(tl);
         let full = self.playback.loop_range.is_none();
         let skip = (self.playback.steps_per_commit.round() as usize).max(1);
-        let ff = self.playback.fast_forward.max(1) * skip;
+        let ff = self.playback.stride() * skip;
+        let walk = super::input::Walk {
+            lo,
+            hi,
+            full,
+            at_end,
+            looping: self.playback.loop_playback,
+            reverse: self.playback.reverse,
+        };
         // Where playback is on the driven timeline — the shared one, or the
         // owning pane's own frame. Every pane advances along it (a synced pane
         // shorter than the window simply stops at its own `known`).
@@ -492,19 +500,13 @@ impl CimApp {
                 let mut frames = Vec::with_capacity(depth);
                 let mut f = base;
                 for _ in 0..depth {
-                    // Mirror `advance_playback`'s stride decision exactly — never
-                    // a partial stride onto the undiscovered frontier (which
-                    // would decode a frame the stride is meant to skim).
-                    f = if f + ff <= hi {
-                        f + ff // a full stride fits inside the discovered window
-                    } else if f < hi && (!full || at_end) {
-                        hi // final short stride onto a real window end
-                    } else if full && !at_end {
-                        break; // holding at the frontier; discovery is ensure_lookahead's job
-                    } else if self.playback.loop_playback {
-                        lo // wrap to the window start
-                    } else {
-                        break; // playback will stop at the window end
+                    // `advance_playback`'s very stride decision — never a
+                    // partial stride onto the undiscovered frontier (which
+                    // would decode a frame the stride is meant to skim). A hold
+                    // there is ensure_lookahead's to resolve; a stop ends it.
+                    f = match walk.land(f, ff) {
+                        super::input::Land::To(nf) => nf,
+                        _ => break,
                     };
                     if f >= known {
                         break;
