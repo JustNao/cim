@@ -423,7 +423,7 @@ impl XUnit {
 }
 
 /// The shown-frame marker on a temporal plot.
-const MARKER: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
+const MARKER: Color32 = crate::app::PLAYHEAD_COL;
 
 /// The line plot's exact min / max: at most two decimals, trailing zeros
 /// dropped, whole numbers grouped like the other values (`12 345`, `0.5`).

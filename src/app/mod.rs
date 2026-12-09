@@ -258,6 +258,10 @@ const LINE_COL: Color32 = Color32::from_rgb(255, 191, 0);
 /// Screen-space grab radius (px) for the profile line's endpoints / body.
 const LINE_HANDLE: f32 = 8.0;
 
+/// The current frame's marker on every graph over the timeline (the DAI graph,
+/// Measure): one colour, so "where the playhead is" reads the same in each.
+pub(super) const PLAYHEAD_COL: Color32 = Color32::from_rgb(240, 180, 60);
+
 /// Colour of the marker echoing the Line-profile plot's hovered position back
 /// onto the line itself — green, to read distinctly against the amber line.
 pub(super) const LINE_HOVER_COL: Color32 = Color32::from_rgb(80, 230, 90);

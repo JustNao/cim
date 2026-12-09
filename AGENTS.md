@@ -2408,8 +2408,9 @@ resets `line_hover` each frame and only re-sets it while hovered); since the pan
 
 **Measure window** (`app/measure.rs::draw_measure`, toolbar **Measure** between Compute and
 Export, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
-timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a blue
-marker at `shared_frame`, a click on the plot `seek_to`s), y = one statistic of each
+timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
+marker at `shared_frame` in `PLAYHEAD_COL` — the gold every timeline graph marks the current
+frame with, the DAI graph's too — a click on the plot `seek_to`s), y = one statistic of each
 measured media's frame `frame_at_timeline(i, t)` over the **stats zone**, or the whole frame
 while there is none. A `segmented` row under the plot picks **Mean / Std / Min / Max**
 (`Metric`); the table sums each line up. Only **resident** frames are measured (like

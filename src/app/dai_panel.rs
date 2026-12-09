@@ -88,7 +88,7 @@ const DIVIDER_BUTTON_H: f32 = 40.0;
 /// The graph's line, every lane alike: the lanes are told apart by place and
 /// name, and the media palette stays meaning "this pane".
 const LINE: Color32 = Color32::from_rgb(90, 160, 240);
-const PLAYHEAD: Color32 = Color32::from_rgb(240, 180, 60);
+const PLAYHEAD: Color32 = PLAYHEAD_COL;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SeriesKey {
