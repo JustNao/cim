@@ -13,8 +13,11 @@
 //!   2. else the largest `assets/icon-<N>.png` / `assets/icon.png` available,
 //!      high-quality (Lanczos3) resized down.
 //!
-//! We hand the assembled `.ico` to the SDK resource compiler via `winresource`.
-//! On non-Windows targets the icon step is a no-op.
+//! We hand the assembled `.ico` to the resource compiler via `winresource` (the
+//! SDK's `rc.exe`, or mingw's `windres` when cross-compiling). The step is keyed
+//! on the **target**, not on `cfg(windows)`: a build script is compiled for the
+//! host, so that cfg is false in the Linux container that cross-builds the `.exe`
+//! (build_utils/). On non-Windows targets the icon step is a no-op.
 //!
 //! It also **embeds `proprietary.yaml`** (see `src/proprietary.rs`) when one is
 //! present at build time — at the crate root, or wherever `CIM_PROPRIETARY`
@@ -24,21 +27,20 @@
 
 /// Sizes Windows actually renders an icon at, largest first (largest is also the
 /// resize source when a dedicated per-size export is absent).
-#[cfg(windows)]
 const SIZES: &[u32] = &[256, 128, 64, 48, 32, 24, 16];
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.png");
     println!("cargo:rerun-if-changed=build.rs");
-    #[cfg(windows)]
     for &n in SIZES {
         println!("cargo:rerun-if-changed=assets/icon-{n}.png");
     }
 
     embed_proprietary();
 
-    #[cfg(windows)]
-    embed_windows_icon();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_icon();
+    }
 }
 
 /// Copy the build's `proprietary.yaml` (or nothing) to `OUT_DIR`, where
@@ -60,7 +62,6 @@ fn embed_proprietary() {
     }
 }
 
-#[cfg(windows)]
 fn embed_windows_icon() {
     use image::{imageops::FilterType, RgbaImage};
     use std::path::{Path, PathBuf};

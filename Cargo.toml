@@ -76,8 +76,10 @@ bytemuck = { version = "1", features = ["derive"] } # sample buffers -> GPU byte
 
 # Embed the Windows .exe icon at build time (see build.rs). `image` decodes/resizes
 # the PNG(s) in assets/, `ico` assembles the multi-size .ico, and `winresource`
-# invokes the Windows SDK resource compiler. All Windows-only build-time deps.
-[target.'cfg(windows)'.build-dependencies]
+# invokes the resource compiler (SDK `rc.exe`, or mingw `windres`). Not under
+# `cfg(windows)`: for build-dependencies Cargo tests that against the *host*, which
+# would drop them from the Linux -> Windows cross-build (build_utils/).
+[build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 ico = "0.3"
 winresource = "0.1"
