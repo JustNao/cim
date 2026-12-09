@@ -2722,6 +2722,12 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `dai::Rule::Sibling`): the `img_` / `dai_` prefixes (any case) are set aside and the
   rest compared by the same rules, so one `dai_car.csv` also covers a run of
   `img_car_0001.tif`, …. Files without the prefix never look there.
+  **When neither matches and the file is behind a symbolic link** (its own, or a
+  folder's on the way), both rules are tried again on the **resolved** path
+  (`dai::Links::target`: one `lstat` per file, each folder canonicalized once) — its
+  target's name, in its target's folder. A DAI found where the file is named always
+  wins; the link is never followed then. A csv found this way counts its first file by
+  the targets' names too.
 - **Binding** (`Binding`): a yaml is a `Record` for every page of its file; a csv is `Rows`
   counted from page 0 of the **first of the media's files its name fits** — so one csv
   beside a numbered run or a folder covers the whole run (row = global frame − that

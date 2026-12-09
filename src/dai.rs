@@ -719,18 +719,30 @@ pub fn load_with(
     let start = start.min(paths.len());
     let mut published: Option<std::time::Instant> = None;
     let mut changed = false;
+    let mut links = Links::default();
     for k in (start..paths.len()).chain(0..start) {
         let path = &paths[k];
         // Beside the file first; then, for an `img_` file, the sibling `DAI`
         // folder.
-        let found = [Rule::Beside, Rule::Sibling].into_iter().find_map(|rule| {
-            rule.media_key(stem_of(path))?;
-            let dir = rule.dir(path);
-            let candidates = listings
-                .entry((dir.clone(), rule))
-                .or_insert_with(|| Listing::new(list_dai(&dir), rule));
-            Some((best_match(path, candidates, sequence)?, rule))
-        });
+        let mut search = |path: &Path| {
+            [Rule::Beside, Rule::Sibling].into_iter().find_map(|rule| {
+                rule.media_key(stem_of(path))?;
+                let dir = rule.dir(path);
+                let candidates = listings
+                    .entry((dir.clone(), rule))
+                    .or_insert_with(|| Listing::new(list_dai(&dir), rule));
+                Some((best_match(path, candidates, sequence)?, rule))
+            })
+        };
+        // Only when nothing matched where the file is named: where it really
+        // is, behind a symbolic link (the file's or a folder's).
+        let (found, via_link) = match search(path) {
+            Some(f) => (Some(f), false),
+            None => match links.target(path) {
+                Some(target) => (search(&target), true),
+                None => (None, false),
+            },
+        };
         let binding = match found {
             None => Binding::None,
             Some((found, rule)) => {
@@ -755,11 +767,14 @@ pub fn load_with(
                         table: t,
                         first_file: *first_of.entry(t).or_insert_with(|| {
                             let key = rule.dai_key(stem_of(&found)).unwrap_or("");
+                            let fits = |p: &Path| {
+                                rule.media_key(stem_of(p))
+                                    .is_some_and(|s| affinity(s, key).is_some())
+                            };
                             paths[..k]
                                 .iter()
                                 .position(|p| {
-                                    rule.media_key(stem_of(p))
-                                        .is_some_and(|s| affinity(s, key).is_some())
+                                    fits(p) || via_link && links.target(p).is_some_and(|t| fits(&t))
                                 })
                                 .unwrap_or(k)
                         }),
@@ -779,6 +794,36 @@ pub fn load_with(
     }
     let dai = (!dai.tables.is_empty()).then_some(dai);
     Loaded { dai, errors }
+}
+
+/// Where media files really are, for a lookup that found nothing where they
+/// are named. Folders are resolved once each; a file costs one `lstat`.
+#[derive(Default)]
+struct Links {
+    dirs: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Links {
+    /// `path` with every symbolic link resolved (the file's own, or a folder's
+    /// on the way), or `None` when that is where it already is — or it can't
+    /// be resolved.
+    fn target(&mut self, path: &Path) -> Option<PathBuf> {
+        let real = if std::fs::symlink_metadata(path).ok()?.is_symlink() {
+            std::fs::canonicalize(path).ok()?
+        } else {
+            let dir = dai_dir(path);
+            let real_dir = self
+                .dirs
+                .entry(dir.clone())
+                .or_insert_with(|| std::fs::canonicalize(&dir).ok())
+                .clone()?;
+            if real_dir == dir {
+                return None;
+            }
+            real_dir.join(path.file_name()?)
+        };
+        (real != path).then_some(real)
+    }
 }
 
 /// How often a lookup in progress hands over what it has read.
@@ -1535,6 +1580,55 @@ after: 7
             Rule::Sibling.dir(Path::new("a/b/img_car.tif")),
             Path::new("a/DAI")
         );
+    }
+
+    /// A media file that is a symbolic link reads the DAI beside its target
+    /// when there is none beside the link — and only then.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_reads_the_dai_beside_its_target() {
+        use std::os::unix::fs::symlink;
+        let root = fixture_dir("dai_link");
+        let (real, links) = (root.join("real"), root.join("links"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&links).unwrap();
+        let tif = real.join("acq.tif");
+        write_multipage_tiff_u16(&tif, &[[4, 4]; 2]);
+        std::fs::write(real.join("acq.csv"), "camRotation;\n0.5;\n0.25;\n").unwrap();
+        let link = links.join("seq.tif");
+        symlink(&tif, &link).unwrap();
+        let dai = load(std::slice::from_ref(&link), true).dai.unwrap();
+        assert_eq!(
+            dai.tables[0].path,
+            std::fs::canonicalize(real.join("acq.csv")).unwrap()
+        );
+
+        // A run of links, one csv beside their targets for all of them.
+        let files: Vec<PathBuf> = write_png_run(&real, 3, 4, 4)
+            .into_iter()
+            .enumerate()
+            .map(|(k, f)| {
+                let to = real.join(format!("run_{k:03}.png"));
+                std::fs::rename(&f, &to).unwrap();
+                let l = links.join(format!("shot_{k:03}.png"));
+                symlink(&to, &l).unwrap();
+                l
+            })
+            .collect();
+        std::fs::write(real.join("run.csv"), "camRotation;\n0;\n0.1;\n0.2;\n").unwrap();
+        let media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        // Starting from the last file: the rows still count from the first.
+        let dai = load_with(&files, true, 2, &mut |_| true).dai.unwrap();
+        for f in 0..3 {
+            let want = Some((f as f64 * 0.1).to_degrees() as f32);
+            assert_eq!(dai.rotation_deg(&media, f), want, "frame {f}");
+        }
+
+        // A DAI file beside the link wins; the target's is never read.
+        std::fs::write(links.join("seq.csv"), "camRotation;\n1;\n2;\n").unwrap();
+        let dai = load(std::slice::from_ref(&link), true).dai.unwrap();
+        assert_eq!(dai.tables.len(), 1);
+        assert_eq!(dai.tables[0].path, links.join("seq.csv"));
     }
 
     /// A numbered still run: per-image yamls win over a run-wide csv, and with
