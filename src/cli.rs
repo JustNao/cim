@@ -915,7 +915,8 @@ fn list_dir_files(dir: &Path) -> Vec<PathBuf> {
 /// image files in it now, in the same alphabetical order the open used, so files
 /// added or removed since become part of (or leave) the timeline. `None` when
 /// `token` doesn't name a directory — a numbered `%0Xu…,START,END` token states
-/// its own range, so it is reopened exactly as given — or when the folder no
+/// its own range, so it is reopened exactly as given (one without its `END`
+/// re-expands, so the run's new files join) — or when the folder no
 /// longer holds the two-or-more images a concatenated pane needs, in which case
 /// the caller keeps the file list it already has rather than breaking the pane.
 ///
@@ -928,6 +929,9 @@ pub fn folder_files(token: &str) -> Option<Vec<PathBuf>> {
     let path = Path::new(token);
     let files = if path.is_dir() {
         list_dir_files(path)
+    } else if is_open_ended(token) {
+        // A run given without its end reaches the last file there is *now*.
+        expand_sequence_token(token)?
     } else if token != "-" && is_list(token) && path.is_file() {
         list_files(&read_list(path).ok()?, &list_base(path))
     } else {
@@ -1149,21 +1153,58 @@ pub fn offset_token(path: &Path, entry: crate::media::TiffEntry) -> String {
 /// file name (including any suffix and extension) comes first, then the inclusive
 /// range — e.g. `sequences_%05u.tif,4,15` → `sequences_00004.tif` …
 /// `sequences_00015.tif`.
+///
+/// Without the end (`sequences_%05u.tif,4`, or `…,4,`) the run goes on to the
+/// last file that exists — every file from `START` up to the first missing
+/// one. When not even `START` exists, that one file is returned, so opening it
+/// reports what is missing.
 pub fn expand_sequence_token(arg: &str) -> Option<Vec<PathBuf>> {
     let (prefix, width, rest) = split_at_specifier(arg)?;
+    let file = |suffix: &str, n: usize| PathBuf::from(format!("{prefix}{n:0width$}{suffix}"));
     // `rest` is `SUFFIX,START,END`: the last two comma fields are the range, and
     // everything before them is the file-name suffix (which may be empty).
     let (head, end) = rest.rsplit_once(',')?;
-    let (suffix, start) = head.rsplit_once(',')?;
-    let start: usize = start.parse().ok()?;
-    let end: usize = end.parse().ok()?;
-    if end < start {
-        return None;
+    if let Some((suffix, start)) = head.rsplit_once(',') {
+        if let Ok(start) = start.parse::<usize>() {
+            if end.is_empty() {
+                return Some(open_ended(start, |n| file(suffix, n)));
+            }
+            let end: usize = end.parse().ok()?;
+            if end < start {
+                return None;
+            }
+            return Some((start..=end).map(|n| file(suffix, n)).collect());
+        }
     }
-    let files = (start..=end)
-        .map(|n| PathBuf::from(format!("{prefix}{n:0width$}{suffix}")))
-        .collect();
-    Some(files)
+    // `SUFFIX,START`: open-ended.
+    let start: usize = end.parse().ok()?;
+    Some(open_ended(start, |n| file(head, n)))
+}
+
+/// The files `file(start)`, `file(start + 1)`, … up to the first that doesn't
+/// exist; just `file(start)` when none does.
+fn open_ended(start: usize, file: impl Fn(usize) -> PathBuf) -> Vec<PathBuf> {
+    let files: Vec<PathBuf> = (start..).map(&file).take_while(|p| p.exists()).collect();
+    if files.is_empty() {
+        vec![file(start)]
+    } else {
+        files
+    }
+}
+
+/// Whether `token` is a numbered token without its end, which a reload
+/// re-expands (the run may have grown).
+fn is_open_ended(token: &str) -> bool {
+    split_at_specifier(token).is_some_and(|(_, _, rest)| match rest.rsplit_once(',') {
+        Some((_, "")) => true,
+        Some((head, end)) => {
+            end.parse::<usize>().is_ok()
+                && head
+                    .rsplit_once(',')
+                    .is_none_or(|(_, s)| s.parse::<usize>().is_err())
+        }
+        None => false,
+    })
 }
 
 /// Split at a `%0Xu` (or `%Xu` / `%u`) conversion, returning
@@ -2026,6 +2067,10 @@ mod tests {
 
         // A numbered token names its own range and is never re-listed.
         assert_eq!(folder_files("frame_%05u.tif,0,12"), None);
+        assert!(!is_open_ended("frame_%05u.tif,0,12"));
+        assert!(is_open_ended("frame_%05u.tif,3"));
+        assert!(is_open_ended("frame_%05u.tif,3,"));
+        assert!(!is_open_ended("plain.tif"));
     }
 
     /// A list file opens every line as one concatenated pane, in the list's
@@ -2151,6 +2196,35 @@ mod tests {
             vec![format!("~{}", std::path::MAIN_SEPARATOR)]
         );
         assert!(complete("~/").iter().all(|c| c.starts_with("~/")));
+    }
+
+    /// A numbered token without its end runs to the last file that exists,
+    /// and a reload picks up the files added since.
+    #[test]
+    fn an_open_ended_token_runs_to_the_last_file() {
+        let dir = fixture_dir("open_ended");
+        touch(&dir, &["f_002.png", "f_003.png", "f_004.png", "f_006.png"]);
+        let tok = |t: &str| format!("{}{}{t}", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
+        let names = |files: Vec<PathBuf>| -> Vec<String> {
+            files
+                .iter()
+                .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        for t in ["f_%03u.png,2", "f_%03u.png,2,"] {
+            let files = expand_sequence_token(&tok(t)).unwrap();
+            assert_eq!(names(files), ["f_002.png", "f_003.png", "f_004.png"], "{t}");
+        }
+        // Nothing at START: that file alone, so the open reports it.
+        let files = expand_sequence_token(&tok("f_%03u.png,5")).unwrap();
+        assert_eq!(names(files), ["f_005.png"]);
+        let mut inputs = Vec::new();
+        expand_arg(&tok("f_%03u.png,2"), &mut inputs);
+        assert!(matches!(&inputs[..], [Input::Sequence { files, .. }] if files.len() == 3));
+
+        touch(&dir, &["f_005.png"]);
+        let fresh = folder_files(&tok("f_%03u.png,2")).unwrap();
+        assert_eq!(fresh.len(), 5);
     }
 
     /// A numbered token typed only part way — what a Tab leaves when a run has

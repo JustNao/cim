@@ -1980,7 +1980,8 @@ the right, matching styles (Close tints red on hover to flag that it removes the
 image files in that directory *now*, in the same alphabetical order the open used, so
 files a render added — or removed — join or leave its timeline. That is the point of
 reloading a folder. A **numbered token** (`PREFIX%0Xu…,START,END`) states its own range,
-so it is reopened exactly as given; and a folder that no longer holds two or more images
+so it is reopened exactly as given (one **without** its `END` re-expands to the files there
+are now); and a folder that no longer holds two or more images
 keeps the file list the pane already has, rather than breaking the pane.
 
 **Reload keeps the current frame**, jumping straight to it rather than rediscovering
@@ -3195,7 +3196,10 @@ the parameters over the default; §7),
   row (`every_pane_flag_has_a_meaning`, `pane_flags_round_trip_through_the_view_command`).
 - Positional args accept a **compact numbered-sequence token**
   `PREFIX%0Xu SUFFIX,START,END` (e.g. `sequences_%05u.tif,4,15`), expanded at
-  launch. A bare path → `Single`; a token
+  launch. **Without its end** (`frame_%05u.tif,4`, or `…,4,`) the run goes on to the
+  last file that exists (from `START` up to the first missing one — `open_ended`; just
+  `START` when that is missing, so the open reports it), and a reload re-expands it
+  (`folder_files`), so files written since join the timeline. A bare path → `Single`; a token
   ≥2 files → `Sequence` opening as **one** pane (`.tif` run → `ConcatSeq`, else
   `FileSeq`). `token` is kept on the pane's `Source` so reload/round-trip work.
   Drag-and-drop / the file dialog only produce `Single`s.

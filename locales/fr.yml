@@ -743,7 +743,9 @@ cli.help: |
           (%{exts}).
           Une suite numérotée peut s'écrire de façon compacte
           PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN — par ex. frame_%05u.tif,0,12 donne
-          frame_00000.tif .. frame_00012.tif.
+          frame_00000.tif .. frame_00012.tif. Sans FIN (frame_%05u.tif,0), la
+          suite va jusqu'au dernier fichier existant ; un rechargement prend
+          alors les fichiers ajoutés depuis.
           Un dossier (par ex. `cim dossier`) ouvre toutes les images qu'il
           contient, triées alphabétiquement, concaténées en un seul panneau.
           Les vidéos (%{vexts} ; décodées par la CLI ffmpeg, qui doit être dans

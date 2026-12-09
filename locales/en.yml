@@ -719,6 +719,8 @@ cli.help: |
           (%{exts}).
           A numbered run may be given compactly as PREFIX%0Xu SUFFIX,START,END,
           e.g. frame_%05u.tif,0,12 expands to frame_00000.tif .. frame_00012.tif.
+          Without END (frame_%05u.tif,0) the run goes on to the last file that
+          exists; a reload then picks up the files added since.
           A directory (e.g. `cim folder`) opens every loadable image inside it,
           sorted alphabetically, concatenated into one pane. Videos (%{vexts};
           decoded via the ffmpeg CLI, which must be on the PATH) always open as
