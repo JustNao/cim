@@ -3832,6 +3832,15 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   docked set is per session, not persisted. Known gap: a Grid export's `--canvas` replay
   has no panels, so its cells (and the content they show) differ from the view's while
   panels are docked.
+- **Windows fit their content, both ways.** A window that is a form (Export, Settings)
+  is `Window::auto_sized()`: a row that appears widens it and it shrinks back when the
+  row goes, and a side panel docked to it (`dock_beside`, from this frame's rect) moves
+  with its edge. `resizable(true)` — or plain `resizable(false)` — never does: egui keeps
+  the largest width the window had and spans the title bar over it. The available width
+  of an auto-sized window is unbounded, so nothing in it may fill it: `util::fit_separator`
+  instead of `ui.separator()`, fixed `desired_width`s on text fields and progress bars, and
+  `set_max_width` around a label that must wrap (`the_export_window_fits_its_content`).
+  Windows whose size is the user's choice (plots, tables, long text) stay resizable.
 - **Only symbols the UI fonts can draw.** The fonts are egui's defaults plus the
   small `assets/cimicons.ttf` fallback (`app::app_fonts`) — far from all of Unicode. A
   missing glyph renders as a box or garbage, and it has bitten more than once: `→` (missing

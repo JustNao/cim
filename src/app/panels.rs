@@ -5,6 +5,8 @@ use super::*;
 
 /// The keyboard-shortcuts panel's content width.
 pub(super) const SHORTCUTS_W: f32 = 380.0;
+/// The library folder field's width in Settings.
+const LIB_DIR_W: f32 = 240.0;
 /// The Settings window's id.
 pub(super) const SETTINGS_WINDOW: &str = "settings_window";
 
@@ -1469,12 +1471,9 @@ impl CimApp {
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 240.0))
-            .resizable(true)
-            // Start narrow and let the content widen it, like the Export panel:
-            // a resizable window only ever *grows* to its content (egui's
-            // `Resize` keeps the larger of its size and the content's), so a
-            // wide default left empty space right of every row.
-            .default_width(240.0)
+            // Sized to its content both ways (see the Export window): nothing
+            // inside fills the width — `fit_separator`, a fixed-width path field.
+            .auto_sized()
             .show_panel(ctx, &mut open, &mut dock, |ui| {
                 ui.heading(t!("settings.interface"));
                 ui.horizontal(|ui| {
@@ -1541,7 +1540,7 @@ impl CimApp {
                 )
                 .on_hover_text(t!("settings.timeline_preview_hover"));
                 ui.add_space(8.0);
-                ui.separator();
+                fit_separator(ui);
                 ui.heading(t!("settings.performance"));
                 ui.checkbox(
                     &mut self.config.adaptive_render,
@@ -1628,7 +1627,7 @@ impl CimApp {
                     });
                 }
                 ui.add_space(8.0);
-                ui.separator();
+                fit_separator(ui);
                 ui.heading(t!("settings.operators"));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -1644,7 +1643,7 @@ impl CimApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.config.cpp_lib_dir)
                             .hint_text(t!("settings.library_folder_hint"))
-                            .desired_width(f32::INFINITY),
+                            .desired_width(LIB_DIR_W),
                     );
                 });
                 // Live found/not-found indicator for the operator libraries, by colour:

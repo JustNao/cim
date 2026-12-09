@@ -179,6 +179,23 @@ pub(super) fn ellipsize(s: &str, max: usize) -> String {
     }
 }
 
+/// A horizontal separator for a window sized to its content
+/// (`Window::auto_sized`): egui's `separator()` spans the available width,
+/// which there is unbounded. This one takes only its height and paints the
+/// line across the width the content had last frame (as egui sizes such a
+/// window's title bar), so it neither widens the window nor holds it open.
+pub(super) fn fit_separator(ui: &mut egui::Ui) {
+    let space = ui.spacing().item_spacing.y.max(6.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(0.0, space), Sense::hover());
+    let left = ui.min_rect().left();
+    let width = ui.response().rect.width().max(ui.min_rect().width());
+    ui.painter().hline(
+        left..=left + width,
+        rect.center().y,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
+}
+
 /// Where a free-floating tool window first opens: horizontally centred for a
 /// window about `width` wide, its **top** a little below the toolbar. Placed by
 /// its top-left corner (egui's default pivot) on purpose: a centre pivot keeps

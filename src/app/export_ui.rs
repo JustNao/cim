@@ -1732,11 +1732,17 @@ impl CimApp {
 
         let mut dock = self.dock(ctx, PanelKind::Export, t!("export.title"));
         let shown = egui::Window::new(t!("export.title"))
+            .id(Id::unique(EXPORT_WINDOW))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
-            .resizable(true)
-            .default_width(240.0)
+            // Sized to its content both ways: a row that appears (the frame
+            // range's slider) widens it, and it shrinks back when the row goes.
+            // A resizable — or merely non-resizable — window only ever grows:
+            // egui keeps the largest width it had and spans the title bar over
+            // it. Nothing inside may fill the available width (it is
+            // unbounded here): `fit_separator`, capped labels.
+            .auto_sized()
             .show_panel(ctx, &mut open, &mut dock, |ui| {
                 if ui
                     .add_enabled(!running, egui::Button::new(t!("export.import")))
@@ -1745,7 +1751,7 @@ impl CimApp {
                 {
                     self.import_export_command();
                 }
-                ui.separator();
+                fit_separator(ui);
                 ui.add_enabled_ui(!running, |ui| {
                     egui::Grid::new("export_grid")
                         .num_columns(2)
@@ -1976,11 +1982,12 @@ impl CimApp {
                     .small(),
                 );
 
-                ui.separator();
+                fit_separator(ui);
                 if let Some(run) = &self.export.run {
                     let done = run.progress.load(Ordering::Relaxed);
                     ui.add(
                         egui::ProgressBar::new(done as f32 / run.total.max(1) as f32)
+                            .desired_width(PROGRESS_W)
                             .text(format!("{}/{}", done, run.total)),
                     );
                     if ui.button(t!("compute.cancel")).clicked() {
@@ -2008,7 +2015,11 @@ impl CimApp {
                 }
 
                 if !self.export.status.is_empty() {
-                    ui.label(&self.export.status);
+                    // Wrapped, or a long message would set the window's width.
+                    ui.scope(|ui| {
+                        ui.set_max_width(PROGRESS_W);
+                        ui.label(&self.export.status);
+                    });
                 }
             });
         // The preview docks beside the panel — its own window, so it is exactly
@@ -2067,6 +2078,10 @@ fn name_for_format(name: &str, video: bool) -> String {
 
 /// Width of the export preview window (its height follows the exported cell).
 const PREVIEW_W: f32 = 300.0;
+/// The export progress bar's width, and the status line's wrap.
+const PROGRESS_W: f32 = 300.0;
+/// The Export window's id.
+pub(super) const EXPORT_WINDOW: &str = "export_window";
 
 /// The linear map from image space to the preview that puts the image rect
 /// `shown` exactly on `dest`.

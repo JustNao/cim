@@ -1806,6 +1806,58 @@ mod tests {
         assert!((keys_at.left() - moved.right() - gap).abs() < 1.0);
     }
 
+    /// The Export window sizes to its content both ways — widened by the
+    /// frame range's slider, narrowed again when it goes — and its preview
+    /// stays docked to its right edge throughout.
+    #[test]
+    fn the_export_window_fits_its_content() {
+        let dir = testutil::fixture_dir("headless_export_fit");
+        let tif = dir.join("seq.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[64, 48]; 8]);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.export.show = true;
+        let win = egui::Id::unique(super::export_ui::EXPORT_WINDOW);
+        let preview = egui::Id::unique("export_preview");
+        let settle = |app: &mut CimApp| {
+            let mut r = (None, None);
+            for _ in 0..6 {
+                screen.pass(app, |_, ctx| {
+                    r = (
+                        ctx.memory(|m| m.area_rect(win)),
+                        ctx.memory(|m| m.area_rect(preview)),
+                    )
+                });
+            }
+            let (w, p) = (r.0.expect("Export"), r.1.expect("preview"));
+            assert!(
+                (p.left() - w.right() - 4.0).abs() < 1.5 && p.top() == w.top(),
+                "preview beside Export: {w:?} {p:?}"
+            );
+            w
+        };
+        let narrow = settle(&mut app);
+        app.export.range = Some((0, 7));
+        let wide = settle(&mut app);
+        assert!(
+            wide.width() > narrow.width() + 20.0,
+            "{narrow:?} -> {wide:?}"
+        );
+        app.export.range = None;
+        let back = settle(&mut app);
+        assert!(
+            (back.width() - narrow.width()).abs() < 1.0,
+            "shrinks back: {narrow:?} -> {back:?}"
+        );
+    }
+
     /// A panel moved into the view takes the cell after the panes', in the
     /// grid and beside a Single view alike, gives it back when closed, and its
     /// centred content settles (no frame-to-frame drift).
