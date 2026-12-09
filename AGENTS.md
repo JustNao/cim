@@ -230,6 +230,7 @@ src/
                  see "Live drag-to-reorder", §9), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
+    toggle.rs    The on / off button every toggle uses (§18).
     plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
                  Zone statistics), with the DAI graph's gestures (§9).
     export_ui.rs Export panel UI + building ExportPlan from live app state;
@@ -1700,8 +1701,7 @@ frames prefetched / rendered ahead of it (`upcoming`) both call, so they agree i
 direction.
 The frame bar reads, left to right: transport (Play's hover names the wheel scrub), loop
 window, then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
-offset (the media's name is in its header, not here). Step and Reverse are sliding
-switches (`util::switch`, track and label both clickable), not buttons; on the right, **`(N Hz)`** — the rate new frames
+offset (the media's name is in its header, not here). On the right, **`(N Hz)`** — the rate new frames
 actually reach the screen (`Playback.shown`, a `ShownRate` fed by each lock-step commit
 over the last second; a re-render of the same frame doesn't count), against the `fps`
 asked for — then the frame readout.
@@ -2043,7 +2043,7 @@ timeline; other synced panes follow `shared_frame` via `catching_up`.)
 (The Transformations controls are the global toolbar panel, not a per-pane header
 button.)
 
-**Auto-reload (file watch).** The **Auto-reload** toggle (fills blue while on, left of
+**Auto-reload (file watch).** The **Auto-reload** toggle (`toggle::paint`, left of
 Reload; hidden for a Compute pane, which has its own Auto-refresh) sets `Pane.watch`.
 `poll_watches` (run each `update`, before `refresh_textures`) signs the pane's
 source file(s) — `watcher::sign_paths` folds each file's **length + mtime + a small
@@ -3906,6 +3906,15 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   instead of `ui.separator()`, fixed `desired_width`s on text fields and progress bars, and
   `set_max_width` around a label that must wrap (`the_export_window_fits_its_content`).
   Windows whose size is the user's choice (plots, tables, long text) stay resizable.
+- **One on / off button** (`app/toggle.rs`). Whatever a click switches on and leaves on —
+  the toolbar's windows, Loop, Step, Reverse, Follow, Flip, Scale, Auto-reload, `⚙`, the
+  LUT editor's pop-out — is a `toggle(ui, &mut on, label)`: filled like a button when off,
+  so it reads as clickable, with a light line along its bottom edge that an action (Play,
+  Load all, Compute) doesn't have; accent-filled with the line lit when on. `Toggle` is the
+  widget alone (a click that does something else, `add_enabled`), `toggle::paint` the ground
+  of a hand-painted one. Never a bare `selectable_label` for a toggle: off, it looks like a
+  label. Choices among several (`selectable_value`, `segmented`, the Grid / Single / A/B
+  tabs) and form checkboxes are not toggles.
 - **Interface text isn't selectable.** `style.interaction.selectable_labels` is off
   globally (`CimApp::new`), so a drag over Step, the frame readout or `(N Hz)` doesn't
   select it. What is worth copying opts back in: media names in the manager and the pane

@@ -449,16 +449,9 @@ impl CimApp {
                             (0, t!("transform.flip_h"), t!("transform.flip_h_hover")),
                             (1, t!("transform.flip_v"), t!("transform.flip_v_hover")),
                         ] {
-                            // A framed button (a bare toggle has no border
-                            // until hovered), shown pressed while mirrored.
-                            if ui
-                                .add(egui::Button::new(label).selected(flip[axis]))
+                            changed |= toggle(ui, &mut flip[axis], label)
                                 .on_hover_text(hover)
-                                .clicked()
-                            {
-                                flip[axis] = !flip[axis];
-                                changed = true;
-                            }
+                                .changed();
                         }
                         if changed {
                             self.set_flip(idx, flip);

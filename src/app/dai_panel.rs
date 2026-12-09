@@ -263,12 +263,10 @@ impl CimApp {
                 self.dai_panel.followed = None;
             }
             ui.separator();
-            if ui
-                .selectable_label(self.dai_panel.follow, t!("dai.follow"))
+            if toggle(ui, &mut self.dai_panel.follow, t!("dai.follow"))
                 .on_hover_text(t!("dai.follow_hover"))
-                .clicked()
+                .changed()
             {
-                self.dai_panel.follow = !self.dai_panel.follow;
                 self.dai_panel.followed = None;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

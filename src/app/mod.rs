@@ -20,10 +20,12 @@ mod lifecycle;
 mod measure;
 mod overlay;
 mod surface;
+mod toggle;
 pub use lifecycle::Preload;
 mod util;
 mod watch;
 
+use toggle::{toggle, Toggle};
 use util::*;
 mod decode;
 mod dock;

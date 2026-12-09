@@ -258,9 +258,8 @@ impl CimApp {
             self.deferred.push(Deferred::Reload(idx));
         }
 
-        // Auto-reload (watch) toggle, left of Reload. A labelled button that fills
-        // blue while watching (matching the Transformations toggle), a plain hover
-        // fill otherwise; only shown for file-backed panes.
+        // Auto-reload (watch) toggle, left of Reload, painted as every toggle is
+        // (`toggle::paint`); only shown for file-backed panes.
         if watchable {
             let watch = Rect::from_min_size(
                 Pos2::new(reload.min.x - watch_w, header.min.y),
@@ -274,27 +273,13 @@ impl CimApp {
                 } else {
                     t!("pane.auto_reload_off_hover")
                 });
-            if watching {
-                if focused {
-                    hp.rect_filled(watch, 0.0, BUTTON_HOVER_FILL);
-                } else {
-                    hp.rect_filled(watch, 0.0, ACCENT);
-                }
-            } else if watch_resp.hovered() {
-                hp.rect_filled(watch, 0.0, BUTTON_HOVER_FILL);
-            }
+            let ink = toggle::paint(&hp, watch, watching, watch_resp.hovered(), focused);
             hp.text(
                 watch.center(),
                 Align2::CENTER_CENTER,
                 watch_label,
                 FontId::proportional(12.0),
-                if watching {
-                    TEXT_BUTTON_ACTIVE
-                } else if watch_resp.hovered() {
-                    TEXT_BUTTON_HOVER
-                } else {
-                    TEXT_BUTTON
-                },
+                ink,
             );
             if watch_resp.clicked() {
                 let on = !watching;
