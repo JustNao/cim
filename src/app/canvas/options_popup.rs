@@ -294,6 +294,10 @@ impl CimApp {
                                 if !src_is_color {
                                     ui.color_edit_button_srgba(&mut ov_color);
                                 }
+                                // A slider to sweep it, the field to type it.
+                                ui.add(
+                                    egui::Slider::new(&mut ov_alpha, 0.0..=1.0).show_value(false),
+                                );
                                 ui.add(
                                     egui::DragValue::new(&mut ov_alpha)
                                         .speed(0.02)
@@ -439,10 +443,16 @@ impl CimApp {
                             (0, t!("transform.flip_h"), t!("transform.flip_h_hover")),
                             (1, t!("transform.flip_v"), t!("transform.flip_v_hover")),
                         ] {
-                            changed |= ui
-                                .toggle_value(&mut flip[axis], label)
+                            // A framed button (a bare toggle has no border
+                            // until hovered), shown pressed while mirrored.
+                            if ui
+                                .add(egui::Button::new(label).selected(flip[axis]))
                                 .on_hover_text(hover)
-                                .changed();
+                                .clicked()
+                            {
+                                flip[axis] = !flip[axis];
+                                changed = true;
+                            }
                         }
                         if changed {
                             self.set_flip(idx, flip);
