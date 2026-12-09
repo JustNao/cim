@@ -702,10 +702,10 @@ impl CimApp {
         let capable = (0..self.panes.len()).any(|i| self.offset_capable(i));
         let before = (self.viewcmd.from_zero, self.viewcmd.offsets);
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut self.viewcmd.from_zero, t!("viewcmd.from_zero"))
+            toggle(ui, &mut self.viewcmd.from_zero, t!("viewcmd.from_zero"))
                 .on_hover_text(t!("viewcmd.from_zero_hover"));
             ui.add_enabled_ui(capable, |ui| {
-                ui.toggle_value(&mut self.viewcmd.offsets, t!("viewcmd.offsets"))
+                toggle(ui, &mut self.viewcmd.offsets, t!("viewcmd.offsets"))
                     .on_hover_text(t!("viewcmd.offsets_hover"))
                     .on_disabled_hover_text(t!("viewcmd.offsets_none"));
             });

@@ -1,8 +1,8 @@
 //! The button that stays on once clicked: Loop, Step, Reverse, Flip, Scale,
-//! Control, Follow. Blue in both states, dim and outlined while off and the
-//! full accent while on, so it reads as something to switch on, next to the
-//! grey buttons that do something once (Play, Load all). It takes no more room
-//! than a plain button.
+//! Control, Follow, the View command options. Blue in both states, dim and
+//! outlined while off and the full accent while on, so it reads as something to
+//! switch on, next to the grey buttons that do something once (Play, Load all).
+//! It takes no more room than a plain button.
 //!
 //! [`toggle`] switches a `bool`; [`Toggle`] is the widget alone, for a click
 //! that does something else or a button that can be disabled

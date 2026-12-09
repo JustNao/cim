@@ -3909,7 +3909,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   `set_max_width` around a label that must wrap (`the_export_window_fits_its_content`).
   Windows whose size is the user's choice (plots, tables, long text) stay resizable.
 - **The toggle button** (`app/toggle.rs`): Loop, Step, Reverse, the Transformations panel's
-  Flip, the Media manager's Scale and Control, the DAI panel's Follow. Dim blue with an
+  Flip, the Media manager's Scale and Control, the DAI panel's Follow, the View command
+  window's two options. Dim blue with an
   accent outline while off, the full accent while on, so it stands out from the grey
   buttons beside it that do something once (Play, Load all). `toggle(ui, &mut on, label)`
   switches a `bool`; `Toggle` is the widget alone (a click that does something else,
