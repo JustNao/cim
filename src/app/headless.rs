@@ -1744,8 +1744,66 @@ mod tests {
             (last.min - first.min).length() < 1.0 && (last.size() - first.size()).length() < 1.0,
             "shortcuts panel drifted {first:?} -> {last:?}"
         );
+        // The header (and its move button) spans the whole panel: the width
+        // it is laid out at is the one the list took, the frame's stroke aside.
+        let mut header_w = None;
+        screen.pass(&mut app, |_, ctx| {
+            header_w = ctx.data(|d| d.get_temp::<f32>(keys.with("width")));
+        });
+        let header_w = header_w.expect("the measured width");
+        assert!(
+            last.width() - header_w <= 3.0,
+            "header {header_w} short of the panel {}",
+            last.width()
+        );
         assert!(last.width() >= super::panels::SHORTCUTS_W);
         assert!(last.right() <= 1600.0 + 0.5 && last.left() >= -0.5);
+
+        // Dragging Settings by its title carries the shortcuts along.
+        let win = egui::Id::unique(super::panels::SETTINGS_WINDOW);
+        let mut settings = None;
+        screen.pass(&mut app, |_, ctx| {
+            settings = ctx.memory(|m| m.area_rect(win))
+        });
+        let settings = settings.expect("the Settings window");
+        let gap = last.left() - settings.right();
+        assert!(
+            (0.0..=8.0).contains(&gap),
+            "beside Settings: {settings:?} {last:?}"
+        );
+        let grab = Pos2::new(settings.left() + 30.0, settings.top() + 10.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        screen.pass_with(
+            &mut app,
+            vec![egui::Event::PointerMoved(grab), button(grab, true)],
+            |_, _| {},
+        );
+        let mut end = grab;
+        for k in 1..=4 {
+            end = grab + Vec2::new(-20.0 * k as f32, 25.0 * k as f32);
+            screen.pass_with(&mut app, vec![egui::Event::PointerMoved(end)], |_, _| {});
+        }
+        screen.pass_with(&mut app, vec![button(end, false)], |_, _| {});
+        let (mut moved, mut keys_at) = (None, None);
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, ctx| {
+                moved = ctx.memory(|m| m.area_rect(win));
+                keys_at = ctx.memory(|m| m.area_rect(keys));
+            });
+        }
+        let (moved, keys_at) = (moved.unwrap(), keys_at.unwrap());
+        assert!(moved.top() > settings.top() + 50.0, "Settings moved");
+        assert!(
+            app.side_attached(super::dock::PanelKind::Shortcuts),
+            "still attached"
+        );
+        assert_eq!(keys_at.top(), moved.top(), "{moved:?} {keys_at:?}");
+        assert!((keys_at.left() - moved.right() - gap).abs() < 1.0);
     }
 
     /// A panel moved into the view takes the cell after the panes', in the

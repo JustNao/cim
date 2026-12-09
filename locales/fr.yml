@@ -617,7 +617,6 @@ settings.rebind: Réassigner
 settings.clear: Effacer
 settings.reset: Réinitialiser les raccourcis
 settings.reset_hover: Rétablir les raccourcis clavier par défaut. Les autres réglages restent inchangés.
-settings.autosave_note: Les modifications sont enregistrées automatiquement.
 # ---- actions assignables (clé = action.<id>) -------------------------------
 action.toggle_view: Basculer entre les vues grille / unique / A-B
 action.view_grid: Passer en vue grille

@@ -3277,8 +3277,11 @@ in the title, cursor square + filled, timeline preview), **Performance** (adapti
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
-preview, open while Settings is, and movable into the view like any side panel; its
-footer holds **Reset shortcuts**. `adaptive_render` defaults to `true` (serde
+preview — margin-free frame, header strip, following Settings until dragged away —
+open while Settings is, and movable into the view like any side panel; its footer holds
+**Reset shortcuts**. Its width is what the list took last frame (temp data under the
+panel's id), since the action names and chords set it per language: a fixed width let the
+list overflow it and left the header's move button short of the panel's edge. `adaptive_render` defaults to `true` (serde
 `default_true` too), but a config file that already saved `false` keeps it.
 `config` is edited live by the widgets, so `CimApp::autosave_config` (run each `update`)
 notices a change by comparing against `seen_config`, arms `autosave_at` for

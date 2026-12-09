@@ -5,6 +5,8 @@ use super::*;
 
 /// The keyboard-shortcuts panel's content width.
 pub(super) const SHORTCUTS_W: f32 = 380.0;
+/// The Settings window's id.
+pub(super) const SETTINGS_WINDOW: &str = "settings_window";
 
 impl CimApp {
     pub(super) fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -1463,6 +1465,7 @@ impl CimApp {
         let mut open = self.show_settings;
         let mut dock = self.dock(ctx, PanelKind::Settings, t!("settings.title"));
         let shown = egui::Window::new(t!("settings.title"))
+            .id(Id::unique(SETTINGS_WINDOW))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 240.0))
@@ -1689,16 +1692,8 @@ impl CimApp {
                         .on_hover_text(t!("settings.gpu_operators_hover"));
                     draw_gpu_status(ui, self.config.gpu_operators);
                 });
-
-                ui.add_space(8.0);
-                ui.separator();
                 // Settings save themselves shortly after an edit settles (see
                 // `autosave_config`), so there's nothing to press.
-                ui.label(
-                    egui::RichText::new(t!("settings.autosave_note"))
-                        .weak()
-                        .small(),
-                );
             });
         // The shortcuts dock beside the window, like the export preview.
         if let Some(r) = shown {
@@ -1709,37 +1704,68 @@ impl CimApp {
     }
 
     /// The keyboard shortcuts: a side panel of Settings, docked to its right
-    /// edge (its left when there's no room), top-aligned with it.
+    /// edge (its left when there's no room), top-aligned with it and following
+    /// it until dragged away — the export preview's behaviour. Framed with no
+    /// margin, a header strip like the preview's.
     fn draw_shortcuts_window(&mut self, ctx: &egui::Context, settings: Rect) {
+        let id = Id::unique("settings_shortcuts");
+        // The list sets the width (the longest action name and chord, which
+        // depend on the language): the header spans what it took last frame,
+        // so the move button sits at the panel's right edge.
+        let width_id = id.with("width");
+        let width = ctx
+            .data(|d| d.get_temp::<f32>(width_id))
+            .unwrap_or(SHORTCUTS_W)
+            .max(SHORTCUTS_W);
+        let body = |this: &mut Self, ui: &mut egui::Ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            this.draw_shortcuts(ui);
+            let used = ui.min_rect().width();
+            ui.ctx().data_mut(|d| d.insert_temp(width_id, used));
+        };
         if let Some(cell) = self.panel_placed(ctx, PanelKind::Shortcuts) {
-            show_docked(ctx, PanelKind::Shortcuts, cell, None, |ui| {
-                ui.set_width(SHORTCUTS_W);
-                self.draw_shortcuts(ui);
-            });
+            show_docked(ctx, PanelKind::Shortcuts, cell, None, |ui| body(self, ui));
             return;
         }
-        let id = Id::unique("settings_shortcuts");
-        let width = ctx
+        let outer = ctx
             .memory(|m| m.area_rect(id))
-            .map_or(SHORTCUTS_W, |r| r.width().max(SHORTCUTS_W));
+            .map_or(width, |r| r.width().max(width));
         let shown = self
-            .side_area(PanelKind::Shortcuts, id, dock_beside(ctx, settings, width))
+            .side_area(PanelKind::Shortcuts, id, dock_beside(ctx, settings, outer))
             .show(ctx, |ui| {
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_width(SHORTCUTS_W);
-                    self.draw_shortcuts(ui);
-                });
+                egui::Frame::window(ui.style())
+                    .inner_margin(0.0)
+                    .show(ui, |ui| body(self, ui));
             });
         self.side_dragged(PanelKind::Shortcuts, &shown.response);
     }
 
     fn draw_shortcuts(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.strong(t!("settings.shortcuts"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.dock_toggle_button(ui, PanelKind::Shortcuts);
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(t!("settings.shortcuts"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.dock_toggle_button(ui, PanelKind::Shortcuts);
+                    });
+                })
             });
-        });
+        egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: 8,
+                right: 8,
+                top: 0,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                self.draw_shortcut_list(ui);
+            });
+    }
+
+    fn draw_shortcut_list(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(t!("settings.shortcuts_help"))
                 .weak()

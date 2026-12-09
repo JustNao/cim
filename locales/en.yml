@@ -597,7 +597,6 @@ settings.rebind: Rebind
 settings.clear: Clear
 settings.reset: Reset shortcuts
 settings.reset_hover: Restore the default keyboard shortcuts. The other settings are left as they are.
-settings.autosave_note: Changes are saved automatically.
 
 # ---- bindable actions (key = action.<id>) ----------------------------------
 action.toggle_view: Toggle grid / single / A-B view
