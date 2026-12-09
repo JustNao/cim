@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The keyboard-shortcuts panel's content width.
+pub(super) const SHORTCUTS_W: f32 = 380.0;
+
 impl CimApp {
     pub(super) fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -1459,7 +1462,7 @@ impl CimApp {
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         let mut dock = self.dock(ctx, PanelKind::Settings, t!("settings.title"));
-        egui::Window::new(t!("settings.title"))
+        let shown = egui::Window::new(t!("settings.title"))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 240.0))
@@ -1689,83 +1692,116 @@ impl CimApp {
 
                 ui.add_space(8.0);
                 ui.separator();
-                ui.heading(t!("settings.shortcuts"));
+                // Settings save themselves shortly after an edit settles (see
+                // `autosave_config`), so there's nothing to press.
                 ui.label(
-                    egui::RichText::new(t!("settings.shortcuts_help"))
+                    egui::RichText::new(t!("settings.autosave_note"))
                         .weak()
                         .small(),
                 );
-                ui.add_space(4.0);
-
-                // A fixed height, not "whatever the window has left": the window
-                // grows to last frame's content, and a scroll area sized from the
-                // leftover space only ever gained the footer's height per frame —
-                // so the list crept open a row at a time. Asking for the full
-                // height up front (still shrinking to a shorter list) lets the
-                // window take it all in the next frame.
-                const KEYS_HEIGHT: f32 = 360.0;
-                egui::ScrollArea::vertical()
-                    .max_height(KEYS_HEIGHT)
-                    .min_scrolled_height(KEYS_HEIGHT)
-                    .show(ui, |ui| {
-                        egui::Grid::new("keys")
-                            .num_columns(3)
-                            .striped(true)
-                            .spacing([12.0, 6.0])
-                            .show(ui, |ui| {
-                                for action in Action::all() {
-                                    ui.label(action.label());
-                                    let key_txt = self
-                                        .config
-                                        .keybindings
-                                        .chord_for(action)
-                                        .map(|c| c.name())
-                                        .unwrap_or_else(|| "—".into());
-                                    if self.rebinding == Some(action) {
-                                        ui.colored_label(
-                                            Color32::from_rgb(240, 200, 120),
-                                            t!("settings.press_key"),
-                                        );
-                                    } else {
-                                        ui.monospace(key_txt);
-                                    }
-                                    ui.horizontal(|ui| {
-                                        if ui.button(t!("settings.rebind")).clicked() {
-                                            self.rebinding = Some(action);
-                                        }
-                                        if ui.button(t!("settings.clear")).clicked() {
-                                            self.config.keybindings.clear(action);
-                                        }
-                                    });
-                                    ui.end_row();
-                                }
-                            });
-                    });
-
-                ui.add_space(8.0);
-                ui.separator();
-                // Settings save themselves shortly after an edit settles (see
-                // `autosave_config`), so there's nothing to press — only a way
-                // back to the default **shortcuts** (the other settings are each a
-                // single control, put back by hand), saved the same way.
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(t!("settings.reset"))
-                        .on_hover_text(t!("settings.reset_hover"))
-                        .clicked()
-                    {
-                        self.config.keybindings = Default::default();
-                        self.status.set(t!("status.settings_reset"));
-                    }
-                    ui.label(
-                        egui::RichText::new(t!("settings.autosave_note"))
-                            .weak()
-                            .small(),
-                    );
-                });
             });
+        // The shortcuts dock beside the window, like the export preview.
+        if let Some(r) = shown {
+            self.draw_shortcuts_window(ctx, r.response.rect);
+        }
         self.apply_dock(dock);
         self.show_settings = open;
+    }
+
+    /// The keyboard shortcuts: a side panel of Settings, docked to its right
+    /// edge (its left when there's no room), top-aligned with it.
+    fn draw_shortcuts_window(&mut self, ctx: &egui::Context, settings: Rect) {
+        if let Some(cell) = self.panel_placed(ctx, PanelKind::Shortcuts) {
+            show_docked(ctx, PanelKind::Shortcuts, cell, None, |ui| {
+                ui.set_width(SHORTCUTS_W);
+                self.draw_shortcuts(ui);
+            });
+            return;
+        }
+        let id = Id::unique("settings_shortcuts");
+        let width = ctx
+            .memory(|m| m.area_rect(id))
+            .map_or(SHORTCUTS_W, |r| r.width().max(SHORTCUTS_W));
+        let shown = self
+            .side_area(PanelKind::Shortcuts, id, dock_beside(ctx, settings, width))
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_width(SHORTCUTS_W);
+                    self.draw_shortcuts(ui);
+                });
+            });
+        self.side_dragged(PanelKind::Shortcuts, &shown.response);
+    }
+
+    fn draw_shortcuts(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.strong(t!("settings.shortcuts"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.dock_toggle_button(ui, PanelKind::Shortcuts);
+            });
+        });
+        ui.label(
+            egui::RichText::new(t!("settings.shortcuts_help"))
+                .weak()
+                .small(),
+        );
+        ui.add_space(4.0);
+
+        // A fixed height, not "whatever the window has left": the window
+        // grows to last frame's content, and a scroll area sized from the
+        // leftover space only ever gained the footer's height per frame —
+        // so the list crept open a row at a time. Asking for the full
+        // height up front (still shrinking to a shorter list) lets the
+        // window take it all in the next frame.
+        const KEYS_HEIGHT: f32 = 360.0;
+        egui::ScrollArea::vertical()
+            .max_height(KEYS_HEIGHT)
+            .min_scrolled_height(KEYS_HEIGHT)
+            .show(ui, |ui| {
+                egui::Grid::new("keys")
+                    .num_columns(3)
+                    .striped(true)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        for action in Action::all() {
+                            ui.label(action.label());
+                            let key_txt = self
+                                .config
+                                .keybindings
+                                .chord_for(action)
+                                .map(|c| c.name())
+                                .unwrap_or_else(|| "—".into());
+                            if self.rebinding == Some(action) {
+                                ui.colored_label(
+                                    Color32::from_rgb(240, 200, 120),
+                                    t!("settings.press_key"),
+                                );
+                            } else {
+                                ui.monospace(key_txt);
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button(t!("settings.rebind")).clicked() {
+                                    self.rebinding = Some(action);
+                                }
+                                if ui.button(t!("settings.clear")).clicked() {
+                                    self.config.keybindings.clear(action);
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+
+        ui.add_space(8.0);
+        ui.separator();
+        if ui
+            .button(t!("settings.reset"))
+            .on_hover_text(t!("settings.reset_hover"))
+            .clicked()
+        {
+            self.config.keybindings = Default::default();
+            self.status.set(t!("status.settings_reset"));
+        }
     }
 }
 

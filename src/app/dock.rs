@@ -1,6 +1,6 @@
 //! Panels moved into the view. Every tool panel (the floating windows, and the
 //! side panels docked beside them — the LUT editor, the operator parameters, the
-//! export preview) has a **move** button: pressed on a floating panel, it takes a
+//! export preview, the keyboard shortcuts) has a **move** button: pressed on a floating panel, it takes a
 //! cell of the view after the panes' (the grid's next slots; in Single and A/B
 //! the view shares the area with them the same way), and pressed again on the
 //! panel in its cell it floats back. In its cell a panel's content is centred,
@@ -25,6 +25,7 @@ pub(super) enum PanelKind {
     Export,
     ExportPreview,
     Settings,
+    Shortcuts,
     ViewCmd,
     Help,
     Dai,
@@ -39,6 +40,7 @@ impl PanelKind {
         match self {
             PanelKind::Transform => &[PanelKind::OpParams, PanelKind::LutEditor],
             PanelKind::Export => &[PanelKind::ExportPreview],
+            PanelKind::Settings => &[PanelKind::Shortcuts],
             _ => &[],
         }
     }
@@ -101,7 +103,7 @@ impl CimApp {
             PanelKind::Export | PanelKind::ExportPreview => {
                 self.export.show && !self.export.selecting
             }
-            PanelKind::Settings => self.show_settings,
+            PanelKind::Settings | PanelKind::Shortcuts => self.show_settings,
             PanelKind::ViewCmd => self.show_viewcmd,
             PanelKind::Help => self.show_help,
             PanelKind::Dai => self.dai_panel.show,

@@ -1714,6 +1714,40 @@ mod tests {
         );
     }
 
+    /// The keyboard shortcuts open beside Settings, touching neither it nor
+    /// the screen's edge, and hold still from frame to frame.
+    #[test]
+    fn the_shortcuts_dock_beside_settings() {
+        let dir = testutil::fixture_dir("headless_shortcuts");
+        let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.show_settings = true;
+        let keys = egui::Id::unique("settings_shortcuts");
+        let mut rects = Vec::new();
+        for _ in 0..30 {
+            screen.pass(&mut app, |_, ctx| {
+                if let Some(r) = ctx.memory(|m| m.area_rect(keys)) {
+                    rects.push(r);
+                }
+            });
+        }
+        let (first, last) = (rects[3], *rects.last().unwrap());
+        assert!(
+            (last.min - first.min).length() < 1.0 && (last.size() - first.size()).length() < 1.0,
+            "shortcuts panel drifted {first:?} -> {last:?}"
+        );
+        assert!(last.width() >= super::panels::SHORTCUTS_W);
+        assert!(last.right() <= 1600.0 + 0.5 && last.left() >= -0.5);
+    }
+
     /// A panel moved into the view takes the cell after the panes', in the
     /// grid and beside a Single view alike, gives it back when closed, and its
     /// centred content settles (no frame-to-frame drift).

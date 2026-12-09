@@ -3264,7 +3264,10 @@ start; **written automatically** once an edit settles — there is no Save butto
 The window groups them: **Interface** (language, UI scale, parent folders
 in the title, cursor square + filled, timeline preview), **Performance** (adaptive rendering, frame
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
-operators and the keyboard shortcuts. `adaptive_render` defaults to `true` (serde
+operators. The **keyboard shortcuts** are a side panel of Settings
+(`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
+preview, open while Settings is, and movable into the view like any side panel; its
+footer holds **Reset shortcuts**. `adaptive_render` defaults to `true` (serde
 `default_true` too), but a config file that already saved `false` keeps it.
 `config` is edited live by the widgets, so `CimApp::autosave_config` (run each `update`)
 notices a change by comparing against `seen_config`, arms `autosave_at` for
@@ -3273,9 +3276,8 @@ notices a change by comparing against `seen_config`, arms `autosave_at` for
 frame, and the comparisons need `PartialEq`. It requests a repaint at the deadline so an
 otherwise-idle app still writes. The grid's **max columns** (`max_columns`, 1–8) is not
 in Settings but on the toolbar — the **Cols** slider between the zoom field and Media, in
-a section of its own. Settings' footer offers only **Reset shortcuts**
-(`Keybindings::default()` — the keybindings alone; every other setting is left as is),
-which is then saved the same way.
+a section of its own. **Reset shortcuts** (`Keybindings::default()` — the keybindings alone; every other
+setting is left as is) is then saved the same way.
 
 ### 12.2 Proprietary names (`proprietary.rs`, `proprietary.yaml`)
 
