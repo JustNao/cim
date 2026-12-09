@@ -109,6 +109,7 @@ impl CimApp {
             .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
+                zoom.top_row(ui, "".into());
                 // The plot takes the height the table and the button leave.
                 let below = table_h + ui.spacing().interact_size.y + 20.0;
                 let plot_h = (ui.available_height() - below).max(160.0);
@@ -135,10 +136,7 @@ impl CimApp {
                     &mut zoom,
                 );
                 pick = media_table(ui, w, &cols, &table);
-                ui.horizontal(|ui| {
-                    clear = ui.button(t!("profile.clear_line")).clicked();
-                    zoom.whole_button(ui);
-                });
+                clear = ui.button(t!("profile.clear_line")).clicked();
             });
         self.line_hover = hover;
         self.line_zoom = zoom;

@@ -13,7 +13,7 @@
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
-use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
+use super::plot_zoom::{clamp_to, paint_band, whole_button, MIN_SELECT_PX};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
 use crate::dai::{ColType, Dai};
@@ -264,16 +264,6 @@ impl CimApp {
             }
             ui.separator();
             if ui
-                .add_enabled(
-                    self.dai_panel.x_range.is_some(),
-                    egui::Button::new(t!("dai.whole")),
-                )
-                .on_hover_text(t!("dai.whole_hover"))
-                .clicked()
-            {
-                self.dai_panel.x_range = None;
-            }
-            if ui
                 .selectable_label(self.dai_panel.follow, t!("dai.follow"))
                 .on_hover_text(t!("dai.follow_hover"))
                 .clicked()
@@ -281,6 +271,11 @@ impl CimApp {
                 self.dai_panel.follow = !self.dai_panel.follow;
                 self.dai_panel.followed = None;
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if whole_button(ui, self.dai_panel.x_range.is_some()) {
+                    self.dai_panel.x_range = None;
+                }
+            });
         });
         if self.dai_panel.follow {
             // A zoomed graph keeps its width and centres on the playhead.

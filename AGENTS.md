@@ -2411,8 +2411,8 @@ resets `line_hover` each frame and only re-sets it while hovered); since the pan
 
 **Zooming the comparison plots** (`app/plot_zoom.rs::PlotZoom`). The Measure, Line profile and
 Zone statistics plots take the DAI graph's gestures on their x axis: wheel zooms about the
-cursor, drag pans, right-drag / Shift+drag zooms to a part, **Whole axis** (or zooming fully
-out) resets. The y axis then follows what is in view (the values; each media's peak on the
+cursor, drag pans, right-drag / Shift+drag zooms to a part, **Whole axis** (top right
+of every one, the DAI's too — `plot_zoom::whole_button`), or zooming fully out, resets. The y axis then follows what is in view (the values; each media's peak on the
 histogram); the tables still sum up the whole series. The range is kept as the user left it
 and only *clamped when drawn*, so a frame whose axis is shorter doesn't lose it. The line's
 resets with a new line, the zone's with a new zone or on closing the window. Zoomed, the zone
@@ -2801,7 +2801,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `dai::fuzzy_score` (best *alignment*, word starts and runs score up). A numeric column
   graphs over `Dai::span` frames (the known length, or a lone file's csv row count when
   longer — those rows are still its pages): wheel zooms x about the cursor, drag pans,
-  right-drag / Shift+drag zooms to a part, **Whole sequence** resets (`x_range = None`,
+  right-drag / Shift+drag zooms to a part, **Whole axis** resets (`x_range = None`,
   also reached by zooming fully out), more frames than pixels draw a per-column min/max
   envelope (`envelope`; each column also reaches the frame before it, so a steep line has
   no holes between columns), painted as one quad per column in a single mesh — not as line

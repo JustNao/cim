@@ -358,7 +358,8 @@ impl CimApp {
             .show_panel(ctx, &mut open, &mut dock, |ui| {
                 let w = ui.available_width();
                 ui.spacing_mut().item_spacing.y = 10.0;
-                ui.label(
+                zoom.top_row(
+                    ui,
                     egui::RichText::new(format!("{extent} · {status}"))
                         .monospace()
                         .size(11.0)
@@ -396,7 +397,6 @@ impl CimApp {
                     let opts: Vec<(Metric, String)> =
                         Metric::ALL.iter().map(|&m| (m, m.label())).collect();
                     segmented(ui, &mut metric, &opts);
-                    zoom.whole_button(ui);
                 });
                 pick = media_table(ui, w, &cols, &table);
             });

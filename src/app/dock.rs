@@ -613,18 +613,15 @@ pub(super) fn show_docked<R>(
                     ctx.set_cursor_icon(egui::CursorIcon::Grab);
                 }
             }
-            // Held, outlined like a held pane.
-            let (width, color) = if placed.held {
-                (2.0, ACCENT)
-            } else {
-                (1.0, CHROME_BORDER)
-            };
-            ui.painter().rect_stroke(
-                cell,
-                0.0,
-                Stroke::new(width, color),
-                egui::StrokeKind::Inside,
-            );
+            // No border of its own in the view; held, outlined like a held pane.
+            if placed.held {
+                ui.painter().rect_stroke(
+                    cell,
+                    0.0,
+                    Stroke::new(2.0_f32, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
             let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
             bui.set_clip_rect(body);
             egui::ScrollArea::both()

@@ -108,15 +108,31 @@ impl PlotZoom {
 
     /// The button showing the whole axis again, greyed while it already is.
     pub fn whole_button(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add_enabled(self.zoomed(), egui::Button::new(t!("plot.whole")))
-            .on_hover_text(t!("plot.whole_hover"))
-            .on_disabled_hover_text(t!("plot.zoom_hint"))
-            .clicked()
-        {
+        if whole_button(ui, self.zoomed()) {
             *self = Self::default();
         }
     }
+
+    /// The row over a plot: `note` at the left, cut to the room left by the
+    /// **Whole axis** button at the right.
+    pub fn top_row(&mut self, ui: &mut egui::Ui, note: egui::RichText) {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.whole_button(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(note).truncate());
+                });
+            });
+        });
+    }
+}
+
+/// The **Whole axis** button, greyed unless `zoomed`; whether it was clicked.
+pub(super) fn whole_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
+    ui.add_enabled(zoomed, egui::Button::new(t!("plot.whole")))
+        .on_hover_text(t!("plot.whole_hover"))
+        .on_disabled_hover_text(t!("plot.zoom_hint"))
+        .clicked()
 }
 
 /// The tint over a part being selected.

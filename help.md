@@ -48,7 +48,7 @@
 
 - **Wheel** — zoom the x axis about the cursor. **Drag** — pan.
 - **Right-drag** (or **Shift + drag**) — zoom to the part selected.
-- **Whole axis** (**Whole sequence** in the DAI window) — show everything again.
+- **Whole axis** (top right of the graph) — show everything again.
 - **Click** the DAI or Measure graph — jump to that frame.
 
 ## Media manager
