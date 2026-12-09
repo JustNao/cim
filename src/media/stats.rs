@@ -462,6 +462,18 @@ impl FrameData {
         }
     }
 
+    /// Pixel `(x, y)` on the Transformations histogram's value axis
+    /// ([`level_histogram`](Self::level_histogram)'s): the sample of a
+    /// single-channel frame, the Rec. 709 luminance of a colour one. `None`
+    /// outside the frame or for a non-finite value (which no bin holds).
+    pub fn pixel_level(&self, x: usize, y: usize) -> Option<f32> {
+        if x >= self.size[0] || y >= self.size[1] {
+            return None;
+        }
+        let v = self.level_at((y * self.size[0] + x) * self.channels);
+        v.is_finite().then_some(v)
+    }
+
     /// The level of the pixel whose first sample is at `base` (see [`ZoneStats`]).
     #[inline]
     fn level_at(&self, base: usize) -> f32 {
@@ -601,6 +613,21 @@ mod tests {
     /// The typed level histogram counts exactly what the per-sample formula
     /// does: every sample type, narrow and full ranges, alpha excluded, NaN
     /// and ±∞ skipped, on both sides of the parallel split.
+    /// A pixel's level is what the level histogram bins it under: the sample
+    /// on a single-channel frame, the luminance on a colour one; nothing for a
+    /// pixel outside the frame or a non-finite value.
+    #[test]
+    fn a_pixel_level_is_its_histogram_value() {
+        let mono = FrameData::new([2, 1], 1, Samples::U16(vec![7, 900]));
+        assert_eq!(mono.pixel_level(1, 0), Some(900.0));
+        assert_eq!(mono.pixel_level(2, 0), None);
+        let rgb = FrameData::new([1, 1], 3, Samples::U8(vec![100, 200, 50]));
+        let l = rgb.pixel_level(0, 0).unwrap();
+        assert!((l - (0.2126 * 100.0 + 0.7152 * 200.0 + 0.0722 * 50.0)).abs() < 1e-3);
+        let nan = FrameData::new([1, 1], 1, Samples::F32(vec![f32::NAN]));
+        assert_eq!(nan.pixel_level(0, 0), None);
+    }
+
     #[test]
     fn the_level_histogram_matches_the_per_sample_formula() {
         use crate::histo::{LevelHist, FLOAT_BINS};

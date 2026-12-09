@@ -260,7 +260,7 @@ const LINE_HANDLE: f32 = 8.0;
 
 /// Colour of the marker echoing the Line-profile plot's hovered position back
 /// onto the line itself — green, to read distinctly against the amber line.
-const LINE_HOVER_COL: Color32 = Color32::from_rgb(80, 230, 90);
+pub(super) const LINE_HOVER_COL: Color32 = Color32::from_rgb(80, 230, 90);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {

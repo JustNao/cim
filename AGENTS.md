@@ -2127,7 +2127,11 @@ left → the "No data" state). Top to bottom:
   true values** instead. Values left of the curve's first point / right of its last are
   **dimmed** (what clips to 0 / 255). The **peak** — the fullest of 256 groups over the extent,
   reported as the fullest bin inside it, so a whole number on an integer frame — is a dashed
-  amber line with a small triangle. The **curve** (1.6 px accent; ghosted when read-only, absent
+  amber line with a small triangle. The pixel under the **shared cursor** (its level in this
+  pane's frame — `FrameData::pixel_level`, the sample or the luminance, as binned) is marked
+  the same way in green (`HistView::cursor`, `LINE_HOVER_COL`), only while the pointer is
+  over the images (`over_view`: a background layer) — not over the panel or any window,
+  where the cursor's pane may lie underneath. The **curve** (1.6 px accent; ghosted when read-only, absent
   for operator tones) and its points as hollow handles, the selected / hovered one filled.
   The value axis is the frame's extent widened to the curve's ends — or, under **Global
   statistics** (the pane's own or a shared Control's), the min/max of every frame in memory

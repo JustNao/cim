@@ -32,6 +32,9 @@ const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 128);
 pub(crate) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The hover cursor: white at 35 %.
+/// The histogram's marker for the pixel under the cursor (the line profile's
+/// hover green).
+const CURSOR_LEVEL: Color32 = crate::app::LINE_HOVER_COL;
 pub(super) const CURSOR: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 const CHIP_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const CHIP_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
@@ -93,6 +96,9 @@ pub(in crate::app) struct HistView {
     pub(in crate::app) axis: Axis,
     /// The y scale in effect (the pane's choice, else automatic).
     log: bool,
+    /// Where the pixel under the shared cursor sits on the axis: marked on the
+    /// plot while the pointer is over the images (`over_view`).
+    pub(in crate::app) cursor: Option<f32>,
 }
 
 impl HistView {
@@ -171,6 +177,17 @@ impl CimApp {
         let log = self.panes[idx]
             .hist_log
             .unwrap_or_else(|| hist.as_ref().is_some_and(|h| h.spike().is_some()));
+        // The shared cursor's pixel in this pane's frame (it replicates on
+        // every pane, so it needn't be over this one).
+        let cursor = self
+            .cursor_img
+            .zip(frame.as_ref())
+            .filter(|_| hist.is_some())
+            .and_then(|(p, fr)| {
+                (p.x >= 0.0 && p.y >= 0.0)
+                    .then(|| fr.pixel_level(p.x as usize, p.y as usize))
+                    .flatten()
+            });
         HistView {
             pane_id,
             hist,
@@ -179,6 +196,7 @@ impl CimApp {
             note,
             axis,
             log,
+            cursor,
         }
     }
 
@@ -811,6 +829,18 @@ fn draw_plot(
         paint_peak(&painter, rect, x, PEAK);
     }
 
+    // ---- The pixel under the cursor: the peak's marker, in green ----------
+    if let Some(val) = v.cursor.filter(|_| over_view(ui.ctx())) {
+        let x = x_of(val);
+        painter.extend(egui::Shape::dashed_line(
+            &[Pos2::new(x, rect.top() + 4.0), Pos2::new(x, rect.bottom())],
+            Stroke::new(1.0_f32, CURSOR_LEVEL),
+            2.0,
+            3.0,
+        ));
+        paint_peak(&painter, rect, x, CURSOR_LEVEL);
+    }
+
     // ---- Editing -----------------------------------------------------------
     let integer = h.integer;
     let point_at = |pos: Pos2| -> [f32; 2] {
@@ -1011,6 +1041,15 @@ fn paint_plot_base(painter: &egui::Painter, rect: Rect, top_pad: f32, vertical: 
             painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, GRID));
         }
     }
+}
+
+/// Whether the pointer is over the images, not over a window or bar — so the
+/// histogram's cursor marker goes while the pointer is on the panel itself
+/// (whose own hover would otherwise read as a pixel of the pane under it).
+fn over_view(ctx: &egui::Context) -> bool {
+    ctx.pointer_hover_pos()
+        .and_then(|p| ctx.layer_id_at(p))
+        .is_some_and(|l| l.order == egui::Order::Background)
 }
 
 /// The peak marker: a small downward triangle at `x` on the plot's top edge.
