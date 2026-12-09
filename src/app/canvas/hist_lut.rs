@@ -250,13 +250,13 @@ impl CimApp {
                         title_clicked = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, Icon::PopOut, Some(editor_open), true, ICON_BTN)
+                        if icon_button(ui, Icon::PopOut, editor_open, true, ICON_BTN)
                             .on_hover_text(t!("lut.open_hover"))
                             .clicked()
                         {
                             toggle_editor = true;
                         }
-                        if icon_button(ui, Icon::Reset, None, can_reset, ICON_BTN)
+                        if icon_button(ui, Icon::Reset, false, can_reset, ICON_BTN)
                             .on_hover_text(t!("lut.reset_hover"))
                             .clicked()
                         {
@@ -631,7 +631,7 @@ impl CimApp {
                                     }
                                     if ui
                                         .add_enabled_ui(n > 2, |ui| {
-                                            icon_button(ui, Icon::Remove, None, n > 2, ICON_SMALL)
+                                            icon_button(ui, Icon::Remove, false, n > 2, ICON_SMALL)
                                         })
                                         .inner
                                         .on_hover_text(t!("lut.remove_hover"))
@@ -1495,12 +1495,12 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
 
 /// A painted close cross (the fonts lack `✕`), framed only while hovered.
 pub(crate) fn close_button(ui: &mut egui::Ui) -> egui::Response {
-    icon_button(ui, Icon::Close, None, true, ICON_SMALL)
+    icon_button(ui, Icon::Close, false, true, ICON_SMALL)
 }
 
 /// A painted pen (rename), framed only while hovered like [`close_button`].
 pub(crate) fn edit_button(ui: &mut egui::Ui) -> egui::Response {
-    icon_button(ui, Icon::Edit, None, true, ICON_SMALL)
+    icon_button(ui, Icon::Edit, false, true, ICON_SMALL)
 }
 
 /// A panel's move button, framed only while hovered like [`close_button`]:
@@ -1508,7 +1508,7 @@ pub(crate) fn edit_button(ui: &mut egui::Ui) -> egui::Response {
 /// arrow leaving it (back to a window).
 pub(crate) fn dock_button(ui: &mut egui::Ui, docked: bool) -> egui::Response {
     let icon = if docked { Icon::Undock } else { Icon::Dock };
-    icon_button(ui, icon, None, true, ICON_SMALL)
+    icon_button(ui, icon, false, true, ICON_SMALL)
 }
 
 #[derive(Clone, Copy)]
@@ -1532,12 +1532,12 @@ enum Icon {
 const ICON_BTN: Vec2 = Vec2::new(24.0, 20.0);
 const ICON_SMALL: Vec2 = Vec2::new(20.0, 20.0);
 
-/// A small icon button, painted (the default fonts lack ↺ / ↗ / 🗑). `on` is
-/// `Some` for one that toggles ([`Icon::PopOut`]), drawn as every toggle is.
+/// A small icon button, painted (the default fonts lack ↺ / ↗ / 🗑), drawn
+/// pressed (accent fill) when `on`.
 fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
-    on: Option<bool>,
+    on: bool,
     enabled: bool,
     size: Vec2,
 ) -> egui::Response {
@@ -1554,7 +1554,9 @@ fn icon_button(
         ui.interact(rect, resp.id.with("disabled"), Sense::hover())
     };
     let hovered = enabled && resp.hovered();
-    let (fill, border) = if hovered {
+    let (fill, border) = if on {
+        (PRESSED_FILL, PRESSED_BORDER)
+    } else if hovered {
         (
             Color32::from_rgb(0x3a, 0x3a, 0x3a),
             Color32::from_rgb(0x55, 0x55, 0x55),
@@ -1566,10 +1568,7 @@ fn icon_button(
         )
     };
     let p = ui.painter();
-    let toggled = on.map(|on| crate::app::toggle::paint(p, rect, on, hovered, false));
-    if toggled.is_none()
-        && (!matches!(icon, Icon::Close | Icon::Edit | Icon::Dock | Icon::Undock) || hovered)
-    {
+    if !matches!(icon, Icon::Close | Icon::Edit | Icon::Dock | Icon::Undock) || hovered {
         p.rect(
             rect,
             0.0,
@@ -1580,8 +1579,10 @@ fn icon_button(
     }
     let ink = if !enabled {
         Color32::from_gray(90)
+    } else if on {
+        ACCENT
     } else {
-        toggled.unwrap_or(Color32::from_gray(0xcf))
+        Color32::from_gray(0xcf)
     };
     let s = Stroke::new(1.3_f32, ink);
     let c = rect.center();

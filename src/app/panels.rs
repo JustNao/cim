@@ -95,41 +95,74 @@ impl CimApp {
             ui.add(egui::Slider::new(&mut self.config.max_columns, 1..=8))
                 .on_hover_text(t!("toolbar.cols_hover"));
             ui.separator();
-            toggle(ui, &mut self.show_manager, t!("toolbar.media"))
-                .on_hover_text(self.hover_for(Action::ToggleManager, ""));
-            toggle(ui, &mut self.show_transform, t!("toolbar.transformations")).on_hover_text(
-                self.hover_for(Action::ToggleVis, &t!("toolbar.transformations_hover")),
-            );
-            // Only offered once some media has DAI beside it.
-            if self.any_dai() {
-                toggle(ui, &mut self.dai_panel.show, t!("toolbar.dai"))
-                    .on_hover_text(self.hover_for(Action::ToggleDai, &t!("toolbar.dai_hover")));
+            if ui
+                .selectable_label(self.show_manager, t!("toolbar.media"))
+                .on_hover_text(self.hover_for(Action::ToggleManager, ""))
+                .clicked()
+            {
+                self.show_manager = !self.show_manager;
             }
             if ui
-                .button(t!("toolbar.compute"))
+                .selectable_label(self.show_transform, t!("toolbar.transformations"))
+                .on_hover_text(
+                    self.hover_for(Action::ToggleVis, &t!("toolbar.transformations_hover")),
+                )
+                .clicked()
+            {
+                self.show_transform = !self.show_transform;
+            }
+            // Only offered once some media has DAI beside it.
+            if self.any_dai()
+                && ui
+                    .selectable_label(self.dai_panel.show, t!("toolbar.dai"))
+                    .on_hover_text(self.hover_for(Action::ToggleDai, &t!("toolbar.dai_hover")))
+                    .clicked()
+            {
+                self.dai_panel.show = !self.dai_panel.show;
+            }
+            if ui
+                .selectable_label(false, t!("toolbar.compute"))
                 .on_hover_text(self.hover_for(Action::OpenCompute, &t!("toolbar.compute_hover")))
                 .clicked()
             {
                 self.deferred.push(Deferred::CreateCompute);
             }
-            toggle(ui, &mut self.measure.show, t!("toolbar.measure"))
-                .on_hover_text(t!("toolbar.measure_hover"));
             if ui
-                .add(Toggle::new(self.export.show, t!("toolbar.export")))
+                .selectable_label(self.measure.show, t!("toolbar.measure"))
+                .on_hover_text(t!("toolbar.measure_hover"))
+                .clicked()
+            {
+                self.measure.show = !self.measure.show;
+            }
+            if ui
+                .selectable_label(self.export.show, t!("toolbar.export"))
                 .on_hover_text(t!("toolbar.export_hover"))
                 .clicked()
             {
                 self.toggle_export();
             }
-            toggle(ui, &mut self.show_viewcmd, t!("toolbar.view_cmd"))
-                .on_hover_text(self.hover_for(Action::ToggleExport, &t!("toolbar.view_cmd_hover")));
-            toggle(ui, &mut self.show_settings, t!("toolbar.settings")).on_hover_text(
-                self.hover_for(Action::ToggleSettings, &t!("toolbar.settings_hover")),
-            );
-            if toggle(ui, &mut self.show_help, t!("toolbar.help"))
-                .on_hover_text(t!("toolbar.help_hover"))
-                .changed()
+            if ui
+                .selectable_label(self.show_viewcmd, t!("toolbar.view_cmd"))
+                .on_hover_text(self.hover_for(Action::ToggleExport, &t!("toolbar.view_cmd_hover")))
+                .clicked()
             {
+                self.show_viewcmd = !self.show_viewcmd;
+            }
+            if ui
+                .selectable_label(self.show_settings, t!("toolbar.settings"))
+                .on_hover_text(
+                    self.hover_for(Action::ToggleSettings, &t!("toolbar.settings_hover")),
+                )
+                .clicked()
+            {
+                self.show_settings = !self.show_settings;
+            }
+            if ui
+                .selectable_label(self.show_help, t!("toolbar.help"))
+                .on_hover_text(t!("toolbar.help_hover"))
+                .clicked()
+            {
+                self.show_help = !self.show_help;
                 // Read the document on the first open, so a Help button that's
                 // never pressed costs no file I/O.
                 if self.show_help && self.help_doc.is_none() {
@@ -137,9 +170,13 @@ impl CimApp {
                 }
             }
             // Pipeline profiler — only offered when launched with CIM_DEBUG=1.
-            if crate::debug::enabled() {
-                toggle(ui, &mut self.show_debug, t!("toolbar.debug"))
-                    .on_hover_text(t!("toolbar.debug_hover"));
+            if crate::debug::enabled()
+                && ui
+                    .selectable_label(self.show_debug, t!("toolbar.debug"))
+                    .on_hover_text(t!("toolbar.debug_hover"))
+                    .clicked()
+            {
+                self.show_debug = !self.show_debug;
             }
 
             // Transient notifications (e.g. "Settings saved") sit on the far
@@ -665,10 +702,10 @@ impl CimApp {
         let capable = (0..self.panes.len()).any(|i| self.offset_capable(i));
         let before = (self.viewcmd.from_zero, self.viewcmd.offsets);
         ui.horizontal(|ui| {
-            toggle(ui, &mut self.viewcmd.from_zero, t!("viewcmd.from_zero"))
+            ui.toggle_value(&mut self.viewcmd.from_zero, t!("viewcmd.from_zero"))
                 .on_hover_text(t!("viewcmd.from_zero_hover"));
             ui.add_enabled_ui(capable, |ui| {
-                toggle(ui, &mut self.viewcmd.offsets, t!("viewcmd.offsets"))
+                ui.toggle_value(&mut self.viewcmd.offsets, t!("viewcmd.offsets"))
                     .on_hover_text(t!("viewcmd.offsets_hover"))
                     .on_disabled_hover_text(t!("viewcmd.offsets_none"));
             });
@@ -1244,10 +1281,10 @@ impl CimApp {
                                         // source (any media) and, when it's a sequence,
                                         // also drives the timeline / loop.
                                         if ui
-                                            .selectable_label(
+                                            .add(Toggle::new(
                                                 self.control == i,
                                                 t!("manager.control"),
-                                            )
+                                            ))
                                             .on_hover_text(t!("manager.control_hover"))
                                             .clicked()
                                             && self.control != i

@@ -708,10 +708,12 @@ fn hud(
                         ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
                         ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
                         ui.add_space(4.0);
-                        if toggle(ui, &mut opts.inverted, t!("surface.invert"))
+                        if ui
+                            .selectable_label(opts.inverted, t!("surface.invert"))
                             .on_hover_text(t!("surface.invert_hover"))
-                            .changed()
+                            .clicked()
                         {
+                            opts.inverted = !opts.inverted;
                             grid_changed = true;
                         }
                         sep(ui);
@@ -746,10 +748,12 @@ fn hud(
                             }
                         }
                         sep(ui);
-                        if toggle(ui, &mut opts.centred, t!("surface.centre"))
+                        if ui
+                            .selectable_label(opts.centred, t!("surface.centre"))
                             .on_hover_text(t!("surface.centre_hover"))
-                            .changed()
+                            .clicked()
                         {
+                            opts.centred = !opts.centred;
                             grid_changed = true;
                         }
                         sep(ui);

@@ -235,7 +235,7 @@ impl CimApp {
             if ui
                 .add_enabled(
                     schema.is_some(),
-                    Toggle::new(self.op_panel.open == Some(PanelFor::of(op)), "⚙"),
+                    egui::Button::new("⚙").selected(self.op_panel.open == Some(PanelFor::of(op))),
                 )
                 .on_hover_text(t!("op_params.open_hover", op = op.name()))
                 .on_disabled_hover_text(t!("op_params.unavailable", op = op.name()))
