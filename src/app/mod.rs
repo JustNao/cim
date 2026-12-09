@@ -1231,7 +1231,9 @@ struct Pane {
     dai_rotate: bool,
     /// The DAI column the camera rotation is read from, by name, as picked
     /// beside **with DAI** — `None`: the default (`proprietary.yaml`'s names).
-    /// Kept across reloads; `--dai-column`.
+    /// For this session only (not in the view command); read through
+    /// `dai_column`, which falls back to the default when the DAI has no such
+    /// column.
     dai_column: Option<String>,
     /// Cached tinted overlay texture for this pane (rebuilt when the effective
     /// overlay config or the mask's shown frame changes).

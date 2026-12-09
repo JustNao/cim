@@ -858,7 +858,7 @@ impl CimApp {
             .dai
             .as_ref()
             .and_then(|d| d.rotation_name().map(String::from));
-        let current = self.panes[idx].dai_column.clone();
+        let current = super::dai::dai_column(&self.panes[idx]).map(String::from);
         let label = match (&current, &default) {
             (Some(c), _) => c.clone(),
             (None, Some(d)) => d.clone(),

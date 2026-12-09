@@ -531,8 +531,8 @@ mod tests {
     }
 
     /// The rotation column picked beside "with DAI" replaces the default one
-    /// — for the pane and its export — and round-trips through the view
-    /// command.
+    /// — for the pane and its export — while the DAI has it; it isn't in the
+    /// view command.
     #[test]
     fn a_picked_dai_column_turns_the_pane() {
         let dir = testutil::fixture_dir("dai_column");
@@ -559,12 +559,10 @@ mod tests {
         assert!((app.dai_rotation_at(0, 1) - deg(2.0)).abs() < 1e-3);
         assert!((app.dai_rotation_track(0)[0] - 1.0).abs() < 1e-6);
 
-        let cmd = app.view_command();
-        assert!(cmd.contains("--dai-column \"0=yaw, deg\""), "{cmd}");
-        app.panes[0].dai_column = None;
-        let (vs, _) = cli::parse_command(&cmd).unwrap();
-        app.apply_view_state(vs);
-        assert_eq!(app.panes[0].dai_column.as_deref(), Some("yaw, deg"));
+        assert!(!app.view_command().contains("yaw"));
+        // A column this DAI lacks: the default again.
+        app.panes[0].dai_column = Some("gone".into());
+        assert!((app.dai_rotation_at(0, 1) - deg(0.2)).abs() < 1e-3);
     }
 
     /// An FFT pane is a generated sequence like Sub's: every frame of its

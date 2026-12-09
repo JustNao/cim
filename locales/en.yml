@@ -790,8 +790,6 @@ cli.help: |
           --dai <[N=]PATH>         Read pane N's DAI from PATH (csv / yaml / dai /
                                  dai2) instead of looking for it (repeatable);
                                  without N=, every media's
-          --dai-column <N=NAME>    Read pane N's DAI camera rotation from column
-                                 NAME instead of the default one (repeatable)
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane

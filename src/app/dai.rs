@@ -125,7 +125,7 @@ impl CimApp {
             return p
                 .dai
                 .as_ref()
-                .is_some_and(|d| d.has_rotation(p.dai_column.as_deref()))
+                .is_some_and(|d| d.has_rotation(dai_column(p)))
                 .then_some((i, frame));
         };
         if depth > self.panes.len() || !c.computed || matches!(c.kind, Reduce::Fft) {
@@ -161,9 +161,7 @@ impl CimApp {
         self.dai_origin(i, frame)
             .and_then(|(j, f)| {
                 let p = &self.panes[j];
-                p.dai
-                    .as_ref()?
-                    .rotation_deg(&p.media, f, p.dai_column.as_deref())
+                p.dai.as_ref()?.rotation_deg(&p.media, f, dai_column(p))
             })
             .unwrap_or(0.0)
     }
@@ -211,4 +209,11 @@ impl CimApp {
             .map(|f| self.dai_rotation_at(i, f).to_radians())
             .collect()
     }
+}
+
+/// The column pane `p`'s camera rotation is read from: the one the user
+/// picked, while its DAI has it — else the default (`None`).
+pub(super) fn dai_column(p: &Pane) -> Option<&str> {
+    let c = p.dai_column.as_deref()?;
+    p.dai.as_ref()?.has_rotation(Some(c)).then_some(c)
 }

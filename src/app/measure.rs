@@ -180,7 +180,7 @@ impl CimApp {
         let key = zone.map(|r| {
             let own = Zone::new(r, self.rotation_of(idx).to_radians(), self.flip_of(idx));
             let p = &self.panes[idx];
-            let column = p.dai_column.as_deref().map_or(0, |c| {
+            let column = super::dai::dai_column(p).map_or(0, |c| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 c.hash(&mut h);

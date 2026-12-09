@@ -822,9 +822,6 @@ cli.help: |
           --dai <[N=]CHEMIN>       Lire la DAI du panneau N dans CHEMIN (csv / yaml /
                                  dai / dai2) au lieu de la chercher (répétable) ;
                                  sans N=, celle de tous les médias
-          --dai-column <N=NOM>     Lire la rotation caméra DAI du panneau N dans
-                                 la colonne NOM au lieu de celle par défaut
-                                 (répétable)
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0)

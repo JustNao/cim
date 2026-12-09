@@ -158,13 +158,6 @@ impl CimApp {
                 p.custom_name = (!name.is_empty()).then(|| name.to_owned());
             }
         }
-        // The DAI column a pane's rotation is read from (picked beside "with
-        // DAI"). Kept by name: the DAI lands later, and applies it then.
-        for (i, name) in &vs.dai_columns {
-            if let Some(p) = self.panes.get_mut(*i) {
-                p.dai_column = (!name.is_empty()).then(|| name.to_owned());
-            }
-        }
         // DAI files named on the command line: read now in place of the lookup
         // by name that opening the pane started (a newer request supersedes it).
         // `--dai PATH` (no pane) names one file for every media; a per-pane
@@ -489,13 +482,6 @@ impl CimApp {
                 // into several arguments breaks the replay.
                 let arg = format!("{i}={name}").replace('"', "\\\"");
                 parts.push(format!("--name \"{arg}\""));
-            }
-        }
-        // Rotation columns picked by hand, one `--dai-column N=NAME` each.
-        for (i, p) in self.panes.iter().enumerate() {
-            if let Some(col) = &p.dai_column {
-                let arg = format!("{i}={col}").replace('"', "\\\"");
-                parts.push(format!("--dai-column \"{arg}\""));
             }
         }
         // DAI files given by hand: one `--dai PATH` when every media has the
