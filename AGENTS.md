@@ -3866,6 +3866,12 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   instead of `ui.separator()`, fixed `desired_width`s on text fields and progress bars, and
   `set_max_width` around a label that must wrap (`the_export_window_fits_its_content`).
   Windows whose size is the user's choice (plots, tables, long text) stay resizable.
+- **Interface text isn't selectable.** `style.interaction.selectable_labels` is off
+  globally (`CimApp::new`), so a drag over Step, the frame readout or `(N Hz)` doesn't
+  select it. What is worth copying opts back in: media names in the manager and the pane
+  title's tooltip (`Label::selectable(true)`), the error / warning notices, and the Help and
+  Debug windows (their `ui.style_mut()`). A new label that holds a path, an error or a
+  figure to report does the same.
 - **Only symbols the UI fonts can draw.** The fonts are egui's defaults plus the
   small `assets/cimicons.ttf` fallback (`app::app_fonts`) — far from all of Unicode. A
   missing glyph renders as a box or garbage, and it has bitten more than once: `→` (missing

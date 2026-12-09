@@ -79,13 +79,17 @@ impl CimApp {
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| match self.help_doc.as_ref() {
-                        Some(Ok(md)) => draw_markdown(ui, md),
-                        Some(Err(e)) => {
-                            ui.colored_label(Color32::from_rgb(230, 120, 120), e);
-                        }
-                        None => {
-                            ui.weak(t!("help.not_loaded"));
+                    .show(ui, |ui| {
+                        // A document: its commands are worth copying.
+                        ui.style_mut().interaction.selectable_labels = true;
+                        match self.help_doc.as_ref() {
+                            Some(Ok(md)) => draw_markdown(ui, md),
+                            Some(Err(e)) => {
+                                ui.colored_label(Color32::from_rgb(230, 120, 120), e);
+                            }
+                            None => {
+                                ui.weak(t!("help.not_loaded"));
+                            }
                         }
                     });
             });

@@ -842,6 +842,8 @@ impl CimApp {
             .resizable(true)
             .default_width(440.0)
             .show_panel(ctx, &mut open, &mut dock, |ui| {
+                // Its figures are copied out to be reported.
+                ui.style_mut().interaction.selectable_labels = true;
                 ui.horizontal(|ui| {
                     ui.label(t!("debug.intro"));
                     if ui
@@ -1192,7 +1194,7 @@ impl CimApp {
                                     }
 
                                     let name = self.pane_name(i);
-                                    ui.label(name);
+                                    ui.add(egui::Label::new(name).selectable(true));
 
                                     if count > 1 {
                                         ui.monospace(format!("{count}  ({resident}◈)"));

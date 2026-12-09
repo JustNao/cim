@@ -1146,7 +1146,7 @@ fn notice(ctx: &egui::Context, title: &str, msg: &str) -> bool {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(msg);
+            ui.add(egui::Label::new(msg).selectable(true));
             ui.add_space(8.0);
             ui.vertical_centered(|ui| dismiss = ui.button("OK").clicked());
         });
@@ -1749,6 +1749,10 @@ impl CimApp {
         // No drop shadows under windows / popups (e.g. the Compute pane form).
         style.visuals.window_shadow = egui::epaint::Shadow::NONE;
         style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
+        // Interface text (Step, the frame readout, the rate…) isn't text to
+        // copy: a drag over it would only select it. What is worth copying —
+        // file names, errors, the help, the debug figures — opts back in.
+        style.interaction.selectable_labels = false;
         ctx.set_global_style(style);
 
         ctx.set_fonts(app_fonts());
