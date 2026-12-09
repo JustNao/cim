@@ -1368,6 +1368,12 @@ fn completion_script(shell: &str) -> Option<&'static str> {
 //   quoting escaped the one a folder candidate ends with and `imgs\` landed on
 //   the command line as `imgs\\`.
 //
+// `filenames` also marks each folder with a `/` when the candidates are
+// *listed*, so a folder listed with its own `/` showed as `aaa//`: with more than
+// one candidate the trailing `/` is dropped and readline's mark is the one
+// shown. A lone candidate keeps it — that one is inserted, not listed, and is
+// what lets Tab descend into the folder (`nospace`).
+//
 // Only spaces then need protecting, which this does itself on the way out (and
 // undoes on the way in, since the word being completed carries the escapes from
 // a previous Tab).
@@ -1378,6 +1384,8 @@ const BASH_COMPLETION: &str = r#"_cim() {
     compopt -o filenames -o noquote
     if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *[/\\] ]]; then
         compopt -o nospace
+    elif [[ ${#COMPREPLY[@]} -gt 1 ]]; then
+        COMPREPLY=( "${COMPREPLY[@]%/}" )
     fi
     COMPREPLY=( "${COMPREPLY[@]// /\\ }" )
 }
@@ -1404,6 +1412,35 @@ const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -Comma
 mod tests {
     use super::*;
     use crate::testutil::fixture_dir;
+
+    /// The bash completer lists folders without their own `/` (readline's
+    /// `filenames` marks them, and two showed as `aaa//`), but keeps it on a
+    /// lone folder, which is inserted and descended. The script's logic is run
+    /// in bash with the completion list stubbed in; skipped without bash.
+    #[cfg(unix)]
+    #[test]
+    fn bash_lists_folders_with_one_slash() {
+        let run = |reply: &str| -> Option<String> {
+            let script = BASH_COMPLETION.replace(
+                "$(cim --complete \"$cur\")",
+                &format!("$(printf '{reply}')"),
+            );
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(format!(
+                    "{script}\ncompopt() {{ :; }}; COMP_WORDS=(cim x); COMP_CWORD=1; _cim; \
+                     printf '%s|' \"${{COMPREPLY[@]}}\""
+                ))
+                .output()
+                .ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let Some(many) = run("d/aaa/\\nd/abb/\\nd/a.tif") else {
+            return;
+        };
+        assert_eq!(many, "d/aaa|d/abb|d/a.tif|");
+        assert_eq!(run("d/aaa/").unwrap(), "d/aaa/|");
+    }
 
     /// Parse a command line split on single spaces (so no argument may hold
     /// one), expecting a run.

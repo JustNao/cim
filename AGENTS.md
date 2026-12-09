@@ -3240,7 +3240,10 @@ parameters that differ from the library default, `OP` = `lut_alpha` / `boost`; Â
   separator a folder ends with and put `imgs\\` on the command line. Spaces are then
   escaped by the completer itself on the way out and un-escaped on the way in (the word
   being completed carries them from a previous Tab), and the manual `nospace` for a lone
-  folder candidate lets it be descended. `LOADABLE_EXTS =
+  folder candidate lets it be descended. `filenames` also marks each folder with a `/`
+  when the candidates are **listed**, so with more than one the completer drops their own
+  trailing `/` (a lone one keeps it: it is inserted, not listed) â€” else Linux listed
+  `aaa//`. `LOADABLE_EXTS =
   [tif,tiff,png,jpg,jpeg,bmp,webp,jp2,j2k,j2c,jpc]` + `VIDEO_EXTS` is shared by the dialog and
   the filter.
 
