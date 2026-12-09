@@ -90,7 +90,7 @@ const PLAYHEAD: Color32 = Color32::from_rgb(240, 180, 60);
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SeriesKey {
     pane: u64,
-    dai: usize, // the `Arc<Dai>` address: a reload brings a new one
+    dai: u64, // `Dai::uid`: a reload, or more of a lookup read, brings a new one
     column: usize,
     span: usize,
 }
@@ -296,7 +296,7 @@ impl CimApp {
                 .iter()
                 .map(|&k| SeriesKey {
                     pane: self.panes[i].id,
-                    dai: Arc::as_ptr(dai) as usize,
+                    dai: dai.uid,
                     column: k,
                     span,
                 })

@@ -659,6 +659,7 @@ status.view_command_copied: Commande de vue copiée dans le presse-papiers
 status.dai_read_failed: "Impossible de lire le fichier DAI %{err}"
 status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
+status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés

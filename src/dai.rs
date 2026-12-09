@@ -512,57 +512,111 @@ pub struct Column {
 }
 
 /// A media's DAI: its parsed tables and how each of its files maps onto them.
+///
+/// Built a table at a time ([`Self::bind`]): a lookup over many files hands the
+/// app a [`Self::snapshot`] of what it has read so far, so the first rows apply
+/// (the rotation) while the rest are still being read.
 #[derive(Clone, Debug)]
 pub struct Dai {
     /// The media's files, in its own order (`paths[k]` ↔ `files[k]`).
-    pub paths: Vec<PathBuf>,
+    pub paths: Arc<[PathBuf]>,
+    /// A file not read yet is `Binding::None`, as one without DAI.
     pub files: Vec<Binding>,
-    pub tables: Vec<Table>,
+    /// Shared between snapshots: a table, once read, never changes.
+    pub tables: Vec<Arc<Table>>,
     /// Every column of every table, in first-seen order.
     pub columns: Vec<Column>,
+    /// `columns` by name.
+    by_name: HashMap<String, usize>,
     /// `paths` indexed by path: a frame's lookup (`row_of`) runs per frame over
     /// whole sequences (the graph's series, the export's rotation track), so a
     /// linear search there made those passes quadratic in the file count.
-    file_of: HashMap<PathBuf, usize>,
+    file_of: Arc<HashMap<PathBuf, usize>>,
+    /// Files still to be read: 0 once the lookup is complete.
+    pub pending: usize,
+    /// Unique to this snapshot, for caches of what is derived from it — an
+    /// `Arc` address can be reused by the next snapshot once this one drops.
+    pub uid: u64,
+}
+
+/// A fresh [`Dai::uid`].
+fn next_uid() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Dai {
-    fn new(paths: Vec<PathBuf>, files: Vec<Binding>, tables: Vec<Table>) -> Dai {
-        let mut columns: Vec<Column> = Vec::new();
-        let mut by_name: HashMap<String, usize> = HashMap::new();
-        for (t, table) in tables.iter().enumerate() {
-            for (c, name) in table.columns.iter().enumerate() {
-                if name.is_empty() {
-                    continue; // a trailing `;` makes an unnamed, empty column
-                }
-                let k = *by_name.entry(name.clone()).or_insert_with(|| {
-                    columns.push(Column {
-                        name: name.clone(),
-                        ty: ColType::Empty,
-                        in_table: vec![None; tables.len()],
-                    });
-                    columns.len() - 1
-                });
-                let col = &mut columns[k];
-                col.in_table[t] = Some(c);
-                col.ty = table
-                    .rows
-                    .iter()
-                    .filter_map(|r| r.get(c))
-                    .fold(col.ty, |ty, v| ty.widen(v.col_type()));
-            }
-        }
+    /// No table yet for the media made of `paths`; every file pending.
+    fn empty(paths: &[PathBuf]) -> Dai {
         let file_of = paths
             .iter()
             .enumerate()
             .map(|(k, p)| (p.clone(), k))
             .collect();
         Dai {
-            paths,
-            files,
-            tables,
-            columns,
-            file_of,
+            paths: paths.into(),
+            files: vec![Binding::None; paths.len()],
+            tables: Vec::new(),
+            columns: Vec::new(),
+            by_name: HashMap::new(),
+            file_of: Arc::new(file_of),
+            pending: paths.len(),
+            uid: next_uid(),
+        }
+    }
+
+    fn new(paths: Vec<PathBuf>, files: Vec<Binding>, tables: Vec<Table>) -> Dai {
+        let mut dai = Dai::empty(&paths);
+        for t in tables {
+            dai.push_table(Arc::new(t));
+        }
+        dai.files = files;
+        dai.pending = 0;
+        dai
+    }
+
+    /// Add `table`, merging its columns into [`Self::columns`]; its index.
+    fn push_table(&mut self, table: Arc<Table>) -> usize {
+        let t = self.tables.len();
+        for col in &mut self.columns {
+            col.in_table.push(None);
+        }
+        for (c, name) in table.columns.iter().enumerate() {
+            if name.is_empty() {
+                continue; // a trailing `;` makes an unnamed, empty column
+            }
+            let k = *self.by_name.entry(name.clone()).or_insert_with(|| {
+                self.columns.push(Column {
+                    name: name.clone(),
+                    ty: ColType::Empty,
+                    in_table: vec![None; t + 1],
+                });
+                self.columns.len() - 1
+            });
+            let col = &mut self.columns[k];
+            col.in_table[t] = Some(c);
+            col.ty = table
+                .rows
+                .iter()
+                .filter_map(|r| r.get(c))
+                .fold(col.ty, |ty, v| ty.widen(v.col_type()));
+        }
+        self.tables.push(table);
+        t
+    }
+
+    /// File `k` has been looked at: bound as `binding`.
+    fn bind(&mut self, k: usize, binding: Binding) {
+        self.files[k] = binding;
+        self.pending = self.pending.saturating_sub(1);
+    }
+
+    /// A copy of what is read so far, under a uid of its own.
+    pub fn snapshot(&self) -> Dai {
+        Dai {
+            uid: next_uid(),
+            ..self.clone()
         }
     }
 
@@ -642,14 +696,31 @@ pub struct Loaded {
 /// Find, read and bind the DAI for a media made of `paths`. `sequence` says the
 /// media is multi-frame, which makes a csv the preferred match over a yaml of
 /// equal name affinity (and the reverse for a still).
+#[cfg(test)]
 pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
+    load_with(paths, sequence, 0, &mut |_| true)
+}
+
+/// [`load`], reading the files from `start` on first (then the ones before it),
+/// and handing `progress` what is read so far as it goes: right after the
+/// first file with DAI, then at most every [`PUBLISH_EVERY`]. `progress`
+/// returning `false` abandons the lookup (nobody waits for it any more).
+pub fn load_with(
+    paths: &[PathBuf],
+    sequence: bool,
+    start: usize,
+    progress: &mut dyn FnMut(&Dai) -> bool,
+) -> Loaded {
     let mut listings: HashMap<(PathBuf, Rule), Listing> = HashMap::new();
-    let mut tables: Vec<Table> = Vec::new();
+    let mut dai = Dai::empty(paths);
     let mut by_path: HashMap<PathBuf, Option<usize>> = HashMap::new();
     let mut errors = Vec::new();
-    let mut files = Vec::with_capacity(paths.len());
     let mut first_of: HashMap<usize, usize> = HashMap::new();
-    for (k, path) in paths.iter().enumerate() {
+    let start = start.min(paths.len());
+    let mut published: Option<std::time::Instant> = None;
+    let mut changed = false;
+    for k in (start..paths.len()).chain(0..start) {
+        let path = &paths[k];
         // Beside the file first; then, for an `img_` file, the sibling `DAI`
         // folder.
         let found = [Rule::Beside, Rule::Sibling].into_iter().find_map(|rule| {
@@ -660,46 +731,58 @@ pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
                 .or_insert_with(|| Listing::new(list_dai(&dir), rule));
             Some((best_match(path, candidates, sequence)?, rule))
         });
-        let Some((found, rule)) = found else {
-            files.push(Binding::None);
-            continue;
-        };
-        let slot = *by_path
-            .entry(found.clone())
-            .or_insert_with(|| match read_table(&found) {
-                Ok(t) => {
-                    tables.push(t);
-                    Some(tables.len() - 1)
-                }
-                Err(e) => {
-                    errors.push(format!("{}: {e}", found.display()));
-                    None
-                }
-            });
-        files.push(match slot {
+        let binding = match found {
             None => Binding::None,
-            Some(t) if tables[t].kind == Kind::Yaml => Binding::Record(t),
-            // A csv's rows start at the first of the media's files its name fits
-            // — not the first one it won, since a file before it may have been
-            // claimed by its own yaml and still be a row of the csv.
-            Some(t) => Binding::Rows {
-                table: t,
-                first_file: *first_of.entry(t).or_insert_with(|| {
-                    let dai = rule.dai_key(stem_of(&found)).unwrap_or("");
-                    paths[..k]
-                        .iter()
-                        .position(|p| {
-                            rule.media_key(stem_of(p))
-                                .is_some_and(|s| affinity(s, dai).is_some())
-                        })
-                        .unwrap_or(k)
-                }),
-            },
-        });
+            Some((found, rule)) => {
+                let slot =
+                    *by_path
+                        .entry(found.clone())
+                        .or_insert_with(|| match read_table(&found) {
+                            Ok(t) => Some(dai.push_table(Arc::new(t))),
+                            Err(e) => {
+                                errors.push(format!("{}: {e}", found.display()));
+                                None
+                            }
+                        });
+                match slot {
+                    None => Binding::None,
+                    Some(t) if dai.tables[t].kind == Kind::Yaml => Binding::Record(t),
+                    // A csv's rows start at the first of the media's files its
+                    // name fits — not the first one it won, since a file before
+                    // it may have been claimed by its own yaml and still be a
+                    // row of the csv.
+                    Some(t) => Binding::Rows {
+                        table: t,
+                        first_file: *first_of.entry(t).or_insert_with(|| {
+                            let key = rule.dai_key(stem_of(&found)).unwrap_or("");
+                            paths[..k]
+                                .iter()
+                                .position(|p| {
+                                    rule.media_key(stem_of(p))
+                                        .is_some_and(|s| affinity(s, key).is_some())
+                                })
+                                .unwrap_or(k)
+                        }),
+                    },
+                }
+            }
+        };
+        changed |= binding != Binding::None;
+        dai.bind(k, binding);
+        if changed && dai.pending > 0 && published.is_none_or(|at| at.elapsed() >= PUBLISH_EVERY) {
+            if !progress(&dai) {
+                return Loaded { dai: None, errors };
+            }
+            published = Some(std::time::Instant::now());
+            changed = false;
+        }
     }
-    let dai = (!tables.is_empty()).then(|| Dai::new(paths.to_vec(), files, tables));
+    let dai = (!dai.tables.is_empty()).then_some(dai);
     Loaded { dai, errors }
 }
+
+/// How often a lookup in progress hands over what it has read.
+const PUBLISH_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The directory a media file's DAI is looked for in: its own. A bare file
 /// name (`cim seq.tif`, run from the file's folder) has the **empty** path as
@@ -1028,6 +1111,28 @@ pub struct LoadJob {
     pub sequence: bool,
     /// A DAI file named by the user, used instead of the lookup by name.
     pub file: Option<PathBuf>,
+    /// The file to read first: the one holding the frame on screen.
+    pub start: usize,
+    /// Where the lookup leaves what it has read so far. The lookup stops once
+    /// it is the only holder (the app asked again, or the pane closed).
+    pub progress: Arc<Progress>,
+}
+
+/// A lookup in progress, shared between the DAI thread and the app.
+#[derive(Default)]
+pub struct Progress {
+    /// The latest snapshot not yet taken by the app.
+    partial: std::sync::Mutex<Option<Arc<Dai>>>,
+    /// Files looked at, of `total`.
+    pub done: std::sync::atomic::AtomicUsize,
+    pub total: std::sync::atomic::AtomicUsize,
+}
+
+impl Progress {
+    /// The newest snapshot since the last call, if any.
+    pub fn take(&self) -> Option<Arc<Dai>> {
+        self.partial.lock().unwrap().take()
+    }
 }
 
 /// A finished DAI lookup.
@@ -1039,12 +1144,27 @@ pub struct DaiDone {
 /// The single worker thread that finds and parses DAI files.
 pub type DaiLoader = KeyedWorker<LoadJob, DaiDone>;
 
-/// Start the DAI thread; `ctx` is woken when a lookup lands.
+/// Start the DAI thread; `ctx` is woken when a lookup lands, or has more to
+/// show.
 pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
-    KeyedWorker::new(ctx, |job: LoadJob| {
+    use std::sync::atomic::Ordering;
+    let wake = ctx.clone();
+    KeyedWorker::new(ctx, move |job: LoadJob| {
+        let progress = &job.progress;
+        progress.total.store(job.paths.len(), Ordering::Relaxed);
         let Loaded { dai, errors } = match &job.file {
             Some(f) => load_file(f, &job.paths),
-            None => load(&job.paths, job.sequence),
+            None => load_with(&job.paths, job.sequence, job.start, &mut |dai| {
+                if Arc::strong_count(progress) <= 1 {
+                    return false;
+                }
+                progress
+                    .done
+                    .store(dai.paths.len() - dai.pending, Ordering::Relaxed);
+                *progress.partial.lock().unwrap() = Some(Arc::new(dai.snapshot()));
+                wake.request_repaint();
+                true
+            }),
         };
         DaiDone {
             dai: dai.map(Arc::new),
@@ -1443,6 +1563,49 @@ after: 7
             dai.rotation_deg(&media, 1),
             Some(0.1f64.to_degrees() as f32)
         );
+    }
+
+    /// A lookup started at a later file reads it first and shows it at once,
+    /// ends up binding exactly what one from the start does — a csv's rows
+    /// still counted from the first file it fits — and stops when abandoned.
+    #[test]
+    fn a_lookup_shows_its_start_file_first_and_binds_the_same() {
+        let dir = fixture_dir("dai_lazy");
+        let files = write_png_run(&dir, 6, 4, 4);
+        let stem = |k: usize| files[k].file_stem().unwrap().to_str().unwrap().to_string();
+        let prefix = components(&stem(0))[0].clone();
+        std::fs::write(
+            dir.join(format!("{prefix}.csv")),
+            "camRotation;\n0;\n0.1;\n0.2;\n0.3;\n0.4;\n0.5;\n",
+        )
+        .unwrap();
+        for k in [0, 4] {
+            std::fs::write(dir.join(format!("{}.yaml", stem(k))), "cam:\n  roll: 2\n").unwrap();
+        }
+        let media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        let whole = load(&files, true).dai.unwrap();
+        let mut first: Option<Dai> = None;
+        let lazy = load_with(&files, true, 3, &mut |d| {
+            first.get_or_insert_with(|| d.snapshot());
+            true
+        })
+        .dai
+        .unwrap();
+        let first = first.expect("a partial before the end");
+        assert!(first.pending > 0);
+        assert_eq!(first.rotation_deg(&media, 3), whole.rotation_deg(&media, 3));
+        assert_eq!(first.rotation_deg(&media, 1), None, "not read yet");
+        assert_ne!(first.uid, lazy.uid);
+        assert_eq!(lazy.pending, 0);
+        for f in 0..6 {
+            assert_eq!(
+                lazy.rotation_deg(&media, f),
+                whole.rotation_deg(&media, f),
+                "frame {f}"
+            );
+        }
+        let gone = load_with(&files, true, 0, &mut |_| false);
+        assert!(gone.dai.is_none(), "abandoned");
     }
 
     /// A folder where a few images have no DAI file of their own: the others

@@ -639,6 +639,7 @@ status.view_command_copied: View command copied to clipboard
 status.dai_read_failed: "Could not read DAI file %{err}"
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
+status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_saved: Settings saved

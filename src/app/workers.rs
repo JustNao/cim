@@ -40,6 +40,10 @@ pub(super) struct Workers {
     pub watch_polled_at: f64,
     /// DAI files found and parsed beside opened media.
     pub dai: crate::dai::DaiLoader,
+    /// Each DAI lookup in flight's progress, by pane id, and whether its
+    /// partial results are shown (`CimApp::pump_dai`). Dropping one abandons
+    /// its lookup.
+    pub dai_progress: HashMap<u64, (std::sync::Arc<crate::dai::Progress>, bool)>,
     /// IFD offsets of the pages the panes show, for the View command window's
     /// *Add offsets* (`CimApp::drive_viewcmd_offsets`): header walks, file I/O.
     pub page_offsets: crate::worker::KeyedWorker<super::OffsetAsk, Result<u64, String>>,
@@ -73,6 +77,7 @@ impl Workers {
             watcher: crate::watcher::watcher(ctx.clone()),
             watch_polled_at: f64::NEG_INFINITY,
             dai: crate::dai::loader(ctx.clone()),
+            dai_progress: HashMap::new(),
             page_offsets: crate::worker::KeyedWorker::new(ctx.clone(), |ask: super::OffsetAsk| {
                 crate::media::page_offset(&ask.path, ask.origin, ask.page)
             }),
@@ -120,6 +125,7 @@ impl Workers {
         self.scanner.cancel(id);
         self.watcher.cancel(id);
         self.dai.cancel(id);
+        self.dai_progress.remove(&id);
         self.page_offsets.cancel(id);
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);

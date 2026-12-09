@@ -4,14 +4,19 @@
 //! (a Compute pane's taken from its sources).
 
 use super::*;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 impl CimApp {
     /// Look for pane `i`'s DAI files in the background (`crate::dai::DaiLoader`)
     /// — or read the one the user named for it (`Pane.dai_file`, `--dai`).
-    /// A Compute pane has no files and so none. The pane keeps whatever DAI it
-    /// already had until the new lookup lands, so a reload doesn't flick the
-    /// rotation off for a frame.
+    /// A Compute pane has no files and so none. The file holding the frame on
+    /// screen is read first, and while the pane has no DAI yet what is read so
+    /// far is shown as it comes (`pump_dai`) — a folder may hold thousands of
+    /// DAI files. A pane that already has DAI (a reload) keeps it until the
+    /// new lookup lands, so the rotation doesn't flick off meanwhile.
     pub(super) fn request_dai(&mut self, i: usize) {
+        let frame = self.frame_disp(i);
         let Some(p) = self.panes.get_mut(i) else {
             return;
         };
@@ -20,11 +25,23 @@ impl CimApp {
             Source::Sequence { files, .. } => files.clone(),
             Source::Computed => return,
         };
+        let start = p
+            .media
+            .local_file(frame)
+            .and_then(|(path, _)| paths.iter().position(|q| q == path))
+            .unwrap_or(0);
+        let progress = Arc::new(crate::dai::Progress::default());
         let job = crate::dai::LoadJob {
             paths,
             sequence: p.media.is_sequence(),
             file: p.dai_file.clone(),
+            start,
+            progress: Arc::clone(&progress),
         };
+        // Replacing the previous lookup's progress abandons it.
+        self.work
+            .dai_progress
+            .insert(p.id, (progress, p.dai.is_none()));
         self.work.dai.request(p.id, job);
     }
 
@@ -49,16 +66,34 @@ impl CimApp {
             return None;
         }
         Some(match pending[..] {
-            [i] => t!("status.dai_loading_one", name = self.pane_name(i)).into_owned(),
+            [i] => match self.work.dai_progress.get(&self.panes[i].id) {
+                Some((p, _)) if p.done.load(Ordering::Relaxed) > 0 => t!(
+                    "status.dai_loading_progress",
+                    name = self.pane_name(i),
+                    done = p.done.load(Ordering::Relaxed),
+                    total = p.total.load(Ordering::Relaxed)
+                )
+                .into_owned(),
+                _ => t!("status.dai_loading_one", name = self.pane_name(i)).into_owned(),
+            },
             _ => t!("status.dai_loading", n = pending.len()).into_owned(),
         })
     }
 
-    /// Apply finished DAI lookups to their still-matching pane. A file that was
-    /// found but couldn't be read is worth a status note; a media with no DAI at
-    /// all is the ordinary case and says nothing.
+    /// Apply DAI lookups to their still-matching pane: what a lookup in
+    /// progress has read so far (when its pane shows it), then the finished
+    /// ones. A file that was found but couldn't be read is worth a status note;
+    /// a media with no DAI at all is the ordinary case and says nothing.
     pub(super) fn pump_dai(&mut self) {
+        for p in &mut self.panes {
+            if let Some((progress, true)) = self.work.dai_progress.get(&p.id) {
+                if let Some(dai) = progress.take() {
+                    p.dai = Some(dai);
+                }
+            }
+        }
         for (id, done) in self.work.dai.drain() {
+            self.work.dai_progress.remove(&id);
             let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed
             };

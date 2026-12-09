@@ -2776,6 +2776,17 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   request lands (`in_flight` says one is pending), requested by `add_pane` and `reload` (a re-listed folder may bring new
   files). A reload keeps the old DAI until the new one lands, so the rotation doesn't flick.
   Headless export waits for every lookup (`headless_settled`).
+- **Lazy:** a media may have thousands of DAI files (a yaml per image), so a lookup is shown
+  as it reads. `dai::load_with` reads the file holding the shown frame first (`LoadJob.start`),
+  then the rest, building the `Dai` a table at a time (`push_table` / `bind`; a file not read
+  yet is `Binding::None`, `Dai::pending` counts them, tables are `Arc`-shared) and handing a
+  `snapshot` to the job's `dai::Progress` right after the first file with DAI, then at most
+  every `PUBLISH_EVERY` (250 ms). `pump_dai` installs the newest snapshot on a pane that had
+  no DAI when asked (`Workers::dai_progress`, the bool) — so the rotation applies at once and
+  the DAI window's table / graphs fill in as more lands (its series cache keys on `Dai::uid`,
+  unique per snapshot, not the `Arc` address the next one may reuse). A newer request, or the
+  pane closing, drops the old `Progress`, and the lookup stops once it is the only holder.
+  The toolbar note then reads *Loading DAI (name)… done/total files*.
   While a lookup runs longer than `DAI_NOTE_DELAY` (0.3 s), the toolbar's top-right shows
   a spinner and *Loading DAI (name)…* (`dai_loading_note`, `CimApp.dai_wait_since`) —
   outside the TTL'd `status`, so it lasts as long as the load, and delayed so the usual
