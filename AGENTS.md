@@ -2321,7 +2321,7 @@ that track a specific source *pixel*) stay pixel-aligned with the drawn mesh. Ex
 pane matches the rotated live view (`--rotate` round-trips it through the view command).
 
 **Flip.** Each pane also carries a display mirror `flip: [horizontal, vertical]`, riding the
-Geometry sync exactly like the rotation (`flip_of` / `set_flip`, `shared_flip`; toggles under
+Geometry sync exactly like the rotation (`flip_of` / `set_flip`, `shared_flip`; toggles above
 Rotate in the Transformations popup). The orientation a pane is drawn with is
 `canvas::Orient { theta, flip }` (`pane_orient`): mirror about the image centre **first**, then
 rotate — so every mapping above (`rot_img_to_screen`, `paint_rotated*`, `roi::view_center`) takes

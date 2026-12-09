@@ -355,6 +355,24 @@ impl CimApp {
                     geo_header.toggle();
                 }
                 geo_header.body(|ui| {
+                    // Display mirror, applied before the rotation. Toggles
+                    // rather than one-shot buttons, so the state is visible.
+                    ui.horizontal(|ui| {
+                        ui.label(t!("transform.flip"));
+                        let mut flip = self.flip_of(idx);
+                        let mut changed = false;
+                        for (axis, label, hover) in [
+                            (0, t!("transform.flip_h"), t!("transform.flip_h_hover")),
+                            (1, t!("transform.flip_v"), t!("transform.flip_v_hover")),
+                        ] {
+                            changed |= toggle(ui, &mut flip[axis], label)
+                                .on_hover_text(hover)
+                                .changed();
+                        }
+                        if changed {
+                            self.set_flip(idx, flip);
+                        }
+                    });
                     // Display rotation (about the image centre). Also editable
                     // directly on the pane with Alt + drag.
                     ui.horizontal(|ui| {
@@ -439,24 +457,6 @@ impl CimApp {
                         });
                         self.panes[idx].dai_rotate = on;
                     }
-                    // Display mirror, applied before the rotation. Toggles
-                    // rather than one-shot buttons, so the state is visible.
-                    ui.horizontal(|ui| {
-                        ui.label(t!("transform.flip"));
-                        let mut flip = self.flip_of(idx);
-                        let mut changed = false;
-                        for (axis, label, hover) in [
-                            (0, t!("transform.flip_h"), t!("transform.flip_h_hover")),
-                            (1, t!("transform.flip_v"), t!("transform.flip_v_hover")),
-                        ] {
-                            changed |= toggle(ui, &mut flip[axis], label)
-                                .on_hover_text(hover)
-                                .changed();
-                        }
-                        if changed {
-                            self.set_flip(idx, flip);
-                        }
-                    });
                 });
 
                 // ---- Histogram (always visible, at the bottom) ---------------
