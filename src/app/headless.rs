@@ -1964,8 +1964,10 @@ mod tests {
         assert_eq!(app.panes[app.current].cell, area);
     }
 
-    /// A side panel (here the LUT editor) sits beside its parent until it is
-    /// dragged, then stays where it was left when the parent moves.
+    /// A side panel (here the LUT editor) is part of its floating parent:
+    /// dragging it moves nothing. With the parent in the view it can be
+    /// dragged away, and stays where it was left; the parent floating again
+    /// takes it back beside it.
     #[test]
     fn a_side_panel_can_be_dragged_away() {
         use super::dock::PanelKind;
@@ -1988,31 +1990,47 @@ mod tests {
             screen.pass(app, |_, ctx| r = ctx.memory(|m| m.area_rect(lut)));
             r.expect("the LUT editor is shown")
         };
-        for _ in 0..3 {
-            screen.pass(&mut app, |_, _| {});
-        }
-        let before = rect(&screen, &mut app);
-        assert!(app.side_attached(PanelKind::LutEditor));
-
         // Grab its header's empty middle and drag it down by 100.
-        let grab = Pos2::new(before.center().x, before.min.y + 12.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
+        let drag = |screen: &Screen, app: &mut CimApp, from: Rect| {
+            let grab = Pos2::new(from.center().x, from.min.y + 12.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            screen.pass_with(
+                app,
+                vec![egui::Event::PointerMoved(grab), button(grab, true)],
+                |_, _| {},
+            );
+            let mut end = grab;
+            for k in 1..=4 {
+                end = grab + Vec2::new(0.0, 25.0 * k as f32);
+                screen.pass_with(app, vec![egui::Event::PointerMoved(end)], |_, _| {});
+            }
+            screen.pass_with(app, vec![button(end, false)], |_, _| {});
         };
-        screen.pass_with(
-            &mut app,
-            vec![egui::Event::PointerMoved(grab), button(grab, true)],
-            |_, _| {},
+        let settle = |screen: &Screen, app: &mut CimApp| {
+            for _ in 0..3 {
+                screen.pass(app, |_, _| {});
+            }
+        };
+        settle(&screen, &mut app);
+        let floating = rect(&screen, &mut app);
+        drag(&screen, &mut app, floating);
+        settle(&screen, &mut app);
+        assert!(
+            app.side_attached(PanelKind::LutEditor),
+            "beside a floating parent it can't be dragged away"
         );
-        let mut end = grab;
-        for k in 1..=4 {
-            end = grab + Vec2::new(0.0, 25.0 * k as f32);
-            screen.pass_with(&mut app, vec![egui::Event::PointerMoved(end)], |_, _| {});
-        }
-        screen.pass_with(&mut app, vec![button(end, false)], |_, _| {});
+        assert_eq!(rect(&screen, &mut app).min, floating.min);
+
+        // The parent in the view: now it can.
+        app.toggle_dock(PanelKind::Transform);
+        settle(&screen, &mut app);
+        let before = rect(&screen, &mut app);
+        drag(&screen, &mut app, before);
         let after = rect(&screen, &mut app);
         assert!(
             !app.side_attached(PanelKind::LutEditor),
@@ -2020,20 +2038,13 @@ mod tests {
         );
         assert!(after.min.y > before.min.y + 50.0, "{before:?} -> {after:?}");
         // It stays there over the following frames, no longer pulled back.
-        for _ in 0..3 {
-            screen.pass(&mut app, |_, _| {});
-        }
+        settle(&screen, &mut app);
         assert_eq!(rect(&screen, &mut app).min, after.min);
 
-        // The parent moved into the view and back out: the editor snaps back
-        // beside it.
-        app.toggle_dock(PanelKind::Transform);
-        screen.pass(&mut app, |_, _| {});
+        // The parent floating again takes it back beside it.
         app.toggle_dock(PanelKind::Transform);
         assert!(app.side_attached(PanelKind::LutEditor), "re-attached");
-        for _ in 0..3 {
-            screen.pass(&mut app, |_, _| {});
-        }
-        assert_eq!(rect(&screen, &mut app).min, before.min);
+        settle(&screen, &mut app);
+        assert_eq!(rect(&screen, &mut app).min, floating.min);
     }
 }

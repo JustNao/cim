@@ -41,6 +41,7 @@ impl PanelKind {
             PanelKind::Transform => &[PanelKind::OpParams, PanelKind::LutEditor],
             PanelKind::Export => &[PanelKind::ExportPreview],
             PanelKind::Settings => &[PanelKind::Shortcuts],
+            // A parent added here joins `CimApp::side_parent` too.
             _ => &[],
         }
     }
@@ -351,30 +352,48 @@ impl CimApp {
     }
 
     /// The floating area of side panel `kind` (one docked beside another
-    /// panel: the LUT editor, the operator parameters, the export preview):
-    /// held beside its parent at `beside` until the user drags it away, then
-    /// left where they put it, as a window is. Pass its response to
+    /// panel: the LUT editor, the operator parameters, the export preview, the
+    /// keyboard shortcuts): held beside its parent at `beside`. Only while the
+    /// parent is in the view can it be dragged away — then it is left where
+    /// the user put it, as a window is; beside a floating parent it is part
+    /// of that window and moves with it alone. Pass its response to
     /// [`CimApp::side_dragged`].
     pub(super) fn side_area(&self, kind: PanelKind, id: Id, beside: Pos2) -> egui::Area {
-        let area = egui::Area::new(id).fade_in(false).movable(true);
-        if self.side_free.contains(&kind) {
-            area.default_pos(beside)
-        } else {
+        let area = egui::Area::new(id)
+            .fade_in(false)
+            .movable(self.side_may_float(kind));
+        if self.side_attached(kind) {
             area.current_pos(beside)
+        } else {
+            area.default_pos(beside)
         }
     }
 
     /// Note a drag of side panel `kind`'s area: from then on it floats free
-    /// of its parent (until it is moved into the view and back out).
+    /// of its parent (until one of them is moved out of the view).
     pub(super) fn side_dragged(&mut self, kind: PanelKind, area: &egui::Response) {
-        if area.dragged() {
+        if area.dragged() && self.side_may_float(kind) {
             self.side_free.insert(kind);
         }
     }
 
+    /// Whether side panel `kind` may be dragged away from its parent: only
+    /// while the parent is in the view.
+    fn side_may_float(&self, kind: PanelKind) -> bool {
+        self.side_parent(kind).is_some_and(|p| self.is_docked(p))
+    }
+
+    /// The panel side panel `kind` opens beside (the inverse of
+    /// [`PanelKind::side_panels`]).
+    fn side_parent(&self, kind: PanelKind) -> Option<PanelKind> {
+        [PanelKind::Transform, PanelKind::Export, PanelKind::Settings]
+            .into_iter()
+            .find(|p| p.side_panels().contains(&kind))
+    }
+
     /// Whether side panel `kind` still sits beside its parent.
     pub(super) fn side_attached(&self, kind: PanelKind) -> bool {
-        !self.side_free.contains(&kind)
+        !self.side_free.contains(&kind) || !self.side_may_float(kind)
     }
 
     /// Whether panel `kind` is in the view (open or not).

@@ -3283,7 +3283,7 @@ in the title, cursor square + filled, timeline preview), **Performance** (adapti
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
-preview — margin-free frame, header strip, following Settings until dragged away —
+preview — margin-free frame, header strip, following Settings —
 open while Settings is, and movable into the view like any side panel; its footer holds
 **Reset shortcuts**. Its width is what the list took last frame (temp data under the
 panel's id), since the action names and chords set it per language: a fixed width let the
@@ -3803,13 +3803,16 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   side `Area` panel docked beside another (LUT editor, operator parameters, export preview)
   puts `close_button` (where it has one) and `dock_toggle_button` at the right end of its
   header row.
-- **Side panels float free once dragged.** The LUT editor, the operator parameters and the
-  export preview open beside their parent (`dock_beside`) and follow it; dragging one by
-  its background (`side_area` — a movable `Area` held at `current_pos` while attached)
-  detaches it (`side_dragged` → `CimApp::side_free`), and it then stays where it was left,
-  like a window (a detached operator panel no longer widens the LUT editor's anchor).
-  Moving it into the view and back out re-attaches it, and so does its parent floating
-  again (moved out of the view: `PanelKind::side_panels`). Per session.
+- **Side panels float free only beside a parent in the view.** The LUT editor, the
+  operator parameters, the export preview and the keyboard shortcuts open beside their
+  parent (`dock_beside`) and follow it. Beside a **floating** parent a side panel is part of
+  that window: its `Area` isn't movable and a drag of it does nothing. While the parent is
+  **in the view** (`side_may_float`: `side_parent` is docked), dragging the side panel by its
+  background (`side_area` — a movable `Area` held at `current_pos` while attached) detaches
+  it (`side_dragged` → `CimApp::side_free`), and it then stays where it was left, like a
+  window (a detached operator panel no longer widens the LUT editor's anchor). Moving it
+  into the view and back out re-attaches it, and so does its parent floating again (moved
+  out of the view: `PanelKind::side_panels`). Per session.
 - **Panels in the view (`app/dock.rs`).** The move button takes a panel out of its window
   into a cell of the view (`CimApp::docked`: each panel with its place among the view's
   items). The view's items are `Slot`s — the shown panes in a grid, else `Main` (the
