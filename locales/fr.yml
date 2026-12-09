@@ -37,7 +37,7 @@ toolbar.debug_hover: Temps par étape (de la lecture à l'affichage)
 
 # ---- barre de lecture (bas) ------------------------------------------------
 frame_bar.play: Lire
-frame_bar.play_hover: "Sur une image : Ctrl+molette avance d'une image, Maj+molette de la valeur du Pas"
+frame_bar.play_hover: "Sur une image : Ctrl+molette avance d'une image, Ctrl+Maj+molette de la valeur du Pas"
 frame_bar.pause: Pause
 frame_bar.prev: Préc.
 frame_bar.next: Suiv.

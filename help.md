@@ -12,9 +12,11 @@
   cursor's angle, snapped to whole degrees.
 - **Wheel** — zoom about the cursor.
 - **Shift + wheel** — zoom about the cursor, roughly twice as fast.
-- **Ctrl + wheel** — scrub the sequence one frame at a time (up = next frame,
-  down = previous). Same stepping as the next/previous-frame keys, so it obeys
-  the loop window and holds at an undiscovered frontier.
+- **Ctrl + wheel** — scrub the sequence one frame at a time (down = next frame,
+  up = previous). It obeys the loop window and holds at an undiscovered
+  frontier, like the next/previous-frame keys.
+- **Ctrl + Shift + wheel** — scrub by the frame bar's **Step** value, whether
+  Step is on or not.
 - **Right-drag** — draw the **statistics region**. It is stored in image space,
   so the same rectangle and each pane's own stats appear on every pane; the
   panel shows a mini histogram plus mean / std / count. _Compute LUT from

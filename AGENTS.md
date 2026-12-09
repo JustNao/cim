@@ -1870,8 +1870,8 @@ An un-renamed export label still drops the file extension; a user-given name is
 used as typed.
 
 **Wheel:** over a pane the wheel **zooms** (about the cursor), but it **scrubs the
-sequence** with a modifier (`wheel_scrub`): **Ctrl** a frame at a time, **Shift** by the
-Step value (whether Step is on or not); up goes back, down forward — routed through
+sequence** with Ctrl (`wheel_scrub`): **Ctrl** a frame at a time, **Ctrl+Shift** by the
+Step value (whether Step is on or not; Shift alone still zooms); up goes back, down forward — routed through
 `step_frames`, so it steps the transport's timeline exactly like the next/prev-frame keys
 (same frontier-hold / wrap-at-end). Reads the raw wheel events (`util::raw_scroll`, always
 populated even under Ctrl); egui's own Ctrl-scroll UI-zoom is never applied (the app pins

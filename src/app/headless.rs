@@ -1314,7 +1314,7 @@ mod tests {
         assert_eq!(step(&mut app, Action::NextFrame), 0); // wrap
         app.set_transport_frame(17);
         assert_eq!(step(&mut app, Action::NextFrame), 19); // onto the end
-                                                           // Shift+wheel's stride, Step on or off.
+                                                           // Ctrl+Shift+wheel's stride, Step on or off.
         app.playback.step_on = false;
         app.step_frames(app.playback.fast_forward, false);
         assert_eq!(app.transport_frame(), 14);

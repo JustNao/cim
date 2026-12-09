@@ -935,7 +935,7 @@ impl Default for Playback {
             fps: 25.0,
             accum: 0.0,
             last_tick: None,
-            fast_forward: 5,
+            fast_forward: 10,
             step_on: false,
             reverse: false,
             prefetch: None,

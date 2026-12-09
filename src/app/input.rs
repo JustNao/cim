@@ -60,17 +60,18 @@ impl CimApp {
     }
 
     /// The wheel over a pane, if it scrubs the timeline rather than zooming:
-    /// with **Ctrl** a frame at a time, with **Shift** by the Step value (on or
-    /// off) — up goes back, down forward, like scrolling down a list of frames.
-    /// `true` when it scrubbed.
+    /// with **Ctrl** a frame at a time, with **Ctrl+Shift** by the Step value
+    /// (on or off) — up goes back, down forward, like scrolling down a list of
+    /// frames. Shift alone still zooms. `true` when it scrubbed.
     pub(super) fn wheel_scrub(&mut self, scroll: f32, ctx: &egui::Context) -> bool {
         let m = ctx.input(|i| i.modifiers);
-        let s = if m.ctrl {
-            1
-        } else if m.shift {
+        if !m.ctrl {
+            return false;
+        }
+        let s = if m.shift {
             self.playback.fast_forward.max(1)
         } else {
-            return false;
+            1
         };
         self.step_frames(s, scroll < 0.0);
         true

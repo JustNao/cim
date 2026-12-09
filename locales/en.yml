@@ -38,7 +38,7 @@ toolbar.debug_hover: Per-stage timing (from read to display)
 
 # ---- bottom frame bar ------------------------------------------------------
 frame_bar.play: Play
-frame_bar.play_hover: "Over an image: Ctrl+scroll steps one frame, Shift+scroll by the Step value"
+frame_bar.play_hover: "Over an image: Ctrl+scroll steps one frame, Ctrl+Shift+scroll by the Step value"
 frame_bar.pause: Pause
 frame_bar.prev: Prev
 frame_bar.next: Next
