@@ -933,15 +933,22 @@ fn draw_series(
             let b = (x_at(plot.left() + c as f32 + 1.0).ceil() as usize).min(last + 1);
             (a, b)
         });
+        // One quad per column, in a single mesh. Not line segments: egui snaps
+        // a segment's ends to the pixel grid, which collapsed the one-point
+        // segment of a flat column to nothing at a fractional scale (125 %),
+        // leaving holes in a horizontal line.
+        let mut mesh = egui::Mesh::default();
         for (c, range) in envelope(values, first, spans).into_iter().enumerate() {
             if let Some((mn, mx)) = range {
-                let x = plot.left() + c as f32 + 0.5;
-                painter.line_segment(
-                    [Pos2::new(x, sy(mx) - 0.5), Pos2::new(x, sy(mn) + 0.5)],
-                    (1.0, LINE),
+                let x = plot.left() + c as f32;
+                let rect = Rect::from_min_max(
+                    Pos2::new(x, sy(mx) - 0.5),
+                    Pos2::new(x + 1.0, sy(mn) + 0.5),
                 );
+                mesh.add_colored_rect(rect, LINE);
             }
         }
+        painter.add(mesh);
     } else {
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
@@ -1050,6 +1057,62 @@ mod tests {
             }
         }
         assert_eq!(env[200], None, "frames 300, 301 are missing");
+    }
+
+    /// A flat line is drawn in every pixel column of the plot, as an envelope
+    /// (many frames) or a polyline (few), at fractional display scales and plot
+    /// offsets — rendered for real, through egui's tessellator.
+    #[test]
+    fn a_flat_line_has_no_holes_at_any_scale() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75] {
+            for left in [50.0f32, 50.3, 50.5] {
+                for n in [1000usize, 300] {
+                    let holes = flat_line_holes(ppp, left, n);
+                    assert!(holes.is_empty(), "ppp {ppp} left {left} n {n}: {holes:?}");
+                }
+            }
+        }
+    }
+
+    /// The pixel columns of a rendered flat series with no line in them.
+    fn flat_line_holes(ppp: f32, left: f32, n: usize) -> Vec<usize> {
+        let ctx = egui::Context::default();
+        let values = vec![5.0; n];
+        let size = Vec2::new(500.0, 100.0);
+        let plot = Rect::from_min_size(Pos2::new(left, 20.0), Vec2::new(401.7, 60.0));
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
+        let (lo, hi) = (-0.5, n as f64 - 0.5);
+        let mut out = ctx.run_ui(raw, |ui| {
+            let px_per = plot.width() as f64 / (hi - lo);
+            let sx = |x: f64| plot.left() + ((x - lo) * px_per) as f32;
+            let sy = |y: f64| plot.bottom() - (y - 4.5) as f32 * plot.height();
+            let painter = ui.painter().with_clip_rect(plot.expand(1.0));
+            draw_series(&painter, plot, &values, 0, n - 1, lo, hi, &sx, &sy);
+        });
+        out.textures_delta.clear();
+        let atlas = ctx.fonts(|f| f.image());
+        let prims = ctx.tessellate(out.shapes, ppp);
+        let (w, h) = ((size.x * ppp) as usize, (size.y * ppp) as usize);
+        let px = crate::raster::rasterize(&prims, &atlas, Pos2::ZERO, ppp, [w, h], Color32::BLACK);
+        // Between the first and last frames' centres, a column or two in.
+        let (x0, x1) = (
+            sx_px(plot, lo, hi, 0.0, ppp) + 2,
+            sx_px(plot, lo, hi, (n - 1) as f64, ppp) - 2,
+        );
+        (x0..x1)
+            .filter(|&x| (0..h).all(|y| px[(y * w + x) * 3 + 2] < 150))
+            .collect()
+    }
+
+    fn sx_px(plot: Rect, lo: f64, hi: f64, x: f64, ppp: f32) -> usize {
+        ((plot.left() + ((x - lo) * plot.width() as f64 / (hi - lo)) as f32) * ppp) as usize
     }
 
     #[test]

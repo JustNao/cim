@@ -2768,7 +2768,9 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   right-drag / Shift+drag zooms to a part, **Whole sequence** resets (`x_range = None`,
   also reached by zooming fully out), more frames than pixels draw a per-column min/max
   envelope (`envelope`; each column also reaches the frame before it, so a steep line has
-  no holes between columns). Each lane's series is cached per (pane, `Dai::uid`, column, span); only a new key is built. The table is
+  no holes between columns), painted as one quad per column in a single mesh — not as line
+  segments, whose ends egui snaps to the pixel grid: a flat column's one-point segment
+  collapsed to nothing at 125 % scaling (`a_flat_line_has_no_holes_at_any_scale` renders it). Each lane's series is cached per (pane, `Dai::uid`, column, span); only a new key is built. The table is
   virtualised (`show_rows`). Clicking a frame in either jumps there through `dai_jump`:
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
   never a decode sweep.
