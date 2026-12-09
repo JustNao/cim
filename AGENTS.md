@@ -3257,7 +3257,11 @@ the parameters over the default; §7),
   folder candidate lets it be descended. `filenames` also marks each folder with a `/`
   when the candidates are **listed**, so with more than one the completer drops their own
   trailing `/` (a lone one keeps it: it is inserted, not listed) — else Linux listed
-  `aaa//`. `LOADABLE_EXTS =
+  `aaa//`. A **partly typed numbered token** (`seq_%05u.tif,` — what a Tab leaves when a
+  run has several ranges) still completes: files are picked by the word's part before the
+  `%` and the tokens they group into by the whole word; bash then lists only the part left
+  to type (`1,10  20,30`), which is safe because nothing more is common to them, so
+  readline keeps the word (PowerShell's list text likewise). `LOADABLE_EXTS =
   [tif,tiff,png,jpg,jpeg,bmp,webp,jp2,j2k,j2c,jpc]` + `VIDEO_EXTS` is shared by the dialog and
   the filter.
 

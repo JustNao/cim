@@ -1225,12 +1225,17 @@ pub fn complete(word: &str) -> Vec<String> {
         return Vec::new();
     };
 
+    // A partly typed numbered token (`seq_%05u.tif,` — what a first Tab leaves
+    // when the run has several ranges) names no file: files are picked by the
+    // part before its `%`, and the tokens they group into by the whole word.
+    let literal = partial.find('%').map_or(partial, |i| &partial[..i]);
+
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut videos = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !starts_with_ci(&name, partial) {
+        if !starts_with_ci(&name, literal) {
             continue;
         }
         // Following symbolic links, so a linked folder is offered for descent
@@ -1254,6 +1259,9 @@ pub fn complete(word: &str) -> Vec<String> {
     let mut out = group_files(&files, dir_disp);
     out.append(&mut videos);
     out.append(&mut dirs);
+    if literal.len() < partial.len() {
+        out.retain(|c| starts_with_ci(c, word));
+    }
     out.sort();
     out
 }
@@ -1373,6 +1381,11 @@ fn completion_script(shell: &str) -> Option<&'static str> {
 // shown. A lone candidate keeps it — that one is inserted, not listed, and is
 // what lets Tab descend into the folder (`nospace`).
 //
+// A partly typed numbered token (`seq_%05u.tif,`, left by a Tab over a run
+// with several ranges) lists only what is left to type (`1,10  20,30`): the
+// rest is the same on every line. Safe because nothing more is common to them
+// (`lcp == cur`), so readline has nothing to insert and keeps the word.
+//
 // Only spaces then need protecting, which this does itself on the way out (and
 // undoes on the way in, since the word being completed carries the escapes from
 // a previous Tab).
@@ -1385,6 +1398,15 @@ const BASH_COMPLETION: &str = r#"_cim() {
         compopt -o nospace
     elif [[ ${#COMPREPLY[@]} -gt 1 ]]; then
         COMPREPLY=( "${COMPREPLY[@]%/}" )
+        if [[ "$cur" == *%* ]]; then
+            local lcp="${COMPREPLY[0]}" c i
+            for c in "${COMPREPLY[@]}"; do
+                while [[ "${c:0:${#lcp}}" != "$lcp" ]]; do lcp="${lcp:0:${#lcp}-1}"; done
+            done
+            if (( ${#lcp} == ${#cur} )); then
+                for i in "${!COMPREPLY[@]}"; do COMPREPLY[i]="${COMPREPLY[i]:${#cur}}"; done
+            fi
+        fi
     fi
     COMPREPLY=( "${COMPREPLY[@]// /\\ }" )
 }
@@ -1401,6 +1423,9 @@ const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -Comma
             $type = 'ProviderContainer'
         } else {
             $type = 'ParameterValue'
+        }
+        if ($wordToComplete.Contains('%') -and $full.Length -gt $wordToComplete.Length) {
+            $leaf = $full.Substring($wordToComplete.Length)
         }
         [System.Management.Automation.CompletionResult]::new($full, $leaf, $type, $full)
     }
@@ -1419,7 +1444,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn bash_lists_folders_with_one_slash() {
-        let run = |reply: &str| -> Option<String> {
+        let run_at = |cur: &str, reply: &str| -> Option<String> {
             let script = BASH_COMPLETION.replace(
                 "$(cim --complete \"$cur\")",
                 &format!("$(printf '{reply}')"),
@@ -1427,18 +1452,23 @@ mod tests {
             let out = std::process::Command::new("bash")
                 .arg("-c")
                 .arg(format!(
-                    "{script}\ncompopt() {{ :; }}; COMP_WORDS=(cim x); COMP_CWORD=1; _cim; \
+                    "{script}\ncompopt() {{ :; }}; COMP_WORDS=(cim '{cur}'); COMP_CWORD=1; _cim; \
                      printf '%s|' \"${{COMPREPLY[@]}}\""
                 ))
                 .output()
                 .ok()?;
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
         };
+        let run = |reply: &str| run_at("x", reply);
         let Some(many) = run("d/aaa/\\nd/abb/\\nd/a.tif") else {
             return;
         };
         assert_eq!(many, "d/aaa|d/abb|d/a.tif|");
         assert_eq!(run("d/aaa/").unwrap(), "d/aaa/|");
+        // A partly typed token lists only what is left of each range.
+        let cur = "d/s_%02u.tif,";
+        let reply = "d/s_%%02u.tif,1,5\\nd/s_%%02u.tif,20,30"; // `printf` format
+        assert_eq!(run_at(cur, reply).unwrap(), "1,5|20,30|");
     }
 
     /// Parse a command line split on single spaces (so no argument may hold
@@ -2121,6 +2151,37 @@ mod tests {
             vec![format!("~{}", std::path::MAIN_SEPARATOR)]
         );
         assert!(complete("~/").iter().all(|c| c.starts_with("~/")));
+    }
+
+    /// A numbered token typed only part way — what a Tab leaves when a run has
+    /// several ranges — still completes, to the ranges it can become.
+    #[test]
+    fn a_partly_typed_token_completes() {
+        let dir = fixture_dir("complete_token");
+        let names: Vec<String> = (1..=3)
+            .chain(20..=22)
+            .map(|i| format!("seq_{i:05}.tif"))
+            .collect();
+        touch(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        touch(&dir, &["seq_x.png"]);
+        let d = format!("{}{}", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
+        let at = |w: &str| -> Vec<String> {
+            complete(&format!("{d}{w}"))
+                .into_iter()
+                .map(|c| c[d.len()..].to_string())
+                .collect()
+        };
+        assert_eq!(
+            at("seq"),
+            ["seq_%05u.tif,1,3", "seq_%05u.tif,20,22", "seq_x.png"]
+        );
+        assert_eq!(
+            at("seq_%05u.tif,"),
+            ["seq_%05u.tif,1,3", "seq_%05u.tif,20,22"]
+        );
+        assert_eq!(at("seq_%0"), ["seq_%05u.tif,1,3", "seq_%05u.tif,20,22"]);
+        assert_eq!(at("SEQ_%05U.TIF,2"), ["seq_%05u.tif,20,22"]);
+        assert!(at("seq_%04u").is_empty());
     }
 
     /// Videos are never a sequence: a numbered video token opens one pane per
