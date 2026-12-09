@@ -1918,12 +1918,14 @@ shortcut still works while hidden (old configs' `toggle_headers` binding is migr
 on load). While a shown bar is under the cursor (`over_chrome`) new pane
 interactions (zoom/rotate/reorder/focus) are suppressed so the bar owns the input.
 `draw_header` (buttons,
-index, name, `frame/known(+)`, `in mem`, sync markers, close ×; when the title is too
+index, name, close ×; when the title is too
 wide for the span left of the buttons the **filename is elided** ("…") to the room the
-index and frame info leave it — gone entirely below `MIN_NAME_W` — so small grid cells
+index leaves it — gone entirely below `MIN_NAME_W` — so small grid cells
 stay readable, and the title's tooltip then leads with the whole name), `draw_footer`
 (`h×w`, native format `uint8`/`uint16`/`float32` via `FrameData::kind_label`, cursor
-`x y`, native value; its bottom hairline is left out when the frame bar sits right
+`x y`, native value; right-aligned, `frame_info`: `frame/known(+)`, `in mem`, sync
+markers, cut to the frame number and then dropped when the readout needs the room — it is
+there rather than in the header so the filename has the space; its bottom hairline is left out when the frame bar sits right
 below, whose own `Frame` border — drawn inside the bar since egui 0.31 — divides them).
 While a right-drag shape is drawn (stats zone, new profile line) or the export crop is
 being selected, the cursor is `util::precise_cursor`: a custom-bitmap crosshair with an
@@ -2633,8 +2635,8 @@ over as `docs/design/surface-3d/` (not in the tree).
   use — Auto's too — until moved; steps finer than `finest_factor` allows are cut off:
   a fixed grid never exceeds `POINTS_MAX` = 2048² points, past which the mesh alone takes
   hundreds of MB and seconds to rebuild), Mean / Max / Min, *Centre on mean*, Reset — just Reset below 360 pt, where the
-  indicator goes too). Header: `Surface · <source>` + `frame k/n`; footer: the
-  **source's** size and value under the cursor.
+  indicator goes too). Header: `Surface · <source>`; footer: the
+  **source's** size and value under the cursor, and `frame k/n` on the right.
 - **Probe = shared cursor.** `hover_img_pos` answers for a Surface pane with
   `surface_hover`: `surface::pick` walks the last-painted cells front to back (reverse
   painter's order), each as the two triangles the mesh draws, and the barycentric hit

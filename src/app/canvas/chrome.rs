@@ -5,7 +5,7 @@
 use crate::app::*;
 
 /// Narrowest room (points) the pane header still shows an elided filename in;
-/// below it the name goes and only the index and frame info remain.
+/// below it the name goes and only the index remains.
 const MIN_NAME_W: f32 = 28.0;
 
 impl CimApp {
@@ -66,61 +66,21 @@ impl CimApp {
             0.0
         };
 
-        let count = self.panes[idx].media.frame_count();
         let name = self.pane_name(idx);
-        // The index number and the frame info are the parts that must always
-        // show; the filename is elided below if the cell is too narrow for it.
+        // The index number must always show; the filename is elided below if the
+        // cell is too narrow for it.
         let idx_str = format!("{}", idx + 1);
-        let tail = if let Some((src, f)) = self.surface_frame(idx) {
-            // A Surface shows one frame of its source: which one.
-            format!(
-                "   {} {}/{}",
-                t!("surface.frame"),
-                f + 1,
-                self.panes[src].media.frame_count()
-            )
-        } else if count > 1 {
-            let resident = self.panes[idx].media.resident_count();
-            let sync = match (self.panes[idx].sync_spatial, self.panes[idx].sync_temporal) {
-                (true, true) => String::new(),
-                (false, true) => format!("  ⊘{}", t!("pane.sync_pos")),
-                (true, false) => format!("  ⊘{}", t!("pane.sync_time")),
-                (false, false) => {
-                    format!("  ⊘{} ⊘{}", t!("pane.sync_pos"), t!("pane.sync_time"))
-                }
-            };
-            // Until the real end is found, show the known count with a "+" so
-            // it's clear more frames may still be discovered.
-            let count_str = if self.panes[idx].media.at_end() {
-                format!("{count}")
-            } else {
-                format!("{count}+")
-            };
-            format!(
-                "   {}/{}  ({}){}",
-                self.frame_disp(idx) + 1,
-                count_str,
-                t!("pane.in_memory", n = resident),
-                sync
-            )
-        } else {
-            String::new()
-        };
 
-        // Title from the left edge, up to the Hide button: "N  name  tail".
-        // When it doesn't fit, the name is elided ("…") to the room the index
-        // and the frame info leave it, so all three stay readable; in a cell
-        // too narrow for even a few letters of it, the name goes entirely.
+        // Title from the left edge, up to the header's buttons: "N  name"
+        // (the frame info is in the footer). When it doesn't fit, the name is
+        // elided ("…") to the room the index leaves it; in a cell too narrow
+        // for even a few letters of it, the name goes entirely.
         let title_x = header.min.x + 8.0;
         let title_right = header.max.x - close_w - hide_w - reload_w - watch_w - 6.0;
         let font = FontId::proportional(13.0);
-        let (head_g, tail_g) = ui.fonts_mut(|f| {
-            (
-                f.layout_no_wrap(format!("{idx_str}  "), font.clone(), TEXT_DEFAULT),
-                f.layout_no_wrap(tail.clone(), font.clone(), TEXT_DEFAULT),
-            )
-        });
-        let name_room = title_right - title_x - head_g.size().x - tail_g.size().x;
+        let head_g =
+            ui.fonts_mut(|f| f.layout_no_wrap(format!("{idx_str}  "), font.clone(), TEXT_DEFAULT));
+        let name_room = title_right - title_x - head_g.size().x;
         let name_g = (name_room >= MIN_NAME_W).then(|| {
             let mut job = egui::text::LayoutJob::single_section(
                 name.clone(),
@@ -166,8 +126,7 @@ impl CimApp {
             );
             self.draw_rename_field(ui, idx, text_rect, header, font);
         } else {
-            // The pieces side by side on the header's centre line; without a
-            // name the index is followed straight by the frame info.
+            // The pieces side by side on the header's centre line.
             let mid = header.min.y + HEADER_H / 2.0;
             let mut x = title_x;
             let mut put = |g: std::sync::Arc<egui::Galley>| {
@@ -189,7 +148,6 @@ impl CimApp {
                     }))
                 }
             }
-            put(tail_g);
         }
 
         // A hover tooltip on the title reports the absolute path of the file the
@@ -523,14 +481,45 @@ impl CimApp {
         }
     }
 
+    /// Which frame pane `idx` shows, for the footer: the whole of it
+    /// (`12/240  (8 in mem)`, with what isn't synced), then the frame alone for
+    /// a footer short of room. `None` for a still.
+    fn frame_info(&self, idx: usize) -> Option<[String; 2]> {
+        if let Some((src, f)) = self.surface_frame(idx) {
+            // A Surface shows one frame of its source: which one.
+            let at = format!("{}/{}", f + 1, self.panes[src].media.frame_count());
+            return Some([format!("{} {at}", t!("surface.frame")), at]);
+        }
+        let pane = &self.panes[idx];
+        let count = pane.media.frame_count();
+        if count <= 1 {
+            return None;
+        }
+        // Until the real end is found, show the known count with a "+" so it's
+        // clear more frames may still be discovered.
+        let more = if pane.media.at_end() { "" } else { "+" };
+        let at = format!("{}/{count}{more}", self.frame_disp(idx) + 1);
+        let resident = t!("pane.in_memory", n = pane.media.resident_count());
+        let mut full = format!("{at}  ({resident})");
+        if !pane.sync_spatial {
+            full += &format!("  ⊘{}", t!("pane.sync_pos"));
+        }
+        if !pane.sync_temporal {
+            full += &format!("  ⊘{}", t!("pane.sync_time"));
+        }
+        Some([full, at])
+    }
+
     /// Bottom status strip: resolution (h×w), the shared cursor pixel, and this
-    /// pane's native value there.
+    /// pane's native value there; on the right, the frame shown (`frame_info`),
+    /// cut to its number, then left out, where the readout needs the room.
     ///
     /// `bottom_border` draws the hairline under it, which divides it from the
     /// next grid row's header. Off when the frame bar sits right below: the
     /// bar's `Frame` border is drawn inside the bar (egui ≥ 0.31), so a line of
     /// our own would double the divider to 2 px.
     pub(super) fn draw_footer(&self, ui: &egui::Ui, idx: usize, footer: Rect, bottom_border: bool) {
+        let info = self.frame_info(idx);
         // A Surface pane reads out its source: its size, and its value under
         // the (probe-driven) cursor.
         let idx = self.surface_source(idx).unwrap_or(idx);
@@ -568,13 +557,25 @@ impl CimApp {
             }
         }
 
-        fp.text(
+        let font = FontId::proportional(12.0);
+        let shown = fp.text(
             footer.left_center() + Vec2::new(8.0, 0.0),
             Align2::LEFT_CENTER,
             text,
-            FontId::proportional(12.0),
+            font.clone(),
             TEXT_DEFAULT,
         );
+        let right = footer.right_center() - Vec2::new(8.0, 0.0);
+        let room = right.x - shown.max.x - 12.0;
+        let fitting = info
+            .into_iter()
+            .flatten()
+            .map(|s| fp.layout_no_wrap(s, font.clone(), TEXT_DEFAULT))
+            .find(|g| g.size().x <= room);
+        if let Some(g) = fitting {
+            let pos = Align2::RIGHT_CENTER.anchor_size(right, g.size()).min;
+            fp.galley(pos, g, TEXT_DEFAULT);
+        }
 
         if bottom_border {
             fp.hline(
