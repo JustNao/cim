@@ -2767,7 +2767,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   longer — those rows are still its pages): wheel zooms x about the cursor, drag pans,
   right-drag / Shift+drag zooms to a part, **Whole sequence** resets (`x_range = None`,
   also reached by zooming fully out), more frames than pixels draw a per-column min/max
-  envelope. Each lane's series is cached per (pane, `Arc<Dai>`, column, span); only a new key is built. The table is
+  envelope (`envelope`; each column also reaches the frame before it, so a steep line has
+  no holes between columns). Each lane's series is cached per (pane, `Dai::uid`, column, span); only a new key is built. The table is
   virtualised (`show_rows`). Clicking a frame in either jumps there through `dai_jump`:
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
   never a decode sweep.

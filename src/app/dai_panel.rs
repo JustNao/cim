@@ -928,17 +928,13 @@ fn draw_series(
     let n = last + 1 - first.min(last + 1);
     if n as f32 > plot.width() * 1.5 {
         let cols = plot.width().floor() as usize;
-        for c in 0..cols {
+        let spans = (0..cols).map(|c| {
             let a = x_at(plot.left() + c as f32).ceil().max(first as f64) as usize;
             let b = (x_at(plot.left() + c as f32 + 1.0).ceil() as usize).min(last + 1);
-            let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
-            for &v in values.get(a..b).unwrap_or(&[]) {
-                if v.is_finite() {
-                    mn = mn.min(v);
-                    mx = mx.max(v);
-                }
-            }
-            if mn.is_finite() {
+            (a, b)
+        });
+        for (c, range) in envelope(values, first, spans).into_iter().enumerate() {
+            if let Some((mn, mx)) = range {
                 let x = plot.left() + c as f32 + 0.5;
                 painter.line_segment(
                     [Pos2::new(x, sy(mx) - 0.5), Pos2::new(x, sy(mn) + 0.5)],
@@ -971,6 +967,43 @@ fn draw_series(
     }
 }
 
+/// The envelope's `(min, max)` per pixel column, each column covering frames
+/// `a..b` of `spans`; `None` where a column has no finite value. A column also
+/// reaches the frame just before it (from `first` on), when finite: drawn
+/// alone, a column's bar and its neighbour's don't touch wherever the line is
+/// steeper than a pixel per column, and the line showed gaps there.
+fn envelope(
+    values: &[f64],
+    first: usize,
+    spans: impl Iterator<Item = (usize, usize)>,
+) -> Vec<Option<(f64, f64)>> {
+    spans
+        .map(|(a, b)| {
+            let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &v in values.get(a..b).unwrap_or(&[]) {
+                if v.is_finite() {
+                    mn = mn.min(v);
+                    mx = mx.max(v);
+                }
+            }
+            if !mn.is_finite() {
+                return None;
+            }
+            if let Some(&p) = a
+                .checked_sub(1)
+                .filter(|&p| p >= first)
+                .and_then(|p| values.get(p))
+            {
+                if p.is_finite() {
+                    mn = mn.min(p);
+                    mx = mx.max(p);
+                }
+            }
+            Some((mn, mx))
+        })
+        .collect()
+}
+
 /// Move column `from` to where `to` is in the selection: before it when
 /// moving up, after it when moving down — the dropped lane takes the place
 /// of the one it was dropped on.
@@ -997,6 +1030,27 @@ fn type_label(ty: ColType) -> std::borrow::Cow<'static, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A steep line drawn as an envelope stays connected: every column's bar
+    /// meets the previous one's, and a gap in the data is still a gap.
+    #[test]
+    fn the_envelope_has_no_holes_on_a_steep_line() {
+        let mut values: Vec<f64> = (0..600).map(|f| (f * f) as f64).collect();
+        values[300] = f64::NAN;
+        values[301] = f64::NAN;
+        let spans = (0..400).map(|c| (c * 3 / 2, ((c + 1) * 3 / 2).min(600)));
+        let env = envelope(&values, 0, spans.clone());
+        for (c, w) in env.windows(2).enumerate() {
+            let (Some(p), Some(q)) = (w[0], w[1]) else {
+                continue;
+            };
+            let (a, _) = spans.clone().nth(c + 1).unwrap();
+            if values[a - 1].is_finite() {
+                assert!(q.0 <= p.1 && p.0 <= q.1, "column {c}: {p:?} {q:?}");
+            }
+        }
+        assert_eq!(env[200], None, "frames 300, 301 are missing");
+    }
 
     #[test]
     fn the_graph_range_stays_inside_the_sequence() {
