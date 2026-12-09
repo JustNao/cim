@@ -155,6 +155,10 @@ pub struct ViewState {
     pub dai_files: Vec<(usize, PathBuf)>,
     /// One DAI file for every media (`--dai PATH`, no `N=`).
     pub dai_all: Option<PathBuf>,
+    /// The DAI column each pane's camera rotation is read from
+    /// (`--dai-column N=NAME`, repeatable; keyed like `names`, since a column
+    /// name may hold commas).
+    pub dai_columns: Vec<(usize, String)>,
     /// The shared image-space statistics region `X,Y,W,H` (`--stats-region`).
     pub stats_region: Option<[f32; 4]>,
     /// Whether the panes' tone follows that region (`--region-tone 1|0`).
@@ -398,6 +402,14 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                 {
                     Some((n, path)) => view.dai_files.push((n, PathBuf::from(path))),
                     None => view.dai_all = Some(PathBuf::from(arg)),
+                }
+            }
+            *i += 1;
+        }
+        "--dai-column" => {
+            if let Some((n, name)) = next(*i).and_then(|s| s.split_once('=')) {
+                if let Ok(n) = n.trim().parse() {
+                    view.dai_columns.push((n, name.to_string()));
                 }
             }
             *i += 1;
@@ -1851,11 +1863,14 @@ mod tests {
             "bogus",
             "--name",
             "0=ref",
+            "--dai-column",
+            "1=yaw, deg",
         ]);
         assert_eq!(
             view.names,
             vec![(1, "left, cam = 2".to_string()), (0, "ref".to_string())]
         );
+        assert_eq!(view.dai_columns, vec![(1, "yaw, deg".to_string())]);
     }
 
     #[test]

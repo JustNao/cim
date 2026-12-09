@@ -208,6 +208,11 @@ transform.with_dai: avec DAI
 transform.with_dai_hover: >-
   Ajouter la rotation caméra enregistrée dans le fichier DAI de ce média (par
   image), indiquée entre parenthèses. L'angle ci-dessus lui est alors relatif
+transform.dai_column_hover: "La colonne DAI d'où la rotation caméra est lue (radians) : %{column}"
+transform.dai_column_none: Colonne
+transform.dai_column_default: "Par défaut (%{column})"
+transform.dai_column_off: Aucune
+transform.dai_column_no_match: Aucune colonne correspondante
 dai.title: "DAI — %{name}"
 dai.none: Aucune DAI pour ce média.
 dai.search_hint: Rechercher une colonne…
@@ -817,6 +822,9 @@ cli.help: |
           --dai <[N=]CHEMIN>       Lire la DAI du panneau N dans CHEMIN (csv / yaml /
                                  dai / dai2) au lieu de la chercher (répétable) ;
                                  sans N=, celle de tous les médias
+          --dai-column <N=NOM>     Lire la rotation caméra DAI du panneau N dans
+                                 la colonne NOM au lieu de celle par défaut
+                                 (répétable)
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0)

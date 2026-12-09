@@ -1225,6 +1225,10 @@ struct Pane {
     /// the Geometry sync: the DAI belongs to the media, so a synced edit turns
     /// each pane *relative to its own* camera angle.
     dai_rotate: bool,
+    /// The DAI column the camera rotation is read from, by name, as picked
+    /// beside **with DAI** — `None`: the default (`proprietary.yaml`'s names).
+    /// Kept across reloads; `--dai-column`.
+    dai_column: Option<String>,
     /// Cached tinted overlay texture for this pane (rebuilt when the effective
     /// overlay config or the mask's shown frame changes).
     overlay_tex: Option<CachedTex>,

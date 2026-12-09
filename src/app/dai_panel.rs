@@ -27,6 +27,9 @@ const MIN_SPAN: f64 = 4.0;
 #[derive(Default)]
 pub(super) struct DaiPanel {
     pub show: bool,
+    /// The rotation-column picker beside **with DAI**, while open: for which
+    /// pane, and its search field.
+    rot_pick: Option<(u64, String)>,
     /// The column-name search field.
     query: String,
     /// The selected columns, by name (see the module docs), in the order they
@@ -832,6 +835,145 @@ impl CimApp {
         }
     }
 }
+
+impl CimApp {
+    /// The numeric DAI columns pane `i`'s camera rotation may be read from.
+    pub(super) fn dai_rotation_columns(&self, i: usize) -> Vec<String> {
+        self.panes[i].dai.as_ref().map_or_else(Vec::new, |d| {
+            d.columns
+                .iter()
+                .filter(|c| c.ty.numeric())
+                .map(|c| c.name.clone())
+                .collect()
+        })
+    }
+
+    /// The button beside **with DAI** naming the column pane `idx`'s rotation
+    /// is read from; a click opens a small picker under it — a search field
+    /// over the numeric columns (`dai::fuzzy_score`, best first) in a list a
+    /// few rows tall, the default (`proprietary.yaml`'s) first.
+    pub(super) fn draw_rotation_column_button(&mut self, ui: &mut egui::Ui, idx: usize) {
+        let id = self.panes[idx].id;
+        let default = self.panes[idx]
+            .dai
+            .as_ref()
+            .and_then(|d| d.rotation_name().map(String::from));
+        let current = self.panes[idx].dai_column.clone();
+        let label = match (&current, &default) {
+            (Some(c), _) => c.clone(),
+            (None, Some(d)) => d.clone(),
+            (None, None) => t!("transform.dai_column_none").into_owned(),
+        };
+        let open = self
+            .dai_panel
+            .rot_pick
+            .as_ref()
+            .is_some_and(|(p, _)| *p == id);
+        let button = ui
+            .add(egui::Button::new(ellipsize(&label, 18)).selected(open))
+            .on_hover_text(t!("transform.dai_column_hover", column = label));
+        if button.clicked() {
+            self.dai_panel.rot_pick = (!open).then(|| (id, String::new()));
+        }
+        if !self
+            .dai_panel
+            .rot_pick
+            .as_ref()
+            .is_some_and(|(p, _)| *p == id)
+        {
+            return;
+        }
+        // Best match first; ties keep the file's column order.
+        let columns = {
+            let names = self.dai_rotation_columns(idx);
+            let query = self.dai_panel.rot_pick.as_ref().map_or("", |(_, q)| q);
+            let mut hits: Vec<(i32, usize)> = names
+                .iter()
+                .enumerate()
+                .filter_map(|(k, n)| Some((crate::dai::fuzzy_score(query, n)?, k)))
+                .collect();
+            hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+            hits.into_iter()
+                .map(|(_, k)| names[k].clone())
+                .collect::<Vec<_>>()
+        };
+        let Some((_, query)) = self.dai_panel.rot_pick.as_mut() else {
+            return;
+        };
+        let mut pick: Option<Option<String>> = None;
+        let mut close = false;
+        let area = egui::Area::new(egui::Id::unique(("cim_dai_rot_pick", id)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(button.rect.left_bottom() + Vec2::new(0.0, 2.0))
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(PICK_W);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(query)
+                            .hint_text(t!("dai.search_hint"))
+                            .desired_width(PICK_W),
+                    );
+                    if !field.has_focus() && !field.lost_focus() {
+                        field.request_focus();
+                    }
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let row_h = ui.spacing().interact_size.y;
+                    egui::ScrollArea::vertical()
+                        .max_height(row_h * PICK_ROWS)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if query.is_empty() {
+                                let text = match &default {
+                                    Some(d) => t!("transform.dai_column_default", column = d),
+                                    None => t!("transform.dai_column_off"),
+                                };
+                                if ui.selectable_label(current.is_none(), text).clicked() {
+                                    pick = Some(None);
+                                }
+                            }
+                            for name in &columns {
+                                let sel = current.as_deref() == Some(name.as_str());
+                                if ui.selectable_label(sel, name).clicked() {
+                                    pick = Some(Some(name.clone()));
+                                }
+                            }
+                            if columns.is_empty() {
+                                ui.weak(t!("transform.dai_column_no_match"));
+                            }
+                        });
+                    if enter && pick.is_none() {
+                        // Enter takes the best match.
+                        pick = columns.first().map(|c| Some(c.clone()));
+                        close = true;
+                    }
+                });
+            });
+        // Escape, or a press anywhere else, closes it.
+        let outside = ui.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.response.rect.contains(p) && !button.rect.contains(p))
+        });
+        if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if let Some(c) = pick {
+            // The default stays unnamed, so a file whose default column moves
+            // keeps following it.
+            self.panes[idx].dai_column = c.filter(|c| Some(c) != default.as_ref());
+            close = true;
+        }
+        if close {
+            self.dai_panel.rot_pick = None;
+        }
+    }
+}
+
+/// The rotation-column picker's width, and the rows its list shows at once.
+const PICK_W: f32 = 220.0;
+const PICK_ROWS: f32 = 6.0;
 
 /// `[lo, hi]` kept inside the sequence and at least `MIN_SPAN` wide (or the
 /// whole sequence, when that is shorter), shifted rather than squashed at an end.

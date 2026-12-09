@@ -414,8 +414,11 @@ impl CimApp {
                     });
                     // The camera rotation recorded in the media's DAI, added to
                     // the angle above (which is then relative to it). Shown only
-                    // when the DAI carries one.
-                    if self.has_dai_rotation(idx) {
+                    // when the DAI carries one — or has a column one may be read
+                    // from, picked beside the toggle.
+                    let columns = !self.panes[idx].media.is_computed()
+                        && !self.dai_rotation_columns(idx).is_empty();
+                    if self.has_dai_rotation(idx) || columns {
                         let mut on = self.panes[idx].dai_rotate;
                         let angle = {
                             let p = &self.panes[idx];
@@ -430,6 +433,9 @@ impl CimApp {
                             ui.checkbox(&mut on, t!("transform.with_dai"))
                                 .on_hover_text(t!("transform.with_dai_hover"));
                             ui.weak(format!("({})", fmt_angle(angle)));
+                            if columns {
+                                self.draw_rotation_column_button(ui, idx);
+                            }
                         });
                         self.panes[idx].dai_rotate = on;
                     }

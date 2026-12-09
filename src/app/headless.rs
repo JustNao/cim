@@ -530,6 +530,43 @@ mod tests {
         assert_eq!(app.dai_rotation(2), 0.0);
     }
 
+    /// The rotation column picked beside "with DAI" replaces the default one
+    /// — for the pane and its export — and round-trips through the view
+    /// command.
+    #[test]
+    fn a_picked_dai_column_turns_the_pane() {
+        let dir = testutil::fixture_dir("dai_column");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[16, 8]; 2]);
+        let csv = dir.join("rot.csv");
+        std::fs::write(&csv, "camRotation;yaw, deg\n0.1;1\n0.2;2\n").unwrap();
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif.clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.panes[0].dai = crate::dai::load_file(&csv, &[tif])
+            .dai
+            .map(std::sync::Arc::new);
+        let deg = |r: f32| r.to_degrees();
+        assert!((app.dai_rotation_at(0, 1) - deg(0.2)).abs() < 1e-3);
+        assert_eq!(app.dai_rotation_columns(0), ["camRotation", "yaw, deg"]);
+        app.panes[0].dai_column = Some("yaw, deg".into());
+        assert!((app.dai_rotation_at(0, 1) - deg(2.0)).abs() < 1e-3);
+        assert!((app.dai_rotation_track(0)[0] - 1.0).abs() < 1e-6);
+
+        let cmd = app.view_command();
+        assert!(cmd.contains("--dai-column \"0=yaw, deg\""), "{cmd}");
+        app.panes[0].dai_column = None;
+        let (vs, _) = cli::parse_command(&cmd).unwrap();
+        app.apply_view_state(vs);
+        assert_eq!(app.panes[0].dai_column.as_deref(), Some("yaw, deg"));
+    }
+
     /// An FFT pane is a generated sequence like Sub's: every frame of its
     /// source gets its spectrum (`fft::fft_frame`, the same frame bit for bit),
     /// one channel at the source's size, and the view command round-trips it.

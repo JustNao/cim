@@ -199,6 +199,11 @@ transform.with_dai: with DAI
 transform.with_dai_hover: >-
   Add the camera rotation recorded in this media's DAI file (per frame), shown
   in brackets. The angle above is then relative to it
+transform.dai_column_hover: "The DAI column the camera rotation is read from (radians): %{column}"
+transform.dai_column_none: Column
+transform.dai_column_default: "Default (%{column})"
+transform.dai_column_off: None
+transform.dai_column_no_match: No matching column
 dai.title: "DAI — %{name}"
 dai.none: No DAI for this media.
 dai.search_hint: Search columns…
@@ -785,6 +790,8 @@ cli.help: |
           --dai <[N=]PATH>         Read pane N's DAI from PATH (csv / yaml / dai /
                                  dai2) instead of looking for it (repeatable);
                                  without N=, every media's
+          --dai-column <N=NAME>    Read pane N's DAI camera rotation from column
+                                 NAME instead of the default one (repeatable)
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane

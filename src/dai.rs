@@ -671,17 +671,37 @@ impl Dai {
         }
     }
 
-    /// Whether any of the tables carries a rotation column.
-    pub fn has_rotation(&self) -> bool {
-        self.tables.iter().any(|t| t.rotation_col.is_some())
+    /// Whether the rotation is read from somewhere: `column` (a column the
+    /// user picked, by name) when given, else any table's own rotation column
+    /// (`proprietary.yaml`'s names).
+    pub fn has_rotation(&self, column: Option<&str>) -> bool {
+        match column {
+            Some(name) => self.by_name.contains_key(name),
+            None => self.tables.iter().any(|t| t.rotation_col.is_some()),
+        }
+    }
+
+    /// The name of the column the rotation is read from by default: the first
+    /// table's that has one (`proprietary.yaml`'s names).
+    pub fn rotation_name(&self) -> Option<&str> {
+        self.tables
+            .iter()
+            .find_map(|t| Some(t.columns[t.rotation_col?].as_str()))
     }
 
     /// The camera rotation recorded for `frame`, in **degrees** (the file stores
-    /// radians). `None` when the frame has no DAI row, or the cell is empty, text
-    /// or non-finite.
-    pub fn rotation_deg(&self, media: &Media, frame: usize) -> Option<f32> {
-        let (t, row) = self.row_of(media, frame)?;
-        let v = t.get(row, t.rotation_col?)?.as_f64()?;
+    /// radians), from `column` when given, else the frame's table's own
+    /// rotation column. `None` when the frame has no DAI row, or the cell is
+    /// empty, text or non-finite.
+    pub fn rotation_deg(&self, media: &Media, frame: usize, column: Option<&str>) -> Option<f32> {
+        let v = match column {
+            Some(name) => self.value(media, frame, *self.by_name.get(name)?)?,
+            None => {
+                let (t, row) = self.row_of(media, frame)?;
+                t.get(row, t.rotation_col?)?
+            }
+        }
+        .as_f64()?;
         v.is_finite().then(|| v.to_degrees() as f32)
     }
 }
@@ -1506,14 +1526,39 @@ after: 7
         .unwrap();
         let media = crate::media::load(&tif).unwrap();
         let dai = load(std::slice::from_ref(&tif), true).dai.unwrap();
-        assert!(dai.has_rotation());
-        assert_eq!(dai.rotation_deg(&media, 0), Some(0.0));
+        assert!(dai.has_rotation(None));
+        assert_eq!(dai.rotation_deg(&media, 0, None), Some(0.0));
         assert_eq!(
-            dai.rotation_deg(&media, 1),
+            dai.rotation_deg(&media, 1, None),
             Some(1.5f64.to_degrees() as f32)
         );
-        assert_eq!(dai.rotation_deg(&media, 2), None); // empty cell
-        assert_eq!(dai.rotation_deg(&media, 9), None); // no such row
+        assert_eq!(dai.rotation_deg(&media, 2, None), None); // empty cell
+        assert_eq!(dai.rotation_deg(&media, 9, None), None); // no such row
+        assert_eq!(dai.rotation_name(), Some("camRotation"));
+    }
+
+    /// A column picked by name is the rotation in place of the default one —
+    /// any numeric column, with or without a default rotation column.
+    #[test]
+    fn a_picked_column_is_the_rotation() {
+        let dir = fixture_dir("dai_pick");
+        let tif = dir.join("seq.tif");
+        write_multipage_tiff_u16(&tif, &[[4, 4]; 2]);
+        std::fs::write(
+            dir.join("seq.csv"),
+            "camRotation;yaw;label\n0;0,5;a\n1;2;b\n",
+        )
+        .unwrap();
+        let media = crate::media::load(&tif).unwrap();
+        let dai = load(std::slice::from_ref(&tif), true).dai.unwrap();
+        let deg = |r: f64| Some(r.to_degrees() as f32);
+        assert_eq!(dai.rotation_deg(&media, 1, None), deg(1.0));
+        assert_eq!(dai.rotation_deg(&media, 1, Some("yaw")), deg(2.0));
+        assert_eq!(dai.rotation_deg(&media, 0, Some("yaw")), deg(0.5));
+        assert_eq!(dai.rotation_deg(&media, 0, Some("label")), None); // text
+        assert!(dai.has_rotation(Some("yaw")));
+        assert!(!dai.has_rotation(Some("gone")));
+        assert_eq!(dai.rotation_deg(&media, 0, Some("gone")), None);
     }
 
     /// `<folder>/img_<name>` reads `<folder>/../DAI/dai_<name>.csv` when
@@ -1538,7 +1583,7 @@ after: 7
         let media = crate::media::load(&tif).unwrap();
         let dai = load(std::slice::from_ref(&tif), true).dai.unwrap();
         assert_eq!(dai.tables[0].path, dais.join("dai_car.csv"));
-        assert_eq!(dai.rotation_deg(&media, 1), deg(0.25));
+        assert_eq!(dai.rotation_deg(&media, 1, None), deg(0.25));
 
         // A run of `img_run_k` files, one `dai_run.csv` for all of them.
         let files: Vec<PathBuf> = write_png_run(&shots, 3, 4, 4)
@@ -1555,7 +1600,7 @@ after: 7
         let dai = load(&files, true).dai.unwrap();
         for f in 0..3 {
             assert_eq!(
-                dai.rotation_deg(&media, f),
+                dai.rotation_deg(&media, f, None),
                 deg(f as f64 * 0.1),
                 "frame {f}"
             );
@@ -1621,7 +1666,7 @@ after: 7
         let dai = load_with(&files, true, 2, &mut |_| true).dai.unwrap();
         for f in 0..3 {
             let want = Some((f as f64 * 0.1).to_degrees() as f32);
-            assert_eq!(dai.rotation_deg(&media, f), want, "frame {f}");
+            assert_eq!(dai.rotation_deg(&media, f, None), want, "frame {f}");
         }
 
         // A DAI file beside the link wins; the target's is never read.
@@ -1648,13 +1693,16 @@ after: 7
         let dai = load(&files, true).dai.unwrap();
         for f in 0..3 {
             let want = (f as f64 * 0.1).to_degrees() as f32;
-            assert_eq!(dai.rotation_deg(&media, f), Some(want), "frame {f}");
+            assert_eq!(dai.rotation_deg(&media, f, None), Some(want), "frame {f}");
         }
         std::fs::write(dir.join(format!("{stem}.yaml")), "cam:\n  roll: 1\n").unwrap();
         let dai = load(&files, true).dai.unwrap();
-        assert_eq!(dai.rotation_deg(&media, 0), Some(1f64.to_degrees() as f32));
         assert_eq!(
-            dai.rotation_deg(&media, 1),
+            dai.rotation_deg(&media, 0, None),
+            Some(1f64.to_degrees() as f32)
+        );
+        assert_eq!(
+            dai.rotation_deg(&media, 1, None),
             Some(0.1f64.to_degrees() as f32)
         );
     }
@@ -1687,14 +1735,17 @@ after: 7
         .unwrap();
         let first = first.expect("a partial before the end");
         assert!(first.pending > 0);
-        assert_eq!(first.rotation_deg(&media, 3), whole.rotation_deg(&media, 3));
-        assert_eq!(first.rotation_deg(&media, 1), None, "not read yet");
+        assert_eq!(
+            first.rotation_deg(&media, 3, None),
+            whole.rotation_deg(&media, 3, None)
+        );
+        assert_eq!(first.rotation_deg(&media, 1, None), None, "not read yet");
         assert_ne!(first.uid, lazy.uid);
         assert_eq!(lazy.pending, 0);
         for f in 0..6 {
             assert_eq!(
-                lazy.rotation_deg(&media, f),
-                whole.rotation_deg(&media, f),
+                lazy.rotation_deg(&media, f, None),
+                whole.rotation_deg(&media, f, None),
                 "frame {f}"
             );
         }
@@ -1720,10 +1771,10 @@ after: 7
         let media = crate::media::load_sequence(&files, "run".into()).unwrap();
         let dai = load(&files, true).dai.unwrap();
         let deg = |k: f64| Some(k.to_degrees() as f32);
-        assert_eq!(dai.rotation_deg(&media, 0), deg(0.0));
-        assert_eq!(dai.rotation_deg(&media, 1), deg(1.0));
-        assert_eq!(dai.rotation_deg(&media, 2), None);
-        assert_eq!(dai.rotation_deg(&media, 3), deg(3.0));
+        assert_eq!(dai.rotation_deg(&media, 0, None), deg(0.0));
+        assert_eq!(dai.rotation_deg(&media, 1, None), deg(1.0));
+        assert_eq!(dai.rotation_deg(&media, 2, None), None);
+        assert_eq!(dai.rotation_deg(&media, 3, None), deg(3.0));
 
         let dir = fixture_dir("dai_gaps_tif");
         let tifs: Vec<PathBuf> = (0..4)
@@ -1742,8 +1793,8 @@ after: 7
         let mut media = crate::media::load_sequence(&tifs, "run".into()).unwrap();
         let dai = load(&tifs, true).dai.unwrap();
         // An undiscovered frame has no file yet, so no DAI — not file 0's.
-        assert_eq!(dai.rotation_deg(&media, 0), deg(0.0));
-        assert_eq!(dai.rotation_deg(&media, 1), None);
+        assert_eq!(dai.rotation_deg(&media, 0, None), deg(0.0));
+        assert_eq!(dai.rotation_deg(&media, 1, None), None);
         // Discover the run as the frontier probes do: each one-page file ends,
         // rolling on to the next file's page 0.
         while media.frame_count() < 4 {
@@ -1751,10 +1802,10 @@ after: 7
             media.frontier_ended(n);
             media.note_frontier(n);
         }
-        assert_eq!(dai.rotation_deg(&media, 0), deg(0.0));
-        assert_eq!(dai.rotation_deg(&media, 1), deg(1.0));
-        assert_eq!(dai.rotation_deg(&media, 2), None); // no file of its own
-        assert_eq!(dai.rotation_deg(&media, 3), deg(3.0));
+        assert_eq!(dai.rotation_deg(&media, 0, None), deg(0.0));
+        assert_eq!(dai.rotation_deg(&media, 1, None), deg(1.0));
+        assert_eq!(dai.rotation_deg(&media, 2, None), None); // no file of its own
+        assert_eq!(dai.rotation_deg(&media, 3, None), deg(3.0));
     }
 
     /// A DAI file named by hand covers the whole media: csv rows are frames.
@@ -1768,7 +1819,7 @@ after: 7
         let dai = load_file(&csv, &files).dai.unwrap();
         for k in 0..3 {
             assert_eq!(
-                dai.rotation_deg(&media, k),
+                dai.rotation_deg(&media, k, None),
                 Some((k as f64).to_degrees() as f32)
             );
         }
@@ -1792,7 +1843,7 @@ after: 7
         let media = crate::media::load(&still).unwrap();
         let dai = load(std::slice::from_ref(&still), false).dai.unwrap();
         assert_eq!(
-            dai.rotation_deg(&media, 0),
+            dai.rotation_deg(&media, 0, None),
             Some(0.5f64.to_degrees() as f32)
         );
         // No DAI file at all: nothing, and nothing to report.

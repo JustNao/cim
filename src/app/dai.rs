@@ -125,7 +125,7 @@ impl CimApp {
             return p
                 .dai
                 .as_ref()
-                .is_some_and(|d| d.has_rotation())
+                .is_some_and(|d| d.has_rotation(p.dai_column.as_deref()))
                 .then_some((i, frame));
         };
         if depth > self.panes.len() || !c.computed || matches!(c.kind, Reduce::Fft) {
@@ -161,7 +161,9 @@ impl CimApp {
         self.dai_origin(i, frame)
             .and_then(|(j, f)| {
                 let p = &self.panes[j];
-                p.dai.as_ref()?.rotation_deg(&p.media, f)
+                p.dai
+                    .as_ref()?
+                    .rotation_deg(&p.media, f, p.dai_column.as_deref())
             })
             .unwrap_or(0.0)
     }

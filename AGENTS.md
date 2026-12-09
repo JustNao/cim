@@ -2823,6 +2823,15 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   rotation*). The column's *name* is not in the source: `proprietary.yaml` lists the csv
   columns / yaml keys to try, in order, matched trimmed and case-insensitively; without it
   no column is a rotation. A missing, empty or non-finite cell adds 0 for that frame.
+  **The column can be picked** per pane (`Pane.dai_column`, by name, kept across reloads):
+  the button right of **with DAI** names the column in use and opens a small picker under
+  it (`draw_rotation_column_button`) — a search field over the DAI's numeric columns ranked
+  by `dai::fuzzy_score`, a few rows at a time, the default first; Enter takes the best
+  match, Escape or a click elsewhere closes it. The row shows whenever the DAI has a numeric
+  column, so a build without `proprietary.yaml` can still pick one. `Dai::rotation_deg` /
+  `has_rotation` take the column (`None` = the default), so the pane, the Compute panes
+  turning with it, Measure (its zone key) and the export all read the same one;
+  `--dai-column N=NAME` round-trips it.
 - **Gaps are per file.** A folder where some images have no DAI file binds those to
   `Binding::None` and the rest as usual. `row_of` places a frame by its own file only: a
   frame a multi-file media can't place yet (a concatenation not discovered that far)
@@ -3175,7 +3184,8 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   `--gsync` (per-pane Geometry-sync — rotation), `--rotate` (per-pane display rotation
   in degrees, `-180..180`), `--dai-rotate` (per-pane 1/0, add the DAI camera rotation —
   §9.1), `--dai [N=]PATH` (read pane N's — or, without `N=`, every media's — DAI from
-  PATH; repeatable, §9.1), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
+  PATH; repeatable, §9.1), `--dai-column N=NAME` (repeatable: the DAI column pane `N`'s
+  rotation is read from, §9.1), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
 parameters that differ from the library default, `OP` = `lut_alpha` / `boost` / `details`;
 or, from a named preset, `N=OP[PRESET]` alone or `N=OP[PRESET]:KEY=v` with only the
 parameters changed from it — `op_params::Spec`, `CimApp::op_preset_base`; the library

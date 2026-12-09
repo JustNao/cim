@@ -88,8 +88,9 @@ fn run_measure(job: MeasureJob) -> MeasureDone {
 
 /// A pane's zone as a cache key, `None` for the whole frame: its exact bits
 /// under the pane's own orientation, and whether the DAI angle (which varies
-/// by frame, and so is each frame's own business) is added.
-type ZoneKey = Option<([u32; 6], bool)>;
+/// by frame, and so is each frame's own business) is added, and from which
+/// column (a hash of its name, 0 for the default).
+type ZoneKey = Option<([u32; 6], bool, u64)>;
 
 /// What one frame measured, and which decoded frame it was measured on: a
 /// frame decoded again (a reload, a Compute pane's new result) is another
@@ -178,7 +179,14 @@ impl CimApp {
         let id = self.panes[idx].id;
         let key = zone.map(|r| {
             let own = Zone::new(r, self.rotation_of(idx).to_radians(), self.flip_of(idx));
-            (own.key(), self.panes[idx].dai_rotate)
+            let p = &self.panes[idx];
+            let column = p.dai_column.as_deref().map_or(0, |c| {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                c.hash(&mut h);
+                h.finish() | 1
+            });
+            (own.key(), p.dai_rotate, column)
         });
         let metric = self.measure.metric;
         let shown = self.frame_disp(idx);
