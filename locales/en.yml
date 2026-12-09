@@ -636,6 +636,7 @@ status.libs_loaded: "Operators loaded: %{libs}"
 status.cache_full: Frame cache full — continuing with offsets only (headers) for the rest
 status.view_command_copied: View command copied to clipboard
 status.dai_read_failed: "Could not read DAI file %{err}"
+status.op_preset_unknown: "No %{op} preset named %{name}: its parameters apply over the default"
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
 status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
@@ -766,7 +767,8 @@ cli.help: |
           --curve <K,K,...>        Per-pane tone curve: auto | VALUE:LEVEL/VALUE:LEVEL/...
           --detail <B,B,...>       Per-pane details-operator toggles (1/0)
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
-                                   repeat per pane
+                                   or from a named preset, 0=lut_alpha[Bright] or
+                                   0=lut_alpha[Bright]:gamma=0.6 (only what differs); repeat per pane
           --show <B,B,...>         Per-pane visibility / show-hide (1/0)
           --scale <B,B,...>        Per-pane scale to the Control media's size (1/0)
           --tsync <B,B,...>        Per-pane Visualization-sync toggles (1/0)

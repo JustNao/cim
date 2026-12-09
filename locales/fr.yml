@@ -656,6 +656,7 @@ status.cache_full: >-
   Cache d'images plein — la suite se poursuit en offsets (en-têtes) seulement
 status.view_command_copied: Commande de vue copiée dans le presse-papiers
 status.dai_read_failed: "Impossible de lire le fichier DAI %{err}"
+status.op_preset_unknown: "Aucun préréglage %{op} nommé %{name} : ses paramètres s’appliquent au préréglage par défaut"
 status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
@@ -795,7 +796,8 @@ cli.help: |
           --curve <K,K,...>        Courbe de tons par panneau : auto | VALEUR:NIVEAU/VALEUR:NIVEAU/...
           --detail <B,B,...>       Bascules de l'opérateur de détails par panneau (1/0)
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
-                                   à répéter par panneau
+                                   ou depuis un préréglage nommé, 0=lut_alpha[Bright] ou
+                                   0=lut_alpha[Bright]:gamma=0.6 (seules les différences) ; à répéter par panneau
           --show <B,B,...>         Visibilité par panneau (1/0)
           --scale <B,B,...>        Mise à la taille du média Contrôle par panneau (1/0)
           --tsync <B,B,...>        Sync Visualisation par panneau (1/0)

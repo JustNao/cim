@@ -144,11 +144,12 @@ pub struct ViewState {
     /// name. Keyed by index rather than a positional list, since a name may hold
     /// any character — commas included.
     pub names: Vec<(usize, String)>,
-    /// Operator construction parameters (`--op-params N=OP:KEY=v/v,KEY=v`,
-    /// repeatable): pane index, operator id (`lut_alpha` / `boost`) and the
-    /// values by key — resolved against the library's parameters on apply,
-    /// since the CLI parses before any library loads.
-    pub op_params: Vec<(usize, String, std::collections::BTreeMap<String, Vec<f64>>)>,
+    /// Operator construction parameters (`--op-params N=OP:KEY=v/v,KEY=v`, or
+    /// from a named preset `N=OP[PRESET]:KEY=v`, repeatable): pane index and
+    /// the operator, preset and values by key — resolved against the
+    /// library's parameters on apply, since the CLI parses before any library
+    /// loads.
+    pub op_params: Vec<(usize, crate::op_params::Spec)>,
     /// DAI files named for panes (`--dai N=PATH`, repeatable), read in place
     /// of the lookup by name.
     pub dai_files: Vec<(usize, PathBuf)>,
@@ -381,10 +382,8 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--op-params" => {
             if let Some((n, rest)) = next(*i).and_then(|s| s.split_once('=')) {
-                if let (Ok(n), Some((op, vals))) = (n.trim().parse(), rest.split_once(':')) {
-                    if let Ok(vals) = crate::op_params::parse_token(vals) {
-                        view.op_params.push((n, op.trim().to_string(), vals));
-                    }
+                if let (Ok(n), Ok(spec)) = (n.trim().parse(), crate::op_params::Spec::parse(rest)) {
+                    view.op_params.push((n, spec));
                 }
             }
             *i += 1;
@@ -1746,10 +1745,31 @@ mod tests {
             "bogus",
         ]);
         assert_eq!(view.op_params.len(), 1);
-        let (n, op, vals) = &view.op_params[0];
-        assert_eq!((*n, op.as_str()), (0, "lut_alpha"));
-        assert_eq!(vals["gamma"], vec![0.6]);
-        assert_eq!(vals["output"], vec![12.0, 65535.0]);
+        let (n, spec) = &view.op_params[0];
+        assert_eq!(
+            (*n, spec.op.as_str(), spec.preset.as_deref()),
+            (0, "lut_alpha", None)
+        );
+        assert_eq!(spec.params["gamma"], vec![0.6]);
+        assert_eq!(spec.params["output"], vec![12.0, 65535.0]);
+
+        // From a named preset: its name alone, or with what was changed.
+        let (_, view) = run_args(&[
+            "a.tif",
+            "--op-params",
+            "0=boost[Soft, wide]",
+            "--op-params",
+            "0=lut_alpha[a:b]]:gamma=0.5",
+        ]);
+        let (_, soft) = &view.op_params[0];
+        assert_eq!(
+            (soft.op.as_str(), soft.preset.as_deref()),
+            ("boost", Some("Soft, wide"))
+        );
+        assert!(soft.params.is_empty());
+        let (_, odd) = &view.op_params[1];
+        assert_eq!(odd.preset.as_deref(), Some("a:b]"));
+        assert_eq!(odd.params["gamma"], vec![0.5]);
 
         let (_, view) = run_args(&[
             "a.tif",

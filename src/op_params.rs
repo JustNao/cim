@@ -340,24 +340,38 @@ pub fn to_keys(schema: &Schema, values: &Values) -> BTreeMap<String, Vec<f64>> {
 /// and the result is [`normalize`](Schema::normalize)d — counts and numbers
 /// brought within their bounds, a driven count following its driver.
 pub fn from_keys(schema: &Schema, keyed: &BTreeMap<String, Vec<f64>>) -> Values {
-    let mut out = schema.default_values().clone();
-    for (p, slot) in schema.params.iter().zip(&mut out) {
+    from_keys_over(schema, schema.default_values().clone(), keyed)
+}
+
+/// [`from_keys`] over `base` (a named preset's values) instead of the library
+/// default: the keys given replace its values, the rest keep them.
+pub fn from_keys_over(
+    schema: &Schema,
+    mut base: Values,
+    keyed: &BTreeMap<String, Vec<f64>>,
+) -> Values {
+    for (p, slot) in schema.params.iter().zip(&mut base) {
         if let Some(v) = keyed.get(&p.key).filter(|v| v.len() % p.width == 0) {
             *slot = v.clone();
         }
     }
-    schema.normalize(out)
+    schema.normalize(base)
 }
 
 /// The view command's text for `values`: the parameters that differ from the
 /// library default, `KEY=v/v/v` (flat — an element of width 2 is two numbers)
 /// joined by `,`. Empty when nothing differs.
 pub fn to_token(schema: &Schema, values: &Values) -> String {
-    let def = schema.default_values();
+    to_token_from(schema, values, schema.default_values())
+}
+
+/// [`to_token`] against `base` (a named preset's values) instead of the
+/// library default: only what was changed from it.
+pub fn to_token_from(schema: &Schema, values: &Values, base: &Values) -> String {
     schema
         .params
         .iter()
-        .zip(values.iter().zip(def))
+        .zip(values.iter().zip(base))
         .filter(|(_, (v, d))| v != d)
         .map(|(p, (v, _))| {
             let v: Vec<String> = v.iter().map(|x| x.to_string()).collect();
@@ -365,6 +379,61 @@ pub fn to_token(schema: &Schema, values: &Values) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// One `--op-params` value after its `N=`: the operator's id, the preset it
+/// starts from by name (`OP[NAME]`, else the library default) and the
+/// parameters changed from it (`:KEY=v,…`, may be absent).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spec {
+    pub op: String,
+    pub preset: Option<String>,
+    pub params: BTreeMap<String, Vec<f64>>,
+}
+
+impl Spec {
+    /// The text [`Self::parse`] reads back.
+    pub fn text(op: &str, preset: Option<&str>, token: &str) -> String {
+        let mut s = op.to_string();
+        if let Some(name) = preset {
+            s.push('[');
+            s.push_str(name);
+            s.push(']');
+        }
+        if !token.is_empty() || preset.is_none() {
+            s.push(':');
+            s.push_str(token);
+        }
+        s
+    }
+
+    /// Parse `OP:TOKEN`, `OP[NAME]` or `OP[NAME]:TOKEN`. A preset name may
+    /// hold anything but a `]` followed by `:` — the token never has a `]`,
+    /// so the last `]:` is the one that ends the name.
+    pub fn parse(s: &str) -> Result<Spec, String> {
+        let bracket = s.find('[').filter(|&b| s.find(':').is_none_or(|c| b < c));
+        let (op, preset, token) = match bracket {
+            Some(b) => {
+                let (name, token) = match s.rfind("]:").filter(|&k| k > b) {
+                    Some(k) => (&s[b + 1..k], &s[k + 2..]),
+                    None if s.ends_with(']') => (&s[b + 1..s.len() - 1], ""),
+                    None => return Err(format!("unclosed preset name in {s:?}")),
+                };
+                (&s[..b], Some(name.to_string()), token)
+            }
+            None => {
+                let (op, token) = s
+                    .split_once(':')
+                    .ok_or_else(|| format!("expected OP:PARAMS or OP[PRESET], got {s:?}"))?;
+                (op, None, token)
+            }
+        };
+        Ok(Spec {
+            op: op.trim().to_string(),
+            preset,
+            params: parse_token(token)?,
+        })
+    }
 }
 
 /// Parse [`to_token`]'s text into values by key (resolved against a schema
@@ -539,6 +608,32 @@ pub fn test_schema() -> Schema {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A selection from a named preset is written as the name and only what
+    /// was changed from it, and reads back to the same values.
+    #[test]
+    fn a_named_preset_writes_only_its_changes() {
+        let s = test_schema();
+        let bright = s.presets[1].values.clone();
+        // Untouched: the name alone.
+        assert_eq!(to_token_from(&s, &bright, &bright), "");
+        let text = Spec::text("lut_alpha", Some("Bright"), "");
+        assert_eq!(text, "lut_alpha[Bright]");
+        let spec = Spec::parse(&text).unwrap();
+        assert_eq!(from_keys_over(&s, bright.clone(), &spec.params), bright);
+        // One parameter changed: just that one.
+        let mut changed = bright.clone();
+        changed[0] = vec![2.5];
+        let tok = to_token_from(&s, &changed, &bright);
+        assert_eq!(tok, "gamma=2.5");
+        let spec = Spec::parse(&Spec::text("lut_alpha", Some("Bright"), &tok)).unwrap();
+        assert_eq!(spec.preset.as_deref(), Some("Bright"));
+        assert_eq!(from_keys_over(&s, bright.clone(), &spec.params), changed);
+        // From the default: unnamed, the difference from it, as before.
+        let spec = Spec::parse(&Spec::text("lut_alpha", None, &to_token(&s, &changed))).unwrap();
+        assert_eq!(spec.preset, None);
+        assert_eq!(from_keys(&s, &spec.params), changed);
+    }
 
     #[test]
     fn equal_values_intern_to_one_reference() {

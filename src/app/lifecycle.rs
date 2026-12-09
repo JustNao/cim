@@ -234,10 +234,13 @@ impl CimApp {
             }
         }
         // Operator construction parameters (`--op-params`), per pane like
-        // --tone. The origin shown is a preset holding exactly these values when
-        // there is one, else the library default (marked modified).
-        for (i, op, keyed) in &vs.op_params {
-            let Some(op) = crate::imageproc::Op::from_id(op) else {
+        // --tone. Named, the preset's values (the library's, else the user's
+        // own of that name) with the parameters given over them; unnamed, the
+        // library default's. The origin shown is the named preset — else a
+        // preset holding exactly these values when there is one, else the
+        // library default (marked modified).
+        for (i, spec) in &vs.op_params {
+            let Some(op) = crate::imageproc::Op::from_id(&spec.op) else {
                 continue;
             };
             let Some(schema) = crate::imageproc::schema(op) else {
@@ -246,20 +249,53 @@ impl CimApp {
             if *i >= self.panes.len() {
                 continue;
             }
-            let values = crate::op_params::from_keys(&schema, keyed);
-            let origin = schema
-                .presets
-                .iter()
-                .position(|p| p.values == values)
-                .map(crate::op_params::Origin::Library)
+            let named = spec.preset.as_deref().and_then(|name| {
+                let lib = schema.presets.iter().position(|p| p.name == name);
+                lib.map(|k| {
+                    (
+                        crate::op_params::Origin::Library(k),
+                        schema.presets[k].values.clone(),
+                    )
+                })
                 .or_else(|| {
-                    self.op_presets
+                    let p = self
+                        .op_presets
                         .of(op.id())
                         .iter()
-                        .find(|p| crate::op_params::from_keys(&schema, &p.params) == values)
-                        .map(|p| crate::op_params::Origin::User(p.id))
+                        .find(|p| p.name == name)?;
+                    Some((
+                        crate::op_params::Origin::User(p.id),
+                        crate::op_params::from_keys(&schema, &p.params),
+                    ))
                 })
-                .unwrap_or(crate::op_params::Origin::Library(schema.default));
+            });
+            if let (Some(name), None) = (&spec.preset, &named) {
+                self.status
+                    .set(t!("status.op_preset_unknown", name = name, op = op.name()));
+            }
+            let (values, origin) = match named {
+                Some((origin, base)) => (
+                    crate::op_params::from_keys_over(&schema, base, &spec.params),
+                    origin,
+                ),
+                None => {
+                    let values = crate::op_params::from_keys(&schema, &spec.params);
+                    let origin = schema
+                        .presets
+                        .iter()
+                        .position(|p| p.values == values)
+                        .map(crate::op_params::Origin::Library)
+                        .or_else(|| {
+                            self.op_presets
+                                .of(op.id())
+                                .iter()
+                                .find(|p| crate::op_params::from_keys(&schema, &p.params) == values)
+                                .map(|p| crate::op_params::Origin::User(p.id))
+                        })
+                        .unwrap_or(crate::op_params::Origin::Library(schema.default));
+                    (values, origin)
+                }
+            };
             let sel = crate::op_params::Sel {
                 values: crate::op_params::intern(&values),
                 origin,
@@ -565,9 +601,19 @@ impl CimApp {
                     if !schema.fits(&values) {
                         continue;
                     }
-                    let tok = crate::op_params::to_token(&schema, &values);
-                    if !tok.is_empty() {
-                        parts.push(format!("--op-params {i}={}:{tok}", op.id()));
+                    // From a named preset: its name, and only what was changed
+                    // from it. From the library default: what differs from it.
+                    let named = self.op_preset_base(op, &schema, sel.origin);
+                    let (preset, tok) = match &named {
+                        Some((name, base)) => (
+                            Some(name.as_str()),
+                            crate::op_params::to_token_from(&schema, &values, base),
+                        ),
+                        None => (None, crate::op_params::to_token(&schema, &values)),
+                    };
+                    if preset.is_some() || !tok.is_empty() {
+                        let spec = crate::op_params::Spec::text(op.id(), preset, &tok);
+                        parts.push(format!("--op-params {}", quote_arg(&format!("{i}={spec}"))));
                         per_pane_transform = true;
                     }
                 }

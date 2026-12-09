@@ -115,6 +115,33 @@ impl CimApp {
         sel_values(self.visual(idx).tone.op_params.get(op), schema)
     }
 
+    /// The named preset a selection from `origin` is written against in the
+    /// view command (`--op-params N=OP[NAME]:…`): its name and values. `None`
+    /// for the library default — written as what differs from it, unnamed —
+    /// for a deleted user preset, and for a user preset named like one of the
+    /// library's, which the replay would take for the library's.
+    pub(crate) fn op_preset_base(
+        &self,
+        op: Op,
+        schema: &Schema,
+        origin: Origin,
+    ) -> Option<(String, Values)> {
+        match origin {
+            Origin::Library(k) if k == schema.default => None,
+            Origin::Library(k) => schema
+                .presets
+                .get(k)
+                .map(|p| (p.name.clone(), p.values.clone())),
+            Origin::User(id) => {
+                let p = self.op_presets.find(op.id(), id)?;
+                if schema.presets.iter().any(|l| l.name == p.name) {
+                    return None;
+                }
+                Some((p.name.clone(), op_params::from_keys(schema, &p.params)))
+            }
+        }
+    }
+
     /// The values a preset origin stands for (`None` for a deleted user preset).
     fn origin_values(&self, op: Op, schema: &Schema, origin: Origin) -> Option<Values> {
         match origin {
