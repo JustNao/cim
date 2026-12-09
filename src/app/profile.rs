@@ -94,6 +94,7 @@ impl CimApp {
         let mut pick = None;
         let mut clear = false;
         let mut hover = None;
+        let mut zoom = self.line_zoom;
         let mut dock = self.dock(ctx, PanelKind::Profile, t!("profile.title"));
         egui::Window::new(t!("profile.title"))
             .fade_in(false)
@@ -131,11 +132,16 @@ impl CimApp {
                         unit: XUnit::Px,
                         marker: None,
                     },
+                    &mut zoom,
                 );
                 pick = media_table(ui, w, &cols, &table);
-                clear = ui.button(t!("profile.clear_line")).clicked();
+                ui.horizontal(|ui| {
+                    clear = ui.button(t!("profile.clear_line")).clicked();
+                    zoom.whole_button(ui);
+                });
             });
         self.line_hover = hover;
+        self.line_zoom = zoom;
         self.apply_dock(dock);
         if clear || !open {
             self.line_profile = None;

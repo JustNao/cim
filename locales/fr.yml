@@ -331,6 +331,9 @@ zone.tip: "%{value} · %{count} px"
 
 # ---- profil de ligne -------------------------------------------------------
 preview.linear: linéaire (opérateurs désactivés)
+plot.whole: Axe entier
+plot.whole_hover: Afficher à nouveau tout l'axe x
+plot.zoom_hint: "Molette sur le graphe : zoomer · glisser droit : zoomer sur une partie · glisser : déplacer"
 profile.title: Profil de ligne
 profile.clear_line: Effacer la ligne
 profile.tip: "%{value} · %{pos} px"

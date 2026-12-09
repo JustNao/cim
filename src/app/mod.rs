@@ -33,6 +33,7 @@ pub mod headless;
 mod help;
 mod input;
 mod panels;
+mod plot_zoom;
 mod preview;
 mod profile;
 mod roi;
@@ -1467,6 +1468,9 @@ pub struct CimApp {
     measure: measure::Measure,
     /// Its histogram's y scale (`Lin | Log`), view-only.
     zone_log: bool,
+    /// Its x-axis zoom, back to the whole axis when it closes or a new zone is
+    /// drawn.
+    zone_zoom: plot_zoom::PlotZoom,
     /// Right-drag statistics region, in IMAGE space (like `export_region`), so
     /// the same crop and its per-pane stats replicate across every pane. `None`
     /// = no region selected.
@@ -1491,6 +1495,8 @@ pub struct CimApp {
     line_hover: Option<f32>,
     /// The Line profile window is up (see `update`: opened on a line's release).
     line_window: bool,
+    /// Its plot's x-axis zoom, back to the whole line with a new line.
+    line_zoom: plot_zoom::PlotZoom,
 
     /// Edit buffer for the Transformations popup's typeable rotation angle, and
     /// the pane id currently being edited (so the buffer isn't overwritten with
@@ -1843,6 +1849,7 @@ impl CimApp {
             pending_recompute: None,
             zone_panel: false,
             zone_log: false,
+            zone_zoom: Default::default(),
             stats_region: None,
             stats_edit: RegionEdit::default(),
             stats_gen: 0,
@@ -1852,6 +1859,7 @@ impl CimApp {
             line_sel: LineSel::default(),
             line_hover: None,
             line_window: false,
+            line_zoom: Default::default(),
             rotation_edit: String::new(),
             rotation_edit_pane: None,
             op_panel: Default::default(),
@@ -3174,6 +3182,9 @@ impl CimApp {
         // closes it.
         let drawing = matches!(self.line_sel.grab, Some(LineGrab::New(_)));
         self.line_window = self.line_profile.is_some() && (self.line_window || !drawing);
+        if drawing || !self.line_window {
+            self.line_zoom = Default::default();
+        }
         if self.line_window {
             self.draw_profile(ctx);
         }
@@ -3194,6 +3205,8 @@ impl CimApp {
         }
         if self.zone_panel {
             self.draw_zone_panel(ctx);
+        } else {
+            self.zone_zoom = Default::default();
         }
         if self.measure.show {
             self.draw_measure(ctx);

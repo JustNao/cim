@@ -1707,6 +1707,81 @@ mod tests {
         assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
     }
 
+    /// A right-drag on the plot of the Measure, Line profile and Zone
+    /// statistics windows zooms that plot, and leaves the image under the
+    /// window alone: no new zone, no new line.
+    #[test]
+    fn a_right_drag_zooms_each_comparison_plot() {
+        let dir = testutil::fixture_dir("headless_plot_zoom");
+        let pngs = testutil::write_png_run(&dir, 12, 64, 48);
+        let inputs = vec![cli::Input::Sequence {
+            token: dir.display().to_string(),
+            files: pngs,
+        }];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let zone = Rect::from_min_max(Pos2::new(4.0, 4.0), Pos2::new(30.0, 20.0));
+        app.set_stats_region(Some(zone));
+
+        let right_drag = |app: &mut CimApp, window: &str| {
+            for _ in 0..3 {
+                screen.pass(app, |_, _| {});
+            }
+            let mut r = None;
+            screen.pass(app, |_, ctx| {
+                r = ctx.memory(|m| m.area_rect(egui::Id::unique(window)))
+            });
+            let r = r.expect("the window is shown");
+            let at = |t: f32| Pos2::new(r.left() + t * r.width(), r.top() + 110.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for events in [
+                vec![egui::Event::PointerMoved(at(0.4))],
+                vec![button(at(0.4), true)],
+                vec![egui::Event::PointerMoved(at(0.8))],
+                vec![button(at(0.8), false)],
+                vec![],
+            ] {
+                screen.pass_with(app, events, |_, _| {});
+            }
+        };
+
+        app.measure.show = true;
+        right_drag(&mut app, "measure");
+        assert!(app.measure.zoomed(), "Measure");
+        app.measure.show = false;
+
+        app.zone_panel = true;
+        right_drag(&mut app, "zone_stats");
+        assert!(app.zone_zoom.zoomed(), "Zone statistics");
+        app.zone_panel = false;
+        screen.pass(&mut app, |_, _| {});
+        assert!(!app.zone_zoom.zoomed(), "closing it forgets the zoom");
+
+        let line = LineProfile {
+            a: Pos2::new(2.0, 2.0),
+            b: Pos2::new(60.0, 40.0),
+        };
+        app.line_profile = Some(line);
+        right_drag(&mut app, "line_profile");
+        assert!(app.line_zoom.zoomed(), "Line profile");
+
+        assert_eq!(app.stats_region, Some(zone));
+        let kept = app.line_profile.expect("the line stays");
+        assert_eq!((kept.a, kept.b), (line.a, line.b));
+    }
+
     /// Hiding the UI puts an image-only window over the whole monitor
     /// (`overlay`), whose client area starts higher and is taller than this
     /// window's (no title bar, no taskbar). Pinned to the screen rect the image

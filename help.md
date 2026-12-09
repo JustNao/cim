@@ -44,6 +44,13 @@
 - Once edited, the clip row shows **Manual**; its **Reset** returns to the
   automatic curve.
 
+## Graphs (DAI, Measure, Line profile, Zone statistics)
+
+- **Wheel** — zoom the x axis about the cursor. **Drag** — pan.
+- **Right-drag** (or **Shift + drag**) — zoom to the part selected.
+- **Whole axis** (**Whole sequence** in the DAI window) — show everything again.
+- **Click** the DAI or Measure graph — jump to that frame.
+
 ## Media manager
 
 - **Drag the ⠿ handle** — reorder the media rows.

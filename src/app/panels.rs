@@ -318,13 +318,8 @@ impl CimApp {
             // between by header only. Affects Load all, playback and the
             // next/previous steps. The toggle switches it on and off (off = every
             // frame) without losing the value; editing the value switches it on.
-            if ui
-                .selectable_label(self.playback.step_on, t!("frame_bar.step"))
-                .on_hover_text(t!("frame_bar.step_toggle_hover"))
-                .clicked()
-            {
-                self.playback.step_on = !self.playback.step_on;
-            }
+            switch(ui, &mut self.playback.step_on, &t!("frame_bar.step"))
+                .on_hover_text(t!("frame_bar.step_toggle_hover"));
             let mut ff = self.playback.fast_forward.max(1);
             if ui
                 .add(
@@ -338,12 +333,10 @@ impl CimApp {
                 self.playback.fast_forward = ff.max(1);
                 self.playback.step_on = true;
             }
-            if ui
-                .selectable_label(self.playback.reverse, t!("frame_bar.reverse"))
+            if switch(ui, &mut self.playback.reverse, &t!("frame_bar.reverse"))
                 .on_hover_text(t!("frame_bar.reverse_hover"))
-                .clicked()
+                .changed()
             {
-                self.playback.reverse = !self.playback.reverse;
                 self.playback.prefetch = None; // a step under way went the other way
             }
             // While a bulk load runs, offer Stop; otherwise Load all / Load offsets.

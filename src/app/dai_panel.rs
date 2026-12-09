@@ -13,13 +13,12 @@
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
+use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
 use crate::dai::{ColType, Dai};
 use std::sync::Arc;
 
-/// Pixels of drag below which a right-drag is a click, not a selection.
-const MIN_SELECT_PX: f32 = 4.0;
 /// The narrowest x span the graph zooms to, in frames.
 const MIN_SPAN: f64 = 4.0;
 
@@ -677,12 +676,7 @@ impl CimApp {
         if let (Some(a), true) = (self.dai_panel.select_from, selecting) {
             if let Some(b) = pointer_x {
                 let (x0, x1) = (sx(a.min(b)), sx(a.max(b)));
-                let band = Rect::from_x_y_ranges(x0.max(left)..=x1.min(right), all_y.clone());
-                painter.rect_filled(
-                    band,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(120, 160, 240, 40),
-                );
+                paint_band(&painter, x0.max(left)..=x1.min(right), all_y.clone());
             }
         }
         if let Some(k) = lifted {
@@ -978,12 +972,7 @@ const PICK_ROWS: f32 = 6.0;
 /// `[lo, hi]` kept inside the sequence and at least `MIN_SPAN` wide (or the
 /// whole sequence, when that is shorter), shifted rather than squashed at an end.
 fn clamp_range(lo: f64, hi: f64, span: usize) -> (f64, f64) {
-    let (min, max) = (-0.5, span as f64 - 0.5);
-    let full = max - min;
-    let w = (hi - lo).clamp(MIN_SPAN.min(full), full);
-    let mid = (lo + hi) / 2.0;
-    let lo = (mid - w / 2.0).clamp(min, max - w);
-    (lo, lo + w)
+    clamp_to(lo, hi, (-0.5, span as f64 - 0.5), MIN_SPAN)
 }
 
 /// What a graph draw asks of its caller.

@@ -322,6 +322,9 @@ zone.tip: "%{value} · %{count} px"
 
 # ---- line profile ----------------------------------------------------------
 preview.linear: linear (operators off)
+plot.whole: Whole axis
+plot.whole_hover: Show the whole x axis again
+plot.zoom_hint: "Wheel over the plot: zoom · right-drag: zoom to a part · drag: pan"
 profile.title: Line profile
 profile.clear_line: Clear line
 profile.tip: "%{value} · %{pos} px"

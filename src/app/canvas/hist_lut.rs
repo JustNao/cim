@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use egui::epaint::Mesh;
 
+use crate::app::plot_zoom::PlotZoom;
 use crate::app::*;
 use crate::curve::{LEVEL_MAX, MAX_POINTS};
 use crate::histo::{self, fmt_value, value_to_x, x_to_value, Axis, LevelHist, Preset};
@@ -1074,7 +1075,8 @@ const ZONE_TOP_PAD: f32 = 15.0;
 /// own peak so the shapes compare whatever the pixel counts. No curve. The
 /// hover snaps to a bin and reports the one line nearest the cursor's height:
 /// a dot on it and a tooltip with that media's swatch, the value and the
-/// count.
+/// count. `zoom` is the part of the axis shown (its gestures are handled here);
+/// the peaks are then those in view. Returns the axis drawn.
 // The plot's inputs are all distinct (data, axis, emphasis, scale, format);
 // a struct for one call site would only rename them.
 #[allow(clippy::too_many_arguments)]
@@ -1087,69 +1089,93 @@ pub(super) fn draw_zone_plot(
     focus: Option<usize>,
     log: bool,
     integer: bool,
-) {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    zoom: &mut PlotZoom,
+) -> Axis {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     paint_plot_base(&painter, rect, ZONE_TOP_PAD, true);
-    let dax = Axis::new(axis.min, axis.max).drawable();
-    let x_of = |i: usize| value_to_x(axis.value(i), dax, rect.left(), rect.width());
-    let plot_h = rect.height() - ZONE_TOP_PAD;
-    let peaks: Vec<u64> = series
+    let whole = Axis::new(axis.min, axis.max).drawable();
+    let full = (whole.min as f64, whole.max as f64);
+    // As close as a few of the finest bins.
+    let steps = (axis.fine(integer).n.max(2) - 1) as f64;
+    let min_span = (full.1 - full.0) * (4.0 / steps).min(1.0);
+    let (lo, hi) = zoom.interact(ui, &resp, rect, full, min_span);
+    let dax = Axis::new(lo as f32, hi as f32);
+    let groups = axis.groups(dax.min, dax.max);
+    let x_of = |g: usize| value_to_x(groups.value(axis, g), dax, rect.left(), rect.width());
+    let all = groups.first..=groups.last;
+    let in_view = |g: &usize| (dax.min..=dax.max).contains(&groups.value(axis, *g));
+    // Each media's counts, from run `groups.first` on.
+    let series: Vec<(Color32, Vec<u64>)> = series
         .iter()
-        .map(|(_, b)| b.iter().copied().max().unwrap_or(0))
+        .map(|(c, b)| (*c, all.clone().map(|g| groups.count(b, g)).collect()))
         .collect();
-    let y_of = |s: usize, i: usize| {
-        let c = series[s].1.get(i).copied().unwrap_or(0);
-        rect.bottom() - histo::height(c as f64, peaks[s] as f64, log) * plot_h
+    let count = |s: usize, g: usize| series[s].1[g - groups.first];
+    let plot_h = rect.height() - ZONE_TOP_PAD;
+    let peaks: Vec<u64> = (0..series.len())
+        .map(|s| {
+            let shown = all.clone().filter(in_view).map(|g| count(s, g));
+            shown.max().unwrap_or(0)
+        })
+        .collect();
+    let y_of = |s: usize, g: usize| {
+        rect.bottom() - histo::height(count(s, g) as f64, peaks[s] as f64, log) * plot_h
     };
     // The hover: the bin under the cursor and the line it reports.
-    let hover = resp.hover_pos().filter(|p| rect.contains(*p)).map(|pos| {
-        let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width()));
+    let hovering = resp
+        .hover_pos()
+        .filter(|p| rect.contains(*p) && !zoom.selecting());
+    let hover = hovering.map(|pos| {
+        let bin = axis.bin(x_to_value(pos.x, dax, rect.left(), rect.width())) / groups.per;
         let ys: Vec<Option<f32>> = (0..series.len())
             .map(|s| (peaks[s] > 0).then(|| y_of(s, bin)))
             .collect();
         (pos, bin, histo::closest_series(&ys, pos.y))
     });
     for s in histo::paint_order(series.len(), selected, focus) {
-        let (col, bins) = series[s];
         if peaks[s] == 0 {
             continue;
         }
-        let col = &fade(col, s, focus);
+        let col = &fade(series[s].0, s, focus);
         let stroke = Stroke::new(1.4_f32, *col);
-        if bins.len() == 1 {
+        if axis.n <= 1 {
             // A constant zone: a single spike.
             painter.vline(x_of(0), y_of(s, 0)..=rect.bottom(), stroke);
         } else {
-            let pts = (0..bins.len())
+            let pts = all
+                .clone()
                 .map(|i| Pos2::new(x_of(i), y_of(s, i)))
                 .collect();
             painter.add(egui::Shape::line(pts, stroke));
         }
-        // The fullest bin (the first on a tie).
-        if let Some(p) = (0..bins.len()).max_by_key(|&i| (bins[i], std::cmp::Reverse(i))) {
+        // The fullest bin in view (the first on a tie).
+        let shown = all.clone().filter(in_view);
+        if let Some(p) = shown.max_by_key(|&g| (count(s, g), std::cmp::Reverse(g))) {
             paint_peak(&painter, rect, x_of(p), *col);
         }
     }
 
+    zoom.paint_band(ui, rect, (lo, hi));
+
     let Some((_, bin, s)) = hover else {
-        return;
+        return dax;
     };
     let x = x_of(bin);
     painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, CURSOR));
     let Some(s) = s else {
-        return;
+        return dax;
     };
-    let (col, bins) = series[s];
+    let col = series[s].0;
     let dot = Pos2::new(x, y_of(s, bin));
     painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
 
     let text = t!(
         "zone.tip",
-        value = fmt_value(axis.value(bin), integer),
-        count = histo::fmt_count(bins.get(bin).copied().unwrap_or(0)),
+        value = fmt_value(groups.value(axis, bin), integer),
+        count = histo::fmt_count(count(s, bin)),
     );
     paint_series_tip(ui, rect, dot, col, text.into_owned());
+    dax
 }
 
 /// A comparison plot line's colour: faded when another media (`focus`, its

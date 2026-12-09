@@ -1,0 +1,235 @@
+//! The x-axis zoom the comparison plots share (Measure, Line profile, Zone
+//! statistics), with the DAI graph's gestures: the wheel zooms about the
+//! cursor, a drag pans, a right-drag (or Shift + drag) zooms to the part
+//! selected, and zooming all the way out — or [`PlotZoom::whole_button`] —
+//! shows the whole axis again. The DAI graph has its own state (its lanes and
+//! **Follow** take part in the gestures) over the same [`clamp_to`].
+
+use super::*;
+
+/// Pixels of drag below which a right-drag is a click, not a selection.
+pub(super) const MIN_SELECT_PX: f32 = 4.0;
+
+/// A plot's visible x range, in the axis' own units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PlotZoom {
+    /// `None` = the whole axis. Kept as the user left it: an axis that shrinks
+    /// for a while (a frame with a narrower zone) only clamps what is shown.
+    range: Option<(f64, f64)>,
+    /// Where the selection being dragged started.
+    select_from: Option<f64>,
+}
+
+impl PlotZoom {
+    pub fn zoomed(&self) -> bool {
+        self.range.is_some()
+    }
+
+    /// A selection is being dragged: the plot shows no hover meanwhile.
+    pub fn selecting(&self) -> bool {
+        self.select_from.is_some()
+    }
+
+    /// The range to draw of the axis `full`.
+    fn view(&self, full: (f64, f64), min_span: f64) -> (f64, f64) {
+        self.range
+            .map_or(full, |(lo, hi)| clamp_to(lo, hi, full, min_span))
+    }
+
+    fn set(&mut self, lo: f64, hi: f64, full: (f64, f64), min_span: f64) {
+        let r = clamp_to(lo, hi, full, min_span);
+        self.range = (r != full).then_some(r);
+    }
+
+    /// Apply this pass's gestures on `resp` (which must sense click and drag)
+    /// to the axis drawn across `plot`, and return the range to draw.
+    pub fn interact(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        plot: Rect,
+        full: (f64, f64),
+        min_span: f64,
+    ) -> (f64, f64) {
+        let before = self.range;
+        let (lo, hi) = self.view(full, min_span);
+        let per_px = (hi - lo) / plot.width().max(1.0) as f64;
+        let x_at = |x: f32| lo + (x.clamp(plot.left(), plot.right()) - plot.left()) as f64 * per_px;
+
+        if let Some(p) = resp.hover_pos().filter(|p| plot.contains(*p)) {
+            let d = ui.input(|i| {
+                let s = raw_scroll(i);
+                s.y + s.x
+            });
+            if d != 0.0 {
+                let (c, f) = (x_at(p.x), (-d as f64 * 0.0025).exp());
+                self.set(c - (c - lo) * f, c + (hi - c) * f, full, min_span);
+                // The wheel is the plot's: a docked panel doesn't scroll too.
+                ui.ctx().input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            }
+        }
+        let shift = ui.input(|i| i.modifiers.shift);
+        if resp.drag_started_by(PointerButton::Secondary)
+            || (shift && resp.drag_started_by(PointerButton::Primary))
+        {
+            self.select_from = ui.input(|i| i.pointer.press_origin()).map(|p| x_at(p.x));
+        } else if resp.dragged_by(PointerButton::Primary) && self.select_from.is_none() {
+            let dx = resp.drag_delta().x as f64 * per_px;
+            if dx != 0.0 {
+                self.set(lo - dx, hi - dx, full, min_span);
+            }
+        }
+        if resp.drag_stopped() {
+            if let (Some(a), Some(p)) = (self.select_from.take(), resp.interact_pointer_pos()) {
+                let b = x_at(p.x);
+                if (b - a).abs() >= MIN_SELECT_PX as f64 * per_px {
+                    self.set(a.min(b), a.max(b), full, min_span);
+                }
+            }
+        } else if !resp.dragged() {
+            self.select_from = None; // a drag that ended elsewhere
+        }
+        if self.range != before {
+            // What was prepared for the old range (the zone's bins) is redone.
+            ui.ctx().request_repaint();
+        }
+        self.view(full, min_span)
+    }
+
+    /// The band being selected, over the plot drawn on `view`.
+    pub fn paint_band(&self, ui: &egui::Ui, plot: Rect, view: (f64, f64)) {
+        let (Some(a), Some(p)) = (self.select_from, ui.ctx().pointer_latest_pos()) else {
+            return;
+        };
+        let x = plot.left() + ((a - view.0) / (view.1 - view.0)) as f32 * plot.width();
+        let (x0, x1) = (x.min(p.x).max(plot.left()), x.max(p.x).min(plot.right()));
+        paint_band(&ui.painter_at(plot), x0..=x1, plot.top()..=plot.bottom());
+    }
+
+    /// The button showing the whole axis again, greyed while it already is.
+    pub fn whole_button(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add_enabled(self.zoomed(), egui::Button::new(t!("plot.whole")))
+            .on_hover_text(t!("plot.whole_hover"))
+            .on_disabled_hover_text(t!("plot.zoom_hint"))
+            .clicked()
+        {
+            *self = Self::default();
+        }
+    }
+}
+
+/// The tint over a part being selected.
+pub(super) fn paint_band(
+    p: &egui::Painter,
+    x: std::ops::RangeInclusive<f32>,
+    y: std::ops::RangeInclusive<f32>,
+) {
+    p.rect_filled(
+        Rect::from_x_y_ranges(x, y),
+        0.0,
+        Color32::from_rgba_unmultiplied(120, 160, 240, 40),
+    );
+}
+
+/// `[lo, hi]` kept inside `full` and at least `min_span` wide (or the whole of
+/// `full`, when that is narrower), shifted rather than squashed at an end.
+pub(super) fn clamp_to(lo: f64, hi: f64, full: (f64, f64), min_span: f64) -> (f64, f64) {
+    let (min, max) = full;
+    let whole = max - min;
+    let w = (hi - lo).clamp(min_span.min(whole), whole);
+    if w >= whole {
+        return full;
+    }
+    let lo = ((lo + hi) / 2.0 - w / 2.0).clamp(min, max - w);
+    (lo, lo + w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plot() -> Rect {
+        Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0))
+    }
+
+    /// One pass of a 200 px wide plot of `0..=100` fed `events`.
+    fn pass(ctx: &egui::Context, z: &mut PlotZoom, events: Vec<egui::Event>) -> (f64, f64) {
+        let input = egui::RawInput {
+            screen_rect: Some(plot()),
+            events,
+            ..Default::default()
+        };
+        let mut view = (0.0, 0.0);
+        let mut out = ctx.run_ui(input, |ui| {
+            let resp = ui.interact(plot(), Id::unique("plot"), Sense::click_and_drag());
+            view = z.interact(ui, &resp, plot(), (0.0, 100.0), 4.0);
+        });
+        out.textures_delta.clear(); // nothing is painted
+        view
+    }
+
+    fn drag(ctx: &egui::Context, z: &mut PlotZoom, button: PointerButton, from: f32, to: f32) {
+        let at = |x: f32| Pos2::new(x, 50.0);
+        let press = |x: f32, pressed: bool| egui::Event::PointerButton {
+            pos: at(x),
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        pass(ctx, z, vec![egui::Event::PointerMoved(at(from))]);
+        pass(ctx, z, vec![press(from, true)]);
+        pass(ctx, z, vec![egui::Event::PointerMoved(at(to))]);
+        pass(ctx, z, vec![press(to, false)]);
+        pass(ctx, z, vec![]);
+    }
+
+    #[test]
+    fn right_drag_zooms_and_a_drag_pans() {
+        let ctx = egui::Context::default();
+        let mut z = PlotZoom::default();
+        drag(&ctx, &mut z, PointerButton::Primary, 50.0, 90.0);
+        assert!(!z.zoomed(), "nothing to pan on the whole axis");
+        drag(&ctx, &mut z, PointerButton::Secondary, 100.0, 101.0);
+        assert!(!z.zoomed(), "a right-click selects nothing");
+        // Either way round, from the press itself.
+        drag(&ctx, &mut z, PointerButton::Secondary, 120.0, 40.0);
+        assert_eq!(z.range, Some((20.0, 60.0)));
+        assert!(!z.selecting());
+        drag(&ctx, &mut z, PointerButton::Primary, 150.0, 100.0);
+        assert_eq!(z.range, Some((30.0, 70.0)));
+    }
+
+    #[test]
+    fn the_wheel_zooms_about_the_cursor_and_back_out() {
+        let ctx = egui::Context::default();
+        let mut z = PlotZoom::default();
+        let wheel = |y: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        };
+        let over = egui::Event::PointerMoved(Pos2::new(50.0, 50.0));
+        pass(&ctx, &mut z, vec![over]);
+        pass(&ctx, &mut z, vec![]);
+        let (lo, hi) = pass(&ctx, &mut z, vec![wheel(200.0)]);
+        assert!(hi - lo < 70.0);
+        assert!((lo + (hi - lo) * 0.25 - 25.0).abs() < 1e-6, "{lo}..{hi}");
+        pass(&ctx, &mut z, vec![wheel(-2000.0)]);
+        assert!(!z.zoomed(), "all the way out is the whole axis");
+    }
+
+    /// An axis that shrinks, then grows back, finds the zoom where it was.
+    #[test]
+    fn a_shorter_axis_only_clamps_what_is_shown() {
+        let z = PlotZoom {
+            range: Some((60.0, 80.0)),
+            select_from: None,
+        };
+        assert_eq!(z.view((0.0, 70.0), 4.0), (50.0, 70.0));
+        assert_eq!(z.view((0.0, 10.0), 4.0), (0.0, 10.0));
+        assert_eq!(z.view((0.0, 100.0), 4.0), (60.0, 80.0));
+    }
+}

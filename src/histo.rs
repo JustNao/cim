@@ -400,6 +400,31 @@ pub fn fmt_delta(d: f64, integer: bool) -> String {
     format!("{sign}{}", fmt_value(v.abs() as f32, integer))
 }
 
+/// Bins of the zone plot's axis while zoomed: every value of a 16-bit frame.
+pub const FINE_BINS: usize = 1 << 16;
+
+/// Runs of `per` consecutive bins of a [`ZoneAxis`], drawn as one point each:
+/// runs `first..=last`, run `g` starting at bin `g * per`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BinGroups {
+    pub per: usize,
+    pub first: usize,
+    pub last: usize,
+}
+
+impl BinGroups {
+    /// The samples in run `g`.
+    pub fn count(&self, bins: &[u64], g: usize) -> u64 {
+        let a = (g * self.per).min(bins.len());
+        bins[a..(a + self.per).min(bins.len())].iter().sum()
+    }
+
+    /// The value run `g` is drawn at: its middle bin's.
+    pub fn value(&self, axis: &ZoneAxis, g: usize) -> f32 {
+        axis.value((g * self.per + self.per / 2).min(axis.n.max(1) - 1))
+    }
+}
+
 /// Bins of the zone plot's shared axis (fewer on a narrow integer span).
 pub const ZONE_BINS: usize = 256;
 
@@ -439,6 +464,36 @@ impl ZoneAxis {
             ZONE_BINS
         };
         Some(Self { min, max, n })
+    }
+
+    /// The same extent in many more bins — one per value on integers, as far as
+    /// [`FINE_BINS`] goes — for a plot zoomed into a part of it.
+    pub fn fine(&self, integer: bool) -> Self {
+        let span = self.max - self.min;
+        let whole = integer && self.min.fract() == 0.0 && self.max.fract() == 0.0;
+        let n = if self.n <= 1 {
+            1
+        } else if whole && span < FINE_BINS as f32 {
+            span as usize + 1
+        } else {
+            FINE_BINS
+        };
+        Self { n, ..*self }
+    }
+
+    /// The bins to draw for the part `lo..=hi`: those in it and one more on
+    /// each side (so a line reaches the edges), joined by a whole number so
+    /// that about [`ZONE_BINS`] are left. Joined on multiples of that number,
+    /// not from `lo`, so panning never regroups them.
+    pub fn groups(&self, lo: f32, hi: f32) -> BinGroups {
+        let (a, b) = (self.bin(lo), self.bin(hi));
+        let per = (b - a + 1).div_ceil(ZONE_BINS);
+        let last = (self.n.max(1) - 1) / per;
+        BinGroups {
+            per,
+            first: (a / per).saturating_sub(1),
+            last: (b / per + 1).min(last),
+        }
     }
 
     /// The bin `v` falls in (the nearest bin value).
@@ -668,6 +723,29 @@ mod tests {
 
     /// The hover reports the line nearest the cursor's y; a tie goes to the
     /// first, and a missing or NaN line is never picked.
+    #[test]
+    fn a_zoomed_zone_axis_joins_fine_bins() {
+        let a = ZoneAxis::union([(0.0, 9999.0)], true).unwrap().fine(true);
+        assert_eq!((a.n, a.value(1234), a.bin(1234.0)), (10000, 1234.0, 1234));
+        let near = a.groups(100.0, 110.0);
+        assert_eq!((near.per, near.first, near.last), (1, 99, 111));
+        // Joined over the whole axis, no sample is lost.
+        let all = a.groups(a.min, a.max);
+        assert_eq!((all.per, all.first), (40, 0));
+        let bins = vec![1u64; a.n];
+        let sum: u64 = (all.first..=all.last).map(|g| all.count(&bins, g)).sum();
+        assert_eq!(sum, 10000);
+        // The classic axis draws bin for bin; a constant zone stays one.
+        let c = ZoneAxis::union([(0.0, 9999.0)], true).unwrap();
+        let g = c.groups(c.min, c.max);
+        assert_eq!((g.per, g.first, g.last), (1, 0, ZONE_BINS - 1));
+        let one = ZoneAxis::union([(5.0, 5.0)], true).unwrap().fine(true);
+        let g = one.groups(5.0, 6.0);
+        assert_eq!((one.n, g.first, g.last), (1, 0, 0));
+        let f = ZoneAxis::union([(0.0, 1.0)], false).unwrap().fine(false);
+        assert_eq!(f.n, FINE_BINS);
+    }
+
     #[test]
     fn the_hover_picks_the_closest_line() {
         assert_eq!(closest_series(&[Some(10.0), Some(30.0)], 26.0), Some(1));

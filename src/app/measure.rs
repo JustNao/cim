@@ -119,6 +119,8 @@ pub(super) struct Measure {
     /// The window is open (the toolbar's **Measure** toggle). Not persisted.
     pub show: bool,
     metric: Metric,
+    /// The plot's x-axis zoom, in timeline frames.
+    zoom: super::plot_zoom::PlotZoom,
     series: HashMap<u64, PaneSeries>,
     worker: KeyedWorker<MeasureJob, MeasureDone, (u64, usize)>,
 }
@@ -128,9 +130,16 @@ impl Measure {
         Self {
             show: false,
             metric: Metric::default(),
+            zoom: Default::default(),
             series: HashMap::new(),
             worker: KeyedWorker::new(ctx.clone(), run_measure),
         }
+    }
+
+    /// The plot shows a part of the timeline only.
+    #[cfg(test)]
+    pub fn zoomed(&self) -> bool {
+        self.zoom.zoomed()
     }
 
     /// Drop pane `id`'s measurements and queued work (closed, or its frames
@@ -334,6 +343,7 @@ impl CimApp {
         let mut pick = None;
         let mut seek = None;
         let mut metric = self.measure.metric;
+        let mut zoom = self.measure.zoom;
         let mut dock = self.dock(ctx, PanelKind::Measure, t!("measure.title"));
         egui::Window::new(t!("measure.title"))
             .fade_in(false)
@@ -375,6 +385,7 @@ impl CimApp {
                         unit: XUnit::Frame,
                         marker: Some(shown as f32),
                     },
+                    &mut zoom,
                 );
                 if let Some(x) = hover {
                     if ui.input(|i| i.pointer.primary_clicked()) {
@@ -385,10 +396,12 @@ impl CimApp {
                     let opts: Vec<(Metric, String)> =
                         Metric::ALL.iter().map(|&m| (m, m.label())).collect();
                     segmented(ui, &mut metric, &opts);
+                    zoom.whole_button(ui);
                 });
                 pick = media_table(ui, w, &cols, &table);
             });
         self.measure.metric = metric;
+        self.measure.zoom = zoom;
         self.apply_dock(dock);
         if !open {
             self.measure.show = false;

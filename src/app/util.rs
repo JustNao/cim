@@ -16,6 +16,63 @@ pub(super) fn remap_move(v: &mut usize, from: usize, to: usize) {
     }
 }
 
+/// An on / off switch with its `label` on the right, all of it clickable: a
+/// square track filled with the accent while on, the knob at that end. Unlike a
+/// selectable label it reads as a setting, not as a button that does something.
+pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+    const TRACK: Vec2 = Vec2::new(26.0, 14.0);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let gap = ui.spacing().icon_spacing + 2.0;
+    let h = ui.spacing().interact_size.y.max(galley.size().y);
+    let size = Vec2::new(TRACK.x + gap + galley.size().x, h);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), value, label)
+    });
+    let hot = resp.hovered() || resp.has_focus();
+    let track = Rect::from_center_size(
+        Pos2::new(rect.left() + TRACK.x / 2.0, rect.center().y),
+        TRACK,
+    );
+    let fill = if value {
+        ACCENT
+    } else {
+        Color32::from_gray(50)
+    };
+    let border = Color32::from_gray(if hot { 170 } else { 100 });
+    let p = ui.painter();
+    p.rect(
+        track,
+        0.0,
+        fill,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    let t = ui.ctx().animate_bool_with_time(resp.id, value, 0.08);
+    let side = TRACK.y - 6.0;
+    let x = egui::lerp(track.left() + 3.0..=track.right() - 3.0 - side, t);
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(x, track.top() + 3.0), Vec2::splat(side)),
+        0.0,
+        Color32::from_gray(if value { 245 } else { 170 }),
+    );
+    let col = if hot { TEXT_BUTTON_HOVER } else { TEXT_BUTTON };
+    p.galley(
+        Pos2::new(track.right() + gap, rect.center().y - galley.size().y / 2.0),
+        galley,
+        col,
+    );
+    resp
+}
+
 // ---- Live drag-to-reorder (the DAI lanes, the Media manager, the pane grid) ----
 //
 // While an item is held, everything is drawn as if it were already dropped:

@@ -230,6 +230,8 @@ src/
                  see "Live drag-to-reorder", §9), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
+    plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
+                 Zone statistics), with the DAI graph's gestures (§9).
     export_ui.rs Export panel UI + building ExportPlan from live app state;
                  the Command / Import settings round trip (export_command,
                  apply_export_args).
@@ -1698,7 +1700,8 @@ frames prefetched / rendered ahead of it (`upcoming`) both call, so they agree i
 direction.
 The frame bar reads, left to right: transport (Play's hover names the wheel scrub), loop
 window, then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
-offset (the media's name is in its header, not here); on the right, **`(N Hz)`** — the rate new frames
+offset (the media's name is in its header, not here). Step and Reverse are sliding
+switches (`util::switch`, track and label both clickable), not buttons; on the right, **`(N Hz)`** — the rate new frames
 actually reach the screen (`Playback.shown`, a `ShownRate` fed by each lock-step commit
 over the last second; a re-render of the same frame doesn't count), against the `fps`
 asked for — then the frame readout.
@@ -2405,6 +2408,18 @@ takes the height, the names the width. The hovered position is stored in
 as a **green dot** on the line itself (`draw_line_overlay`, `LINE_HOVER_COL`). Leaving the plot clears it (`draw_profile`
 resets `line_hover` each frame and only re-sets it while hovered); since the panes draw
 *before* the window, a changed hover asks for one more repaint so the dot doesn't lag.
+
+**Zooming the comparison plots** (`app/plot_zoom.rs::PlotZoom`). The Measure, Line profile and
+Zone statistics plots take the DAI graph's gestures on their x axis: wheel zooms about the
+cursor, drag pans, right-drag / Shift+drag zooms to a part, **Whole axis** (or zooming fully
+out) resets. The y axis then follows what is in view (the values; each media's peak on the
+histogram); the tables still sum up the whole series. The range is kept as the user left it
+and only *clamped when drawn*, so a frame whose axis is shorter doesn't lose it. The line's
+resets with a new line, the zone's with a new zone or on closing the window. Zoomed, the zone
+histogram is binned on `ZoneAxis::fine` (one bin per value of a 16-bit frame) and drawn in
+runs of bins (`ZoneAxis::groups`), so a zoom shows single values and, past the first one,
+never rescans the zone. The DAI graph keeps its own state (lanes, **Follow**) over the same
+`clamp_to`.
 
 **Measure window** (`app/measure.rs::draw_measure`, toolbar **Measure** between Compute and
 Export, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared

@@ -6,6 +6,7 @@
 //! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
 
 use super::hist_lut::{caption, fade, paint_series_tip, BG, CURSOR, GRID, MUTED, PRESSED_FILL};
+use crate::app::plot_zoom::PlotZoom;
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
 use crate::histo::{self, fmt_value};
@@ -198,6 +199,8 @@ fn table_row(
 /// The positions' labels under the line plot (the values' column on its left
 /// is as wide as its widest label).
 const X_LABELS_H: f32 = 16.0;
+/// The narrowest part the plot zooms to, in samples.
+const MIN_SAMPLES: f64 = 4.0;
 /// Headroom above the plot's top value.
 const TOP_PAD: f32 = 6.0;
 /// The exact extremes' labels, brighter than the ticks'.
@@ -208,8 +211,9 @@ const EXTREME: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
 /// evenly spaced, broken at NaN), the y axis spanning every finite value
 /// exactly, its ends labelled with the true min / max and nice ticks between.
 /// The hover snaps to a sample, draws the cursor line and, on the line nearest
-/// the cursor's height, a dot and a `value · position` tooltip. Returns the
-/// hovered position, if any.
+/// the cursor's height, a dot and a `value · position` tooltip. `zoom` is the
+/// part of the axis shown (its gestures are handled here); the y axis then
+/// spans the values in view. Returns the hovered position, if any.
 pub(in crate::app) fn draw_line_plot(
     ui: &mut egui::Ui,
     size: Vec2,
@@ -217,14 +221,30 @@ pub(in crate::app) fn draw_line_plot(
     selected: Option<usize>,
     focus: Option<usize>,
     x: XAxis,
+    zoom: &mut PlotZoom,
 ) -> Option<f32> {
     let XAxis {
         max: x_max,
         unit,
         marker,
     } = x;
+    let x_max = x_max.max(1e-3);
+    let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+    // Samples per unit of the axis.
+    let density = (n.max(2) - 1) as f64 / x_max as f64;
+    let (outer, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    // The gestures need the plot's rect, whose left edge hangs on the labels of
+    // the values in view: they read the one last drawn.
+    let rect_id = resp.id.with("plot");
+    let drawn = ui.data(|d| d.get_temp::<Rect>(rect_id)).unwrap_or(outer);
+    let full = (0.0, x_max as f64);
+    let (lo, hi) = zoom.interact(ui, &resp, drawn, full, MIN_SAMPLES / density);
+    // The samples in view (one on the edge counts, whatever its rounding).
+    let first = (lo * density - 1e-6).ceil().max(0.0) as usize;
+    let last = ((hi * density + 1e-6).floor() as usize).min(n.saturating_sub(1));
+    let in_view = |v: &[f32]| first.min(v.len())..(last + 1).min(v.len());
     let (mut ymin, mut ymax) = (f32::INFINITY, f32::NEG_INFINITY);
-    for v in series.iter().flat_map(|(_, v)| v.iter()) {
+    for v in series.iter().flat_map(|(_, v)| v[in_view(v)].iter()) {
         if v.is_finite() {
             ymin = ymin.min(*v);
             ymax = ymax.max(*v);
@@ -237,7 +257,6 @@ pub(in crate::app) fn draw_line_plot(
         let c = if has_data { ymin } else { 0.0 };
         (ymin, ymax) = (c, c + 1.0);
     }
-    let x_max = x_max.max(1e-3);
     let font = FontId::monospace(10.0);
     let yt = nice_ticks(ymin as f64, ymax as f64, 5);
     let extremes = [
@@ -259,7 +278,6 @@ pub(in crate::app) fn draw_line_plot(
             y_labels_w = y_labels_w.max(label_w(s));
         }
     }
-    let (outer, resp) = ui.allocate_exact_size(size, Sense::hover());
     let plot = Rect::from_min_max(
         outer.min + Vec2::new(y_labels_w + 10.0, TOP_PAD),
         outer.max - Vec2::new(0.0, X_LABELS_H),
@@ -267,9 +285,11 @@ pub(in crate::app) fn draw_line_plot(
     if !plot.is_positive() {
         return None;
     }
+    ui.data_mut(|d| d.insert_temp(rect_id, plot));
     let painter = ui.painter_at(outer);
     painter.rect_filled(plot, 0.0, BG);
-    let sx = |x: f32| plot.left() + x / x_max * plot.width();
+    let sx = |x: f32| plot.left() + ((x as f64 - lo) / (hi - lo)) as f32 * plot.width();
+    let shown = lo as f32..=hi as f32;
     let sy = |y: f32| plot.bottom() - (y - ymin) / (ymax - ymin) * plot.height();
     let grid = Stroke::new(1.0_f32, GRID);
 
@@ -304,16 +324,16 @@ pub(in crate::app) fn draw_line_plot(
     // Positions along the axis, ticked on the labels' own scale (frames count
     // from 1), and only on whole frames.
     let origin = unit.origin();
-    let xt = nice_ticks(origin as f64, (x_max + origin) as f64, 6);
+    let xt = nice_ticks(lo + origin as f64, hi + origin as f64, 6);
     for label in xt.values.iter().map(|&v| v as f32) {
         let v = label - origin;
-        if !(0.0..=x_max).contains(&v) || (unit == XUnit::Frame && label.fract() != 0.0) {
+        if !shown.contains(&v) || (unit == XUnit::Frame && label.fract() != 0.0) {
             continue;
         }
         let x = sx(v);
         painter.vline(x, plot.y_range(), grid);
         // The ends' labels hang inside the plot, so neither is cut off.
-        let align = if v == 0.0 {
+        let align = if x < plot.left() + 12.0 {
             Align2::LEFT_TOP
         } else if x > plot.right() - 12.0 {
             Align2::RIGHT_TOP
@@ -329,46 +349,54 @@ pub(in crate::app) fn draw_line_plot(
         );
     }
     // Where the timeline stands, under the lines.
-    if let Some(m) = marker.filter(|m| (0.0..=x_max).contains(m)) {
+    if let Some(m) = marker.filter(|m| shown.contains(m)) {
         painter.vline(sx(m), plot.y_range(), Stroke::new(1.0_f32, MARKER));
     }
 
     let x_of = |k: usize, n: usize| sx(k as f32 / (n - 1).max(1) as f32 * x_max);
 
     // The hover first: the sample under the cursor and the line it reports.
-    let n = series.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
-    let hover = resp.hover_pos().filter(|p| plot.contains(*p)).map(|pos| {
+    let hovering = resp
+        .hover_pos()
+        .filter(|p| plot.contains(*p) && !zoom.selecting());
+    let x_under = |pos: Pos2| lo + ((pos.x - plot.left()) / plot.width()) as f64 * (hi - lo);
+    let hover = hovering.map(|pos| {
         if n < 2 {
             return (pos, None);
         }
-        let k = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
-            .round()
-            .clamp(0.0, (n - 1) as f32) as usize;
+        // Never the one past the edge of a zoomed plot.
+        let k = ((x_under(pos) * density).round() as usize)
+            .max(first)
+            .min(last);
         let ys: Vec<Option<f32>> = series
             .iter()
             .map(|(_, v)| v.get(k).filter(|v| v.is_finite()).map(|&v| sy(v)))
             .collect();
         (pos, Some((k, histo::closest_series(&ys, pos.y))))
     });
+    let lines = painter.with_clip_rect(plot.expand(1.0));
     for s in histo::paint_order(series.len(), selected, focus) {
         let (col, vals) = series[s];
         let mut run: Vec<Pos2> = Vec::new();
         let stroke = Stroke::new(1.4_f32, fade(col, s, focus));
-        for (k, &v) in vals.iter().enumerate() {
+        // One sample more on each side, for the line to reach the edges.
+        let (a, b) = (first.saturating_sub(1), last + 2);
+        for (k, &v) in vals.iter().enumerate().take(b).skip(a) {
             if v.is_finite() {
                 run.push(Pos2::new(x_of(k, vals.len()), sy(v)));
             } else if !run.is_empty() {
-                painter.add(egui::Shape::line(std::mem::take(&mut run), stroke));
+                lines.add(egui::Shape::line(std::mem::take(&mut run), stroke));
             }
         }
         if run.len() >= 2 {
-            painter.add(egui::Shape::line(run, stroke));
+            lines.add(egui::Shape::line(run, stroke));
         }
     }
+    zoom.paint_band(ui, plot, (lo, hi));
 
     let (pos, h) = hover?;
     let Some((k, s)) = h else {
-        return Some((pos.x - plot.left()) / plot.width() * x_max);
+        return Some(x_under(pos) as f32);
     };
     let xv = k as f32 / (n - 1) as f32 * x_max;
     let x = sx(xv);

@@ -11,7 +11,7 @@ use super::{
     media_table, media_table_height, media_table_hovered, EditTarget, MediaColumns, MediaRow,
 };
 use crate::app::*;
-use crate::histo::{fmt_delta, fmt_value, Axis, ZoneAxis};
+use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
 
 /// The Zone statistics window's first content width, the least it can be
 /// narrowed to, and its first height without the table.
@@ -166,7 +166,8 @@ impl CimApp {
             self.set_stats_region(None); // treat a right-click as "clear"
             return;
         }
-        // Same viewer-aligned release conversion as the export crop.
+        self.zone_zoom = Default::default(); // another zone, other values
+                                             // Same viewer-aligned release conversion as the export crop.
         self.set_stats_region(self.select_region_bounds(idx, Rect::from_two_pos(s, n), area));
     }
 
@@ -336,6 +337,10 @@ impl CimApp {
             .collect();
         let integer = ready.iter().all(|(_, z)| z.integer);
         let axis = ZoneAxis::union(ready.iter().map(|(_, z)| (z.min, z.max)), integer);
+        // Zoomed, the plot is cut from finer bins, counted once: zooming and
+        // panning further scan nothing.
+        let mut zoom = self.zone_zoom;
+        let axis = axis.map(|a| if zoom.zoomed() { a.fine(integer) } else { a });
         let mut series: Vec<(usize, Vec<u64>)> = Vec::new();
         if let Some(axis) = &axis {
             for &(idx, _) in &ready {
@@ -436,6 +441,7 @@ impl CimApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.horizontal(|ui| lin_log(ui, &mut log));
+                        zoom.whole_button(ui);
                     });
                 });
                 if title_clicked {
@@ -454,7 +460,7 @@ impl CimApp {
                         Some(axis) => {
                             // Labels (13 + 4), then 10 to the table.
                             let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
-                            draw_zone_plot(
+                            let dax = draw_zone_plot(
                                 ui,
                                 Vec2::new(w, plot_h),
                                 axis,
@@ -463,9 +469,11 @@ impl CimApp {
                                 focus,
                                 log,
                                 integer,
+                                &mut zoom,
                             );
-                            let dax = Axis::new(axis.min, axis.max).drawable();
-                            value_labels(ui, w, dax, 5, |v| fmt_value(v, integer));
+                            // Zoomed close, whole labels would repeat.
+                            let whole = integer && (!zoom.zoomed() || dax.max - dax.min >= 16.0);
+                            value_labels(ui, w, dax, 5, |v| fmt_value(v, whole));
                         }
                         None => {
                             ui.label(egui::RichText::new(t!("lut.no_data")).color(MUTED));
@@ -477,6 +485,7 @@ impl CimApp {
                 pick = media_table(ui, w, &cols, &table);
             });
         self.zone_log = log;
+        self.zone_zoom = zoom;
         self.apply_dock(dock);
         if !open {
             self.zone_panel = false;
