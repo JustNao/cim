@@ -84,6 +84,10 @@ impl CimApp {
             // full-width bottom frame bar, shown when the media is a sequence.
 
             ui.separator();
+            ui.label(t!("toolbar.cols"));
+            ui.add(egui::Slider::new(&mut self.config.max_columns, 1..=8))
+                .on_hover_text(t!("toolbar.cols_hover"));
+            ui.separator();
             if ui
                 .selectable_label(self.show_manager, t!("toolbar.media"))
                 .on_hover_text(self.hover_for(Action::ToggleManager, ""))
@@ -1490,10 +1494,6 @@ impl CimApp {
                                 }
                             }
                         });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(t!("settings.max_columns"));
-                    ui.add(egui::Slider::new(&mut self.config.max_columns, 1..=8));
                 });
                 ui.horizontal(|ui| {
                     ui.label(t!("settings.ui_scale"));

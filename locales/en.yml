@@ -29,6 +29,8 @@ toolbar.settings_hover: Open the settings
 toolbar.help: Help
 toolbar.help_hover: Mouse and modifier commands (reads help.md)
 toolbar.zoom_hover: "Zoom factor (x2 = 2 screen pixels per image pixel, x0.25 = a quarter). Click to type one: x4, 1/2, 300%"
+toolbar.cols: Cols
+toolbar.cols_hover: The most panes side by side in the grid; more go on further rows.
 toolbar.dai: DAI
 toolbar.dai_hover: Browse the auxiliary information (DAI) of the selected media
 toolbar.debug: Debug
@@ -499,7 +501,6 @@ settings.title: Settings
 settings.interface: Interface
 settings.performance: Performance
 settings.language: Language
-settings.max_columns: Max columns
 settings.header_parents: Parent folders in title
 settings.header_parents_hover: >-
   How many parent folders to show before the file name in each media's title

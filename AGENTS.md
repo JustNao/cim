@@ -3261,7 +3261,7 @@ saved as JSON via `ProjectDirs("dev","cim","cim")` — Windows
 operator presets sit beside it in `op_presets.json`, written as soon as one is saved,
 renamed or deleted — §7). Loaded on
 start; **written automatically** once an edit settles — there is no Save button.
-The window groups them: **Interface** (language, max columns, UI scale, parent folders
+The window groups them: **Interface** (language, UI scale, parent folders
 in the title, cursor square + filled, timeline preview), **Performance** (adaptive rendering, frame
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators and the keyboard shortcuts. `adaptive_render` defaults to `true` (serde
@@ -3271,7 +3271,9 @@ notices a change by comparing against `seen_config`, arms `autosave_at` for
 `CONFIG_AUTOSAVE_DEBOUNCE` (0.5 s), and writes on expiry only if `config != saved_config`
 (the on-disk copy) — the debounce is what keeps a slider drag from rewriting the JSON every
 frame, and the comparisons need `PartialEq`. It requests a repaint at the deadline so an
-otherwise-idle app still writes. Settings' footer offers only **Reset shortcuts**
+otherwise-idle app still writes. The grid's **max columns** (`max_columns`, 1–8) is not
+in Settings but on the toolbar — the **Cols** slider between the zoom field and Media, in
+a section of its own. Settings' footer offers only **Reset shortcuts**
 (`Keybindings::default()` — the keybindings alone; every other setting is left as is),
 which is then saved the same way.
 

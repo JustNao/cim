@@ -49,7 +49,10 @@ const TITLE: &str = "cim fullscreen";
 pub(super) fn monitor_rect(inner: Rect, monitor: Vec2) -> Rect {
     let cell = |c: f32, m: f32| if m > 0.0 { (c / m).floor() * m } else { 0.0 };
     let c = inner.center();
-    Rect::from_min_size(Pos2::new(cell(c.x, monitor.x), cell(c.y, monitor.y)), monitor)
+    Rect::from_min_size(
+        Pos2::new(cell(c.x, monitor.x), cell(c.y, monitor.y)),
+        monitor,
+    )
 }
 
 impl CimApp {
@@ -78,10 +81,8 @@ impl CimApp {
                     if !already {
                         // Wayland tells no window's position: lay out as if at
                         // the screen's corner (the compositor places it anyway).
-                        let inner = inner.unwrap_or(Rect::from_min_size(
-                            Pos2::ZERO,
-                            ctx.content_rect().size(),
-                        ));
+                        let inner = inner
+                            .unwrap_or(Rect::from_min_size(Pos2::ZERO, ctx.content_rect().size()));
                         let monitor = monitor.unwrap_or(inner.size());
                         self.pin_layout(inner);
                         self.overlay_at = inner;
@@ -147,7 +148,10 @@ impl CimApp {
                     Overlay::Opening(n + 1)
                 };
                 let cloaked = self.overlay_hwnd.is_some();
-                (n >= FULLSCREEN_AT, n >= SHOW_AT || (cloaked && n >= VISIBLE_AT))
+                (
+                    n >= FULLSCREEN_AT,
+                    n >= SHOW_AT || (cloaked && n >= VISIBLE_AT),
+                )
             }
             Overlay::Open => (true, true),
             // This window drew its panes this pass and the last: uncover it.
@@ -225,7 +229,11 @@ fn find_overlay_window() -> Option<isize> {
     }
     let mut found: isize = 0;
     unsafe {
-        EnumThreadWindows(GetCurrentThreadId(), each, &mut found as *mut isize as isize);
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            each,
+            &mut found as *mut isize as isize,
+        );
     }
     (found != 0).then_some(found)
 }
@@ -256,8 +264,15 @@ fn set_cloak(_: isize, _: bool) {}
 fn reveal(overlay: isize, root: Option<isize>) {
     extern "system" {
         fn SetForegroundWindow(hwnd: isize) -> i32;
-        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, w: i32, h: i32, flags: u32)
-            -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            flags: u32,
+        ) -> i32;
     }
     const HWND_TOPMOST: isize = -1;
     const HWND_NOTOPMOST: isize = -2;
@@ -289,7 +304,10 @@ mod tests {
     fn the_monitor_rect_is_the_one_under_the_window() {
         let m = Vec2::new(2560.0, 1440.0);
         let maximized = Rect::from_min_size(Pos2::new(0.0, 23.0), Vec2::new(2560.0, 1369.0));
-        assert_eq!(monitor_rect(maximized, m), Rect::from_min_size(Pos2::ZERO, m));
+        assert_eq!(
+            monitor_rect(maximized, m),
+            Rect::from_min_size(Pos2::ZERO, m)
+        );
         let right = maximized.translate(Vec2::new(2560.0, 0.0));
         assert_eq!(
             monitor_rect(right, m),
