@@ -26,6 +26,11 @@ const MIN_SPAN: f64 = 4.0;
 #[derive(Default)]
 pub(super) struct DaiPanel {
     pub show: bool,
+    /// Its OS window (`native_window`), where real windows exist.
+    window: native_window::NativeWindow,
+    /// Drawing in that window: its move button sits in the panel's first row,
+    /// as an OS title bar can't hold it.
+    native: bool,
     /// The rotation-column picker beside **with DAI**, while open: for which
     /// pane, and its search field.
     rot_pick: Option<(u64, String)>,
@@ -155,51 +160,83 @@ impl CimApp {
             Some(i) => t!("dai.title", name = self.pane_name(i)).into_owned(),
             None => t!("toolbar.dai").into_owned(),
         };
+        // No taller than the screen leaves room for.
+        let pos = window_pos(ctx, 900.0);
+        let size = Vec2::new(900.0, (ctx.content_rect().height() * 0.6).min(480.0));
+        // An OS window of its own, movable to another monitor, unless it was
+        // moved into the view (or no real window exists: the headless runs).
+        self.dai_panel.native = !ctx.embed_viewports() && !self.is_docked(PanelKind::Dai);
+        if self.dai_panel.native {
+            self.dai_panel.show = self.show_native_window(
+                ctx,
+                |app| &mut app.dai_panel.window,
+                "cim dai",
+                &title,
+                (pos.to_vec2(), size),
+                |app, ui| app.draw_dai_body(ui, idx),
+            );
+            return;
+        }
         let mut dock = self.dock(ctx, PanelKind::Dai, title.clone());
         egui::Window::new(title)
             .fade_in(false)
             .fade_out(false)
             .id(egui::Id::unique("dai_panel"))
             .resizable(true)
-            // Opened from the top like the other tool windows, and no taller
-            // than the screen leaves room for: centred, it overflowed the bottom.
-            .default_pos(window_pos(ctx, 900.0))
-            .default_size(Vec2::new(
-                900.0,
-                (ctx.content_rect().height() * 0.6).min(480.0),
-            ))
-            .show_panel(ctx, &mut open, &mut dock, |ui| {
-                let Some(i) = idx else {
-                    ui.label(t!("dai.none"));
-                    return;
-                };
-                let Some(dai) = self.panes[i].dai.clone() else {
-                    ui.label(t!("dai.none"));
-                    return;
-                };
-                if self.dai_panel.pane != Some(self.panes[i].id) {
-                    self.dai_panel.pane = Some(self.panes[i].id);
-                    self.dai_panel.x_range = None;
-                    self.dai_panel.y_zoom.clear();
-                    self.dai_panel.select_from = None;
-                }
-                ui.horizontal_top(|ui| {
-                    let list_h = ui.available_height();
-                    if !self.dai_panel.list_hidden {
-                        ui.vertical(|ui| {
-                            ui.set_width(240.0);
-                            ui.set_min_height(list_h);
-                            self.draw_dai_columns(ui, &dai);
-                        });
-                    }
-                    if divider(ui, list_h, self.dai_panel.list_hidden) {
-                        self.dai_panel.list_hidden = !self.dai_panel.list_hidden;
-                    }
-                    ui.vertical(|ui| self.draw_dai_column(ui, i, &dai));
-                });
-            });
+            // Opened from the top like the other tool windows: centred, it
+            // overflowed the bottom.
+            .default_pos(pos)
+            .default_size(size)
+            .show_panel(ctx, &mut open, &mut dock, |ui| self.draw_dai_body(ui, idx));
         self.apply_dock(dock);
         self.dai_panel.show = open;
+    }
+
+    /// The window's content, for pane `idx`.
+    fn draw_dai_body(&mut self, ui: &mut egui::Ui, idx: Option<usize>) {
+        let shown = idx.and_then(|i| Some((i, self.panes[i].dai.clone()?)));
+        let Some((i, dai)) = shown else {
+            self.dai_note(ui, egui::RichText::new(t!("dai.none")));
+            return;
+        };
+        if self.dai_panel.pane != Some(self.panes[i].id) {
+            self.dai_panel.pane = Some(self.panes[i].id);
+            self.dai_panel.x_range = None;
+            self.dai_panel.y_zoom.clear();
+            self.dai_panel.select_from = None;
+        }
+        ui.horizontal_top(|ui| {
+            let list_h = ui.available_height();
+            if !self.dai_panel.list_hidden {
+                ui.vertical(|ui| {
+                    ui.set_width(240.0);
+                    ui.set_min_height(list_h);
+                    self.draw_dai_columns(ui, &dai);
+                });
+            }
+            if divider(ui, list_h, self.dai_panel.list_hidden) {
+                self.dai_panel.list_hidden = !self.dai_panel.list_hidden;
+            }
+            ui.vertical(|ui| self.draw_dai_column(ui, i, &dai));
+        });
+    }
+
+    /// `text` where the view would be, with the move button at the right.
+    fn dai_note(&mut self, ui: &mut egui::Ui, text: egui::RichText) {
+        ui.horizontal(|ui| {
+            ui.label(text);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.dai_move_button(ui);
+            });
+        });
+    }
+
+    /// The button moving the panel into the view, in its own OS window (the
+    /// in-app one has it in its title bar).
+    fn dai_move_button(&mut self, ui: &mut egui::Ui) {
+        if self.dai_panel.native {
+            self.dock_toggle_button(ui, PanelKind::Dai);
+        }
     }
 
     /// The searchable column list.
@@ -273,7 +310,7 @@ impl CimApp {
             .filter_map(|name| dai.columns.iter().position(|c| c.name == *name))
             .collect();
         let Some(&first) = sel.first() else {
-            ui.weak(t!("dai.no_column"));
+            self.dai_note(ui, egui::RichText::new(t!("dai.no_column")).weak());
             return;
         };
         // The graph has a lane per numeric or text (categorical) column, in
@@ -317,6 +354,7 @@ impl CimApp {
                 self.dai_panel.followed = None;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.dai_move_button(ui);
                 let zoomed = self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty();
                 if ui
                     .add_enabled(zoomed, egui::Button::new(t!("dai.reset")))

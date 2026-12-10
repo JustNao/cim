@@ -53,6 +53,8 @@
 
 ## DAI graph
 
+- The DAI window is a window of its own: drag it anywhere, even onto another
+  monitor.
 - **Wheel** over the curves or the frame axis — zoom the frames about the cursor.
 - **Wheel** over a curve's value labels (left) — zoom that curve's values only.
 - **Drag** — pan the frames. **Right-drag** or **Shift + drag** — zoom to a part.

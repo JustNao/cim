@@ -74,7 +74,8 @@ impl CimApp {
                 // Hidden again before it was gone: keep it.
                 Overlay::Closing(_) => self.overlay = Overlay::Open,
                 Overlay::Off => {
-                    let (already, inner, monitor) = ctx.input(|i| {
+                    // The app's window, whichever one the shortcut came from.
+                    let (already, inner, monitor) = ctx.input_for(egui::ViewportId::ROOT, |i| {
                         let v = i.viewport();
                         (v.fullscreen.unwrap_or(false), v.inner_rect, v.monitor_size)
                     });
@@ -131,7 +132,7 @@ impl CimApp {
             }
             Overlay::Opening(n) => {
                 if n == FULLSCREEN_AT {
-                    self.overlay_hwnd = find_overlay_window();
+                    self.overlay_hwnd = find_window(TITLE);
                     if let Some(hwnd) = self.overlay_hwnd {
                         set_cloak(hwnd, true);
                     }
@@ -206,9 +207,10 @@ impl CimApp {
     }
 }
 
-/// The overlay's native window (`TITLE`, created by this thread), to cloak.
+/// This thread's native window titled `title`, to cloak (the overlay's; a
+/// `native_window`'s).
 #[cfg(windows)]
-fn find_overlay_window() -> Option<isize> {
+pub(super) fn find_window(title: &str) -> Option<isize> {
     extern "system" {
         fn GetCurrentThreadId() -> u32;
         fn EnumThreadWindows(
@@ -218,38 +220,43 @@ fn find_overlay_window() -> Option<isize> {
         ) -> i32;
         fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
     }
+    struct Search<'a> {
+        title: &'a str,
+        found: isize,
+    }
     unsafe extern "system" fn each(hwnd: isize, param: isize) -> i32 {
+        let search = unsafe { &mut *(param as *mut Search) };
         let mut buf = [0u16; 64];
         let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        if String::from_utf16_lossy(&buf[..n.max(0) as usize]) == TITLE {
-            unsafe { *(param as *mut isize) = hwnd };
+        if String::from_utf16_lossy(&buf[..n.max(0) as usize]) == search.title {
+            search.found = hwnd;
             return 0; // found: stop
         }
         1
     }
-    let mut found: isize = 0;
+    let mut search = Search { title, found: 0 };
     unsafe {
         EnumThreadWindows(
             GetCurrentThreadId(),
             each,
-            &mut found as *mut isize as isize,
+            &mut search as *mut Search as isize,
         );
     }
-    (found != 0).then_some(found)
+    (search.found != 0).then_some(search.found)
 }
 
 #[cfg(not(windows))]
-fn find_overlay_window() -> Option<isize> {
+pub(super) fn find_window(_: &str) -> Option<isize> {
     None
 }
 
 #[cfg(windows)]
-fn set_cloak(hwnd: isize, cloak: bool) {
+pub(super) fn set_cloak(hwnd: isize, cloak: bool) {
     set_window_cloak(hwnd, cloak);
 }
 
 #[cfg(not(windows))]
-fn set_cloak(_: isize, _: bool) {}
+pub(super) fn set_cloak(_: isize, _: bool) {}
 
 /// Uncloak the overlay, and have it activated anew now that it is seen.
 ///
