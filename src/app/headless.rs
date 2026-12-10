@@ -91,6 +91,10 @@ struct Screen {
     /// The window's client rect on the desktop, in points, when a test sets
     /// one: reported as the viewport's `inner_rect`, its size as the screen's.
     inner: std::cell::Cell<Option<Rect>>,
+    /// The time the app sees, in seconds, when a test sets one (real time goes
+    /// on from `t0` otherwise): playback then doesn't depend on how fast the
+    /// machine runs the test.
+    clock: std::cell::Cell<Option<f64>>,
 }
 
 impl Screen {
@@ -104,6 +108,7 @@ impl Screen {
             size: Vec2::new(w, h),
             native_ppp: ppp / ui_scale.clamp(0.5, 3.0),
             inner: Default::default(),
+            clock: Default::default(),
         }
     }
 
@@ -127,7 +132,11 @@ impl Screen {
                 Pos2::ZERO,
                 self.inner.get().map_or(self.size, |r| r.size()),
             )),
-            time: Some(self.t0.elapsed().as_secs_f64()),
+            time: Some(
+                self.clock
+                    .get()
+                    .unwrap_or_else(|| self.t0.elapsed().as_secs_f64()),
+            ),
             ..Default::default()
         };
         let vp = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -1669,13 +1678,26 @@ mod tests {
         }
         app.playback.fps = 160.0;
         app.playback.playing = true;
+        // A 60 Hz display on the test's own clock, the renders it asked for
+        // done by the next update and measured cheap: how fast this machine
+        // renders, beside the other tests, is not what is tested.
+        screen.clock.set(Some(screen.t0.elapsed().as_secs_f64()));
         let pass = |app: &mut CimApp| {
+            screen.clock.set(screen.clock.get().map(|t| t + 1.0 / 60.0));
             screen.pass(app, |_, _| {});
-            std::thread::sleep(Duration::from_millis(16)); // a ~60 Hz display
+            // Taken in here, none lands during an update and counts its time.
+            let from = Instant::now();
+            while app.work.busy() {
+                assert!(from.elapsed() < Duration::from_secs(30), "render stalled");
+                std::thread::sleep(Duration::from_millis(1));
+                app.pump_render(&screen.ctx);
+            }
+            app.render_ema_secs = 0.0005;
         };
         for _ in 0..30 {
             pass(&mut app);
         }
+        assert!(app.playback.steps_per_commit > 2.0, "no steps were skipped");
         assert_eq!(app.ahead_stride(), 1, "renders this cheap cover every step");
         let (waited, commits) = (app.steps_waited, app.steps_committed);
         let mut frames = 0;
