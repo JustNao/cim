@@ -574,6 +574,9 @@ pub trait RgbaSink {
     fn begin(&mut self, px: usize);
     /// Append one opaque pixel.
     fn push_rgb(&mut self, rgb: [u8; 3]);
+    /// Invert every pixel written so far (`255 - v` on each colour channel,
+    /// alpha kept): the **Invert** toggle, applied after the whole tone.
+    fn invert(&mut self);
     /// Append one opaque grey pixel (mono sources replicate across R/G/B).
     #[inline]
     fn push_gray(&mut self, g: u8) {
@@ -660,6 +663,10 @@ impl RgbaSink for Vec<u8> {
     #[inline]
     fn push_rgb(&mut self, rgb: [u8; 3]) {
         self.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    fn invert(&mut self) {
+        self.par_chunks_exact_mut(4)
+            .for_each(|p| p[..3].iter_mut().for_each(|c| *c = 255 - *c));
     }
     // A byte buffer holds four elements per pixel, so there's no run to hand to
     // `extend` — the per-pixel default is what this sink wants.

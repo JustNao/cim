@@ -175,6 +175,7 @@ pub struct ViewState {
 pub const PANE_FLAGS: &[&str] = &[
     "share-clip",
     "global-stats",
+    "invert",
     "detail",
     "show",
     "scale",

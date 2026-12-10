@@ -1136,6 +1136,14 @@ and the Control's for a Share-clip pane), as does the hover preview's key throug
 pins the live global window as the pane's fixed `ExportPane::window` (for a Share-clip pane
 with a global Control too, instead of the per-frame `ControlBounds`).
 
+Plus a per-pane **Invert** toggle (`ToneOptions::invert`, the last row of the
+Visualization group, before the Overlay; `--invert`): every channel `255 − v` **after the
+whole tone** — curve, palette, operators, Details — so it swaps black and white on exactly
+what was shown. `imageproc::Display::invert`, applied by `render_display` /
+`render_display16` (`65535 − v`) through `RgbaSink::invert`, and after the inline renders
+(`stage`, `render_region`, thumbnails); part of `tone_sig`; the GPU path doesn't take it.
+Overlays are drawn over the inverted image, uninverted.
+
 (The old separate **Linear + Clip** mode was folded into Linear's clip toggle.)
 
 **Tone curve (`crate::curve::Curve`).** Every render maps through a `Curve` — points
@@ -3222,7 +3230,7 @@ the parameters over the default; §7),
   Only present flags override defaults,
   and `view_command` **omits any flag left at its default** to keep the line short; a
   restored `--zoom`/`--center` clears `needs_fit`. Only the *shared* view is captured.
-  The per-pane **on/off** flags (`--share-clip --global-stats --detail
+  The per-pane **on/off** flags (`--share-clip --global-stats --invert --detail
   --show --scale --dai-rotate`) are one table: `cli::PANE_FLAGS` names them (parsed alike
   into `ViewState::pane_flags`), and `app::lifecycle::PANE_FLAGS` gives each its getter,
   setter, sync group and default (emitted only when some pane differs from it). Apply and

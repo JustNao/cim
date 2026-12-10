@@ -207,6 +207,8 @@ pub struct ExportPane {
     /// The operator tones' construction parameters (the pane's
     /// `ToneOptions::op_params`), so the export builds the same instances.
     pub op_params: crate::op_params::OpParamSel,
+    /// The pane's **Invert** (`ToneOptions::invert`), after the whole tone.
+    pub invert: bool,
     /// How the pane's tone stretches each frame (`tone::stretch`): its clip
     /// percentile, its min/max, or the full range (LUT_ALPHA — it does its own
     /// contrast). Snapshotted from the pane's tone.
@@ -414,6 +416,7 @@ impl ExportPane {
             contrast,
             details,
             op_params: Default::default(),
+            invert: false,
             clip,
             window: None,
             region: None,
@@ -588,6 +591,7 @@ impl ExportPane {
                 .palette
                 .filter(|_| crate::tone::uses_colormap(self.contrast, sub)),
             ops,
+            invert: self.invert,
         };
         if self.wide {
             let mut rgb = self.cur_wide.take().unwrap_or_default();

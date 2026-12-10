@@ -1090,6 +1090,7 @@ impl CimApp {
                 curve: self.tone_curve(idx, frame),
                 palette: cmap.then(|| self.visual(idx).tone.palette),
                 ops: self.ops_of(idx),
+                invert: self.visual(idx).tone.invert,
             },
             // The whole image; `step` is 1 except for an adaptive pane's capped
             // base (`want_step` — an operator pane then runs on the reduced
@@ -1334,6 +1335,8 @@ impl CimApp {
             && step == 1
             && self.gpu.is_some()
             && (!frame.is_float() || self.tone_curve(idx, &frame).is_linear())
+            // The GPU tone map has no Invert pass.
+            && !self.visual(idx).tone.invert
         {
             let tone = crate::gpu::Tone {
                 curve: self.tone_curve(idx, &frame),
@@ -1408,6 +1411,9 @@ impl CimApp {
                 Some(pal) => frame.render_cmap(curve, region, pal, lut, &mut pixels),
                 None => frame.render_lut(curve, region, lut, &mut pixels),
             });
+            if self.visual(idx).tone.invert {
+                crate::cpu::install(|| media::RgbaSink::invert(&mut pixels));
+            }
             if let Some(t) = t {
                 self.metrics.lut.record(t.elapsed());
             }
@@ -1520,6 +1526,7 @@ impl CimApp {
         tone.curve.hash(&mut h);
         // The Colormap palette changes the rendered colour.
         tone.palette.id().hash(&mut h);
+        tone.invert.hash(&mut h);
         self.visual(idx).details.hash(&mut h);
         // The operators' construction parameters (only those of the operators
         // that run — the mapping `ops_of` hands the render).

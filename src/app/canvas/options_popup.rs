@@ -240,6 +240,12 @@ impl CimApp {
                             if details && details_ok {
                                 self.draw_op_preset_row(ui, pane_id, op, &mut tone);
                             }
+                            // Last of the tone: swaps black and white on what
+                            // everything above produced.
+                            ui.label(t!("transform.invert"));
+                            ui.add(egui::Checkbox::without_text(&mut tone.invert))
+                                .on_hover_text(t!("transform.invert_hover"));
+                            ui.end_row();
                         });
 
                     // Overlay picker + colour/alpha. Shown for any non-mask pane

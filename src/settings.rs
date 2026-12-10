@@ -594,6 +594,10 @@ pub struct ToneOptions {
     /// beside the tone (`op_params`): `None` per operator = the library's own
     /// default preset. Only read by LUT_ALPHA / Boost.
     pub op_params: crate::op_params::OpParamSel,
+    /// **Invert** the displayed image — every channel `255 - v` — after the
+    /// whole tone (curve, palette, operators, Details), so black and white
+    /// swap on exactly what was shown.
+    pub invert: bool,
 }
 
 /// Grid columns before wrapping, by default — also what the view command

@@ -1215,6 +1215,14 @@ const PANE_FLAGS: &[PaneFlag] = &[
         set: |p, v| p.visual.tone.global = v,
         default: false,
     },
+    // Invert the displayed image, after the whole tone.
+    PaneFlag {
+        name: "invert",
+        tone: true,
+        get: |a, i| a.visual(i).tone.invert,
+        set: |p, v| p.visual.tone.invert = v,
+        default: false,
+    },
     PaneFlag {
         name: "detail",
         tone: true,

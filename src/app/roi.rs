@@ -753,6 +753,7 @@ impl CimApp {
             // enough to render off-thread must still come back false-coloured.
             palette: cmap.then(|| self.visual(idx).tone.palette),
             ops,
+            invert: self.visual(idx).tone.invert,
         };
         let region = key.region();
 
@@ -792,6 +793,9 @@ impl CimApp {
             Some(pal) => frame.render_cmap(curve, region, pal, lut, &mut pixels),
             None => frame.render_lut(curve, region, lut, &mut pixels),
         });
+        if tone.invert {
+            crate::cpu::install(|| media::RgbaSink::invert(&mut pixels));
+        }
         if let Some(t) = t {
             self.metrics.lut.record(t.elapsed());
         }

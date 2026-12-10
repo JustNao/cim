@@ -90,6 +90,13 @@ impl crate::media::RgbaSink for Vec<eframe::egui::Color32> {
     fn push_rgb(&mut self, rgb: [u8; 3]) {
         self.push(eframe::egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
     }
+    // Every pixel is opaque, so the premultiplied channels are the colour.
+    fn invert(&mut self) {
+        use rayon::prelude::*;
+        self.par_iter_mut().for_each(|c| {
+            *c = eframe::egui::Color32::from_rgb(255 - c.r(), 255 - c.g(), 255 - c.b())
+        });
+    }
     // One `Color32` per pixel, so a run maps 1:1 onto `Vec::extend` — see the
     // trait's note on why that beats per-pixel pushes.
     #[inline]
@@ -292,6 +299,7 @@ mod tests {
                 data: frame.clone(),
                 tone: crate::imageproc::Display {
                     curve: Curve::linear(lo, hi),
+                    invert: false,
                     palette: None,
                     ops,
                 },
@@ -331,6 +339,7 @@ mod tests {
             data: frame.clone(),
             tone: crate::imageproc::Display {
                 curve: Curve::linear(lo, hi),
+                invert: false,
                 palette: None,
                 // Library absent → plain fallback, still the region path.
                 ops: crate::imageproc::Ops {
@@ -364,6 +373,7 @@ mod tests {
             data: frame.clone(),
             tone: crate::imageproc::Display {
                 curve: Curve::linear(lo, hi),
+                invert: false,
                 palette: None,
                 ops: crate::imageproc::Ops::default(),
             },
@@ -383,6 +393,55 @@ mod tests {
     /// where a Colormap pane lost its palette: wide enough for the region to
     /// exceed 1 MP, but zoomed in enough for `roi_plan` to still engage. The band
     /// moved with `COVER`, which is why pausing and playing gave different edges.
+    /// **Invert** is the last pass: every channel of what the tone produced,
+    /// `255 - v`, on a grey render and a palette alike, in both sinks and at
+    /// 16 bits (`65535 - v`).
+    #[test]
+    fn invert_swaps_the_finished_render() {
+        use crate::media::ToneLut;
+        use eframe::egui::Color32;
+        let frame = FrameData::new(
+            [9, 6],
+            1,
+            Samples::U16(crate::testutil::gray16_page(9, 6, 3)),
+        );
+        let region = Region::whole([9, 6], 1);
+        for palette in [None, Some(crate::palette::Palette::Turbo)] {
+            let tone = crate::imageproc::Display {
+                curve: Curve::linear(300.0, 50000.0),
+                palette,
+                ops: Default::default(),
+                invert: false,
+            };
+            let inv = crate::imageproc::Display {
+                invert: true,
+                ..tone
+            };
+            let mut ops = crate::imageproc::PaneOps::default();
+            let (mut a, mut b) = (Vec::<Color32>::new(), Vec::<Color32>::new());
+            ops.render_display(&frame, tone, region, &mut ToneLut::default(), &mut a);
+            ops.render_display(&frame, inv, region, &mut ToneLut::default(), &mut b);
+            assert!(a.iter().any(|c| c.r() != 255 - c.r()));
+            for (x, y) in a.iter().zip(&b) {
+                assert_eq!(
+                    [x.r(), x.g(), x.b()].map(|v| 255 - v),
+                    [y.r(), y.g(), y.b()]
+                );
+                assert_eq!(y.a(), 255);
+            }
+            let (mut a, mut b) = (Vec::<u8>::new(), Vec::<u8>::new());
+            ops.render_display(&frame, tone, region, &mut ToneLut::default(), &mut a);
+            ops.render_display(&frame, inv, region, &mut ToneLut::default(), &mut b);
+            for (x, y) in a.chunks(4).zip(b.chunks(4)) {
+                assert_eq!([255 - x[0], 255 - x[1], 255 - x[2], x[3]], y);
+            }
+            let (mut a, mut b) = (Vec::<u16>::new(), Vec::<u16>::new());
+            ops.render_display16(&frame, tone, region, &mut ToneLut::default(), &mut a);
+            ops.render_display16(&frame, inv, region, &mut ToneLut::default(), &mut b);
+            assert!(a.iter().zip(&b).all(|(x, y)| u16::MAX - x == *y));
+        }
+    }
+
     #[test]
     fn worker_renders_the_colormap_palette() {
         use crate::media::ToneLut;
@@ -398,6 +457,7 @@ mod tests {
         let pal = Palette::Viridis;
         let tone = crate::imageproc::Display {
             curve: Curve::linear(lo, hi),
+            invert: false,
             palette: Some(pal),
             // A Colormap pane never runs operators; set them anyway to pin that
             // the palette branch wins regardless.

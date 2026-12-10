@@ -153,6 +153,8 @@ transform.sync_visu_hover: >-
 transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géométrie (rotation, miroir)
 transform.lut: LUT
 transform.rc: RC
+transform.invert: Inverser
+transform.invert_hover: Échange le noir et le blanc de l'image affichée, après tout le ton (LUT, palette, opérateurs, détails)
 transform.rc_hover: Rehaussement / netteté
 settings.gpu_mismatch: |-
   Les paramètres de la bibliothèque GPU de %{op} diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée.
@@ -813,6 +815,7 @@ cli.help: |
           --clip <C,C,...>         Écrêtage linéaire par panneau : off | POURCENT
           --share-clip <B,B,...>   Bornes du média Contrôle par panneau (1/0)
           --global-stats <B,B,...> Min/max de toutes les images en mémoire par panneau (1/0)
+          --invert <B,B,...>       Inversion après tout le ton, par panneau (1/0)
           --curve <K,K,...>        Courbe de tons par panneau : auto | VALEUR:NIVEAU/VALEUR:NIVEAU/...
           --detail <B,B,...>       Bascules de l'opérateur de détails par panneau (1/0)
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
