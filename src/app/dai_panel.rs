@@ -49,6 +49,9 @@ pub(super) struct DaiPanel {
     select_from: Option<f64>,
     /// The pane the range above belongs to; another pane resets it.
     pane: Option<u64>,
+    /// Lanes whose y axis the wheel zoomed (over its labels), by column name,
+    /// with the value range shown; the others fit what is in view.
+    y_zoom: Vec<(String, (f64, f64))>,
     /// Each graphed column as numbers per frame (NaN where it has none), keyed
     /// by what it was built from — one is rebuilt only when its key changes.
     series: Vec<(SeriesKey, Series)>,
@@ -178,6 +181,7 @@ impl CimApp {
                 if self.dai_panel.pane != Some(self.panes[i].id) {
                     self.dai_panel.pane = Some(self.panes[i].id);
                     self.dai_panel.x_range = None;
+                    self.dai_panel.y_zoom.clear();
                     self.dai_panel.select_from = None;
                 }
                 ui.horizontal_top(|ui| {
@@ -309,13 +313,14 @@ impl CimApp {
             ui.separator();
             if ui
                 .add_enabled(
-                    self.dai_panel.x_range.is_some(),
-                    egui::Button::new(t!("dai.whole")),
+                    self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty(),
+                    egui::Button::new(t!("dai.reset")),
                 )
-                .on_hover_text(t!("dai.whole_hover"))
+                .on_hover_text(t!("dai.reset_hover"))
                 .clicked()
             {
                 self.dai_panel.x_range = None;
+                self.dai_panel.y_zoom.clear();
             }
             if ui
                 .selectable_label(self.dai_panel.follow, t!("dai.follow"))
@@ -476,11 +481,17 @@ impl CimApp {
         let now = ui.input(|i| i.time);
         let raw_hover = resp.hover_pos();
         let hover = raw_hover.filter(|p| (left..=right).contains(&p.x));
+        let wheel = ui.input(|i| {
+            let s = raw_scroll(i);
+            s.y + s.x
+        });
+        // The wheel over a lane's y labels zooms that lane's y axis only
+        // (below); over the plots and the frame axis, the frames.
+        let y_wheel = raw_hover
+            .filter(|p| p.x < left && wheel != 0.0 && self.dai_panel.lane_drag.is_none())
+            .map(|p| (slot_at(p.y), p.y));
         if let Some(p) = hover {
-            let d = ui.input(|i| {
-                let s = raw_scroll(i);
-                s.y + s.x
-            });
+            let d = wheel;
             if d != 0.0 {
                 // Following, the zoom is about the playhead it stays centred on.
                 let anchor = if self.dai_panel.follow {
@@ -610,6 +621,45 @@ impl CimApp {
         // ---- Frames in view, the shared x axis ----
         let first = lo.ceil().max(0.0) as usize;
         let last = (hi.floor().max(0.0) as usize).min(span - 1);
+
+        // ---- Each lane's y range: the one its axis was zoomed to, else a
+        // text column's every category, else the values in view ----
+        let mut ranges: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let name = names.get(k).copied().unwrap_or("");
+                if let Some((_, r)) = self.dai_panel.y_zoom.iter().find(|(c, _)| c == name) {
+                    return *r;
+                }
+                match self
+                    .dai_panel
+                    .series
+                    .iter()
+                    .find(|(s, _)| Some(s) == keys.get(k))
+                {
+                    Some((_, s)) => match &s.cats {
+                        Some(c) => (-0.5, c.len().max(1) as f64 - 0.5),
+                        None => y_range(&s.values[first.min(last)..=last]),
+                    },
+                    None => (0.0, 1.0),
+                }
+            })
+            .collect();
+        if let Some((k, y)) = y_wheel {
+            let plot = plot_in(slot_rect(k));
+            let (a, b) = ranges[k];
+            let anchor = a + ((plot.bottom() - y) / plot.height()).clamp(0.0, 1.0) as f64 * (b - a);
+            let f = (-wheel as f64 * 0.0025).exp();
+            let r = (anchor - (anchor - a) * f, anchor + (b - anchor) * f);
+            if r.1 - r.0 > 1e-9 * (1.0 + r.0.abs().max(r.1.abs()))
+                && r.0.is_finite()
+                && r.1.is_finite()
+            {
+                ranges[k] = r;
+                let name = names[k].to_owned();
+                self.dai_panel.y_zoom.retain(|(c, _)| *c != name);
+                self.dai_panel.y_zoom.push((name, r));
+            }
+        }
         let sx = |x: f64| left + ((x - lo) * px_per(lo, hi)) as f32;
         let grid = Color32::from_gray(40);
         let axis = Color32::from_gray(150);
@@ -685,10 +735,7 @@ impl CimApp {
                 );
             }
             // A text column's axis holds every category, whatever is in view.
-            let (ymin, ymax) = match cats {
-                Some(c) => (-0.5, c.len().max(1) as f64 - 0.5),
-                None => y_range(&values[first.min(last)..=last]),
-            };
+            let (ymin, ymax) = ranges[k];
             let sy = |y: f64| plot.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * plot.height();
             let ticks: Vec<(f64, String)> = match cats {
                 Some(c) => {

@@ -2821,9 +2821,11 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   drag-pan of the graph or a wheel over the table turns it off. The column list is filtered and ranked by
   `dai::fuzzy_score` (best *alignment*, word starts and runs score up). A numeric column
   graphs over `Dai::span` frames (the known length, or a lone file's csv row count when
-  longer — those rows are still its pages): wheel zooms x about the cursor, drag pans,
-  right-drag / Shift+drag zooms to a part, **Whole sequence** resets (`x_range = None`,
-  also reached by zooming fully out), more frames than pixels draw a per-column min/max
+  longer — those rows are still its pages): wheel zooms x about the cursor (over the
+  plots and the frame axis), and over a lane's y labels zooms **that lane's y axis only**
+  about the cursor (`DaiPanel::y_zoom`, by column name; the others fit the values in view),
+  drag pans, right-drag / Shift+drag zooms to a part, **Reset graph** resets both
+  (`x_range = None` — also reached by zooming fully out — and every lane's y zoom), more frames than pixels draw a per-column min/max
   envelope (`envelope`; each column also reaches the frame before it, so a steep line has
   no holes between columns), painted as one quad per column in a single mesh — not as line
   segments, whose ends egui snaps to the pixel grid: a flat column's one-point segment

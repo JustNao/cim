@@ -219,8 +219,8 @@ dai.no_column: Pick a column on the left.
 dai.graph: Graph
 dai.graph_needs_numbers: A column without values has no graph
 dai.table: Table
-dai.whole: Whole sequence
-dai.whole_hover: Show every frame on the x axis again
+dai.reset: Reset graph
+dai.reset_hover: Every frame on the x axis and each lane fitted to its values again (the wheel zooms the frames over the graph, one lane's values over its labels)
 dai.text_in_table: Columns without values are in the table only
 dai.too_many_categories: "More than %{n} different texts: in the table only"
 dai.list_hide: Hide the column list
