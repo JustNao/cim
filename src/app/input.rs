@@ -1,6 +1,7 @@
 //! Keyboard actions, playback advancement, and file drops.
 
 use super::*;
+use std::sync::Arc;
 
 impl CimApp {
     /// Build a button's hover tooltip prefixed with the current shortcut for the
@@ -26,6 +27,8 @@ impl CimApp {
     /// times moves `n` strides however slowly they load. One past the
     /// discovered frontier arms a seek there, which rides the frontier
     /// (headers only) and lands on it.
+    ///
+    /// Under a DAI filter the strides count the frames that pass it.
     pub(super) fn step_frames(&mut self, s: usize, forward: bool) {
         let s = s.max(1);
         self.playback.prefetch = None; // a step abandons any in-flight playback step
@@ -34,6 +37,28 @@ impl CimApp {
         let full = self.playback.loop_range.is_none();
         let known_end = !full || self.transport_at_end();
         let f = self.step_origin();
+        if let Some(pass) = self.timeline_pass() {
+            let walk = Walk {
+                lo,
+                hi,
+                full,
+                at_end: known_end,
+                looping: true,
+                reverse: !forward,
+                pass: Some(Arc::clone(&pass)),
+            };
+            match walk.land(f, s) {
+                Land::To(t) => self.transport_seek(t),
+                // Past the frontier: to the frame itself when the DAI tells
+                // which one passes, else discover on until it does.
+                Land::Hold => match pass.within(f + 1, usize::MAX).get(s - 1) {
+                    Some(&t) if !self.transport_own() => self.seek_to(t),
+                    _ => self.walk_ahead(self.transport(), tl + self.walk_lookahead()),
+                },
+                Land::Stop => {}
+            }
+            return;
+        }
         if forward {
             if lo <= f && f + s <= hi {
                 self.transport_seek(f + s);
@@ -277,6 +302,7 @@ impl CimApp {
             at_end,
             looping: self.playback.loop_playback,
             reverse: self.playback.reverse,
+            pass: self.timeline_pass(),
         };
         let land = |steps: usize| walk.land(f, ff * steps);
         // Several steps due: land on the furthest of them already rendered
@@ -447,6 +473,8 @@ pub(super) struct Walk {
     pub(super) at_end: bool,
     pub(super) looping: bool,
     pub(super) reverse: bool,
+    /// The only frames to land on (the DAI filter's); `None` = every frame.
+    pub(super) pass: Option<Arc<dai_filter::Pass>>,
 }
 
 impl Walk {
@@ -461,7 +489,11 @@ impl Walk {
             at_end,
             looping,
             reverse,
+            ref pass,
         } = *self;
+        if let Some(pass) = pass {
+            return self.land_in(pass.within(lo, hi), f, s);
+        }
         if reverse {
             return if f > hi {
                 Land::To(hi) // jump into the window
@@ -498,6 +530,46 @@ impl Walk {
             Land::To(lo) // wrap to the window start
         } else {
             Land::Stop // stop on the last frame of the window
+        }
+    }
+
+    /// [`Self::land`] when only the frames `pass` (those within the window)
+    /// can be landed on: the same rules over that list, a stride of `s` being
+    /// the `s`-th of them past `f`, wherever `f` is.
+    fn land_in(&self, pass: &[usize], f: usize, s: usize) -> Land {
+        let open = self.full && !self.at_end; // `hi` is only the frontier
+        let (Some(&first), Some(&last)) = (pass.first(), pass.last()) else {
+            return if open && !self.reverse {
+                Land::Hold // one may be discovered yet
+            } else {
+                Land::Stop
+            };
+        };
+        if self.reverse {
+            let before = pass.partition_point(|&p| p < f);
+            return if f > self.hi {
+                Land::To(last)
+            } else if before > 0 {
+                Land::To(pass[before.saturating_sub(s)])
+            } else if self.looping {
+                Land::To(last)
+            } else {
+                Land::Stop
+            };
+        }
+        let upto = pass.partition_point(|&p| p <= f);
+        if f < self.lo {
+            Land::To(first)
+        } else if let Some(&p) = pass.get(upto + s - 1) {
+            Land::To(p)
+        } else if open {
+            Land::Hold
+        } else if upto < pass.len() {
+            Land::To(last)
+        } else if self.looping {
+            Land::To(first)
+        } else {
+            Land::Stop
         }
     }
 }
@@ -566,6 +638,7 @@ mod tests {
             at_end,
             looping: true,
             reverse,
+            pass: None,
         };
         let fwd = w(false, true);
         assert_eq!(fwd.land(0, 5), Land::To(2)); // into the window
@@ -591,6 +664,47 @@ mod tests {
         };
         assert_eq!(open(false).land(18, 5), Land::Hold);
         assert_eq!(open(true).land(0, 5), Land::To(20));
+    }
+
+    /// Filtered, a stride counts the passing frames only, under the same rules
+    /// at the window's ends and the frontier.
+    #[test]
+    fn a_filtered_stride_lands_on_passing_frames_only() {
+        let w = |frames: &[usize], reverse, at_end, looping| Walk {
+            lo: 2,
+            hi: 20,
+            full: true,
+            at_end,
+            looping,
+            reverse,
+            pass: Some(Arc::new(dai_filter::Pass {
+                frames: frames.to_vec(),
+                runs: Vec::new(),
+            })),
+        };
+        let pass = [0, 4, 5, 6, 12, 18, 25]; // 0 and 25 are out of the window
+        let fwd = w(&pass, false, true, true);
+        assert_eq!(fwd.land(0, 3), Land::To(4)); // into the window
+        assert_eq!(fwd.land(4, 1), Land::To(5));
+        assert_eq!(fwd.land(6, 1), Land::To(12)); // over the gap
+        assert_eq!(fwd.land(8, 1), Land::To(12)); // from a frame kept out
+        assert_eq!(fwd.land(4, 3), Land::To(12));
+        assert_eq!(fwd.land(12, 5), Land::To(18)); // short stride onto the last
+        assert_eq!(fwd.land(18, 1), Land::To(4)); // wrap
+        assert_eq!(w(&pass, false, true, false).land(18, 1), Land::Stop);
+        let back = w(&pass, true, true, true);
+        assert_eq!(back.land(30, 1), Land::To(18)); // into the window
+        assert_eq!(back.land(12, 1), Land::To(6));
+        assert_eq!(back.land(9, 2), Land::To(5));
+        assert_eq!(back.land(5, 4), Land::To(4)); // short stride onto the first
+        assert_eq!(back.land(4, 1), Land::To(18)); // wrap
+        assert_eq!(w(&pass, true, true, false).land(4, 1), Land::Stop);
+        // The end not found yet: the last known one is no end.
+        assert_eq!(w(&pass, false, false, true).land(18, 1), Land::Hold);
+        // None passes: nowhere to go, unless one may still be discovered.
+        assert_eq!(w(&[], false, true, true).land(5, 1), Land::Stop);
+        assert_eq!(w(&[], true, true, true).land(5, 1), Land::Stop);
+        assert_eq!(w(&[], false, false, true).land(5, 1), Land::Hold);
     }
 
     /// A display that keeps up still steps one frame at a time, and a stall

@@ -45,6 +45,8 @@ frame_bar.loop: Boucle
 frame_bar.loop_hover: Reboucler la lecture à la fin de la fenêtre
 frame_bar.full: Tout
 frame_bar.full_hover: Rétablir la plage de boucle sur toute la séquence
+frame_bar.filter_place: "%{k} sur %{n} du filtre"
+frame_bar.filter_out: hors du filtre
 frame_bar.stop: Arrêter
 frame_bar.stop_load_hover: Arrêter le chargement en cours
 frame_bar.stop_seek_hover: Arrêter la recherche de l'image saisie
@@ -240,6 +242,27 @@ dai.n_columns: "%{n} colonnes"
 dai.frame: Image
 dai.follow: Suivre
 dai.follow_hover: Garder la vue sur l'image courante — le tableau y défile, un graphe zoomé reste centré dessus. Déplacer ou faire défiler la vue le désactive
+dai.filter: Filtre
+dai.filter_hover: "Ne lire et ne parcourir que les images qui passent le filtre. Ses conditions se règlent à droite de la fenêtre DAI"
+dai.filter_show: Afficher le filtre
+dai.filter_hide: Masquer le filtre
+dai.filter_clear: Effacer
+dai.filter_clear_hover: Retirer la condition de chaque colonne
+dai.filter_all: Toutes les images sont lues
+dai.filter_none: Aucune image ne passe le filtre
+dai.filter_count: "%{n} / %{total} images, plages : %{runs}"
+dai.filter_every: Une image est lue quand chaque colonne passe
+dai.filter_any: Tout
+dai.filter_inside: Entre
+dai.filter_outside: Hors de
+dai.filter_min: min
+dai.filter_max: max
+dai.filter_or: "ou ≥"
+dai.filter_contains: contient…
+dai.filter_kept: "%{n} images passent"
+dai.filter_from_to: "De %{min} à %{max}"
+dai.filter_any_value: Toute valeur
+dai.filter_value_hover: "Garder les images à %{value} (%{n} images)"
 dai.type_int: entier
 dai.type_float: réel
 dai.type_text: texte

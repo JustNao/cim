@@ -15,6 +15,7 @@
 mod canvas;
 mod compute;
 mod dai;
+mod dai_filter;
 mod dai_panel;
 mod lifecycle;
 mod measure;
@@ -1467,6 +1468,7 @@ pub struct CimApp {
     side_free: HashSet<PanelKind>,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
+    dai_filter: dai_filter::DaiFilter,
     /// The loaded help document (`Ok` text, or the error explaining where it was
     /// looked for), read on first open and re-read by the window's Reload button
     /// — so editing `help.md` doesn't need a restart.
@@ -1879,6 +1881,7 @@ impl CimApp {
             panel_drag: None,
             side_free: HashSet::new(),
             dai_panel: Default::default(),
+            dai_filter: Default::default(),
             help_doc: None,
             rebinding: None,
             pending_recompute: None,
@@ -2927,6 +2930,7 @@ impl CimApp {
         self.pump_render(ctx);
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
+        self.refresh_dai_filter(); // before anything steps the timeline
         self.handle_input(ctx);
         self.advance_playback(ctx);
         self.drive_seek();

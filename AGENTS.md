@@ -191,7 +191,9 @@ src/
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel.rs The DAI window: fuzzy column search, graph / table of a column,
-                 click a frame to jump there (dai_jump).
+                 click a frame to jump there (dai_jump); its filter side.
+    dai_filter.rs The DAI filter: a condition per selected column, the frames
+                 passing them (Pass, computed on a worker), which pane's apply.
     watch.rs     Auto-reload file watching (poll_watches / rebaseline_watch):
                  rate-limited requests + the debounce, signing done off-thread.
     decode.rs    Decode plumbing, cache-budget eviction, lock-step texture
@@ -1749,7 +1751,8 @@ frontier frames, so playback skims a big sequence without reading every frame.
 `stride` frames back, stopping on the window's start and wrapping (or stopping) from it.
 Where a step lands is one definition, `input::Walk::land`, which `advance_playback` and the
 frames prefetched / rendered ahead of it (`upcoming`) both call, so they agree in either
-direction.
+direction. Under a **DAI filter** (§9.1) `Walk::pass` holds the frames that pass: strides
+count those only (`land_in`), and Next / Prev (`step_frames`) land through it too.
 The frame bar reads, left to right: transport (Play's hover names the wheel scrub), loop
 window, then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
 offset (the media's name is in its header, not here). On the right, **`(N Hz)`** — the rate new frames
@@ -2862,7 +2865,11 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   (elided to the gutter, every k-th when they don't fit) and the readout gives the name. A
   column of more than `MAX_CATEGORIES` (40) distinct texts stays in the table (the lane says
   so); only a column without values is left out of the graph. A button at the middle of the list/view divider (`divider`) folds the
-  column list away (`list_hidden`). **Follow** keeps the view on the current
+  column list away (`list_hidden`), the same one on the right unfolds the
+  **filter** (`filter_open`, folded at first). Both sides slide (`FOLD_SECS`): laid out at full
+  width against their divider and clipped, never squeezed, the view taking the rest. Beside
+  the open filter the view's toolbar leaves out what the filter already says, and wraps.
+  **Follow** keeps the view on the current
   frame — the table scrolls to it whenever it moves (`followed`), a zoomed graph keeps its
   width centred on it (wheel zoom and a selection then centre on the playhead too); a
   drag-pan of the graph or a wheel over the table turns it off. The column list is filtered and ranked by
@@ -2880,6 +2887,29 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   virtualised (`show_rows`). Clicking a frame in either jumps there through `dai_jump`:
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
   never a decode sweep.
+- **The DAI filter** (`app/dai_filter.rs`): a condition per selected column, all of them to
+  pass; the player and Next / Prev then stop on the passing frames only. Conditions are kept
+  by column **name** (`conds`); a deselected column's rests until selected again. By column:
+  limits (`Kind::Range`, **Inside** or **Outside** them; Outside with one limit typed makes the
+  ± pair), a pick of values (an int or text of at most `MAX_VALUES` distinct ones) or a text to
+  contain. A missing or non-numeric value never passes a condition.
+  - *Whose:* `dai_filter_pane` — the transport's own pane when it is unsynced, else the focused
+    one, the Control, then any shown sequence with DAI on the shared timeline.
+  - *When:* `refresh_dai_filter` runs in `tick` before anything steps the timeline. It asks
+    `Workers::dai_filter` when the conditions, columns, DAI or known length changed, **one job
+    a pane at a time**: newest-wins would starve while a limit is dragged. The last answer
+    stays in use meanwhile. Only the frames' rows (`Dai::locate`, which needs the media) are
+    found on the UI thread, once per discovered frame.
+  - *Frontier:* a csv may say which frames pass before they are discovered, so a step past the
+    frontier seeks there; during playback `ensure_lookahead` walks on from the frontier while
+    few known frames pass, or a long gap would hold it forever.
+  - *Still reachable:* clicking or typing a frame the filter keeps out goes there; an export
+    ignores the filter.
+  - *Shown:* the passing runs tinted and the line grey elsewhere (graph), tinted rows and
+    dimmed others (table), the kept-out frames dimmed in the scrubber like those outside the
+    loop. Runs under a pixel apart merge (`Pass::spans`). A limit is a dashed line, dragged on
+    the graph. The **Filter** toggle (window toolbar, and the frame bar once a condition is
+    set, as the window may be closed) switches it off and keeps the conditions.
 - **Off the UI thread:** `DaiLoader` (one worker, the `OffsetScanner` pattern) is given the
   pane's **paths** only; a `worker::KeyedWorker`, so only the answer to a pane's latest
   request lands (`in_flight` says one is pending), requested by `add_pane` and `reload` (a re-listed folder may bring new
@@ -3553,7 +3583,7 @@ a real maximized frame has been swapped, requesting repaints until then so those
 first frames come even while idle); **resize both shared pools if `cpu_budget`
 changed** (§5.1); `poll_opening` (add finished background opens) → `pump_decoder` →
 `pump_render` (stage
-finished tone renders) → `handle_input` → `advance_playback` → `drive_seek`;
+finished tone renders) → `pump_dai` → `refresh_dai_filter` → `handle_input` → `advance_playback` → `drive_seek`;
 `drive_eager` → `ensure_lookahead` → `prefetch_playback` (pre-decode upcoming frames while
 playing, §5) → `poll_decoding_all` → `enforce_cache_budget`; clamp
 `shared_frame` (and any stale `playback.prefetch`); `poll_watches` (reload any watched
@@ -3817,7 +3847,9 @@ parsing (and the committed example), column typing (0/1 stays int) and merging a
 display, name affinity and csv-vs-yaml preference, the graph's range clamp, a TIFF's rows per page, a still run binding
 per-file yamls or one run-wide csv, an unreadable match reported but not fatal; and
 `dai_rotation_follows_the_exported_frame` — the export's per-frame rotation adds to the
-pane's); **`export_command_replays_to_the_same_pixels`** (a chrome-shown session's export
+pane's); `the_dai_filter_limits_playback_and_steps` (the passing frames only, over the
+frontier and the wrap, conditions added up, off, none passing) and
+`a_filtered_stride_lands_on_passing_frames_only`; **`export_command_replays_to_the_same_pixels`** (a chrome-shown session's export
 command, replayed windowless under a different saved config, composes the same bytes —
 both an uncropped grid with rotation/labels and a Local-LUT crop; mutation-checked
 against a rounded zoom and a flipped LUT switch); `cli` export-flag parsing, label-anchor
@@ -4010,7 +4042,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   `set_max_width` around a label that must wrap (`the_export_window_fits_its_content`).
   Windows whose size is the user's choice (plots, tables, long text) stay resizable.
 - **The toggle button** (`app/toggle.rs`): Loop, Step, Reverse, the Transformations panel's
-  Flip, the Media manager's Scale and Control, the DAI panel's Follow, the View command
+  Flip, the Media manager's Scale and Control, the DAI panel's Follow, its Filter (also in the frame bar), the View command
   window's two options. Dim blue with an
   accent outline while off, the full accent while on, so it stands out from the grey
   buttons beside it that do something once (Play, Load all). `toggle(ui, &mut on, label)`

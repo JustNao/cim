@@ -46,6 +46,8 @@ frame_bar.loop: Loop
 frame_bar.loop_hover: Loop playback when it reaches the window end
 frame_bar.full: Full
 frame_bar.full_hover: Reset the loop range to the whole sequence
+frame_bar.filter_place: "%{k} of %{n} in the filter"
+frame_bar.filter_out: outside the filter
 frame_bar.stop: Stop
 frame_bar.stop_load_hover: Stop the running load
 frame_bar.stop_seek_hover: Stop seeking to the typed frame
@@ -231,6 +233,27 @@ dai.n_columns: "%{n} columns"
 dai.frame: Frame
 dai.follow: Follow
 dai.follow_hover: Keep the view on the current frame — the table scrolls to it, a zoomed graph stays centred on it. Panning or scrolling turns it off
+dai.filter: Filter
+dai.filter_hover: "Play and step through the frames that pass the filter only. Its conditions are set at the right of the DAI window"
+dai.filter_show: Show the filter
+dai.filter_hide: Hide the filter
+dai.filter_clear: Clear
+dai.filter_clear_hover: Remove every column's condition
+dai.filter_all: Every frame plays
+dai.filter_none: No frame passes the filter
+dai.filter_count: "%{n} / %{total} frames, runs: %{runs}"
+dai.filter_every: A frame plays when every column passes
+dai.filter_any: Any
+dai.filter_inside: Inside
+dai.filter_outside: Outside
+dai.filter_min: min
+dai.filter_max: max
+dai.filter_or: "or ≥"
+dai.filter_contains: contains…
+dai.filter_kept: "%{n} frames pass"
+dai.filter_from_to: "From %{min} to %{max}"
+dai.filter_any_value: Any value
+dai.filter_value_hover: "Keep the frames at %{value} (%{n} of them)"
 dai.type_int: int
 dai.type_float: float
 dai.type_text: text

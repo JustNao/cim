@@ -9,10 +9,14 @@
 //! Several columns can be selected (Ctrl + click): the table shows them side by
 //! side, the graph stacks a lane per numeric column — each on its own y range,
 //! all on one frame axis with one playhead, reordered by dragging a lane by
-//! its left margin (⠿). A button on the divider folds the column list away. **Follow** keeps the view on the
+//! its left margin (⠿). A button on the divider folds the column list away, and
+//! one on the other side unfolds the **filter** ([`super::dai_filter`]): a
+//! condition per selected column, the frames passing them all being tinted in
+//! the view and the only ones played. **Follow** keeps the view on the
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
+use super::dai_filter::{number, Cond, Kind, Mode, Pass};
 use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
@@ -36,7 +40,7 @@ pub(super) struct DaiPanel {
     /// The selected columns, by name (see the module docs), in the order they
     /// were picked (or the lanes were dragged into): the table's columns and
     /// the graph's lanes, top to bottom.
-    columns: Vec<String>,
+    pub columns: Vec<String>,
     /// The **Follow** toggle: keep the view on the current frame.
     follow: bool,
     /// The frame the table last scrolled to while following, so it scrolls
@@ -61,6 +65,12 @@ pub(super) struct DaiPanel {
     /// The column list folded away by the divider's button: the graph or
     /// table takes the whole window.
     list_hidden: bool,
+    /// The filter's side unfolded (by the other divider's button).
+    pub filter_open: bool,
+    /// The filter's limits as last drawn over the graph, to grab them by.
+    limits: Vec<LimitLine>,
+    /// The limit being dragged: its column, and whether it is the upper one.
+    limit_drag: Option<(String, bool)>,
     /// The lane whose grip is being dragged to reorder the graph.
     lane_drag: Option<LaneDrag>,
     /// Until this time (`InputState::time`) the lanes glide into place: the
@@ -77,6 +87,20 @@ struct LaneDrag {
     grab: f32,
 }
 
+/// A filter limit drawn across its column's lane.
+struct LimitLine {
+    /// The lane, and its column.
+    lane: usize,
+    column: String,
+    /// The upper limit (`Cond::hi`) rather than the lower.
+    upper: bool,
+    y: f32,
+    label: String,
+}
+
+/// How far from a limit's line the pointer still grabs it.
+const LIMIT_GRAB: f32 = 6.0;
+
 /// The shortest a graph lane gets; more lanes than fit scroll.
 const LANE_MIN_H: f32 = 70.0;
 /// The gap between two lanes.
@@ -85,19 +109,34 @@ const LANE_GAP: f32 = 2.0;
 const AXIS_H: f32 = 18.0;
 /// Above a lane's data, the strip its name and readout sit in.
 const LANE_HEAD: f32 = 16.0;
-/// The divider between the column list and the view: its width, and the
-/// height of the fold button at its middle.
+/// The column list's and the filter's width, and the least the view keeps
+/// between them.
+const SIDE_W: f32 = 240.0;
+const VIEW_MIN_W: f32 = 160.0;
+/// Seconds a side takes to fold or unfold.
+const FOLD_SECS: f32 = 0.18;
+/// The divider between a side and the view: its width, and the height of the
+/// fold button at its middle.
 const DIVIDER_W: f32 = 12.0;
 const DIVIDER_BUTTON_H: f32 = 40.0;
 /// The graph's line, every lane alike: the lanes are told apart by place and
 /// name, and the media palette stays meaning "this pane".
 const LINE: Color32 = Color32::from_rgb(90, 160, 240);
 const PLAYHEAD: Color32 = PLAYHEAD_COL;
+/// The line over the frames the filter keeps out.
+const LINE_OUT: Color32 = Color32::from_gray(106);
+
+/// The tint over the frames that pass the filter, in the graph and the table.
+fn pass_tint() -> Color32 {
+    Color32::from_rgba_unmultiplied(120, 160, 240, 40)
+}
 
 /// One graphed column: a number per frame (NaN where it has none) and, for a
 /// text column, the categories those numbers index.
 struct Series {
     values: Vec<f64>,
+    /// Whole numbers only.
+    int: bool,
     /// `Some` for a text column: its categories in axis order (see
     /// [`categories`]), `values` holding each frame's index into them. Empty
     /// when it has more than [`MAX_CATEGORIES`], which aren't graphed.
@@ -126,7 +165,7 @@ fn is_null_category(s: &str) -> bool {
 /// A text column's categories in axis order: the distinct values sorted
 /// alphabetically (case aside), the "nothing" ones ([`is_null_category`])
 /// first, at 0.
-fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(super) fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut cats: Vec<String> = values
         .map(str::to_owned)
         .collect::<std::collections::BTreeSet<_>>()
@@ -211,20 +250,153 @@ impl CimApp {
             self.dai_panel.y_zoom.clear();
             self.dai_panel.select_from = None;
         }
-        ui.horizontal_top(|ui| {
-            let list_h = ui.available_height();
-            if !self.dai_panel.list_hidden {
-                ui.vertical(|ui| {
-                    ui.set_width(240.0);
-                    ui.set_min_height(list_h);
-                    self.draw_dai_columns(ui, &dai);
-                });
-            }
-            if divider(ui, list_h, self.dai_panel.list_hidden) {
-                self.dai_panel.list_hidden = !self.dai_panel.list_hidden;
-            }
-            ui.vertical(|ui| self.draw_dai_column(ui, i, &dai));
+        // The two sides slide under the window's edges as they fold: each is
+        // laid out at its full width, against its divider, and clipped to what
+        // it still takes; the view has the rest.
+        let gap = ui.spacing().item_spacing.x;
+        let width = |side: Side, open: bool| {
+            let t = ui.ctx().animate_bool_with_time_and_easing(
+                egui::Id::unique(("dai_fold", side)),
+                open,
+                FOLD_SECS,
+                egui::emath::easing::cubic_in_out,
+            );
+            ((SIDE_W + gap) * t).round()
+        };
+        let list_w = width(Side::List, !self.dai_panel.list_hidden);
+        let filter_w = width(Side::Filter, self.dai_panel.filter_open);
+        let taken = list_w + filter_w + 2.0 * (DIVIDER_W + gap);
+        let avail = ui.available_size();
+        let size = Vec2::new(avail.x.max(taken + VIEW_MIN_W), avail.y);
+        let (full, _) = ui.allocate_exact_size(size, Sense::hover());
+        let column = |left: f32, right: f32| Rect::from_x_y_ranges(left..=right, full.y_range());
+        let child = |ui: &mut egui::Ui, id: &str, rect: Rect, clip: Rect| {
+            let mut c = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(id)
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            c.shrink_clip_rect(clip);
+            c
+        };
+        if list_w > 0.0 {
+            let right = full.left() + list_w - gap;
+            let rect = column(right - SIDE_W, right);
+            let mut ui = child(ui, "dai_list", rect, column(full.left(), right));
+            self.draw_dai_columns(&mut ui, &dai);
+        }
+        let left = full.left() + list_w;
+        let rect = column(left, left + DIVIDER_W);
+        if divider(ui, rect, Side::List, self.dai_panel.list_hidden) {
+            self.dai_panel.list_hidden = !self.dai_panel.list_hidden;
+        }
+        let right = full.right() - filter_w;
+        let rect = column(right - DIVIDER_W, right);
+        if divider(ui, rect, Side::Filter, !self.dai_panel.filter_open) {
+            self.dai_panel.filter_open = !self.dai_panel.filter_open;
+        }
+        if filter_w > 0.0 {
+            let left = right + gap;
+            let rect = column(left, left + SIDE_W);
+            let mut ui = child(ui, "dai_filter", rect, column(left, full.right()));
+            self.draw_dai_filter(&mut ui, i);
+        }
+        let view = column(left + DIVIDER_W + gap, right - DIVIDER_W - gap);
+        let mut ui = child(ui, "dai_view", view, view);
+        self.draw_dai_column(&mut ui, i, &dai);
+    }
+
+    /// The filter: how many frames pass, and a condition per selected column.
+    fn draw_dai_filter(&mut self, ui: &mut egui::Ui, i: usize) {
+        let pane = self.panes[i].id;
+        ui.horizontal(|ui| {
+            ui.strong(t!("dai.filter"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let any = !self.dai_filter.conds.is_empty();
+                if ui
+                    .add_enabled(any, egui::Button::new(t!("dai.filter_clear")))
+                    .on_hover_text(t!("dai.filter_clear_hover"))
+                    .clicked()
+                {
+                    self.dai_filter.conds.clear();
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                }
+            });
         });
+        match self.dai_filter.pass(pane) {
+            None => ui.weak(t!("dai.filter_all")),
+            Some((p, _)) if p.frames.is_empty() => {
+                ui.colored_label(NONE_PASS, t!("dai.filter_none"))
+            }
+            Some((p, total)) => ui.weak(t!(
+                "dai.filter_count",
+                n = p.frames.len(),
+                total = total,
+                runs = p.runs.len()
+            )),
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("dai_filter")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for name in self.dai_panel.columns.clone() {
+                    // Unknown until the worker has read the column.
+                    let Some(info) = self.dai_filter.column(pane, &name).cloned() else {
+                        continue;
+                    };
+                    let before = self.dai_filter.conds.get(&name).cloned();
+                    let before = before.unwrap_or_default();
+                    let mut cond = before.clone();
+                    ui.push_id(&name, |ui| draw_cond(ui, &name, &info, &mut cond));
+                    if cond != before {
+                        if cond == Cond::default() {
+                            self.dai_filter.conds.remove(&name);
+                        } else {
+                            self.dai_filter.conds.insert(name, cond);
+                        }
+                        self.dai_filter.off = false;
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                }
+                if self.dai_filter.active(pane) > 1 {
+                    ui.separator();
+                    ui.weak(t!("dai.filter_every"));
+                }
+            });
+    }
+
+    /// The **Filter** toggle and how many frames pass, in the frame bar and
+    /// over the DAI view: on while the filter applies. Without a condition
+    /// yet, it unfolds the filter to set one. `pane` = whose conditions;
+    /// `count` = with how many pass.
+    pub(super) fn filter_toggle(&mut self, ui: &mut egui::Ui, pane: u64, count: bool) {
+        let pass = self
+            .dai_filter
+            .pass(pane)
+            .map(|(p, total)| (p.frames.len(), total));
+        let on = pass.is_some() && !self.dai_filter.off;
+        if ui
+            .add(Toggle::new(on, t!("dai.filter")))
+            .on_hover_text(t!("dai.filter_hover"))
+            .clicked()
+        {
+            if pass.is_some() {
+                self.dai_filter.off = on;
+            } else {
+                self.dai_panel.filter_open = true;
+            }
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+        if let Some((n, total)) = pass.filter(|_| count) {
+            let text = format!("{n} / {total}");
+            if n == 0 {
+                ui.colored_label(NONE_PASS, text)
+                    .on_hover_text(t!("dai.filter_none"));
+            } else {
+                ui.weak(text);
+            }
+        }
     }
 
     /// The searchable column list.
@@ -312,15 +484,21 @@ impl CimApp {
         let numeric = !lanes.is_empty();
         let current = self.frame_disp(i);
         let graph = numeric && !self.dai_panel.table;
-        ui.horizontal(|ui| {
-            if sel.len() == 1 {
-                let col = &dai.columns[first];
-                ui.strong(&col.name);
-                ui.weak(type_label(col.ty));
-            } else {
-                ui.strong(t!("dai.n_columns", n = sel.len()));
+        // Beside the filter the view may be narrow: what the filter tells
+        // already (the columns, how many frames pass) is left out, and the
+        // reset goes to a second row when it still has no room.
+        let alone = !self.dai_panel.filter_open;
+        ui.horizontal_wrapped(|ui| {
+            if alone {
+                if sel.len() == 1 {
+                    let col = &dai.columns[first];
+                    ui.strong(&col.name);
+                    ui.weak(type_label(col.ty));
+                } else {
+                    ui.strong(t!("dai.n_columns", n = sel.len()));
+                }
+                ui.separator();
             }
-            ui.separator();
             ui.add_enabled_ui(numeric, |ui| {
                 if ui
                     .selectable_label(graph, t!("dai.graph"))
@@ -341,18 +519,27 @@ impl CimApp {
             {
                 self.dai_panel.followed = None;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let zoomed = self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty();
-                if ui
-                    .add_enabled(zoomed, egui::Button::new(t!("dai.reset")))
-                    .on_hover_text(t!("dai.reset_hover"))
-                    .on_disabled_hover_text(t!("plot.zoom_hint"))
-                    .clicked()
-                {
-                    self.dai_panel.x_range = None;
-                    self.dai_panel.y_zoom.clear();
-                }
-            });
+            self.filter_toggle(ui, self.panes[i].id, alone);
+            // At the right end.
+            let label = t!("dai.reset");
+            let text = egui::WidgetText::from(label.as_ref()).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Button,
+            );
+            let w = text.size().x + 2.0 * ui.spacing().button_padding.x;
+            ui.add_space((ui.available_size_before_wrap().x - w).max(0.0));
+            let zoomed = self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty();
+            if ui
+                .add_enabled(zoomed, egui::Button::new(label))
+                .on_hover_text(t!("dai.reset_hover"))
+                .on_disabled_hover_text(t!("plot.zoom_hint"))
+                .clicked()
+            {
+                self.dai_panel.x_range = None;
+                self.dai_panel.y_zoom.clear();
+            }
         });
         if self.dai_panel.follow {
             // A zoomed graph keeps its width and centres on the playhead.
@@ -365,6 +552,7 @@ impl CimApp {
                 self.dai_panel.scroll_to = Some(current);
             }
         }
+        let pass = self.dai_filter.live(self.panes[i].id);
         if graph {
             let keys: Vec<SeriesKey> = lanes
                 .iter()
@@ -393,6 +581,7 @@ impl CimApp {
                         if cats.len() > MAX_CATEGORIES {
                             Series {
                                 values: vec![f64::NAN; span],
+                                int: false,
                                 cats: Some(Vec::new()),
                             }
                         } else {
@@ -405,6 +594,7 @@ impl CimApp {
                                 .collect();
                             Series {
                                 values,
+                                int: false,
                                 cats: Some(cats),
                             }
                         }
@@ -416,7 +606,11 @@ impl CimApp {
                                     .unwrap_or(f64::NAN)
                             })
                             .collect();
-                        Series { values, cats: None }
+                        Series {
+                            values,
+                            int: dai.columns[key.column].ty == ColType::Int,
+                            cats: None,
+                        }
                     };
                     self.dai_panel.series.push((*key, series));
                 }
@@ -436,7 +630,7 @@ impl CimApp {
                 .auto_shrink([false, false])
                 .max_height(avail)
                 .show(ui, |ui| {
-                    self.draw_dai_graph(ui, &names, &keys, avail, span, current)
+                    self.draw_dai_graph(ui, &names, &keys, pass.as_deref(), avail, span, current)
                 })
                 .inner;
             if let Some((from, to)) = out.reorder {
@@ -445,7 +639,9 @@ impl CimApp {
             if let Some(target) = out.jump {
                 self.dai_jump(i, target);
             }
-        } else if let Some(target) = self.draw_dai_table(ui, i, dai, &sel, span, current) {
+        } else if let Some(target) =
+            self.draw_dai_table(ui, i, dai, &sel, pass.as_deref(), span, current)
+        {
             self.dai_jump(i, target);
         }
     }
@@ -453,11 +649,17 @@ impl CimApp {
     /// The graph: a lane per column, each on its own y range (its values in
     /// view), all on one frame axis over `x_range` with one playhead. Returns a
     /// clicked frame and a lane dragged by its grip onto another.
+    ///
+    /// The frames that `pass` the filter are tinted, the line greyed over the
+    /// others, and each limit is a dashed line across its column's lane, which
+    /// a drag moves.
+    #[allow(clippy::too_many_arguments)] // what to draw, all from the one caller
     fn draw_dai_graph(
         &mut self,
         ui: &mut egui::Ui,
         names: &[&str],
         keys: &[SeriesKey],
+        pass: Option<&Pass>,
         avail: f32,
         span: usize,
         current: usize,
@@ -530,7 +732,20 @@ impl CimApp {
             }
         }
         let press = resp.interact_pointer_pos();
+        // A limit's line is grabbed where it was last drawn, by where the
+        // button went down (the drag starts a few pixels on).
+        let limit_at = |limits: &[LimitLine], p: Pos2| {
+            let off = |l: &LimitLine| (l.y - p.y).abs();
+            limits
+                .iter()
+                .filter(|l| (left..=right).contains(&p.x) && off(l) <= LIMIT_GRAB)
+                .min_by(|a, b| off(a).total_cmp(&off(b)))
+                .map(|l| (l.column.clone(), l.upper))
+        };
+        let over_limit = raw_hover.is_some_and(|p| limit_at(&self.dai_panel.limits, p).is_some());
         if resp.drag_started_by(PointerButton::Primary) && !shift {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            self.dai_panel.limit_drag = origin.and_then(|p| limit_at(&self.dai_panel.limits, p));
             if let Some(p) = press.filter(|&p| on_grip(p)) {
                 let from = slot_at(p.y);
                 self.dai_panel.lane_drag = Some(LaneDrag {
@@ -561,6 +776,7 @@ impl CimApp {
         } else if resp.dragged_by(PointerButton::Primary)
             && self.dai_panel.select_from.is_none()
             && self.dai_panel.lane_drag.is_none()
+            && self.dai_panel.limit_drag.is_none()
         {
             let dx = resp.drag_delta().x as f64 / px_per(lo, hi);
             if dx != 0.0 {
@@ -683,7 +899,48 @@ impl CimApp {
                 self.dai_panel.y_zoom.push((name, r));
             }
         }
+        // ---- The filter's limits, the one held following the pointer ----
+        if resp.drag_stopped() || !resp.dragged() {
+            self.dai_panel.limit_drag = None;
+        }
+        if let (Some((name, upper)), Some(p)) = (self.dai_panel.limit_drag.clone(), press) {
+            let lane = names.iter().position(|n| **n == *name);
+            if let (Some(k), Some(cond)) = (lane, self.dai_filter.conds.get_mut(&name)) {
+                let plot = plot_in(slot_rect(k));
+                let (a, b) = ranges[k];
+                let t = ((plot.bottom() - p.y) / plot.height()).clamp(0.0, 1.0) as f64;
+                let int = (self.dai_panel.series.iter()).any(|(s, v)| *s == keys[k] && v.int);
+                let text = limit_text(a + t * (b - a), (b - a) / plot.height() as f64, int);
+                *(if upper { &mut cond.hi } else { &mut cond.lo }) = text;
+                self.dai_filter.off = false;
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
+        }
+        let mut limits: Vec<LimitLine> = Vec::new();
+        for (k, key) in keys.iter().enumerate() {
+            let range = (self.dai_filter.column(key.pane, names[k]))
+                .is_some_and(|info| info.kind == Kind::Range);
+            let cond = self.dai_filter.conds.get(names[k]);
+            let Some(cond) = cond.filter(|c| range && c.mode != Mode::Any) else {
+                continue;
+            };
+            let (plot, (a, b)) = (plot_in(slot_rect(k)), ranges[k]);
+            for (upper, text) in [(false, &cond.lo), (true, &cond.hi)] {
+                let Some(v) = number(text).filter(|v| (a..=b).contains(v)) else {
+                    continue;
+                };
+                let at_most = upper == (cond.mode == Mode::Inside);
+                limits.push(LimitLine {
+                    lane: k,
+                    column: names[k].to_owned(),
+                    upper,
+                    y: plot.bottom() - ((v - a) / (b - a)) as f32 * plot.height(),
+                    label: format!("{} {}", if at_most { "≤" } else { "≥" }, text.trim()),
+                });
+            }
+        }
         let sx = |x: f64| left + ((x - lo) * px_per(lo, hi)) as f32;
+        let spans = pass.map(|p| p.spans((lo, hi), sx));
         let grid = Color32::from_gray(40);
         let axis = Color32::from_gray(150);
         let font = FontId::proportional(10.0);
@@ -734,6 +991,13 @@ impl CimApp {
                     "⠿",
                     FontId::proportional(12.0),
                     if hot { TEXT_BUTTON_HOVER } else { axis },
+                );
+            }
+            for &(x0, x1, ..) in spans.iter().flatten() {
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(x0..=x1.min(right), lane.y_range()),
+                    0.0,
+                    pass_tint(),
                 );
             }
             for &x in &xs {
@@ -800,7 +1064,56 @@ impl CimApp {
                 );
             }
             let lane_painter = painter.with_clip_rect(plot.expand(1.0));
-            draw_series(&lane_painter, plot, values, first, last, lo, hi, &sx, &sy);
+            let line = |from: usize, to: usize, color: Color32| {
+                let (from, to) = (from.max(first), to.min(last));
+                if from <= to {
+                    draw_series(
+                        &lane_painter,
+                        plot,
+                        values,
+                        from,
+                        to,
+                        lo,
+                        hi,
+                        color,
+                        &sx,
+                        &sy,
+                    );
+                }
+            };
+            match &spans {
+                None => line(first, last, LINE),
+                Some(spans) => {
+                    line(first, last, LINE_OUT);
+                    for &(.., a, b) in spans {
+                        line(a, b, LINE);
+                    }
+                }
+            }
+            for l in limits.iter().filter(|l| l.lane == k) {
+                let y = l.y + lane.top() - slot_top(k); // the lane may be gliding
+                painter.extend(egui::Shape::dashed_line(
+                    &[Pos2::new(left, y), Pos2::new(right, y)],
+                    Stroke::new(1.0_f32, TEXT_DEFAULT),
+                    4.0,
+                    3.0,
+                ));
+                let text = painter.layout_no_wrap(
+                    l.label.clone(),
+                    FontId::monospace(11.0),
+                    TEXT_BUTTON_HOVER,
+                );
+                let chip = Align2::RIGHT_CENTER
+                    .anchor_size(Pos2::new(right, y), text.size() + Vec2::new(10.0, 2.0));
+                painter.rect(
+                    chip,
+                    0.0,
+                    Color32::from_gray(38),
+                    Stroke::new(1.0_f32, Color32::from_gray(85)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(chip.min + Vec2::new(5.0, 1.0), text, TEXT_BUTTON_HOVER);
+            }
             if playhead_in_view {
                 painter.line_segment(
                     [
@@ -865,6 +1178,10 @@ impl CimApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if raw_hover.is_some_and(|p| !selecting && on_grip(p)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        } else if self.dai_panel.limit_drag.is_some()
+            || (over_limit && !selecting && !resp.dragged())
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         } else if hover.is_some() && !selecting {
             let x = sx(read_f as f64);
             painter.line_segment(
@@ -873,19 +1190,23 @@ impl CimApp {
             );
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
+        self.dai_panel.limits = limits;
         out
     }
 
     /// The selected columns as a table — `frame | value | value …` —
     /// virtualised (only the visible rows are laid out), with the column names
     /// in a header that stays put while the rows scroll and the current frame
-    /// highlighted. Many columns scroll sideways. Returns a clicked frame.
+    /// highlighted. Many columns scroll sideways. The rows that `pass` the
+    /// filter are tinted, the others dimmed. Returns a clicked frame.
+    #[allow(clippy::too_many_arguments)] // what to draw, all from the one caller
     fn draw_dai_table(
         &mut self,
         ui: &mut egui::Ui,
         i: usize,
         dai: &Dai,
         cols: &[usize],
+        pass: Option<&Pass>,
         span: usize,
         current: usize,
     ) -> Option<usize> {
@@ -911,6 +1232,9 @@ impl CimApp {
                 (w + 16.0).clamp(90.0, 260.0)
             })
             .collect();
+        // A separator and the gaps around it before each column.
+        let sep_w = 6.0 + 2.0 * ui.spacing().item_spacing.x;
+        let row_w = frame_w + widths.iter().map(|w| w + sep_w).sum::<f32>();
         let mut jump = None;
         let mut user_scrolled = false;
         let scroll_to = self.dai_panel.scroll_to.take();
@@ -951,7 +1275,14 @@ impl CimApp {
                     for f in rows {
                         ui.horizontal(|ui| {
                             ui.set_height(row_h);
-                            let label = egui::RichText::new(format!("{f:>7}")).monospace();
+                            let passes = pass.is_none_or(|p| p.contains(f));
+                            if pass.is_some() && passes {
+                                let row =
+                                    Rect::from_min_size(ui.max_rect().min, Vec2::new(row_w, row_h));
+                                ui.painter().rect_filled(row, 0.0, pass_tint());
+                            }
+                            let dim = |t: egui::RichText| if passes { t } else { t.weak() };
+                            let label = dim(egui::RichText::new(format!("{f:>7}")).monospace());
                             if ui
                                 .add_sized(
                                     [frame_w, row_h],
@@ -969,7 +1300,7 @@ impl CimApp {
                                     .map_or_else(|| "—".into(), |v| v.display());
                                 ui.add_sized(
                                     [w, row_h],
-                                    egui::Label::new(egui::RichText::new(&text).monospace())
+                                    egui::Label::new(dim(egui::RichText::new(&text).monospace()))
                                         .truncate(),
                                 )
                                 .on_hover_text(text);
@@ -1165,21 +1496,137 @@ struct GraphOut {
     reorder: Option<(usize, usize)>,
 }
 
-/// The divider between the column list and the view, `h` tall, with a button
-/// at its middle that folds the list away (`hidden`: brings it back). Returns
-/// whether the button was clicked.
-fn divider(ui: &mut egui::Ui, h: f32, hidden: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(DIVIDER_W, h), Sense::hover());
+/// The note that no frame passes the filter: amber, as the other warnings.
+const NONE_PASS: Color32 = Color32::from_rgb(240, 180, 90);
+
+/// A limit's text for the value `v` it was dragged to: as many decimals as the
+/// axis tells apart (`step` = one pixel of it), none for a whole-number column.
+fn limit_text(v: f64, step: f64, int: bool) -> String {
+    let decimals = match int {
+        true => 0,
+        false => (-step.log10()).ceil().clamp(0.0, 9.0) as usize,
+    };
+    let s = format!("{v:.decimals$}");
+    let s = match s.contains('.') {
+        true => s.trim_end_matches('0').trim_end_matches('.'),
+        false => &s,
+    };
+    if s == "-0" { "0" } else { s }.to_owned()
+}
+
+/// One column's condition in the filter: its name, what it keeps, and how many
+/// frames that is.
+fn draw_cond(ui: &mut egui::Ui, name: &str, info: &super::dai_filter::ColInfo, cond: &mut Cond) {
+    ui.separator();
+    ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
+    match info.kind {
+        Kind::Range => {
+            ui.horizontal(|ui| {
+                for (mode, label) in [
+                    (Mode::Any, t!("dai.filter_any")),
+                    (Mode::Inside, t!("dai.filter_inside")),
+                    (Mode::Outside, t!("dai.filter_outside")),
+                ] {
+                    if ui.selectable_label(cond.mode == mode, label).clicked() {
+                        match mode {
+                            Mode::Outside if cond.mode != mode => cond.set_outside(),
+                            _ => cond.mode = mode,
+                        }
+                    }
+                }
+            });
+            if cond.mode != Mode::Any {
+                let outside = cond.mode == Mode::Outside;
+                let field = |ui: &mut egui::Ui, text: &mut String, hint: &str| {
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text(hint)
+                            .desired_width(70.0),
+                    );
+                };
+                ui.horizontal(|ui| {
+                    ui.label(if outside { "≤" } else { "≥" });
+                    field(ui, &mut cond.lo, &t!("dai.filter_min"));
+                    if outside {
+                        ui.label(t!("dai.filter_or"));
+                    } else {
+                        ui.label("≤");
+                    }
+                    field(ui, &mut cond.hi, &t!("dai.filter_max"));
+                });
+            }
+        }
+        Kind::Values => {
+            // A picked value this media doesn't have stays shown, to unpick it.
+            let gone: Vec<(String, usize)> = (cond.values.iter())
+                .filter(|v| info.values.iter().all(|(have, _)| have != *v))
+                .map(|v| (v.clone(), 0))
+                .collect();
+            ui.horizontal_wrapped(|ui| {
+                for (value, count) in info.values.iter().chain(&gone) {
+                    let mut on = cond.values.contains(value);
+                    let label = format!("{}  {count}", ellipsize(value, 24));
+                    if toggle(ui, &mut on, label)
+                        .on_hover_text(t!("dai.filter_value_hover", n = count, value = value))
+                        .changed()
+                    {
+                        if on {
+                            cond.values.insert(value.clone());
+                        } else {
+                            cond.values.remove(value);
+                        }
+                    }
+                }
+            });
+        }
+        Kind::Text => {
+            ui.add(
+                egui::TextEdit::singleline(&mut cond.text)
+                    .hint_text(t!("dai.filter_contains"))
+                    .desired_width(f32::INFINITY),
+            );
+        }
+    }
+    ui.weak(match (info.kept, info.kind, info.range) {
+        (Some(n), ..) => t!("dai.filter_kept", n = n),
+        (None, Kind::Range, Some((a, b))) => t!(
+            "dai.filter_from_to",
+            min = crate::dai::fmt_float(a),
+            max = crate::dai::fmt_float(b)
+        ),
+        _ => t!("dai.filter_any_value"),
+    });
+}
+
+/// A side of the window that folds away.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+enum Side {
+    /// The column list, at the left.
+    List,
+    /// The filter, at the right.
+    Filter,
+}
+
+/// The divider `rect` between `side` and the view, with a button at its middle
+/// that folds the side away (`hidden`: brings it back). Returns whether the
+/// button was clicked.
+fn divider(ui: &mut egui::Ui, rect: Rect, side: Side, hidden: bool) -> bool {
     let painter = ui.painter_at(rect);
     let line = Color32::from_gray(60);
     painter.line_segment([rect.center_top(), rect.center_bottom()], (1.0, line));
     let button = Rect::from_center_size(rect.center(), Vec2::new(DIVIDER_W, DIVIDER_BUTTON_H));
     let resp = ui
-        .interact(button, egui::Id::unique("dai_list_fold"), Sense::click())
-        .on_hover_text(if hidden {
-            t!("dai.list_show")
-        } else {
-            t!("dai.list_hide")
+        .interact(
+            button,
+            egui::Id::unique(("dai_fold_button", side)),
+            Sense::click(),
+        )
+        .on_hover_text(match (side, hidden) {
+            (Side::List, true) => t!("dai.list_show"),
+            (Side::List, false) => t!("dai.list_hide"),
+            (Side::Filter, true) => t!("dai.filter_show"),
+            (Side::Filter, false) => t!("dai.filter_hide"),
         });
     let (fill, ink) = if resp.hovered() {
         (BUTTON_HOVER_FILL, TEXT_BUTTON_HOVER)
@@ -1187,9 +1634,14 @@ fn divider(ui: &mut egui::Ui, h: f32, hidden: bool) -> bool {
         (Color32::from_gray(50), TEXT_BUTTON)
     };
     painter.rect_filled(button, 0.0, fill);
-    // A chevron towards where the list goes: left to fold, right to unfold.
+    // A chevron towards where the side goes: the list left to fold and right
+    // to unfold, the filter the other way round.
     let c = button.center();
-    let d = if hidden { 2.0 } else { -2.0 };
+    let d = if hidden == (side == Side::List) {
+        2.0
+    } else {
+        -2.0
+    };
     painter.add(egui::Shape::line(
         vec![
             Pos2::new(c.x - d, c.y - 4.0),
@@ -1245,7 +1697,7 @@ fn y_range(values: &[f64]) -> (f64, f64) {
 
 /// One lane's series over frames `first..=last`: a polyline when sparse (with
 /// dots when very sparse), a min/max envelope per pixel column when there are
-/// more frames than pixels.
+/// more frames than pixels. A lone frame between lines is a dot.
 #[allow(clippy::too_many_arguments)]
 fn draw_series(
     painter: &egui::Painter,
@@ -1255,6 +1707,7 @@ fn draw_series(
     last: usize,
     lo: f64,
     hi: f64,
+    color: Color32,
     sx: &dyn Fn(f64) -> f32,
     sy: &dyn Fn(f64) -> f32,
 ) {
@@ -1279,7 +1732,7 @@ fn draw_series(
                     Pos2::new(x, sy(mx) - 0.5),
                     Pos2::new(x + 1.0, sy(mn) + 0.5),
                 );
-                mesh.add_colored_rect(rect, LINE);
+                mesh.add_colored_rect(rect, color);
             }
         }
         painter.add(mesh);
@@ -1287,17 +1740,18 @@ fn draw_series(
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
             if run.len() > 1 {
-                painter.add(egui::Shape::line(std::mem::take(run), (1.5, LINE)));
-            } else {
-                run.clear();
+                painter.add(egui::Shape::line(std::mem::take(run), (1.5, color)));
+            } else if let Some(p) = run.pop() {
+                painter.circle_filled(p, 1.0, color);
             }
         };
-        let dots = (n as f32) < plot.width() / 6.0;
+        // By the whole view's frames: a part of it is drawn like the rest.
+        let dots = ((hi - lo) as f32) < plot.width() / 6.0;
         for (f, &v) in values.iter().enumerate().take(last + 1).skip(first) {
             if v.is_finite() {
                 let p = Pos2::new(sx(f as f64), sy(v));
                 if dots {
-                    painter.circle_filled(p, 2.5, LINE);
+                    painter.circle_filled(p, 2.5, color);
                 }
                 run.push(p);
             } else {
@@ -1428,7 +1882,7 @@ mod tests {
             let sx = |x: f64| plot.left() + ((x - lo) * px_per) as f32;
             let sy = |y: f64| plot.bottom() - (y - 4.5) as f32 * plot.height();
             let painter = ui.painter().with_clip_rect(plot.expand(1.0));
-            draw_series(&painter, plot, &values, 0, n - 1, lo, hi, &sx, &sy);
+            draw_series(&painter, plot, &values, 0, n - 1, lo, hi, LINE, &sx, &sy);
         });
         out.textures_delta.clear();
         let atlas = ctx.fonts(|f| f.image());

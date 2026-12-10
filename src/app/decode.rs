@@ -155,7 +155,7 @@ impl CimApp {
 
     /// How far ahead of the playhead a playing pane's frontier is walked: about
     /// a second of playback, and never less than the decode prefetch's reach.
-    fn walk_lookahead(&self) -> usize {
+    pub(super) fn walk_lookahead(&self) -> usize {
         let ff = self.playback.stride();
         let second = (self.playback.fps.max(1.0) * ff as f32).ceil() as usize;
         second.max(ff * (PREFETCH_CAP + 1))
@@ -372,6 +372,7 @@ impl CimApp {
         // strided target (`frame + ff`) is always already known and
         // `advance_playback` can skim rather than landing on every frontier frame.
         let ff = self.playback.stride();
+        let pass = self.timeline_pass();
         let margin = if self.playback.playing {
             ff * FRONTIER_PROBES + 1
         } else {
@@ -401,7 +402,18 @@ impl CimApp {
                 // `prefetch_playback` to have anything to queue; the frames
                 // actually shown are decoded by prefetch / `stage`.
                 let ahead = self.walk_lookahead().max(margin);
-                let shown = self.frame_disp(i);
+                let mut shown = self.frame_disp(i);
+                // Under a DAI filter the next frame to play may be anywhere:
+                // until enough of the known ones pass, the walk goes on from
+                // the frontier, not from the frame shown.
+                if self.playback.playing
+                    && self.playback.loop_range.is_none_or(|(_, hi)| hi >= known)
+                    && pass.as_ref().is_some_and(|p| {
+                        p.within(shown + 1, known.saturating_sub(1)).len() < margin
+                    })
+                {
+                    shown = known;
+                }
                 if shown + ahead / 2 > known {
                     self.walk_ahead(i, shown + ahead);
                 }
@@ -506,6 +518,7 @@ impl CimApp {
             at_end,
             looping: self.playback.loop_playback,
             reverse: self.playback.reverse,
+            pass: self.timeline_pass(),
         };
         // Where playback is on the driven timeline — the shared one, or the
         // owning pane's own frame. Every pane advances along it (a synced pane

@@ -301,6 +301,13 @@ impl CimApp {
             if e_resp.changed() {
                 self.playback.loop_range = Some((lo, e.clamp(lo, last)));
             }
+            // The DAI filter, once one is set: the window it is set in may be
+            // closed while it still keeps frames out.
+            if let Some(pane) = self.timeline_filter_pane() {
+                // The count goes before the bar's two ends would meet.
+                let roomy = ui.available_width() > 950.0;
+                self.filter_toggle(ui, pane, roomy);
+            }
             ui.separator();
 
             // --- rate / load group ---
@@ -440,6 +447,20 @@ impl CimApp {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(250));
                 }
+                // Where in the filtered frames this one is, given the room.
+                let roomy = ui.available_width() > 170.0;
+                if let Some(pass) = self.timeline_pass().filter(|_| roomy) {
+                    let f = self.transport_frame();
+                    ui.weak(if pass.contains(f) {
+                        t!(
+                            "frame_bar.filter_place",
+                            k = pass.before(f) + 1,
+                            n = pass.frames.len()
+                        )
+                    } else {
+                        t!("frame_bar.filter_out")
+                    });
+                }
                 // While a typed seek is riding the frontier (target past the
                 // discovered end), offer a Stop to abandon the look-ahead so the
                 // timeline stays where it is instead of chasing the frontier.
@@ -517,6 +538,24 @@ impl CimApp {
                 0.0,
                 dim,
             );
+        }
+
+        // Dim, the same way, the frames the DAI filter keeps out of the window.
+        if let Some(pass) = self.timeline_pass() {
+            let x_at = |f: f64| {
+                let x = rect.left() + rect.width() * (f / span as f64) as f32;
+                x.clamp(xlo, xhi)
+            };
+            let view = (lo as f64 - 0.5, hi as f64 + 0.5);
+            let mut from = xlo;
+            let end = (xhi, xhi, 0, 0);
+            for (x0, x1, ..) in pass.spans(view, x_at).into_iter().chain([end]) {
+                if x0 > from {
+                    let r = Rect::from_x_y_ranges(from..=x0, rect.y_range());
+                    painter.rect_filled(r, 0.0, dim);
+                }
+                from = x1;
+            }
         }
 
         // Per-frame ticks while they stay legible; a "+" marker at the frontier.

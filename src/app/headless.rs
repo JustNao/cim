@@ -1466,6 +1466,149 @@ mod tests {
         assert_eq!(app.transport_frame(), 14);
     }
 
+    /// The DAI filter: playback and the steps stop on the passing frames only,
+    /// also past the frontier (the csv tells which pass before the pages are
+    /// discovered); several conditions add up; a deselected column's rests; and
+    /// off, every frame is back.
+    #[test]
+    fn the_dai_filter_limits_playback_and_steps() {
+        use super::super::dai_filter::{Cond, Kind, Mode};
+        let dir = testutil::fixture_dir("dai_filter");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[8, 8]; 60]);
+        // rot passes 0.2 on 3..=5 and 50..=51; mode is "b" from 5 on; frame 4
+        // has no mode.
+        let csv = dir.join("stack.csv");
+        let mut text = String::from("frame;rot;mode\n");
+        for f in 0..60 {
+            let rot = if matches!(f, 3..=5 | 50..=51) {
+                0.3
+            } else {
+                -0.1
+            };
+            let mode = match f {
+                4 => "",
+                0..=4 => "a",
+                _ => "b",
+            };
+            text += &format!("{f};{rot};{mode}\n");
+        }
+        std::fs::write(&csv, text).unwrap();
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif.clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.panes[0].dai = crate::dai::load_file(&csv, &[tif])
+            .dai
+            .map(std::sync::Arc::new);
+        let id = app.panes[0].id;
+        // The filter's answers, taken in.
+        let settle = |app: &mut CimApp| {
+            for _ in 0..3 {
+                screen.pass(app, |_, _| {});
+                while app.work.dai_filter.in_flight(id) {
+                    std::thread::sleep(Duration::from_millis(1));
+                    screen.pass(app, |_, _| {});
+                }
+            }
+        };
+        let ctx = screen.ctx.clone();
+        let step = |app: &mut CimApp, a: Action| {
+            app.apply_action(a, &ctx);
+            app.step_origin()
+        };
+        app.dai_panel.columns = vec!["rot".into(), "mode".into()];
+        let above = Cond {
+            mode: Mode::Inside,
+            lo: "0.2".into(),
+            ..Default::default()
+        };
+        app.dai_filter.conds.insert("rot".into(), above);
+        settle(&mut app);
+        let frames = |app: &CimApp| app.timeline_pass().map(|p| p.frames.clone());
+        assert_eq!(frames(&app), Some(vec![3, 4, 5, 50, 51]));
+
+        // Steps: over the gaps, and past the frontier if it is still short.
+        assert_eq!(step(&mut app, Action::NextFrame), 3);
+        assert_eq!(step(&mut app, Action::NextFrame), 4);
+        assert_eq!(step(&mut app, Action::PrevFrame), 3);
+        app.set_transport_frame(5);
+        assert_eq!(step(&mut app, Action::NextFrame), 50);
+        for _ in 0..2000 {
+            if app.pending_seek.is_none() && app.transport_at_end() {
+                break;
+            }
+            app.load_offsets();
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(app.transport_frame(), 50);
+
+        // Playback shows no other frame, and loops over them.
+        let play = |app: &mut CimApp| {
+            let mut seen = Vec::new();
+            app.playback.fps = 20.0;
+            app.playback.playing = true;
+            let mut t = screen.t0.elapsed().as_secs_f64();
+            for _ in 0..600 {
+                t += 0.05;
+                screen.clock.set(Some(t));
+                screen.pass(app, |_, _| {});
+                let f = app.transport_frame();
+                if seen.last() != Some(&f) {
+                    seen.push(f);
+                }
+                if seen.len() > 10 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            app.playback.playing = false;
+            seen
+        };
+        let seen = play(&mut app);
+        assert!(seen.len() > 10, "{seen:?}");
+        assert!(
+            seen.iter().all(|f| [3, 4, 5, 50, 51].contains(f)),
+            "{seen:?}"
+        );
+        assert!(seen.windows(2).any(|w| w == [5, 50]), "{seen:?}");
+        assert!(seen.windows(2).any(|w| w == [51, 3]), "{seen:?}");
+
+        // A second condition: both must hold, and a missing value doesn't.
+        let mode_b = Cond {
+            values: ["b".to_owned()].into(),
+            ..Default::default()
+        };
+        app.dai_filter.conds.insert("mode".into(), mode_b);
+        settle(&mut app);
+        assert_eq!(frames(&app), Some(vec![5, 50, 51]));
+        let info = app.dai_filter.column(id, "mode").unwrap();
+        assert_eq!(info.kind, Kind::Values);
+        assert_eq!(info.values, [("a".into(), 4), ("b".into(), 55)]);
+        assert_eq!((info.kept, app.dai_filter.active(id)), (Some(55), 2));
+        // Deselected, a column's condition rests.
+        app.dai_panel.columns = vec!["rot".into()];
+        settle(&mut app);
+        assert_eq!(frames(&app), Some(vec![3, 4, 5, 50, 51]));
+
+        // Switched off, every frame is back.
+        app.dai_filter.off = true;
+        assert_eq!(frames(&app), None);
+        app.set_transport_frame(5);
+        assert_eq!(step(&mut app, Action::NextFrame), 6);
+        // None passes: playback stops rather than show one kept out.
+        app.dai_filter.off = false;
+        app.dai_filter.conds.get_mut("rot").unwrap().lo = "9".into();
+        settle(&mut app);
+        assert_eq!(play(&mut app), [6]);
+    }
+
     /// Frames rendered ahead of playback: once the queue has filled, a due step
     /// finds its frame already rendered and never waits for a render — which is
     /// what lets rendering's throughput, not its latency, set the frame rate.

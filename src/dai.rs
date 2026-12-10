@@ -622,7 +622,12 @@ impl Dai {
 
     /// Cell of merged column `col` for global frame `frame` of `media`.
     pub fn value(&self, media: &Media, frame: usize, col: usize) -> Option<&Value> {
-        let (t, row) = self.locate(media, frame)?;
+        self.cell(self.locate(media, frame)?, col)
+    }
+
+    /// Cell of merged column `col` at `(table, row)`, as [`Self::locate`] gives
+    /// them.
+    pub fn cell(&self, (t, row): (usize, usize), col: usize) -> Option<&Value> {
         self.tables[t].get(row, self.columns.get(col)?.in_table[t]?)
     }
 
@@ -647,8 +652,9 @@ impl Dai {
         Some((&self.tables[t], row))
     }
 
-    /// [`Self::row_of`] as `(table index, row)`.
-    fn locate(&self, media: &Media, frame: usize) -> Option<(usize, usize)> {
+    /// [`Self::row_of`] as `(table index, row)`, which needs no media to read
+    /// with ([`Self::cell`]).
+    pub fn locate(&self, media: &Media, frame: usize) -> Option<(usize, usize)> {
         let (file, page) = match media.local_file(frame) {
             Some((path, page)) => (*self.file_of.get(path)?, page),
             // A single file: the frame is its page. A media of several files

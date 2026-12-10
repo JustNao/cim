@@ -63,6 +63,18 @@
 - A text column is drawn as categories: its values in alphabetical order up
   the axis, the "nothing" ones (`NONE`, `0`, `FALSE`, `NON`…) at the bottom.
 
+### DAI filter
+
+- The button on the right edge unfolds the **filter**: a condition per selected
+  column. **Play**, **Next** and **Prev** then stop only on the frames that pass
+  them all.
+- **Inside** keeps the values between two limits (leave one empty for "above" or
+  "below"), **Outside** the values beyond them. A column of few values is
+  filtered by picking them.
+- **Drag a dashed line** on the graph — move that limit.
+- The **Filter** toggle, also in the frame bar, switches it off and on without
+  losing the conditions. Clicking a frame still goes to it, filtered out or not.
+
 ## Media manager
 
 - **Drag the ⠿ handle** — reorder the media rows.
