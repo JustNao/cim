@@ -200,6 +200,7 @@ src/
     overlay.rs   The image-only fullscreen window over the app's while the UI is
                  hidden (`Action::ToggleChrome`): opened hidden, revealed once drawn.
     native_window.rs  A tool window as an OS window of its own (the DAI window's).
+    x11.rs       Linux: that window made transient for the app's (what keeps it above).
     dock.rs      Panels moved into the view: PanelKind, the cell layout around the
                  panes, the docked drawing, the windows' move/close buttons (§18).
     util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
@@ -3943,20 +3944,28 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   into the view and back out re-attaches it, and so does its parent floating again (moved
   out of the view: `PanelKind::side_panels`). Per session.
 - **The DAI window is an OS window** (`app/native_window.rs`, `show_native_window`), so it
-  drags onto another monitor like any window; no button, it opens that way. An *immediate*
-  egui viewport: its content draws inside `CimApp::frame` with `&mut self`, so both windows
-  always repaint together, each present waiting for its own monitor. Measured on a bare test
-  app, main window at 165 Hz: the second window on a 60 Hz monitor holds the main one to
-  60 Hz on glow (not on wgpu); on a 144 Hz one, to 144 on both. (A deferred viewport has no
-  such cap but can't borrow the app.) On Windows the app's window **owns** it (`set_owner`):
+  drags onto another monitor; no button, it opens that way. It **looks like every other
+  window**: borderless, filled by the same `egui::Window` + `show_panel` (`fill_window`; the
+  content must take all the room, `set_min_size`, or egui shrinks the window to it). A drag
+  of its header (egui's widget, by egui's own id for it) or of an edge is handed to the
+  system (`drive_grab`: `StartDrag` / `BeginResize`), only once the window has the focus —
+  X11 would keep the pointer otherwise. On Windows `square_frame` turns off the rounded
+  corners, and the shadow with the pixel row egui's `with_undecorated_shadow` reserves for it.
+  An *immediate* egui viewport: its content draws inside `CimApp::frame` with `&mut self`,
+  so both windows always repaint together, each present waiting for its own monitor.
+  Measured on a bare test app, main window at 165 Hz: the second window on a 60 Hz monitor
+  holds the main one to 60 Hz on glow (not on wgpu); on a 144 Hz one, to 144 on both. (A
+  deferred viewport has no such cap but can't borrow the app.)
+  The app's window **owns** it (`set_owner`: a Win32 owner; on X11 `WM_TRANSIENT_FOR`, set by
+  `app/x11.rs` over its own connection, as winit has no call for it; nothing on Wayland):
   above a maximized app window, not above other applications, no taskbar button (so no
-  minimize). Not while the UI-hidden overlay is up: raising an owned window raises its owner
-  too, over the overlay. Opened hidden, cloaked, uncloaked at `REVEAL_AT` once drawn (40
-  switches sampled on screen: no white or black flash), without taking the focus; it runs
-  `handle_input`, so the shortcuts work there. Reopened where it was left, for the session
-  (`NativeWindow::place`). Its move button sits in the panel's first row (`dai_move_button`);
-  in the view, and wherever viewports are embedded (headless), it is the in-app panel.
-  Linux: a plain window, so a click on a maximized app window covers it (not run there).
+  minimize). Not while the UI-hidden overlay is up: raising an owned window may raise its
+  owner too, over the overlay. Opened hidden (Windows: cloaked, uncloaked at `REVEAL_AT` once
+  drawn; 40 switches sampled on screen: no white or black flash), without taking the focus
+  (X11: `_NET_WM_USER_TIME` 0); it runs `handle_input`, so the shortcuts work there. Reopened
+  where it was left, for the session (`NativeWindow::place`). In the view, and wherever
+  viewports are embedded (headless), it is the in-app panel. Checked on screen on Windows
+  only: the X11 part compiles but has not been run.
   A test script that clicks by jumping the cursor must not land on the same pixel twice:
   winit drops a move to the last position, and egui then ignores the click.
 - **Panels in the view (`app/dock.rs`).** The move button takes a panel out of its window

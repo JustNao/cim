@@ -746,6 +746,7 @@ dependencies = [
  "wgpu",
  "winit",
  "winresource",
+ "x11rb",
 ]
 
 [[package]]

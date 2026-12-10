@@ -74,6 +74,11 @@ wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "v
 pollster = "0.3" # blocking adapter/device init and test readback (no async runtime)
 bytemuck = { version = "1", features = ["derive"] } # sample buffers -> GPU bytes without a copy
 
+# X11 only: ties the DAI window to the app's, which winit has no call for (see
+# src/app/x11.rs). winit's own X11 library, so no new package.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false }
+
 # Embed the Windows .exe icon at build time (see build.rs). `image` decodes/resizes
 # the PNG(s) in assets/, `ico` assembles the multi-size .ico, and `winresource`
 # invokes the resource compiler (SDK `rc.exe`, or mingw `windres`). Not under

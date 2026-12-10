@@ -41,6 +41,8 @@ mod preview;
 mod profile;
 mod roi;
 mod workers;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1568,7 +1570,7 @@ pub struct CimApp {
     overlay_at: Rect,
     overlay_rect: Rect,
     /// The overlay's native window while it is cloaked (Windows; `overlay`),
-    /// and this window's.
+    /// and this window's (its X11 id on Linux, none on Wayland).
     overlay_hwnd: Option<isize>,
     root_hwnd: Option<isize>,
     /// This pass's `(layout area, window area)` while `chrome_fullscreen` pins
@@ -1756,6 +1758,19 @@ impl CimApp {
         {
             app.cloaked_hwnd = cloaked_hwnd;
             app.root_hwnd = cloaked_hwnd;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Its X11 window id (none on Wayland), for `native_window`.
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            app.root_hwnd = cc
+                .winit_window()
+                .and_then(|w| w.window_handle().ok())
+                .and_then(|h| match h.as_raw() {
+                    RawWindowHandle::Xlib(h) => Some(h.window as isize),
+                    RawWindowHandle::Xcb(h) => Some(h.window.get() as isize),
+                    _ => None,
+                });
         }
         app
     }
