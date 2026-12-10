@@ -1130,6 +1130,42 @@ mod tests {
         assert!(replay.panes[0].sync_tone, "{cmd}");
     }
 
+    /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
+    /// the view command carries the mask, and the replay renders the same.
+    #[test]
+    fn bits_off_render_and_round_trip() {
+        let dir = testutil::fixture_dir("bits_off");
+        let a = dir.join("a.tif");
+        testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 1]);
+        let open = |view| {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let inputs = vec![cli::Input::Single(a.clone())];
+            let mut app =
+                CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app
+        };
+        let mut live = open(cli::ViewState::default());
+        let frame = live.panes[0].media.resident(0).unwrap();
+        let before = live.render_curve(0, &frame);
+        live.visual_mut(0).tone.bits_off = 0x00f0;
+        let curve = live.render_curve(0, &frame);
+        assert_ne!(curve, before);
+        let top = frame.bits_used().unwrap();
+        let hi = (u32::MAX >> (frame.value_extent().1 as u32).leading_zeros()) as u16 & !0x00f0;
+        assert_eq!((curve.lo(), curve.hi()), (0.0, hi as f32), "used {top:#x}");
+        let cmd = live.view_command();
+        assert!(cmd.contains("--bits-off 0x00f0"), "{cmd}");
+        let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+        let cli::Cli::Run { view, .. } = cli::parse(args) else {
+            panic!("the command parses: {cmd}");
+        };
+        let replay = open(view);
+        assert_eq!(replay.visual(0).tone.bits_off, 0x00f0);
+        assert_eq!(replay.render_curve(0, &frame), curve);
+    }
+
     /// Fit shows every media whole: the synced panes share one view, so it fits
     /// the union of their images — one turned 45°, whose turned outline is what
     /// sets the zoom, and a tall one — clear of the toolbar, each pane's header

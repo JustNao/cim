@@ -133,6 +133,7 @@ impl CimApp {
             window,
             palette,
             invert: self.visual(idx).tone.invert,
+            keep: !self.visual(idx).tone.bits_off,
             step: crate::thumbs::step_for(frame.size),
         });
         self.preview.inflight.insert(key);

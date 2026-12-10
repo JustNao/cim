@@ -598,6 +598,10 @@ pub struct ToneOptions {
     /// whole tone (curve, palette, operators, Details), so black and white
     /// swap on exactly what was shown.
     pub invert: bool,
+    /// The bits of an integer sample turned **off** (Transformations > Bits):
+    /// each sample is shown as `v & !bits_off`, and an automatic tone then maps
+    /// the kept bits' range (`tone::Stretch::Bits`). `0` = every bit shown.
+    pub bits_off: u16,
 }
 
 /// Grid columns before wrapping, by default — also what the view command

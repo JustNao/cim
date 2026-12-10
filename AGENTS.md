@@ -1144,6 +1144,20 @@ what was shown. `imageproc::Display::invert`, applied by `render_display` /
 (`stage`, `render_region`, thumbnails); part of `tone_sig`; the GPU path doesn't take it.
 Overlays are drawn over the inverted image, uninverted.
 
+**Bits** (`ToneOptions::bits_off`, `--bits-off 0x00f0,…`): the first section of the
+Transformations panel, collapsed by default, shown only for an integer (8- or 16-bit),
+non-mask frame. One small toggle per bit, top bit to bit 0 (16 to a row when they fit,
+else 8, `draw_bits`); a bit no sample sets (`FrameData::bits_used`, an OR scan cached per
+frame in `Pane::bits_used`) shows off and disabled. A bit turned off reads as 0: the
+render's curve carries the kept mask (`Curve::with_keep` — `map_u8` / `map_u16` map
+`v & keep`, so the integer tables, the operator input and the small-output arithmetic all
+take it), applied by `CimApp::render_curve` at every render site (job, inline, region),
+the export (`ExportPane::keep`) and the thumbnails. With any bit off, an automatic tone
+maps the **kept bits' range** — `0` to every kept bit up to the frame's highest set one
+(`tone::Stretch::Bits`, from the memoized extent), over the clip, global statistics and a
+region (`own_window`); a manual curve still applies, and a full-range tone keeps its own
+map. Rides the Visualization sync; part of `tone_sig`; the GPU path doesn't take it.
+
 (The old separate **Linear + Clip** mode was folded into Linear's clip toggle.)
 
 **Tone curve (`crate::curve::Curve`).** Every render maps through a `Curve` — points

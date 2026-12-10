@@ -1087,7 +1087,7 @@ impl CimApp {
             sig: key.sig,
             data: frame.clone(),
             tone: crate::imageproc::Display {
-                curve: self.tone_curve(idx, frame),
+                curve: self.render_curve(idx, frame),
                 palette: cmap.then(|| self.visual(idx).tone.palette),
                 ops: self.ops_of(idx),
                 invert: self.visual(idx).tone.invert,
@@ -1335,8 +1335,9 @@ impl CimApp {
             && step == 1
             && self.gpu.is_some()
             && (!frame.is_float() || self.tone_curve(idx, &frame).is_linear())
-            // The GPU tone map has no Invert pass.
+            // The GPU tone map has no Invert pass, nor a bit mask.
             && !self.visual(idx).tone.invert
+            && self.visual(idx).tone.bits_off == 0
         {
             let tone = crate::gpu::Tone {
                 curve: self.tone_curve(idx, &frame),
@@ -1390,7 +1391,7 @@ impl CimApp {
             // the full-resolution band, decimate to ~display resolution so a grid
             // of panes doesn't render/copy/upload far more pixels than the screen
             // can show (each dropped sample is still a true source value).
-            let curve = self.tone_curve(idx, &frame);
+            let curve = self.render_curve(idx, &frame);
             let debug = crate::debug::enabled();
             let t = debug.then(std::time::Instant::now);
             // Rendered straight into egui's pixel type (see `media::RgbaSink`):
@@ -1527,6 +1528,7 @@ impl CimApp {
         // The Colormap palette changes the rendered colour.
         tone.palette.id().hash(&mut h);
         tone.invert.hash(&mut h);
+        tone.bits_off.hash(&mut h);
         self.visual(idx).details.hash(&mut h);
         // The operators' construction parameters (only those of the operators
         // that run — the mapping `ops_of` hands the render).
@@ -1563,6 +1565,18 @@ impl CimApp {
     /// The tone curve pane `idx` renders through. With "Share clip" on, the
     /// Control media's own curve, so panes lock to an identical tone; otherwise
     /// this pane's own ([`own_tone_curve`](Self::own_tone_curve)).
+    /// The curve pane `idx` renders `frame` with: [`tone_curve`](Self::tone_curve)
+    /// keeping only the bits the pane's Bits section leaves on (an integer
+    /// frame; a float one has none to drop).
+    pub(super) fn render_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
+        let curve = self.tone_curve(idx, frame);
+        match self.visual(idx).tone.bits_off {
+            0 => curve,
+            _ if frame.is_float() => curve,
+            off => curve.with_keep(!off),
+        }
+    }
+
     pub(super) fn tone_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
         // "Share clip" locks the tone to the Control media's own. Falls through
         // to this pane's own tone when the Control frame isn't resident yet.
@@ -1598,6 +1612,15 @@ impl CimApp {
     pub(super) fn own_window(&self, idx: usize) -> ToneWindow {
         if let Some(curve) = self.manual_curve(idx) {
             return ToneWindow::Fixed(curve);
+        }
+        // Bits turned off: the kept bits' range, over global statistics, the
+        // clip and a region alike.
+        let v = self.visual(idx);
+        if v.tone.bits_off != 0 && !v.contrast.full_range() && self.media_is_integer(idx) {
+            return ToneWindow::Frame {
+                clip: crate::tone::Stretch::Bits(!v.tone.bits_off),
+                region: None,
+            };
         }
         if let Some((lo, hi)) = self.global_bounds(idx) {
             return ToneWindow::Fixed(Curve::linear(lo, hi));

@@ -1258,6 +1258,10 @@ struct Pane {
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
+    /// The bits the shown frame uses (`FrameData::bits_used`), keyed on the
+    /// frame's `uid`, for the Transformations' Bits section — scanned once per
+    /// frame while the section is open.
+    bits_used: Option<(u64, Option<u16>)>,
     /// The histogram's y scale: `Some(true)` log, `Some(false)` linear, `None`
     /// automatic (log when one bin holds most of the samples). View-only — it
     /// changes no pixel, so it neither syncs nor persists.

@@ -746,7 +746,7 @@ impl CimApp {
         let ops = self.ops_of(idx);
         let cmap = crate::tone::uses_colormap(contrast, frame);
         let heavy = !cmap && crate::imageproc::ops_active(frame, ops);
-        let curve = self.tone_curve(idx, frame);
+        let curve = self.render_curve(idx, frame);
         let tone = crate::imageproc::Display {
             curve,
             // Carried into the job as well as used inline: a Colormap region big

@@ -209,6 +209,8 @@ pub struct ExportPane {
     pub op_params: crate::op_params::OpParamSel,
     /// The pane's **Invert** (`ToneOptions::invert`), after the whole tone.
     pub invert: bool,
+    /// The bits of an integer sample the pane shows (`!ToneOptions::bits_off`).
+    pub keep: u16,
     /// How the pane's tone stretches each frame (`tone::stretch`): its clip
     /// percentile, its min/max, or the full range (LUT_ALPHA — it does its own
     /// contrast). Snapshotted from the pane's tone.
@@ -417,6 +419,7 @@ impl ExportPane {
             details,
             op_params: Default::default(),
             invert: false,
+            keep: u16::MAX,
             clip,
             window: None,
             region: None,
@@ -576,6 +579,12 @@ impl ExportPane {
                 let (lo, hi) = frame_bounds(&frame, self.clip, region);
                 Curve::linear(lo, hi)
             }
+        };
+        // The pane's Bits, as `CimApp::render_curve` keeps them.
+        let curve = if frame.is_float() {
+            curve
+        } else {
+            curve.with_keep(self.keep)
         };
         // Export always renders at full resolution — the adaptive display's
         // decimated regions never apply here.

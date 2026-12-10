@@ -306,6 +306,13 @@ impl CimApp {
             p.visual.tone.op_params.set(op, Some(sel));
             p.sync_tone = false;
         }
+        // Per-pane bits turned off, a Visualization setting like --curve.
+        if let Some(masks) = &vs.bits_off {
+            for (p, &m) in self.panes.iter_mut().zip(masks) {
+                p.visual.tone.bits_off = m;
+                p.sync_tone = false;
+            }
+        }
         // Per-pane rotation. Rotation rides the *Geometry* sync, so unsync the
         // panes it sets (otherwise a synced pane would ignore its own angle and
         // follow the shared one); the following --gsync re-syncs and re-seeds.
@@ -577,6 +584,13 @@ impl CimApp {
                     .map(|i| cli::curve_arg(self.visual(i).tone.curve.as_ref()))
                     .collect();
                 parts.push(format!("--curve {}", curves.join(",")));
+                per_pane_transform = true;
+            }
+            if (0..n).any(|i| self.visual(i).tone.bits_off != 0) {
+                let masks: Vec<String> = (0..n)
+                    .map(|i| format!("0x{:04x}", self.visual(i).tone.bits_off))
+                    .collect();
+                parts.push(format!("--bits-off {}", masks.join(",")));
                 per_pane_transform = true;
             }
             // Operator construction parameters: the values of each operator the
@@ -878,6 +892,7 @@ impl CimApp {
             stats: None,
             zone_hist: None,
             hist: None,
+            bits_used: None,
             hist_log: None,
             compute: None,
             render_gen: 0,

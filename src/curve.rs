@@ -33,6 +33,12 @@ pub const LEVEL_MAX: f32 = 255.0;
 pub struct Curve {
     len: u8,
     pts: [[f32; 2]; MAX_POINTS],
+    /// The **bits** of an integer sample the render keeps (Transformations >
+    /// Bits): [`map_u8`](Self::map_u8) / [`map_u16`](Self::map_u16) map
+    /// `v & keep`, so the integer tables carry it. `u16::MAX` (every bit) on
+    /// every curve but the one a render is handed ([`Self::with_keep`]); never
+    /// set for a float frame.
+    keep: u16,
 }
 
 impl Curve {
@@ -41,7 +47,26 @@ impl Curve {
         let mut pts = [[0.0; 2]; MAX_POINTS];
         pts[0] = [lo, 0.0];
         pts[1] = [hi, LEVEL_MAX];
-        Self { len: 2, pts }
+        Self {
+            len: 2,
+            pts,
+            keep: u16::MAX,
+        }
+    }
+
+    /// This curve applied to each integer sample's `keep` bits only.
+    pub fn with_keep(self, keep: u16) -> Self {
+        Self { keep, ..self }
+    }
+
+    /// `s` with the bits not kept cleared — an integer sample, as a float.
+    #[inline]
+    fn kept(&self, s: f32) -> f32 {
+        if self.keep == u16::MAX {
+            s
+        } else {
+            (s as u32 & self.keep as u32) as f32
+        }
     }
 
     /// A curve through `pts`, sorted by value, levels clamped to `0..=255`,
@@ -51,6 +76,7 @@ impl Curve {
         let mut c = Self {
             len: 0,
             pts: [[0.0; 2]; MAX_POINTS],
+            keep: u16::MAX,
         };
         for &[x, y] in pts.iter().take(MAX_POINTS) {
             c.pts[c.len as usize] = [x, y.clamp(0.0, LEVEL_MAX)];
@@ -122,14 +148,14 @@ impl Curve {
     /// table build so a tabulated and a per-pixel render map identically.
     #[inline]
     pub fn map_u8(self) -> impl Fn(f32) -> u8 {
-        move |s| self.eval(s, 1.0) as u8
+        move |s| self.eval(self.kept(s), 1.0) as u8
     }
 
     /// The `value → [0, 65535]` map (16-bit operator input path): the same
     /// curve with every level scaled by 257, so 255 lands on 65535.
     #[inline]
     pub fn map_u16(self) -> impl Fn(f32) -> u16 {
-        move |s| self.eval(s, 257.0) as u16
+        move |s| self.eval(self.kept(s), 257.0) as u16
     }
 
     /// Insert `[x, y]` in value order, returning its index, or `None` when the
@@ -184,7 +210,7 @@ impl PartialEq for Curve {
         fn bits(c: &Curve) -> impl Iterator<Item = u32> + '_ {
             c.points().iter().flatten().map(|v| v.to_bits())
         }
-        self.len == other.len && bits(self).eq(bits(other))
+        self.len == other.len && self.keep == other.keep && bits(self).eq(bits(other))
     }
 }
 
@@ -193,6 +219,7 @@ impl Eq for Curve {}
 impl Hash for Curve {
     fn hash<H: Hasher>(&self, h: &mut H) {
         self.len.hash(h);
+        self.keep.hash(h);
         for v in self.points().iter().flatten() {
             v.to_bits().hash(h);
         }
@@ -202,6 +229,20 @@ impl Hash for Curve {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kept-bits curve maps `v & keep` through the same window, on the 8-
+    /// and 16-bit maps alike; every bit kept changes nothing.
+    #[test]
+    fn a_kept_bits_curve_maps_the_masked_sample() {
+        let c = Curve::linear(0.0, 15.0);
+        let k = c.with_keep(0x000f);
+        for v in [0u32, 7, 15, 16, 0x1234, 0xffff] {
+            assert_eq!(k.map_u8()(v as f32), c.map_u8()((v & 0xf) as f32), "{v}");
+            assert_eq!(k.map_u16()(v as f32), c.map_u16()((v & 0xf) as f32), "{v}");
+        }
+        assert_eq!(c.with_keep(u16::MAX), c);
+        assert_ne!(k, c, "the LUT key tells them apart");
+    }
 
     /// The map Linear used before curves existed, verbatim.
     fn old_u8(lo: f32, hi: f32, s: f32) -> u8 {

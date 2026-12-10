@@ -106,6 +106,8 @@ impl CimApp {
 
         // Histogram of this pane's current frame.
         self.ensure_pane_histogram(idx);
+        // The Bits section's: how many bits the frame has and which it uses.
+        let bits = self.pane_bits(idx);
 
         // Whether a group's Sync toggle was flipped this frame — if so, skip that
         // group's edit writeback so enabling sync makes the pane *adopt* the shared
@@ -134,6 +136,14 @@ impl CimApp {
                 ui.label(
                     egui::RichText::new(format!("{}  {}", idx + 1, self.pane_name(idx))).weak(),
                 );
+
+                // ---- Bits (integer media only, collapsed by default) ----------
+                if let Some((depth, used)) = bits {
+                    egui::CollapsingHeader::new(egui::RichText::new(t!("transform.bits")).strong())
+                        .id_salt("cim_transform_bits")
+                        .default_open(false)
+                        .show(ui, |ui| draw_bits(ui, depth, used, &mut tone.bits_off));
+                }
 
                 // ---- Visualization group (open by default) -------------------
                 // A CollapsingState (not CollapsingHeader) so the group's **Sync**
@@ -570,6 +580,70 @@ impl CimApp {
                 }
             }
         }
+    }
+}
+
+impl CimApp {
+    /// The Bits section's facts about pane `idx`'s shown frame: its bit depth
+    /// (8 or 16) and the bits any of its samples set, or `None` when it has no
+    /// bits to show (a float frame, a mask, nothing resident). The scan is
+    /// cached per frame (`Pane::bits_used`).
+    fn pane_bits(&mut self, idx: usize) -> Option<(u32, u16)> {
+        let frame = self.panes[idx].media.resident(self.frame_disp(idx))?;
+        if frame.is_mask() {
+            return None;
+        }
+        let depth = match frame.samples {
+            media::Samples::U8(_) => 8,
+            media::Samples::U16(_) => 16,
+            media::Samples::F32(_) => return None,
+        };
+        let used = match self.panes[idx].bits_used {
+            Some((uid, used)) if uid == frame.uid() => used,
+            _ => {
+                let used = crate::cpu::install(|| frame.bits_used());
+                self.panes[idx].bits_used = Some((frame.uid(), used));
+                used
+            }
+        };
+        Some((depth, used?))
+    }
+}
+
+/// The Bits section: one small toggle per bit of a `depth`-bit sample, from
+/// the top one down to bit 0 — 16 to a row when they fit, else 8. A bit no
+/// sample of the frame sets (`used`) shows off and can't be toggled: dropping
+/// it would change nothing. Writes the bits turned off into `bits_off`.
+fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
+    const BTN_W: f32 = 22.0;
+    let gap = ui.spacing().item_spacing.x;
+    let per_row = if depth as f32 * (BTN_W + gap) <= ui.available_width() {
+        depth
+    } else {
+        8
+    };
+    let font = egui::FontId::proportional(11.0);
+    for row in 0..depth.div_ceil(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for k in 0..per_row {
+                let bit = depth - 1 - (row * per_row + k);
+                let mask = 1u16 << bit;
+                let in_use = used & mask != 0;
+                let on = in_use && *bits_off & mask == 0;
+                let text = egui::RichText::new(bit.to_string()).font(font.clone());
+                let resp = ui
+                    .add_enabled(
+                        in_use,
+                        egui::Button::selectable(on, text).min_size(Vec2::new(BTN_W, 18.0)),
+                    )
+                    .on_hover_text(t!("transform.bit_hover", bit = bit))
+                    .on_disabled_hover_text(t!("transform.bit_unused", bit = bit));
+                if resp.clicked() {
+                    *bits_off ^= mask;
+                }
+            }
+        });
     }
 }
 

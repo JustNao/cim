@@ -144,6 +144,9 @@ transform.sync_visu_hover: Add this pane to the Visualization sync group (tone·
 transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation, flip)
 transform.lut: LUT
 transform.rc: RC
+transform.bits: Bits
+transform.bit_hover: "Bit %{bit}: click to show or drop it (a dropped bit reads as 0)"
+transform.bit_unused: "Bit %{bit}: no pixel of the image uses it"
 transform.invert: Invert
 transform.invert_hover: Swap black and white on the image shown, after the whole tone (LUT, palette, operators, details)
 transform.rc_hover: Enhancement / sharpening
@@ -788,6 +791,7 @@ cli.help: |
           --global-stats <B,B,...> Per-pane min/max over all frames in memory (1/0)
           --invert <B,B,...>       Per-pane invert after the whole tone (1/0)
           --curve <K,K,...>        Per-pane tone curve: auto | VALUE:LEVEL/VALUE:LEVEL/...
+          --bits-off <M,M,...>     Per-pane bits shown as 0, a hex mask each (0x000f)
           --detail <B,B,...>       Per-pane details-operator toggles (1/0)
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
                                    or from a named preset, 0=lut_alpha[Bright] or

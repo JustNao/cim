@@ -441,6 +441,27 @@ fn merge_counts(mut a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
 }
 
 impl FrameData {
+    /// Every bit set in at least one sample (an OR over the samples, alpha
+    /// included): the bits the frame uses. `None` for a float frame, which has
+    /// no bits to keep. A whole-frame scan, split across cores past
+    /// `PAR_MIN_SCAN_PX`; the Transformations' Bits section caches it per frame.
+    pub fn bits_used(&self) -> Option<u16> {
+        fn or<T: Copy + Into<u16> + Sync>(v: &[T]) -> u16 {
+            if v.len() >= PAR_MIN_SCAN_PX {
+                v.par_iter()
+                    .fold(|| 0u16, |a, &x| a | x.into())
+                    .reduce(|| 0, |a, b| a | b)
+            } else {
+                v.iter().fold(0u16, |a, &x| a | x.into())
+            }
+        }
+        match &self.samples {
+            Samples::U8(v) => Some(or(v)),
+            Samples::U16(v) => Some(or(v)),
+            Samples::F32(_) => None,
+        }
+    }
+
     /// The display-level histogram behind the Transformations histogram and the
     /// LUT editor (`crate::histo::LevelHist`): the samples of a single-channel
     /// frame, the Rec. 709 luminance of a colour one. An integer frame gets one

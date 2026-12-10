@@ -130,6 +130,8 @@ pub struct ViewState {
     /// Per-pane manual tone curves (`--curve`), in pane order: `None` for an
     /// automatic one.
     pub curves: Option<Vec<Option<Curve>>>,
+    /// Per-pane bits turned off (`--bits-off`, hex masks), in pane order.
+    pub bits_off: Option<Vec<u16>>,
     /// Per-pane Visualization-sync flags (`--tsync`), in pane order.
     pub tsync: Option<Vec<bool>>,
     /// Per-pane Geometry-sync flags (`--gsync`, rotation), in pane order.
@@ -339,6 +341,10 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--curve" => {
             view.curves = next(*i).and_then(parse_curves);
+            *i += 1;
+        }
+        "--bits-off" => {
+            view.bits_off = next(*i).and_then(parse_bit_masks);
             *i += 1;
         }
         f if f
@@ -730,6 +736,20 @@ pub fn curve_arg(curve: Option<&Curve>) -> String {
 
 /// Parse a comma-separated per-pane float list for `--rotate` (degrees). Any
 /// unparseable token makes the whole flag ignored.
+/// `--bits-off`'s per-pane masks: `0x00f0` (hex, the `0x` optional) each.
+fn parse_bit_masks(s: &str) -> Option<Vec<u16>> {
+    s.split(',')
+        .map(|t| {
+            let t = t.trim();
+            let t = t
+                .strip_prefix("0x")
+                .or_else(|| t.strip_prefix("0X"))
+                .unwrap_or(t);
+            u16::from_str_radix(t, 16).ok()
+        })
+        .collect()
+}
+
 fn parse_floats(s: &str) -> Option<Vec<f32>> {
     s.split(',').map(|t| t.trim().parse().ok()).collect()
 }
