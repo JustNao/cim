@@ -2232,6 +2232,44 @@ mod tests {
         assert_eq!((kept.a, kept.b), (line.a, line.b));
     }
 
+    /// The rail and its tab stay centred on the window when a sequence brings
+    /// the frame bar up.
+    #[test]
+    fn the_frame_bar_does_not_move_the_rail() {
+        let dir = testutil::fixture_dir("headless_rail_centre");
+        let pngs = testutil::write_png_run(&dir, 3, 64, 48);
+        let still = cli::Input::Single(pngs[0].clone());
+        let run = cli::Input::Sequence {
+            token: dir.display().to_string(),
+            files: pngs,
+        };
+        for (input, bar) in [(still, false), (run, true)] {
+            let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+            let mut app = CimApp::with_context(
+                &screen.ctx,
+                Config::default(),
+                Preload::start(vec![input]),
+                cli::ViewState::default(),
+            );
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app.show_chrome = true;
+            for (pinned, id) in [(false, "tool_rail_tab"), (true, "tool_rail")] {
+                app.config.rail_pinned = pinned;
+                for _ in 0..4 {
+                    screen.pass(&mut app, |_, _| {});
+                }
+                let mut rect = None;
+                screen.pass(&mut app, |_, ctx| {
+                    rect = ctx.memory(|m| m.area_rect(egui::Id::unique(id)));
+                });
+                let rect = rect.expect("shown");
+                assert!((rect.center().y - 450.0).abs() <= 1.0, "{id} {rect:?}");
+            }
+            assert_eq!(app.framebar_h > 0.0, bar);
+        }
+    }
+
     /// Hiding the UI puts an image-only window over the whole monitor
     /// (`overlay`), whose client area starts higher and is taller than this
     /// window's (no title bar, no taskbar). Pinned to the screen rect the image

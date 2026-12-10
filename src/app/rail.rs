@@ -253,15 +253,17 @@ fn group_gap(ui: &mut egui::Ui) {
 
 impl CimApp {
     /// Show or hide the rail for the pointer, and draw it, or its tab. Drawn
-    /// after the bars, whose heights place it between the pane headers and
+    /// after the bars, whose heights keep it between the pane headers and
     /// footers.
     pub(super) fn draw_rail(&mut self, ctx: &egui::Context) {
         let screen = ctx.content_rect();
         let top = screen.top() + self.toolbar_h + HEADER_H;
         let bottom = screen.bottom() - self.framebar_h - FOOTER_H;
         let height = self.rail.height;
-        let middle = (top + bottom) / 2.0;
-        let y = (middle - height / 2.0).max(top);
+        // Centred on the window, not between the bars: the frame bar coming or
+        // going must not move it. Only a window too low for that shifts it.
+        let middle = screen.center().y;
+        let y = (middle - height / 2.0).min(bottom - height).max(top);
 
         let rail_id = egui::Id::unique("tool_rail");
         let tab_id = egui::Id::unique("tool_rail_tab");

@@ -4040,8 +4040,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   leaves a tab on the edge; the pointer staying at the edge (`EDGE_W`, `DWELL`) slides it in
   (`SLIDE_SECS`) and it goes `LINGER` after the pointer left (`Rail::update`, pure,
   unit-tested). A held button never opens it, nor does an edge covered by a window. Its pin is
-  `Config::rail_pinned`. It floats over the images between the pane headers and footers, and
-  hides with the rest of the chrome.
+  `Config::rail_pinned`. It floats over the images, centred on the window's height whether or not
+  the frame bar is there (`headless::the_frame_bar_does_not_move_the_rail`), and hides with the rest of the chrome.
   Its first group is the **tool** (`Tool`: Pan, Zone, Line; per session) of a **left-drag** on
   an image. Zone and Line go through the right-drag gestures' own code (`region_input`,
   `line_input`), which read the pressed point from `tool_start` and then follow the button
