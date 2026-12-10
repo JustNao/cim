@@ -25,12 +25,13 @@ impl CimApp {
         header_bottom: f32,
     ) {
         let pane_id = self.panes[idx].id;
-        let (mut kind, mut source_id, mut source_b, computed, status) = {
+        let (mut kind, mut source_id, mut source_b, mut div, computed, status) = {
             let c = self.panes[idx].compute.as_ref().unwrap();
             (
                 c.kind,
                 c.source_id,
                 c.source_b,
+                c.div,
                 c.computed,
                 c.status.clone(),
             )
@@ -79,6 +80,7 @@ impl CimApp {
                         &mut kind,
                         &mut source_id,
                         &mut source_b,
+                        &mut div,
                     );
                     let ready = source_id.is_some()
                         && (!kind.is_binary() || source_b.is_some())
@@ -102,6 +104,7 @@ impl CimApp {
             c.kind = kind;
             c.source_id = source_id;
             c.source_b = source_b;
+            c.div = div;
             // Pressing Compute is what arms the pane's automatic refresh; from
             // here on it recomputes itself whenever its inputs change.
             c.armed |= recompute;
@@ -129,6 +132,7 @@ fn compute_config_rows(
     kind: &mut Reduce,
     source_id: &mut Option<u64>,
     source_b: &mut Option<u64>,
+    div: &mut media::Divisor,
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -201,7 +205,52 @@ fn compute_config_rows(
         ui.painter().galley(pos, galley, color);
         pick(ui, "B ", "csrcb", source_b);
     }
+    if *kind == Reduce::Divide {
+        changed |= divisor_row(ui, div);
+    }
     changed
+}
+
+/// A Divide pane's divisor: a constant (any non-zero number, float result)
+/// or a power of two (an integer frame shifted, keeping its type). True when
+/// it changed.
+fn divisor_row(ui: &mut egui::Ui, div: &mut media::Divisor) -> bool {
+    use media::Divisor;
+    let before = *div;
+    ui.horizontal(|ui| {
+        ui.label(t!("compute.divide_by"));
+        let pow = matches!(div, Divisor::Pow2(_));
+        if ui
+            .selectable_label(!pow, t!("compute.divide_constant"))
+            .clicked()
+            && pow
+        {
+            *div = Divisor::Constant(2.0);
+        }
+        if ui
+            .selectable_label(pow, t!("compute.divide_pow2"))
+            .on_hover_text(t!("compute.divide_pow2_hover"))
+            .clicked()
+            && !pow
+        {
+            *div = Divisor::Pow2(1);
+        }
+    });
+    ui.horizontal(|ui| match div {
+        Divisor::Constant(c) => {
+            ui.add(egui::DragValue::new(c).speed(0.1));
+            // Never zero: the result would be all infinities.
+            if *c == 0.0 || !c.is_finite() {
+                *c = 1.0;
+            }
+        }
+        Divisor::Pow2(n) => {
+            ui.label("2^");
+            ui.add(egui::DragValue::new(n).range(0..=Divisor::MAX_POW));
+            ui.weak(format!("= {}", 1u32 << *n));
+        }
+    });
+    *div != before
 }
 
 impl CimApp {

@@ -903,6 +903,8 @@ pub struct Display {
     /// takes the palette branch first regardless.
     pub palette: Option<crate::palette::Palette>,
     pub ops: Ops,
+    /// Invert the result (`255 - v`), after everything above.
+    pub invert: bool,
 }
 
 /// Which proprietary operators a render should run. The two travel together
@@ -1152,6 +1154,22 @@ impl PaneOps {
         lut: &mut crate::media::ToneLut,
         out: &mut S,
     ) -> TailTimes {
+        let times = self.render_display_tone(frame, tone, region, lut, out);
+        if tone.invert {
+            out.invert();
+        }
+        times
+    }
+
+    /// [`render_display`](Self::render_display) before the **Invert**.
+    fn render_display_tone<S: crate::media::RgbaSink>(
+        &mut self,
+        frame: &crate::media::FrameData,
+        tone: Display,
+        region: crate::media::Region,
+        lut: &mut crate::media::ToneLut,
+        out: &mut S,
+    ) -> TailTimes {
         use std::time::Instant;
         let Display { curve, ops, .. } = tone;
         // Colormap first: it is a display-only tone, so no operator runs under
@@ -1220,21 +1238,27 @@ impl PaneOps {
                     .iter()
                     .flat_map(|p| [p[0], p[1], p[2]].map(|c| c as u16 * 257)),
             );
+            if tone.invert {
+                out.iter_mut().for_each(|c| *c = u16::MAX - *c);
+            }
             return;
         }
         if !ops_active(frame, ops) {
             frame.render_rgb_u16_lut(curve, region, lut, out);
-            return;
+        } else {
+            let [w, h] = region.out;
+            let mut gray = std::mem::take(&mut self.gray);
+            frame.render_gray_u16_lut(curve, region, lut, &mut gray);
+            self.apply(&mut gray, w, h, ops);
+            out.resize(gray.len() * 3, 0);
+            out.par_chunks_exact_mut(3)
+                .zip(&gray[..])
+                .for_each(|(px, &g)| px.fill(g));
+            self.gray = gray;
         }
-        let [w, h] = region.out;
-        let mut gray = std::mem::take(&mut self.gray);
-        frame.render_gray_u16_lut(curve, region, lut, &mut gray);
-        self.apply(&mut gray, w, h, ops);
-        out.resize(gray.len() * 3, 0);
-        out.par_chunks_exact_mut(3)
-            .zip(&gray[..])
-            .for_each(|(px, &g)| px.fill(g));
-        self.gray = gray;
+        if tone.invert {
+            out.par_iter_mut().for_each(|c| *c = u16::MAX - *c);
+        }
     }
 
     /// The instance of `op` built for `(w, h)` and `params` — by the

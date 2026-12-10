@@ -594,6 +594,14 @@ pub struct ToneOptions {
     /// beside the tone (`op_params`): `None` per operator = the library's own
     /// default preset. Only read by LUT_ALPHA / Boost.
     pub op_params: crate::op_params::OpParamSel,
+    /// **Invert** the displayed image — every channel `255 - v` — after the
+    /// whole tone (curve, palette, operators, Details), so black and white
+    /// swap on exactly what was shown.
+    pub invert: bool,
+    /// The bits of an integer sample turned **off** (Transformations > Bits):
+    /// each sample is shown as `v & !bits_off`, and an automatic tone then maps
+    /// the kept bits' range (`tone::Stretch::Bits`). `0` = every bit shown.
+    pub bits_off: u16,
 }
 
 /// Grid columns before wrapping, by default — also what the view command
@@ -607,6 +615,10 @@ pub struct Config {
     /// `--help` is localised too) and whenever the Settings picker changes it.
     #[serde(default = "default_language")]
     pub language: String,
+    /// The backdrop behind every pane's image (the letterbox around a fitted
+    /// image and the area a panned image has moved off), as sRGB `[r, g, b]`.
+    #[serde(default = "default_background")]
+    pub background: [u8; 3],
     pub max_columns: usize,
     /// How many of a file's parent folders to prefix to its name in the pane
     /// header (`0` = the file name alone). Tells apart same-named files from
@@ -748,6 +760,13 @@ fn default_language() -> String {
     DEFAULT_LANGUAGE.to_owned()
 }
 
+/// The panes' default backdrop: a dark gray.
+pub const DEFAULT_BACKGROUND: [u8; 3] = [24, 24, 24];
+
+fn default_background() -> [u8; 3] {
+    DEFAULT_BACKGROUND
+}
+
 fn default_ui_scale() -> f32 {
     1.0
 }
@@ -785,6 +804,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: default_language(),
+            background: DEFAULT_BACKGROUND,
             max_columns: DEFAULT_MAX_COLUMNS,
             header_parents: 0,
             ui_scale: default_ui_scale(),

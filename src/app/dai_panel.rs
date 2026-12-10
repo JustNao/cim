@@ -13,7 +13,7 @@
 //! current frame: the table scrolls to it, and a zoomed graph stays centred on
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
-use super::plot_zoom::{clamp_to, paint_band, whole_button, MIN_SELECT_PX};
+use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
 use crate::dai::{ColType, Dai};
@@ -48,9 +48,12 @@ pub(super) struct DaiPanel {
     select_from: Option<f64>,
     /// The pane the range above belongs to; another pane resets it.
     pane: Option<u64>,
+    /// Lanes whose y axis the wheel zoomed (over its labels), by column name,
+    /// with the value range shown; the others fit what is in view.
+    y_zoom: Vec<(String, (f64, f64))>,
     /// Each graphed column as numbers per frame (NaN where it has none), keyed
     /// by what it was built from — one is rebuilt only when its key changes.
-    series: Vec<(SeriesKey, Vec<f64>)>,
+    series: Vec<(SeriesKey, Series)>,
     /// Scroll the table to this row on its next draw.
     scroll_to: Option<usize>,
     /// The column list folded away by the divider's button: the graph or
@@ -88,6 +91,48 @@ const DIVIDER_BUTTON_H: f32 = 40.0;
 /// name, and the media palette stays meaning "this pane".
 const LINE: Color32 = Color32::from_rgb(90, 160, 240);
 const PLAYHEAD: Color32 = PLAYHEAD_COL;
+
+/// One graphed column: a number per frame (NaN where it has none) and, for a
+/// text column, the categories those numbers index.
+struct Series {
+    values: Vec<f64>,
+    /// `Some` for a text column: its categories in axis order (see
+    /// [`categories`]), `values` holding each frame's index into them. Empty
+    /// when it has more than [`MAX_CATEGORIES`], which aren't graphed.
+    cats: Option<Vec<String>>,
+}
+
+/// The most distinct values a text column may hold to be graphed as
+/// categories; past it the lane says it is in the table only.
+const MAX_CATEGORIES: usize = 40;
+
+/// Values that mean "nothing" in a categorical column — compared without
+/// surrounding quotes and case — which sit at the bottom of its axis, under
+/// the rest in alphabetical order.
+const NULL_CATEGORIES: [&str; 6] = ["NONE", "0", "FAUX", "FALSE", "AUCUNE", "NON"];
+
+/// Whether `s` is one of [`NULL_CATEGORIES`], quoted (`'NONE'`) or not.
+fn is_null_category(s: &str) -> bool {
+    let t = s.trim();
+    let t = ['\'', '"']
+        .iter()
+        .find_map(|&q| t.strip_prefix(q).and_then(|t| t.strip_suffix(q)))
+        .unwrap_or(t);
+    NULL_CATEGORIES.iter().any(|n| t.eq_ignore_ascii_case(n))
+}
+
+/// A text column's categories in axis order: the distinct values sorted
+/// alphabetically (case aside), the "nothing" ones ([`is_null_category`])
+/// first, at 0.
+fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut cats: Vec<String> = values
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    cats.sort_by_key(|c| (!is_null_category(c), c.to_lowercase(), c.clone()));
+    cats
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SeriesKey {
@@ -135,6 +180,7 @@ impl CimApp {
                 if self.dai_panel.pane != Some(self.panes[i].id) {
                     self.dai_panel.pane = Some(self.panes[i].id);
                     self.dai_panel.x_range = None;
+                    self.dai_panel.y_zoom.clear();
                     self.dai_panel.select_from = None;
                 }
                 ui.horizontal_top(|ui| {
@@ -230,11 +276,12 @@ impl CimApp {
             ui.weak(t!("dai.no_column"));
             return;
         };
-        // The graph has a lane per numeric column, in the selection's order.
+        // The graph has a lane per numeric or text (categorical) column, in
+        // the selection's order.
         let lanes: Vec<usize> = sel
             .iter()
             .copied()
-            .filter(|&k| dai.columns[k].ty.numeric())
+            .filter(|&k| dai.columns[k].ty.numeric() || dai.columns[k].ty == ColType::Text)
             .collect();
         let span = dai.span(&self.panes[i].media).max(1);
         let numeric = !lanes.is_empty();
@@ -270,8 +317,15 @@ impl CimApp {
                 self.dai_panel.followed = None;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if whole_button(ui, self.dai_panel.x_range.is_some()) {
+                let zoomed = self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty();
+                if ui
+                    .add_enabled(zoomed, egui::Button::new(t!("dai.reset")))
+                    .on_hover_text(t!("dai.reset_hover"))
+                    .on_disabled_hover_text(t!("plot.zoom_hint"))
+                    .clicked()
+                {
                     self.dai_panel.x_range = None;
+                    self.dai_panel.y_zoom.clear();
                 }
             });
         });
@@ -301,14 +355,45 @@ impl CimApp {
             for key in &keys {
                 if self.dai_panel.series.iter().all(|(k, _)| k != key) {
                     let media = &self.panes[i].media;
-                    let values = (0..span)
-                        .map(|f| {
-                            dai.value(media, f, key.column)
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(f64::NAN)
-                        })
-                        .collect();
-                    self.dai_panel.series.push((*key, values));
+                    let series = if dai.columns[key.column].ty == ColType::Text {
+                        // Each frame's text, its category's index the value.
+                        let texts: Vec<Option<String>> = (0..span)
+                            .map(|f| {
+                                dai.value(media, f, key.column)
+                                    .filter(|v| !matches!(v, crate::dai::Value::Empty))
+                                    .map(|v| v.display())
+                            })
+                            .collect();
+                        let cats = categories(texts.iter().flatten().map(String::as_str));
+                        if cats.len() > MAX_CATEGORIES {
+                            Series {
+                                values: vec![f64::NAN; span],
+                                cats: Some(Vec::new()),
+                            }
+                        } else {
+                            let values = texts
+                                .iter()
+                                .map(|t| match t {
+                                    Some(t) => cats.iter().position(|c| c == t).unwrap() as f64,
+                                    None => f64::NAN,
+                                })
+                                .collect();
+                            Series {
+                                values,
+                                cats: Some(cats),
+                            }
+                        }
+                    } else {
+                        let values = (0..span)
+                            .map(|f| {
+                                dai.value(media, f, key.column)
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(f64::NAN)
+                            })
+                            .collect();
+                        Series { values, cats: None }
+                    };
+                    self.dai_panel.series.push((*key, series));
                 }
             }
             if lanes.len() < sel.len() {
@@ -394,11 +479,17 @@ impl CimApp {
         let now = ui.input(|i| i.time);
         let raw_hover = resp.hover_pos();
         let hover = raw_hover.filter(|p| (left..=right).contains(&p.x));
+        let wheel = ui.input(|i| {
+            let s = raw_scroll(i);
+            s.y + s.x
+        });
+        // The wheel over a lane's y labels zooms that lane's y axis only
+        // (below); over the plots and the frame axis, the frames.
+        let y_wheel = raw_hover
+            .filter(|p| p.x < left && wheel != 0.0 && self.dai_panel.lane_drag.is_none())
+            .map(|p| (slot_at(p.y), p.y));
         if let Some(p) = hover {
-            let d = ui.input(|i| {
-                let s = raw_scroll(i);
-                s.y + s.x
-            });
+            let d = wheel;
             if d != 0.0 {
                 // Following, the zoom is about the playhead it stays centred on.
                 let anchor = if self.dai_panel.follow {
@@ -528,6 +619,45 @@ impl CimApp {
         // ---- Frames in view, the shared x axis ----
         let first = lo.ceil().max(0.0) as usize;
         let last = (hi.floor().max(0.0) as usize).min(span - 1);
+
+        // ---- Each lane's y range: the one its axis was zoomed to, else a
+        // text column's every category, else the values in view ----
+        let mut ranges: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let name = names.get(k).copied().unwrap_or("");
+                if let Some((_, r)) = self.dai_panel.y_zoom.iter().find(|(c, _)| c == name) {
+                    return *r;
+                }
+                match self
+                    .dai_panel
+                    .series
+                    .iter()
+                    .find(|(s, _)| Some(s) == keys.get(k))
+                {
+                    Some((_, s)) => match &s.cats {
+                        Some(c) => (-0.5, c.len().max(1) as f64 - 0.5),
+                        None => y_range(&s.values[first.min(last)..=last]),
+                    },
+                    None => (0.0, 1.0),
+                }
+            })
+            .collect();
+        if let Some((k, y)) = y_wheel {
+            let plot = plot_in(slot_rect(k));
+            let (a, b) = ranges[k];
+            let anchor = a + ((plot.bottom() - y) / plot.height()).clamp(0.0, 1.0) as f64 * (b - a);
+            let f = (-wheel as f64 * 0.0025).exp();
+            let r = (anchor - (anchor - a) * f, anchor + (b - anchor) * f);
+            if r.1 - r.0 > 1e-9 * (1.0 + r.0.abs().max(r.1.abs()))
+                && r.0.is_finite()
+                && r.1.is_finite()
+            {
+                ranges[k] = r;
+                let name = names[k].to_owned();
+                self.dai_panel.y_zoom.retain(|(c, _)| *c != name);
+                self.dai_panel.y_zoom.push((name, r));
+            }
+        }
         let sx = |x: f64| left + ((x - lo) * px_per(lo, hi)) as f32;
         let grid = Color32::from_gray(40);
         let axis = Color32::from_gray(150);
@@ -587,14 +717,47 @@ impl CimApp {
                     (1.0, grid),
                 );
             }
-            let Some((_, values)) = self.dai_panel.series.iter().find(|(s, _)| *s == keys[k])
+            let Some((_, series)) = self.dai_panel.series.iter().find(|(s, _)| *s == keys[k])
             else {
                 return;
             };
-            let (ymin, ymax) = y_range(&values[first.min(last)..=last]);
+            let values = &series.values;
+            let cats = series.cats.as_deref();
+            if cats.is_some_and(<[String]>::is_empty) {
+                painter.text(
+                    plot.center(),
+                    Align2::CENTER_CENTER,
+                    t!("dai.too_many_categories", n = MAX_CATEGORIES),
+                    font.clone(),
+                    axis,
+                );
+            }
+            // A text column's axis holds every category, whatever is in view.
+            let (ymin, ymax) = ranges[k];
             let sy = |y: f64| plot.bottom() - ((y - ymin) / (ymax - ymin)) as f32 * plot.height();
-            let yticks = nice_ticks(ymin, ymax, ((plot.height() / 28.0) as usize).clamp(2, 6));
-            for &v in &yticks.values {
+            let ticks: Vec<(f64, String)> = match cats {
+                Some(c) => {
+                    // Every category when they fit, else every `step`-th.
+                    let fit = (plot.height() / 12.0).max(1.0) as usize;
+                    let step = c.len().div_ceil(fit).max(1);
+                    let room = left - rect.left() - 24.0;
+                    c.iter()
+                        .enumerate()
+                        .step_by(step)
+                        .map(|(i, name)| (i as f64, elide(&painter, name, &font, room)))
+                        .collect()
+                }
+                None => {
+                    let yticks =
+                        nice_ticks(ymin, ymax, ((plot.height() / 28.0) as usize).clamp(2, 6));
+                    yticks
+                        .values
+                        .iter()
+                        .map(|&v| (v, fmt_tick(v, yticks.step)))
+                        .collect()
+                }
+            };
+            for (v, label) in ticks {
                 let y = sy(v);
                 if y < plot.top() - 0.5 || y > plot.bottom() + 0.5 {
                     continue;
@@ -606,7 +769,7 @@ impl CimApp {
                 painter.text(
                     Pos2::new(plot.left() - 4.0, y),
                     Align2::RIGHT_CENTER,
-                    fmt_tick(v, yticks.step),
+                    label,
                     font.clone(),
                     axis,
                 );
@@ -637,10 +800,10 @@ impl CimApp {
             );
             let text = format!(
                 "#{read_f}  {}",
-                if v.is_finite() {
-                    crate::dai::fmt_float(v)
-                } else {
-                    "—".into()
+                match cats {
+                    Some(c) if v.is_finite() => c[v as usize].clone(),
+                    _ if v.is_finite() => crate::dai::fmt_float(v),
+                    _ => "—".into(),
                 }
             );
             painter.text(
@@ -1015,6 +1178,28 @@ fn divider(ui: &mut egui::Ui, h: f32, hidden: bool) -> bool {
 
 /// A lane's y range: its finite values padded by 5 %, a flat series opened
 /// to ±0.5, and 0..1 when it has none.
+/// `text` cut to `width` points in `font`, ending in `…` when it was cut.
+fn elide(painter: &egui::Painter, text: &str, font: &FontId, width: f32) -> String {
+    let w = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
+    if w(text) <= width {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let s: String = chars.iter().chain(['…'].iter()).collect();
+        if w(&s) <= width {
+            return s;
+        }
+    }
+    "…".into()
+}
+
 fn y_range(values: &[f64]) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for &v in values {
@@ -1272,6 +1457,22 @@ mod tests {
                     assert_eq!(cols[preview_slot(k, from, to)], *name, "{from}->{to}");
                 }
             }
+        }
+    }
+
+    /// A text column's categories: alphabetical, case aside, with the values
+    /// meaning "nothing" (quoted or not) first, at 0.
+    #[test]
+    fn categories_sort_with_the_nothing_ones_first() {
+        let cats = categories(["b", "A", "'NONE'", "c", "b", "a"].into_iter());
+        assert_eq!(cats, ["'NONE'", "A", "a", "b", "c"]);
+        let cats = categories(["OUI", "NON"].into_iter());
+        assert_eq!(cats, ["NON", "OUI"]);
+        for n in ["'NONE'", "0", "'0'", "Faux", "FALSE", "\"AUCUNE\"", "non"] {
+            assert!(is_null_category(n), "{n}");
+        }
+        for n in ["NONEX", "'NONE", "00", "yes"] {
+            assert!(!is_null_category(n), "{n}");
         }
     }
 

@@ -44,12 +44,22 @@
 - Once edited, the clip row shows **Manual**; its **Reset** returns to the
   automatic curve.
 
-## Graphs (DAI, Measure, Line profile, Zone statistics)
+## Graphs (Measure, Line profile, Zone statistics)
 
 - **Wheel** — zoom the x axis about the cursor. **Drag** — pan.
 - **Right-drag** (or **Shift + drag**) — zoom to the part selected.
 - **Whole axis** (top right of the graph) — show everything again.
-- **Click** the DAI or Measure graph — jump to that frame.
+- **Click** the Measure graph — jump to that frame.
+
+## DAI graph
+
+- **Wheel** over the curves or the frame axis — zoom the frames about the cursor.
+- **Wheel** over a curve's value labels (left) — zoom that curve's values only.
+- **Drag** — pan the frames. **Right-drag** or **Shift + drag** — zoom to a part.
+- **Click** — jump to that frame. **Drag the ⠿ grip** — reorder the curves.
+- **Reset graph** (top right) — every frame and every curve's values again.
+- A text column is drawn as categories: its values in alphabetical order up
+  the axis, the "nothing" ones (`NONE`, `0`, `FALSE`, `NON`…) at the bottom.
 
 ## Media manager
 

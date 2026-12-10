@@ -109,6 +109,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
             b,
             surface,
             fft,
+            div,
         } => {
             return Ok(OpenItem::Compute {
                 kind,
@@ -116,6 +117,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
                 b,
                 surface,
                 fft,
+                div,
             })
         }
     };
@@ -303,6 +305,13 @@ impl CimApp {
             let p = &mut self.panes[*i];
             p.visual.tone.op_params.set(op, Some(sel));
             p.sync_tone = false;
+        }
+        // Per-pane bits turned off, a Visualization setting like --curve.
+        if let Some(masks) = &vs.bits_off {
+            for (p, &m) in self.panes.iter_mut().zip(masks) {
+                p.visual.tone.bits_off = m;
+                p.sync_tone = false;
+            }
         }
         // Per-pane rotation. Rotation rides the *Geometry* sync, so unsync the
         // panes it sets (otherwise a synced pane would ignore its own angle and
@@ -577,6 +586,13 @@ impl CimApp {
                 parts.push(format!("--curve {}", curves.join(",")));
                 per_pane_transform = true;
             }
+            if (0..n).any(|i| self.visual(i).tone.bits_off != 0) {
+                let masks: Vec<String> = (0..n)
+                    .map(|i| format!("0x{:04x}", self.visual(i).tone.bits_off))
+                    .collect();
+                parts.push(format!("--bits-off {}", masks.join(",")));
+                per_pane_transform = true;
+            }
             // Operator construction parameters: the values of each operator the
             // pane runs (its operator tone, Details) that differ from the
             // library default, per pane.
@@ -785,6 +801,7 @@ impl CimApp {
                     b,
                     surface,
                     fft,
+                    div,
                 } => {
                     let i = self.add_configured_compute_pane(kind);
                     if let Some(c) = self.panes[i].compute.as_mut() {
@@ -792,6 +809,7 @@ impl CimApp {
                             c.surface.opts = opts;
                         }
                         c.fft = fft;
+                        c.div = div;
                     }
                     computes.push((i, a, b));
                 }
@@ -874,6 +892,7 @@ impl CimApp {
             stats: None,
             zone_hist: None,
             hist: None,
+            bits_used: None,
             hist_log: None,
             compute: None,
             render_gen: 0,
@@ -1209,6 +1228,14 @@ const PANE_FLAGS: &[PaneFlag] = &[
         tone: true,
         get: |a, i| a.visual(i).tone.global,
         set: |p, v| p.visual.tone.global = v,
+        default: false,
+    },
+    // Invert the displayed image, after the whole tone.
+    PaneFlag {
+        name: "invert",
+        tone: true,
+        get: |a, i| a.visual(i).tone.invert,
+        set: |p, v| p.visual.tone.invert = v,
         default: false,
     },
     PaneFlag {

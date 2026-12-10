@@ -63,7 +63,7 @@ pub(super) enum ComputeJob {
     },
     Frame {
         kind: Reduce,
-        fft: crate::fft::FftView,
+        opts: media::GenOpts,
         a: Arc<media::FrameData>,
         b: Option<Arc<media::FrameData>>,
     },
@@ -94,8 +94,8 @@ pub(super) fn run_compute(job: ComputeJob) -> ComputeDone {
             name,
             status,
         },
-        ComputeJob::Frame { kind, fft, a, b } => {
-            ComputeDone::Frame(media::generate_frame(kind, fft, &a, b.as_deref()))
+        ComputeJob::Frame { kind, opts, a, b } => {
+            ComputeDone::Frame(media::generate_frame(kind, opts, &a, b.as_deref()))
         }
         ComputeJob::Surface(j) => ComputeDone::Surface(super::surface::build_surface(j)),
     })
@@ -128,7 +128,7 @@ impl CimApp {
             .filter(|(_, p)| p.id != me && !self.depends_on(p.id, me))
             .filter(|(_, p)| !p.compute.as_ref().is_some_and(|c| c.kind.is_surface()))
             .filter(|(_, p)| match kind {
-                Reduce::Surface | Reduce::Fft => !p.media.is_mask(),
+                Reduce::Surface | Reduce::Fft | Reduce::Divide => !p.media.is_mask(),
                 k if k.is_binary() => true,
                 _ => p.media.frame_count() > 1,
             })
@@ -196,6 +196,9 @@ impl CimApp {
         if c.kind == Reduce::Fft && c.fft != crate::fft::FftView::default() {
             return Some(format!("compute:fft:{srcs}:{}", c.fft.token()));
         }
+        if c.kind == Reduce::Divide {
+            return Some(format!("compute:div:{srcs}:{}", c.div.token()));
+        }
         Some(format!("compute:{}:{}", c.kind.token(), srcs))
     }
 
@@ -207,6 +210,21 @@ impl CimApp {
             .get(idx)
             .and_then(|p| p.compute.as_ref())
             .is_some_and(|c| !c.computed)
+    }
+
+    /// Send Compute pane `idx` back to its form (the header's **Modify**), its
+    /// mode and sources as they were, to change them: nothing refreshes it
+    /// until **Compute** is pressed again, and a job on its way is dropped so it
+    /// can't land a result over the form.
+    pub(super) fn modify_compute(&mut self, idx: usize) {
+        let id = self.panes[idx].id;
+        self.work.compute.cancel_where(|&(p, _)| p == id);
+        if let Some(c) = self.panes[idx].compute.as_mut() {
+            c.computed = false;
+            c.armed = false;
+            c.filling = false;
+            c.status.clear();
+        }
     }
 
     /// Add a new, *unconfigured* Compute pane (from the toolbar "Compute"
@@ -239,6 +257,7 @@ impl CimApp {
             status: String::new(),
             surface: Box::default(),
             fft: Default::default(),
+            div: Default::default(),
         });
         self.set_compute_tone_defaults(i);
         self.current = i;
@@ -270,6 +289,7 @@ impl CimApp {
             status: String::new(),
             surface: Box::default(),
             fft: Default::default(),
+            div: Default::default(),
         });
         self.set_compute_tone_defaults(i);
         i
@@ -332,7 +352,7 @@ impl CimApp {
     fn compute_binary(
         &self,
         kind: Reduce,
-        fft: crate::fft::FftView,
+        opts: media::GenOpts,
         a_id: Option<u64>,
         b_id: Option<u64>,
     ) -> Result<(media::Media, String), String> {
@@ -355,7 +375,9 @@ impl CimApp {
         } else {
             // An FFT names its view: "FFT Phase · a.tif".
             let label = match kind {
-                Reduce::Fft => format!("{} {}", kind.label(), fft.label()),
+                Reduce::Fft => format!("{} {}", kind.label(), opts.fft.label()),
+                // "Divide 2^3 · a.tif".
+                Reduce::Divide => format!("{} {}", kind.label(), opts.div.label()),
                 _ => kind.label(),
             };
             (format!("{} · {}", label, self.panes[ia].media.name()), None)
@@ -424,7 +446,7 @@ impl CimApp {
                     self.discover_binary_input(j, k, depth + 1);
                 }
             }
-            None => self.probe_ahead(j, FRONTIER_PROBES),
+            None => self.walk_ahead(j, k + 1),
         }
     }
 
@@ -477,13 +499,13 @@ impl CimApp {
             self.set_compute_status(i, t!("compute.err_shape_mismatch").into_owned());
             return false;
         }
-        let fft = self.panes[i]
+        let opts = self.panes[i]
             .compute
             .as_ref()
-            .map_or_else(Default::default, |c| c.fft);
+            .map_or_else(Default::default, |c| c.gen_opts());
         let job = ComputeJob::Frame {
             kind,
-            fft,
+            opts,
             a: x,
             b: y,
         };
@@ -713,7 +735,7 @@ impl CimApp {
         if !c.kind.is_binary() {
             c.source_b = None;
         }
-        let (kind, fft, a, b) = (c.kind, c.fft, c.source_id, c.source_b);
+        let (kind, opts, a, b) = (c.kind, c.gen_opts(), c.source_id, c.source_b);
         if kind.is_surface() {
             self.recompute_surface(idx);
             let sig = self.compute_sig(idx);
@@ -733,7 +755,7 @@ impl CimApp {
             self.work
                 .compute
                 .cancel_where(|&(p, k)| p == id && matches!(k, JobKey::Frame(_)));
-            match self.compute_binary(kind, fft, a, b) {
+            match self.compute_binary(kind, opts, a, b) {
                 Ok((m, status)) => self.install_result(idx, m, status, true),
                 Err(msg) => self.set_compute_status(idx, msg),
             }
@@ -842,6 +864,10 @@ impl CimApp {
         if c.kind == Reduce::Fft {
             // A new view is a new sequence (`recompute_pane` rebuilds it).
             c.fft.hash(&mut h);
+        }
+        if c.kind == Reduce::Divide {
+            // Likewise a new divisor.
+            c.div.hash(&mut h);
         }
         for id in [c.source_id, c.source_b] {
             id.hash(&mut h);

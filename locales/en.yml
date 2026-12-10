@@ -74,6 +74,8 @@ canvas.all_hidden: All media hidden — enable some in Media
 
 # ---- pane header / footer --------------------------------------------------
 pane.reload: Reload
+pane.modify: Modify
+pane.modify_hover: Back to this Compute pane's form, to change its mode or sources
 pane.reload_hover: Reload this media from disk
 pane.auto_reload: Auto-reload
 pane.auto_reload_on_hover: "Auto-reload on: reloads when the file changes on disk. Click to stop."
@@ -142,6 +144,11 @@ transform.sync_visu_hover: Add this pane to the Visualization sync group (tone·
 transform.sync_geom_hover: Add this pane to the Geometry sync group (rotation, flip)
 transform.lut: LUT
 transform.rc: RC
+transform.bits: Bits
+transform.bit_hover: "Bit %{bit}: click to show or drop it (a dropped bit reads as 0)"
+transform.bit_unused: "Bit %{bit}: no pixel of the image uses it"
+transform.invert: Invert
+transform.invert_hover: Swap black and white on the image shown, after the whole tone (LUT, palette, operators, details)
 transform.rc_hover: Enhancement / sharpening
 settings.gpu_mismatch: |-
   The %{op} GPU library's parameters differ from the CPU library's, so it is not used.
@@ -210,9 +217,12 @@ dai.search_hint: Search columns…
 dai.columns: "%{shown} / %{total} columns"
 dai.no_column: Pick a column on the left.
 dai.graph: Graph
-dai.graph_needs_numbers: A text column has no graph
+dai.graph_needs_numbers: A column without values has no graph
 dai.table: Table
-dai.text_in_table: Text columns are in the table only
+dai.reset: Reset graph
+dai.reset_hover: Every frame on the x axis and each lane fitted to its values again (the wheel zooms the frames over the graph, one lane's values over its labels)
+dai.text_in_table: Columns without values are in the table only
+dai.too_many_categories: "More than %{n} different texts: in the table only"
 dai.list_hide: Hide the column list
 dai.list_show: Show the column list
 dai.jump_hover: Go to this frame
@@ -348,6 +358,11 @@ compute.reduce_median: Median
 compute.reduce_std: Std
 compute.reduce_add: Add
 compute.reduce_sub: Subtract
+compute.reduce_div: Divide
+compute.divide_by: By
+compute.divide_constant: Constant
+compute.divide_pow2: Power of 2
+compute.divide_pow2_hover: An integer image is shifted right and keeps its type (the quotient rounded down); a float one is divided
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
 compute.fft_mag: Magnitude
@@ -516,6 +531,8 @@ settings.header_parents_hover: >-
   How many parent folders to show before the file name in each media's title
   (0 = the file name alone), to tell apart same-named files from different
   folders.
+settings.background: Background
+settings.background_reset: Reset
 settings.ui_scale: UI scale
 settings.frame_cache: Frame cache
 settings.frame_cache_hover: >-
@@ -776,7 +793,9 @@ cli.help: |
           --clip <C,C,...>         Per-pane Linear clip: off | PERCENT (each tail)
           --share-clip <B,B,...>   Per-pane share Control media's bounds (1/0)
           --global-stats <B,B,...> Per-pane min/max over all frames in memory (1/0)
+          --invert <B,B,...>       Per-pane invert after the whole tone (1/0)
           --curve <K,K,...>        Per-pane tone curve: auto | VALUE:LEVEL/VALUE:LEVEL/...
+          --bits-off <M,M,...>     Per-pane bits shown as 0, a hex mask each (0x000f)
           --detail <B,B,...>       Per-pane details-operator toggles (1/0)
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
                                    or from a named preset, 0=lut_alpha[Bright] or

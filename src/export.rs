@@ -128,8 +128,8 @@ pub enum ExportSource {
     /// the view exactly.
     Computed {
         kind: crate::media::Reduce,
-        /// What an FFT shows (`Magnitude` for the other ops).
-        fft: crate::fft::FftView,
+        /// What an FFT shows, what a Divide divides by.
+        opts: crate::media::GenOpts,
         a: Box<SourceInput>,
         b: Option<Box<SourceInput>>,
     },
@@ -207,6 +207,10 @@ pub struct ExportPane {
     /// The operator tones' construction parameters (the pane's
     /// `ToneOptions::op_params`), so the export builds the same instances.
     pub op_params: crate::op_params::OpParamSel,
+    /// The pane's **Invert** (`ToneOptions::invert`), after the whole tone.
+    pub invert: bool,
+    /// The bits of an integer sample the pane shows (`!ToneOptions::bits_off`).
+    pub keep: u16,
     /// How the pane's tone stretches each frame (`tone::stretch`): its clip
     /// percentile, its min/max, or the full range (LUT_ALPHA — it does its own
     /// contrast). Snapshotted from the pane's tone.
@@ -341,13 +345,13 @@ fn decode_source(
         }
         // `idx` is the timeline position here (a Compute pane is set up to pass
         // `t` straight through); each input maps it to its own frame.
-        ExportSource::Computed { kind, fft, a, b } => {
+        ExportSource::Computed { kind, opts, a, b } => {
             let fa = a.frame_at(idx)?;
             let fb = match b {
                 Some(b) => Some(b.frame_at(idx)?),
                 None => None,
             };
-            crate::media::generate_frame(*kind, *fft, &fa, fb.as_deref()).map(Arc::new)
+            crate::media::generate_frame(*kind, *opts, &fa, fb.as_deref()).map(Arc::new)
         }
         // `idx` is the timeline position, as for `Computed`.
         ExportSource::Surface { input, draw } => {
@@ -414,6 +418,8 @@ impl ExportPane {
             contrast,
             details,
             op_params: Default::default(),
+            invert: false,
+            keep: u16::MAX,
             clip,
             window: None,
             region: None,
@@ -574,6 +580,12 @@ impl ExportPane {
                 Curve::linear(lo, hi)
             }
         };
+        // The pane's Bits, as `CimApp::render_curve` keeps them.
+        let curve = if frame.is_float() {
+            curve
+        } else {
+            curve.with_keep(self.keep)
+        };
         // Export always renders at full resolution — the adaptive display's
         // decimated regions never apply here.
         let whole = crate::media::Region::whole(sub.size, 1);
@@ -588,6 +600,7 @@ impl ExportPane {
                 .palette
                 .filter(|_| crate::tone::uses_colormap(self.contrast, sub)),
             ops,
+            invert: self.invert,
         };
         if self.wide {
             let mut rgb = self.cur_wide.take().unwrap_or_default();
@@ -2454,7 +2467,7 @@ mod tests {
 
         let make_source = || ExportSource::Computed {
             kind: crate::media::Reduce::Sub,
-            fft: Default::default(),
+            opts: Default::default(),
             a: Box::new(SourceInput::new(
                 ExportSource::Seq {
                     path: seq.clone(),

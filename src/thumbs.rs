@@ -65,6 +65,10 @@ pub struct ThumbJob {
     /// type carries the operator flags, and a preview never runs the operators.
     /// Not having them here is what stops one being set by accident.
     pub palette: Option<crate::palette::Palette>,
+    /// The pane's **Invert**, after the tone.
+    pub invert: bool,
+    /// The bits of an integer sample the pane shows (`u16::MAX` = all).
+    pub keep: u16,
     /// Nearest decimation bringing the frame under `THUMB_PX` (see [`step_for`]).
     pub step: usize,
 }
@@ -151,11 +155,19 @@ fn render(job: &ThumbJob, lut: &mut ToneLut) -> egui::ColorImage {
                 crate::curve::Curve::linear(lo, hi)
             }
         };
+        let curve = if job.data.is_float() {
+            curve
+        } else {
+            curve.with_keep(job.keep)
+        };
         let region = Region::whole(job.data.size, job.step);
         let mut pixels: Vec<egui::Color32> = Vec::new();
         match job.palette {
             Some(pal) => job.data.render_cmap(curve, region, pal, lut, &mut pixels),
             None => job.data.render_lut(curve, region, lut, &mut pixels),
+        }
+        if job.invert {
+            crate::media::RgbaSink::invert(&mut pixels);
         }
         egui::ColorImage::new(region.out, pixels)
     })
@@ -235,6 +247,8 @@ mod tests {
                 region: None,
             },
             palette: None,
+            invert: false,
+            keep: u16::MAX,
             step,
         };
         let got = render(&job, &mut ToneLut::default());

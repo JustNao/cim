@@ -1495,12 +1495,42 @@ impl CimApp {
                         });
                 });
                 ui.horizontal(|ui| {
+                    ui.label(t!("settings.background"));
+                    let mut c = self.pane_bg();
+                    if ui.color_edit_button_srgba(&mut c).changed() {
+                        self.config.background = [c.r(), c.g(), c.b()];
+                    }
+                    if ui
+                        .add_enabled(
+                            self.config.background != crate::settings::DEFAULT_BACKGROUND,
+                            egui::Button::new(t!("settings.background_reset")),
+                        )
+                        .clicked()
+                    {
+                        self.config.background = crate::settings::DEFAULT_BACKGROUND;
+                    }
+                });
+                ui.horizontal(|ui| {
                     ui.label(t!("settings.ui_scale"));
-                    ui.add(
-                        egui::Slider::new(&mut self.config.ui_scale, 0.6..=2.0)
-                            .suffix("×")
-                            .fixed_decimals(2),
-                    );
+                    // Typed, and applied only on Enter / focus loss: rescaling
+                    // the whole UI on every keystroke moved the field away
+                    // under the cursor mid-edit (Escape keeps the old value).
+                    let id = egui::Id::unique("settings_ui_scale");
+                    if !ui.memory(|m| m.has_focus(id)) {
+                        self.ui_scale_edit = format!("{:.2}", self.config.ui_scale);
+                    }
+                    let out = egui::TextEdit::singleline(&mut self.ui_scale_edit)
+                        .id(id)
+                        .desired_width(48.0)
+                        .show(ui);
+                    let resp = out.response.response;
+                    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if resp.lost_focus() && !escaped {
+                        if let Some(v) = parse_ui_scale(&self.ui_scale_edit) {
+                            self.config.ui_scale = v;
+                        }
+                    }
+                    ui.label("×");
                 });
                 ui.horizontal(|ui| {
                     ui.label(t!("settings.header_parents"));
@@ -1861,4 +1891,36 @@ struct Row {
     top: f32,
     start: egui::layers::ShapeIdx,
     end: egui::layers::ShapeIdx,
+}
+
+/// The Settings UI-scale field's text as a scale: a factor (`1.25`, `1,25`,
+/// `x1.25`) or a percentage (`125%`), held to the range the UI stays usable in.
+fn parse_ui_scale(text: &str) -> Option<f32> {
+    let t = text
+        .trim()
+        .trim_start_matches(['x', 'X'])
+        .trim_end_matches('×');
+    let (t, pct) = match t.strip_suffix('%') {
+        Some(t) => (t, true),
+        None => (t, false),
+    };
+    let v: f32 = t.trim().replace(',', ".").parse().ok()?;
+    let v = if pct { v / 100.0 } else { v };
+    v.is_finite().then(|| v.clamp(0.6, 2.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ui_scale;
+
+    #[test]
+    fn the_ui_scale_field_reads_factors_and_percentages() {
+        assert_eq!(parse_ui_scale("1.25"), Some(1.25));
+        assert_eq!(parse_ui_scale(" 1,5 "), Some(1.5));
+        assert_eq!(parse_ui_scale("x1.2"), Some(1.2));
+        assert_eq!(parse_ui_scale("150%"), Some(1.5));
+        assert_eq!(parse_ui_scale("9"), Some(2.0));
+        assert_eq!(parse_ui_scale("abc"), None);
+        assert_eq!(parse_ui_scale(""), None);
+    }
 }

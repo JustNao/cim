@@ -746,13 +746,14 @@ impl CimApp {
         let ops = self.ops_of(idx);
         let cmap = crate::tone::uses_colormap(contrast, frame);
         let heavy = !cmap && crate::imageproc::ops_active(frame, ops);
-        let curve = self.tone_curve(idx, frame);
+        let curve = self.render_curve(idx, frame);
         let tone = crate::imageproc::Display {
             curve,
             // Carried into the job as well as used inline: a Colormap region big
             // enough to render off-thread must still come back false-coloured.
             palette: cmap.then(|| self.visual(idx).tone.palette),
             ops,
+            invert: self.visual(idx).tone.invert,
         };
         let region = key.region();
 
@@ -792,6 +793,9 @@ impl CimApp {
             Some(pal) => frame.render_cmap(curve, region, pal, lut, &mut pixels),
             None => frame.render_lut(curve, region, lut, &mut pixels),
         });
+        if tone.invert {
+            crate::cpu::install(|| media::RgbaSink::invert(&mut pixels));
+        }
         if let Some(t) = t {
             self.metrics.lut.record(t.elapsed());
         }

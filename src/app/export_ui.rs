@@ -321,7 +321,7 @@ impl CimApp {
                 if !c.kind.is_binary() || b.is_some() {
                     return ExportSource::Computed {
                         kind: c.kind,
-                        fft: c.fft,
+                        opts: c.gen_opts(),
                         a: Box::new(a),
                         // FFT reads A only (its `source_b` is never set).
                         b: b.filter(|_| c.kind.is_binary()).map(Box::new),
@@ -450,6 +450,8 @@ impl CimApp {
             }
             // The operators' construction parameters, as the view builds them.
             pane.op_params = t.op_params;
+            pane.invert = t.invert;
+            pane.keep = !t.bits_off;
         }
         // Same region the live bounds are computed over (export crop → stats
         // region → none), so a region-pinned tone survives the export.

@@ -66,6 +66,8 @@ pub(super) struct Placed {
     pub origin: Pos2,
     /// Being dragged: drawn over everything else.
     pub held: bool,
+    /// The panes' backdrop (Settings > Background), which the cell is filled with.
+    pub bg: Color32,
 }
 
 /// The temp-memory key `show_docked` leaves a drag start under, for
@@ -259,6 +261,7 @@ impl CimApp {
                     Pos2::new(shown.max.x, shown.max.y - bot),
                 ),
                 held,
+                bg: self.pane_bg(),
             })
         }
     }
@@ -574,7 +577,7 @@ pub(super) fn show_docked<R>(
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             }
             let painter = ui.painter();
-            painter.rect_filled(cell, 0.0, PANE_BG);
+            painter.rect_filled(cell, 0.0, placed.bg);
             let mut body = cell;
             if let Some(h) = header {
                 let strip = Rect::from_min_size(cell.min, Vec2::new(cell.width(), HEADER_H));

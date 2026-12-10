@@ -69,11 +69,6 @@ const HEADER_H: f32 = 24.0;
 const FOOTER_H: f32 = 20.0;
 const HANDLE_HIT: f32 = 24.0; // px around the A/B divider that grabs it
 
-/// Backdrop behind a pane's image, in every layout — the letterbox around a
-/// fitted image and the area a panned image has moved off. One constant so the
-/// grid/single and A/B paths can't drift to different shades.
-const PANE_BG: Color32 = Color32::from_gray(24);
-
 /// Shortest right-drag (screen px, on the diagonal) that counts as selecting a
 /// rectangle rather than a click; below it the export crop and the stats region
 /// both treat the gesture as "clear". The profile line has its own threshold,
@@ -219,9 +214,9 @@ const PREVIEW_GAP: f32 = 8.0;
 /// smallest vertical drift. See `draw_scrubber`.
 const PREVIEW_SLACK: f32 = 8.0;
 
-/// How many undiscovered pages the frontier is probed for at once
-/// (`CimApp::probe_ahead`), keeping the known length far enough ahead that
-/// `prefetch_playback` always has frames to queue. Header-only reads.
+/// The least a frontier is kept discovered past the shown frame while playing,
+/// in strides (`ensure_lookahead`; the header walk itself goes about a second
+/// ahead, `walk_lookahead`).
 const FRONTIER_PROBES: usize = 8;
 
 /// Opening more sequences than this at once triggers a resource-warning
@@ -1061,6 +1056,8 @@ enum OpenItem {
         surface: Option<crate::surface::SurfaceOpts>,
         /// An FFT pane's view (see `cli::Input::Compute`).
         fft: crate::fft::FftView,
+        /// A Divide pane's divisor (see `cli::Input::Compute`).
+        div: media::Divisor,
     },
 }
 
@@ -1113,6 +1110,18 @@ struct Compute {
     /// What an FFT pane shows of the spectrum (its three buttons); kept, like
     /// `surface`, while the mode is switched back and forth.
     fft: crate::fft::FftView,
+    /// What a Divide pane divides by (chosen in its form); kept likewise.
+    div: media::Divisor,
+}
+
+impl Compute {
+    /// The options its generated frames are made with.
+    fn gen_opts(&self) -> media::GenOpts {
+        media::GenOpts {
+            fft: self.fft,
+            div: self.div,
+        }
+    }
 }
 
 /// The page of a multi-page TIFF whose IFD offset the View command window's
@@ -1252,6 +1261,10 @@ struct Pane {
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
+    /// The bits the shown frame uses (`FrameData::bits_used`), keyed on the
+    /// frame's `uid`, for the Transformations' Bits section — scanned once per
+    /// frame while the section is open.
+    bits_used: Option<(u64, Option<u16>)>,
     /// The histogram's y scale: `Some(true)` log, `Some(false)` linear, `None`
     /// automatic (log when one bin holds most of the samples). View-only — it
     /// changes no pixel, so it neither syncs nor persists.
@@ -1403,6 +1416,9 @@ pub struct CimApp {
     /// Edit buffer for the toolbar's typeable zoom factor (`x2`, `x1/4`): the
     /// live zoom unless the field has focus.
     zoom_edit: String,
+    /// Edit buffer for the Settings UI-scale field: the configured scale
+    /// unless the field has focus (applied on Enter / focus loss only).
+    ui_scale_edit: String,
 
     mode: Mode,
     current: usize, // focused pane (single view / keyboard target)
@@ -1827,6 +1843,7 @@ impl CimApp {
             pending_seek: None,
             frame_edit: String::new(),
             zoom_edit: String::new(),
+            ui_scale_edit: String::new(),
             mode: Mode::Grid,
             current: 0,
             pending_current: None,

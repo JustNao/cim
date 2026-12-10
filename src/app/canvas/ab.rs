@@ -149,7 +149,7 @@ impl CimApp {
         top_inset: f32,
     ) {
         let painter = ui.painter_at(self.bleed(clip));
-        painter.rect_filled(painter.clip_rect(), 0.0, PANE_BG);
+        painter.rect_filled(painter.clip_rect(), 0.0, self.pane_bg());
         if let Some(id) = tex {
             let rect = self.view_ref(idx).image_rect(self.disp_size(idx), area);
             let orient = self.pane_orient(idx);

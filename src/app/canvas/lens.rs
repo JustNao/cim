@@ -133,7 +133,7 @@ impl CimApp {
         }
         layers.extend(self.prepare_overlay(ctx, idx).map(|t| (t, full)));
 
-        painter.circle_filled(centre, LENS_RADIUS, PANE_BG);
+        painter.circle_filled(centre, LENS_RADIUS, self.pane_bg());
         for (tex, rect) in layers {
             let poly = clip_to_rect(&circle, rect.intersect(full));
             if poly.len() < 3 {

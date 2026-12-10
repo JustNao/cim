@@ -73,6 +73,8 @@ canvas.all_hidden: Tous les médias sont masqués — réactivez-en dans Médias
 
 # ---- en-tête / pied de panneau ---------------------------------------------
 pane.reload: Reload
+pane.modify: Modifier
+pane.modify_hover: Revenir au formulaire de ce calcul, pour changer son mode ou ses sources
 pane.reload_hover: Reload ce média depuis le disque
 pane.auto_reload: Auto-reload
 pane.auto_reload_on_hover: >-
@@ -151,6 +153,11 @@ transform.sync_visu_hover: >-
 transform.sync_geom_hover: Ajouter ce panneau au groupe de synchronisation Géométrie (rotation, miroir)
 transform.lut: LUT
 transform.rc: RC
+transform.bits: Bits
+transform.bit_hover: "Bit %{bit} : cliquer pour l'afficher ou le retirer (un bit retiré vaut 0)"
+transform.bit_unused: "Bit %{bit} : aucun pixel de l'image ne l'utilise"
+transform.invert: Inverser
+transform.invert_hover: Échange le noir et le blanc de l'image affichée, après tout le ton (LUT, palette, opérateurs, détails)
 transform.rc_hover: Rehaussement / netteté
 settings.gpu_mismatch: |-
   Les paramètres de la bibliothèque GPU de %{op} diffèrent de ceux de la bibliothèque CPU ; elle n'est pas utilisée.
@@ -219,9 +226,12 @@ dai.search_hint: Rechercher une colonne…
 dai.columns: "%{shown} / %{total} colonnes"
 dai.no_column: Choisir une colonne à gauche.
 dai.graph: Graphe
-dai.graph_needs_numbers: Une colonne de texte n'a pas de graphe
+dai.graph_needs_numbers: Une colonne sans valeur n'a pas de graphe
 dai.table: Tableau
-dai.text_in_table: Les colonnes de texte ne sont que dans le tableau
+dai.reset: Réinitialiser le graphe
+dai.reset_hover: Toutes les images sur l'axe x et chaque courbe ajustée à ses valeurs (la molette zoome les images sur le graphe, les valeurs d'une courbe sur ses étiquettes)
+dai.text_in_table: Les colonnes sans valeur ne sont que dans le tableau
+dai.too_many_categories: "Plus de %{n} textes différents : dans le tableau seulement"
 dai.list_hide: Masquer la liste des colonnes
 dai.list_show: Afficher la liste des colonnes
 dai.jump_hover: Aller à cette image
@@ -357,6 +367,11 @@ compute.reduce_median: Médiane
 compute.reduce_std: Écart-type
 compute.reduce_add: Addition
 compute.reduce_sub: Soustraction
+compute.reduce_div: Division
+compute.divide_by: Par
+compute.divide_constant: Constante
+compute.divide_pow2: Puissance de 2
+compute.divide_pow2_hover: Une image entière est décalée à droite et garde son type (quotient arrondi par défaut) ; une image flottante est divisée
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
 compute.fft_mag: Module
@@ -532,6 +547,8 @@ settings.header_parents_hover: >-
   Nombre de dossiers parents affichés devant le nom du fichier dans le titre de
   chaque média (0 = le nom du fichier seul), pour distinguer des fichiers de
   même nom venant de dossiers différents.
+settings.background: Arrière-plan
+settings.background_reset: Réinitialiser
 settings.ui_scale: Échelle de l'interface
 settings.frame_cache: Cache d'images
 settings.frame_cache_hover: >-
@@ -805,7 +822,9 @@ cli.help: |
           --clip <C,C,...>         Écrêtage linéaire par panneau : off | POURCENT
           --share-clip <B,B,...>   Bornes du média Contrôle par panneau (1/0)
           --global-stats <B,B,...> Min/max de toutes les images en mémoire par panneau (1/0)
+          --invert <B,B,...>       Inversion après tout le ton, par panneau (1/0)
           --curve <K,K,...>        Courbe de tons par panneau : auto | VALEUR:NIVEAU/VALEUR:NIVEAU/...
+          --bits-off <M,M,...>     Bits mis à 0 par panneau, un masque hexadécimal chacun (0x000f)
           --detail <B,B,...>       Bascules de l'opérateur de détails par panneau (1/0)
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
                                    ou depuis un préréglage nommé, 0=lut_alpha[Bright] ou

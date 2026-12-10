@@ -63,7 +63,8 @@ impl ZoneAcc {
 /// nothing: it shows one source's current frame as a 3D height field
 /// (`crate::surface`, §9). `Fft` is a per-frame operation on one source: each
 /// result frame is the centred log-magnitude spectrum of the source frame
-/// (`crate::fft`), a generated sequence like `Add`/`Sub`'s.
+/// (`crate::fft`), a generated sequence like `Add`/`Sub`'s. `Divide` is one
+/// too: each result frame is its source's divided by a [`Divisor`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reduce {
     Mean,
@@ -71,6 +72,7 @@ pub enum Reduce {
     Std,
     Add,
     Sub,
+    Divide,
     Surface,
     Fft,
 }
@@ -91,16 +93,17 @@ impl Reduce {
     /// position, computed from the frame(s) its source(s) show there
     /// ([`generate_frame`]) — the binary ops and FFT.
     pub fn is_generated(self) -> bool {
-        self.is_binary() || self == Reduce::Fft
+        self.is_binary() || matches!(self, Reduce::Fft | Reduce::Divide)
     }
 
     /// Every operation, in picker order.
-    pub const ALL: [Reduce; 7] = [
+    pub const ALL: [Reduce; 8] = [
         Reduce::Mean,
         Reduce::Median,
         Reduce::Std,
         Reduce::Add,
         Reduce::Sub,
+        Reduce::Divide,
         Reduce::Surface,
         Reduce::Fft,
     ];
@@ -129,6 +132,7 @@ impl Reduce {
             Reduce::Std => "std",
             Reduce::Add => "add",
             Reduce::Sub => "sub",
+            Reduce::Divide => "div",
             Reduce::Surface => "surface",
             Reduce::Fft => "fft",
         }
@@ -144,6 +148,7 @@ impl Reduce {
             // `diff` is the old name of the (signed) subtraction, kept so an
             // older view command still replays.
             "sub" | "diff" => Some(Reduce::Sub),
+            "div" => Some(Reduce::Divide),
             "surface" => Some(Reduce::Surface),
             "fft" => Some(Reduce::Fft),
             _ => None,
@@ -273,18 +278,120 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
     Some(FrameData::new(a.size, a.channels, Samples::F32(out)))
 }
 
+/// What a `Divide` Compute pane divides its source by.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Divisor {
+    /// Any non-zero number: the result is float (`x / c`).
+    Constant(f32),
+    /// `2^n`: an integer frame is shifted right `n` bits and keeps its type
+    /// (the quotient rounded down, as dropping the low bits does); a float
+    /// frame is divided by `2^n`.
+    Pow2(u8),
+}
+
+impl Default for Divisor {
+    fn default() -> Self {
+        Divisor::Pow2(1)
+    }
+}
+
+// By bits: `Constant` holds an `f32`, and the divisor is part of a Compute
+// pane's signature.
+impl Eq for Divisor {}
+impl std::hash::Hash for Divisor {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        match *self {
+            Divisor::Constant(c) => (0u8, c.to_bits()).hash(h),
+            Divisor::Pow2(n) => (1u8, n as u32).hash(h),
+        }
+    }
+}
+
+impl Divisor {
+    /// The largest power of two offered: a shift past a 16-bit frame's bits.
+    pub const MAX_POW: u8 = 16;
+
+    /// The divisor in the view command's `compute:div:<src>:<token>`:
+    /// `c<number>` or `p<n>`. Paired with [`Self::from_token`].
+    pub fn token(self) -> String {
+        match self {
+            Divisor::Constant(c) => format!("c{c}"),
+            Divisor::Pow2(n) => format!("p{n}"),
+        }
+    }
+
+    /// Parse a [`Self::token`]; `None` for anything else, including a zero or
+    /// non-finite constant and a power past [`Self::MAX_POW`].
+    pub fn from_token(s: &str) -> Option<Self> {
+        if let Some(c) = s.strip_prefix('c') {
+            let c: f32 = c.parse().ok()?;
+            return (c.is_finite() && c != 0.0).then_some(Divisor::Constant(c));
+        }
+        let n: u8 = s.strip_prefix('p')?.parse().ok()?;
+        (n <= Self::MAX_POW).then_some(Divisor::Pow2(n))
+    }
+
+    /// How the divisor reads in a result's name: `2.5`, `2^3`.
+    pub fn label(self) -> String {
+        match self {
+            Divisor::Constant(c) => format!("{c}"),
+            Divisor::Pow2(n) => format!("2^{n}"),
+        }
+    }
+}
+
+/// Frame `a` divided by `d` (see [`Divisor`]); `None` for a zero constant.
+/// Each output sample depends on its input sample alone.
+pub fn divide_frame(a: &FrameData, d: Divisor) -> Option<FrameData> {
+    let n = a.size[0] * a.size[1] * a.channels;
+    let float = |div: f32| {
+        let sample = |i: usize| a.sample_f(i) / div;
+        let out: Vec<f32> = if n >= PAR_MIN_SCAN_PX {
+            (0..n).into_par_iter().map(sample).collect()
+        } else {
+            (0..n).map(sample).collect()
+        };
+        Samples::F32(out)
+    };
+    let samples = match (d, &a.samples) {
+        (Divisor::Constant(c), _) if c == 0.0 || !c.is_finite() => return None,
+        (Divisor::Constant(c), _) => float(c),
+        (Divisor::Pow2(k), Samples::U8(v)) => Samples::U8(
+            v.iter()
+                .map(|&x| x.checked_shr(k as u32).unwrap_or(0))
+                .collect(),
+        ),
+        (Divisor::Pow2(k), Samples::U16(v)) => Samples::U16(
+            v.iter()
+                .map(|&x| x.checked_shr(k as u32).unwrap_or(0))
+                .collect(),
+        ),
+        (Divisor::Pow2(k), Samples::F32(_)) => float((k as f32).exp2()),
+    };
+    Some(FrameData::new(a.size, a.channels, samples))
+}
+
+/// The options a generated sequence's frames are made with: what an FFT
+/// shows, what a Divide divides by — each ignored by the other operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub struct GenOpts {
+    pub fft: crate::fft::FftView,
+    pub div: Divisor,
+}
+
 /// One frame of a generated sequence ([`Reduce::is_generated`]): `a ± b` for
-/// the binary ops (`b` required), the spectrum of `a` for FFT, shown as `fft`
-/// says (ignored by the other ops). `None` when the inputs don't combine (see
-/// [`combine_frames`]) or `kind` generates nothing.
+/// the binary ops (`b` required), the spectrum of `a` for FFT, shown as
+/// `opts.fft` says, `a` divided by `opts.div` for Divide. `None` when the
+/// inputs don't combine (see [`combine_frames`]) or `kind` generates nothing.
 pub fn generate_frame(
     kind: Reduce,
-    fft: crate::fft::FftView,
+    opts: GenOpts,
     a: &FrameData,
     b: Option<&FrameData>,
 ) -> Option<FrameData> {
     match kind {
-        Reduce::Fft => Some(crate::fft::fft_frame(a, fft)),
+        Reduce::Fft => Some(crate::fft::fft_frame(a, opts.fft)),
+        Reduce::Divide => divide_frame(a, opts.div),
         k if k.is_binary() => combine_frames(a, b?, k),
         _ => None,
     }
@@ -334,6 +441,27 @@ fn merge_counts(mut a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
 }
 
 impl FrameData {
+    /// Every bit set in at least one sample (an OR over the samples, alpha
+    /// included): the bits the frame uses. `None` for a float frame, which has
+    /// no bits to keep. A whole-frame scan, split across cores past
+    /// `PAR_MIN_SCAN_PX`; the Transformations' Bits section caches it per frame.
+    pub fn bits_used(&self) -> Option<u16> {
+        fn or<T: Copy + Into<u16> + Sync>(v: &[T]) -> u16 {
+            if v.len() >= PAR_MIN_SCAN_PX {
+                v.par_iter()
+                    .fold(|| 0u16, |a, &x| a | x.into())
+                    .reduce(|| 0, |a, b| a | b)
+            } else {
+                v.iter().fold(0u16, |a, &x| a | x.into())
+            }
+        }
+        match &self.samples {
+            Samples::U8(v) => Some(or(v)),
+            Samples::U16(v) => Some(or(v)),
+            Samples::F32(_) => None,
+        }
+    }
+
     /// The display-level histogram behind the Transformations histogram and the
     /// LUT editor (`crate::histo::LevelHist`): the samples of a single-channel
     /// frame, the Rec. 709 luminance of a colour one. An integer frame gets one
@@ -865,6 +993,31 @@ mod tests {
         assert!(combine_frames(&da, &db, Reduce::Mean).is_none());
         // `diff` is the old token for the subtraction, still parsed.
         assert_eq!(Reduce::from_token("diff"), Some(Reduce::Sub));
+    }
+
+    /// Divide: a power of two shifts an integer frame and keeps its type (the
+    /// low bits dropped), a constant gives float, and zero divides nothing.
+    #[test]
+    fn divide_shifts_integers_and_divides_floats() {
+        let u16f = FrameData::new([3, 1], 1, Samples::U16(vec![7, 1024, 65535]));
+        let r = divide_frame(&u16f, Divisor::Pow2(3)).unwrap();
+        assert!(matches!(&r.samples, Samples::U16(v) if v == &[0, 128, 8191]));
+        let r = divide_frame(&u16f, Divisor::Pow2(16)).unwrap();
+        assert!(matches!(&r.samples, Samples::U16(v) if v == &[0, 0, 0]));
+        let u8f = FrameData::new([2, 1], 1, Samples::U8(vec![255, 9]));
+        let r = divide_frame(&u8f, Divisor::Pow2(1)).unwrap();
+        assert!(matches!(&r.samples, Samples::U8(v) if v == &[127, 4]));
+        let r = divide_frame(&u16f, Divisor::Constant(2.0)).unwrap();
+        assert!(matches!(&r.samples, Samples::F32(v) if v == &[3.5, 512.0, 32767.5]));
+        let f = FrameData::new([1, 1], 1, Samples::F32(vec![3.0]));
+        let r = divide_frame(&f, Divisor::Pow2(2)).unwrap();
+        assert!(matches!(&r.samples, Samples::F32(v) if v == &[0.75]));
+        assert!(divide_frame(&f, Divisor::Constant(0.0)).is_none());
+        for d in [Divisor::Constant(-0.5), Divisor::Pow2(0), Divisor::Pow2(16)] {
+            assert_eq!(Divisor::from_token(&d.token()), Some(d));
+        }
+        assert_eq!(Divisor::from_token("p17"), None);
+        assert_eq!(Reduce::from_token("div"), Some(Reduce::Divide));
     }
 
     /// The region percentile over the FULL frame must equal the whole-image

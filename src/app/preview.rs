@@ -132,6 +132,8 @@ impl CimApp {
             data: frame.clone(),
             window,
             palette,
+            invert: self.visual(idx).tone.invert,
+            keep: !self.visual(idx).tone.bits_off,
             step: crate::thumbs::step_for(frame.size),
         });
         self.preview.inflight.insert(key);
@@ -265,7 +267,7 @@ impl CimApp {
                             } else {
                                 // No spinner, as everywhere else here: an empty
                                 // plate that fills in when it lands.
-                                ui.painter().rect_filled(r, 0.0, PANE_BG);
+                                ui.painter().rect_filled(r, 0.0, self.pane_bg());
                             }
                             ui.monospace(format!("{t}"));
                             if subst {

@@ -154,6 +154,7 @@ pub(super) fn surface_cells(
                 curve,
                 palette: None,
                 ops: o,
+                invert: false,
             };
             let whole = media::Region::whole(frame.size, 1);
             pane_ops.render_display(frame, display, whole, lut, &mut rgba);

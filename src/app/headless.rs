@@ -450,6 +450,7 @@ mod tests {
                 b: Some(1),
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -490,6 +491,7 @@ mod tests {
             b,
             surface: None,
             fft: Default::default(),
+            div: Default::default(),
         };
         use crate::media::Reduce;
         let inputs = vec![
@@ -581,6 +583,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -649,6 +652,56 @@ mod tests {
         assert!(app.panes[1].media.name().starts_with("FFT Domain"));
     }
 
+    /// A Divide pane is a generated sequence of its source's frames divided:
+    /// by a power of two, a u16 stack stays u16, shifted; the view command
+    /// round-trips the divisor.
+    #[test]
+    fn a_divide_pane_fills_with_each_frame_divided() {
+        let dir = testutil::fixture_dir("divide_fill");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[12, 6]; 3]);
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Divide,
+                a: 0,
+                b: None,
+                surface: None,
+                fft: Default::default(),
+                div: crate::media::Divisor::Pow2(2),
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[1].media.resident_count() < 3 {
+            assert!(from.elapsed() < Duration::from_secs(10), "the fill stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for k in 0..3 {
+            let src = app.panes[0].media.resident(k).expect("source frame");
+            let got = app.panes[1].media.resident(k).expect("divided frame");
+            let (crate::media::Samples::U16(s), crate::media::Samples::U16(g)) =
+                (&src.samples, &got.samples)
+            else {
+                panic!("a u16 frame shifted stays u16");
+            };
+            assert!(s.iter().zip(g).all(|(x, y)| x >> 2 == *y));
+        }
+        let token = app.compute_token(&app.panes[1]).expect("token");
+        assert_eq!(token, "compute:div:0:p2");
+        assert!(app.panes[1].media.name().contains("2^2"));
+    }
+
     /// A reduction is computed on the Compute worker and lands later; a pane
     /// chained on it (FFT of the Mean) waits for it instead of reading its
     /// placeholder, then follows each new result — ending on the mean of
@@ -666,6 +719,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
             cli::Input::Compute {
                 kind: crate::media::Reduce::Fft,
@@ -673,6 +727,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -748,6 +803,7 @@ mod tests {
                 b: None,
                 surface: Some(opts),
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -914,6 +970,53 @@ mod tests {
         assert_eq!(app.stats_region, Some(region));
     }
 
+    /// **Modify** sends a computed pane back to its form with its choices, no
+    /// longer refreshing itself; pressing Compute again computes the new mode.
+    #[test]
+    fn modify_reopens_a_compute_pane_s_form() {
+        let pngs = testutil::write_png_run(&testutil::fixture_dir("modify_compute"), 2, 40, 30);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![
+            cli::Input::Single(pngs[0].clone()),
+            cli::Input::Single(pngs[1].clone()),
+        ];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.add_compute_pane();
+        let (a, b) = (app.panes[0].id, app.panes[1].id);
+        let press = |app: &mut CimApp, kind: Reduce| {
+            let c = app.panes[2].compute.as_mut().unwrap();
+            (c.kind, c.source_id, c.source_b, c.armed) = (kind, Some(a), Some(b), true);
+            app.recompute_pane(2);
+        };
+        press(&mut app, Reduce::Add);
+        for _ in 0..8 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(!app.shows_compute_form(2));
+
+        app.modify_compute(2);
+        let c = app.panes[2].compute.as_ref().unwrap();
+        assert!(!c.armed && c.kind == Reduce::Add && c.source_b == Some(b));
+        for _ in 0..4 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(app.shows_compute_form(2), "nothing recomputes it meanwhile");
+
+        press(&mut app, Reduce::Sub);
+        for _ in 0..8 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(!app.shows_compute_form(2));
+        assert!(app.pane_name(2).contains('−'), "{}", app.pane_name(2));
+    }
+
     /// The region's size box on a current pane whose image is smaller than
     /// the region shows its size without shrinking it to fit that image.
     #[test]
@@ -1025,6 +1128,42 @@ mod tests {
         assert_eq!(got, want, "{cmd}");
         assert!(!replay.panes[1].sync_tone, "{cmd}");
         assert!(replay.panes[0].sync_tone, "{cmd}");
+    }
+
+    /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
+    /// the view command carries the mask, and the replay renders the same.
+    #[test]
+    fn bits_off_render_and_round_trip() {
+        let dir = testutil::fixture_dir("bits_off");
+        let a = dir.join("a.tif");
+        testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 1]);
+        let open = |view| {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let inputs = vec![cli::Input::Single(a.clone())];
+            let mut app =
+                CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app
+        };
+        let mut live = open(cli::ViewState::default());
+        let frame = live.panes[0].media.resident(0).unwrap();
+        let before = live.render_curve(0, &frame);
+        live.visual_mut(0).tone.bits_off = 0x00f0;
+        let curve = live.render_curve(0, &frame);
+        assert_ne!(curve, before);
+        let top = frame.bits_used().unwrap();
+        let hi = (u32::MAX >> (frame.value_extent().1 as u32).leading_zeros()) as u16 & !0x00f0;
+        assert_eq!((curve.lo(), curve.hi()), (0.0, hi as f32), "used {top:#x}");
+        let cmd = live.view_command();
+        assert!(cmd.contains("--bits-off 0x00f0"), "{cmd}");
+        let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+        let cli::Cli::Run { view, .. } = cli::parse(args) else {
+            panic!("the command parses: {cmd}");
+        };
+        let replay = open(view);
+        assert_eq!(replay.visual(0).tone.bits_off, 0x00f0);
+        assert_eq!(replay.render_curve(0, &frame), curve);
     }
 
     /// Fit shows every media whole: the synced panes share one view, so it fits
@@ -1497,6 +1636,62 @@ mod tests {
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
 
+    /// More fps than the display shows, on frames rendered off-thread: a
+    /// commit is due 2 or 3 steps by turns. Rendered ahead at the average
+    /// stride, the frame a 2-step commit lands on was never rendered, and a
+    /// third of the steps waited (160 fps on ~60 updates/s played at ~119);
+    /// rendering every step while renders are cheap leaves none waiting.
+    #[test]
+    fn cheap_renders_cover_every_step_a_commit_may_take() {
+        let dir = testutil::fixture_dir("headless_every_step");
+        let tif = dir.join("big.tif");
+        let len = 40;
+        // At the off-thread threshold, shown 1:1 with adaptive rendering off.
+        testutil::write_multipage_tiff_u16(&tif, &vec![[1024, 1024]; len]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[0].media.resident_count() < len {
+            assert!(from.elapsed() < Duration::from_secs(30), "load stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app.playback.fps = 160.0;
+        app.playback.playing = true;
+        let pass = |app: &mut CimApp| {
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(16)); // a ~60 Hz display
+        };
+        for _ in 0..30 {
+            pass(&mut app);
+        }
+        assert_eq!(app.ahead_stride(), 1, "renders this cheap cover every step");
+        let (waited, commits) = (app.steps_waited, app.steps_committed);
+        let mut frames = 0;
+        for _ in 0..60 {
+            let before = app.shared_frame;
+            pass(&mut app);
+            frames += (app.shared_frame + len - before) % len;
+        }
+        assert_eq!(app.steps_waited, waited, "a due step waited");
+        let commits = app.steps_committed - commits;
+        assert!(
+            frames >= 2 * commits as usize,
+            "{frames} frames in {commits} commits"
+        );
+    }
+
     /// Geometry-synced Surface panes share one 3D view: moving one moves the
     /// others, an unsynced one keeps its own, and one re-joining the sync
     /// takes the shared view.
@@ -1510,6 +1705,7 @@ mod tests {
             b: None,
             surface: None,
             fft: Default::default(),
+            div: Default::default(),
         };
         let inputs = vec![
             cli::Input::Single(pngs[0].clone()),

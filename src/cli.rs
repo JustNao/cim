@@ -68,6 +68,9 @@ pub enum Input {
         /// (`crate::fft::FftView::token`); the default when absent and for the
         /// other operations.
         fft: crate::fft::FftView,
+        /// A Divide pane's divisor, from the token's `:<divisor>` tail
+        /// (`crate::media::Divisor::token`); the default when absent or bad.
+        div: crate::media::Divisor,
     },
 }
 
@@ -127,6 +130,8 @@ pub struct ViewState {
     /// Per-pane manual tone curves (`--curve`), in pane order: `None` for an
     /// automatic one.
     pub curves: Option<Vec<Option<Curve>>>,
+    /// Per-pane bits turned off (`--bits-off`, hex masks), in pane order.
+    pub bits_off: Option<Vec<u16>>,
     /// Per-pane Visualization-sync flags (`--tsync`), in pane order.
     pub tsync: Option<Vec<bool>>,
     /// Per-pane Geometry-sync flags (`--gsync`, rotation), in pane order.
@@ -172,6 +177,7 @@ pub struct ViewState {
 pub const PANE_FLAGS: &[&str] = &[
     "share-clip",
     "global-stats",
+    "invert",
     "detail",
     "show",
     "scale",
@@ -335,6 +341,10 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--curve" => {
             view.curves = next(*i).and_then(parse_curves);
+            *i += 1;
+        }
+        "--bits-off" => {
+            view.bits_off = next(*i).and_then(parse_bit_masks);
             *i += 1;
         }
         f if f
@@ -726,6 +736,20 @@ pub fn curve_arg(curve: Option<&Curve>) -> String {
 
 /// Parse a comma-separated per-pane float list for `--rotate` (degrees). Any
 /// unparseable token makes the whole flag ignored.
+/// `--bits-off`'s per-pane masks: `0x00f0` (hex, the `0x` optional) each.
+fn parse_bit_masks(s: &str) -> Option<Vec<u16>> {
+    s.split(',')
+        .map(|t| {
+            let t = t.trim();
+            let t = t
+                .strip_prefix("0x")
+                .or_else(|| t.strip_prefix("0X"))
+                .unwrap_or(t);
+            u16::from_str_radix(t, 16).ok()
+        })
+        .collect()
+}
+
 fn parse_floats(s: &str) -> Option<Vec<f32>> {
     s.split(',').map(|t| t.trim().parse().ok()).collect()
 }
@@ -1055,7 +1079,8 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
 /// exist. A trailing `:auto` from an older view command is accepted and ignored
 /// — Compute panes now always refresh automatically. `surface` takes one source
 /// and an optional `:<opts>` tail (`crate::surface::SurfaceOpts::token`); `fft`
-/// an optional `:<view>` tail (`mag`/`phase`/`domain`, `crate::fft::FftView`).
+/// an optional `:<view>` tail (`mag`/`phase`/`domain`, `crate::fft::FftView`);
+/// `div` a `:<divisor>` tail (`c2.5` or `p3` = 2^3, `crate::media::Divisor`).
 fn parse_compute_token(arg: &str) -> Option<Input> {
     let rest = arg.strip_prefix("compute:")?;
     let mut segs = rest.split(':');
@@ -1077,12 +1102,20 @@ fn parse_compute_token(arg: &str) -> Option<Input> {
             .unwrap_or_default(),
         _ => crate::fft::FftView::default(),
     };
+    let div = match kind {
+        crate::media::Reduce::Divide => segs
+            .next()
+            .and_then(crate::media::Divisor::from_token)
+            .unwrap_or_default(),
+        _ => Default::default(),
+    };
     Some(Input::Compute {
         kind,
         a,
         b,
         surface,
         fft,
+        div,
     })
 }
 
@@ -1767,6 +1800,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: crate::fft::FftView::Magnitude,
+                div: crate::media::Divisor::Pow2(1),
             }
         ));
         // An FFT's view rides in a third segment; an unknown one is the default.
@@ -1780,6 +1814,23 @@ mod tests {
             .collect();
         use crate::fft::FftView;
         assert_eq!(views, [FftView::Phase, FftView::Domain, FftView::Magnitude]);
+        // A Divide's divisor likewise; a bad one (zero) is the default.
+        let (inputs, _) = run("a.tif compute:div:0:c2.5 compute:div:0:p3 compute:div:0:c0");
+        let divs: Vec<_> = inputs[1..]
+            .iter()
+            .map(|i| match i {
+                Input::Compute { kind, div, .. } => {
+                    assert_eq!(*kind, Reduce::Divide);
+                    *div
+                }
+                _ => panic!("not a compute"),
+            })
+            .collect();
+        use crate::media::Divisor;
+        assert_eq!(
+            divs,
+            [Divisor::Constant(2.5), Divisor::Pow2(3), Divisor::default()]
+        );
         // A Surface pane: one source, its options in a third segment.
         // `fr3` (a pinned frame, from before every surface followed playback)
         // is ignored.

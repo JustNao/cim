@@ -59,7 +59,7 @@ impl CimApp {
                     // Metadata-only probe confirmed a page without decoding it:
                     // grow the known length by one empty slot (the seek fast-path).
                     if let Some(p) = self.panes.iter_mut().find(|p| p.id == d.id) {
-                        p.media.note_frontier(d.frame);
+                        p.media.note_frontier_at(d.frame, d.at);
                     }
                 }
                 Ok(Decoded::End) => {
@@ -69,7 +69,7 @@ impl CimApp {
                     // miss past the end can land while earlier pages are still
                     // in flight.
                     if let Some(p) = self.panes.iter_mut().find(|p| p.id == d.id) {
-                        p.media.frontier_ended(d.frame);
+                        p.media.frontier_ended_at(d.frame, d.at);
                     }
                 }
                 Err(e) => {
@@ -83,7 +83,7 @@ impl CimApp {
                         // offsets, lookahead, a windowless export waiting on the
                         // length — re-probes the same file forever. Away from
                         // the frontier this is a no-op, like a miss.
-                        p.media.frontier_ended(d.frame);
+                        p.media.frontier_ended_at(d.frame, d.at);
                     }
                 }
             }
@@ -138,22 +138,27 @@ impl CimApp {
         }
     }
 
-    /// Probe the next `count` undiscovered pages at once, so discovering a
-    /// sequence costs one UI round trip per run rather than per page.
-    ///
-    /// Discovery stays serial (`SeqCache::note_len` grows only at `idx == len`);
-    /// a result landing ahead of the frontier is dropped and re-issued when the
-    /// frontier reaches it. A `ConcatSeq` can't be probed ahead (an undiscovered
-    /// index has no known `(file, page)`), so `probe_job` returns `None` past
-    /// the frontier and only the next page is probed.
-    pub(super) fn probe_ahead(&mut self, i: usize, count: usize) {
-        if self.panes[i].media.at_end() {
+    /// Discover pane `i`'s pages up to frame `to` by a **header walk** on the
+    /// probe thread (`BackgroundDecoder::walk`): one message, answered page by
+    /// page in order, instead of a run of probes per update. A pane that can't
+    /// be walked (its end known, an error) asks for nothing.
+    pub(super) fn walk_ahead(&mut self, i: usize, to: usize) {
+        let p = &self.panes[i];
+        if p.error.is_some() {
             return;
         }
-        let known = self.panes[i].media.frame_count();
-        for f in known..known.saturating_add(count.max(1)) {
-            self.probe(i, f);
+        if let Some(start) = p.media.walk_start() {
+            let scale = p.media.scale_to();
+            self.work.decoder.walk(p.id, p.render_gen, scale, start, to);
         }
+    }
+
+    /// How far ahead of the playhead a playing pane's frontier is walked: about
+    /// a second of playback, and never less than the decode prefetch's reach.
+    fn walk_lookahead(&self) -> usize {
+        let ff = self.playback.stride();
+        let second = (self.playback.fps.max(1.0) * ff as f32).ceil() as usize;
+        second.max(ff * (PREFETCH_CAP + 1))
     }
 
     /// "Load all": decode every frame of every sequence and drive its frontier to
@@ -267,15 +272,16 @@ impl CimApp {
                         }
                     }
                     if !self.panes[i].media.at_end() {
-                        // Extend the known length by **probing** a run of pages,
-                        // never by decoding one. Two reasons: a decode landing at
-                        // `idx > len` is dropped by `insert` (which only grows the
-                        // length contiguously), so speculating with decodes would
-                        // throw away whole frame reads; and probing several at once
-                        // lets the loop above queue many frames next update instead
-                        // of one, which is the difference between the pool running
-                        // dry between frames and running back to back.
-                        self.probe_ahead(i, FRONTIER_PROBES);
+                        // Extend the known length by **walking** the headers on
+                        // the probe thread, never by decoding a page. Two reasons:
+                        // a decode landing at `idx > len` is dropped by `insert`
+                        // (which only grows the length contiguously), so
+                        // speculating with decodes would throw away whole frame
+                        // reads; and a walk runs ahead on its own, so the loop
+                        // above can queue many frames each update, which is the
+                        // difference between the pool running dry between frames
+                        // and running back to back.
+                        self.walk_ahead(i, usize::MAX);
                         pending = true;
                     }
                     if !pending {
@@ -286,9 +292,9 @@ impl CimApp {
                     if self.panes[i].media.at_end() {
                         self.panes[i].eager = Eager::Off;
                     } else {
-                        // Headers only, no pixel decode — and a run of them, so
-                        // discovery advances by more than one page per update.
-                        self.probe_ahead(i, FRONTIER_PROBES);
+                        // Headers only, no pixel decode — walked by the probe
+                        // thread a chunk at a time, not a run per update.
+                        self.walk_ahead(i, usize::MAX);
                     }
                 }
             }
@@ -376,32 +382,42 @@ impl CimApp {
                 continue; // a bulk load (drive_eager) already drives this pane's frontier
             }
             let known = self.panes[i].media.frame_count();
+            let id = self.panes[i].id;
             if self.catching_up(i) {
                 // Target far past the frontier (a sequence behind an advanced
-                // timeline): discover with metadata-only probes so the pages in
-                // between aren't decoded — only the target lands (see `stage`).
-                self.probe_ahead(i, FRONTIER_PROBES);
-            } else if self.frame_disp(i) + margin > known {
-                // At the frontier. **While playing** (or skimming with a stride)
-                // extend it by header probes, a run at a time: the pages crossed
-                // must not be decoded, and the length has to stay far enough ahead
-                // for `prefetch_playback` to have anything to queue. Frames that
-                // will actually be shown are decoded by prefetch/`stage`.
-                //
-                // Browsing, keep decoding the single next page instead — stepping
-                // frame by frame wants it resident, not merely known.
-                if self.playback.playing || ff > 1 {
-                    self.probe_ahead(i, FRONTIER_PROBES);
+                // timeline): walk the headers to it so the pages in between
+                // aren't decoded — only the target lands (see `stage`).
+                let want = if self.panes[i].sync_temporal {
+                    self.shared_frame
                 } else {
-                    // The shown frame first: pages of one file decode in queue
-                    // order, so a lookahead queued ahead of it delays it by a
-                    // whole decode (`stage` only asks once the pane is fitted).
-                    let shown = self.frame_disp(i);
-                    if self.panes[i].media.resident(shown).is_none() {
-                        self.request(i, shown);
-                    }
-                    self.request(i, known);
+                    self.panes[i].frame
+                };
+                self.walk_ahead(i, want + margin);
+            } else if self.playback.playing || ff > 1 {
+                // **Playing** (or skimming with a stride): the frontier is
+                // walked by headers about a second ahead, asked again once it
+                // is down to half that. The pages crossed must not be decoded,
+                // and the length has to stay far enough ahead for
+                // `prefetch_playback` to have anything to queue; the frames
+                // actually shown are decoded by prefetch / `stage`.
+                let ahead = self.walk_lookahead().max(margin);
+                let shown = self.frame_disp(i);
+                if shown + ahead / 2 > known {
+                    self.walk_ahead(i, shown + ahead);
                 }
+            } else if self.work.decoder.walking(id, known) {
+                // A walk is still answering: a decode of the frontier page
+                // would only race it.
+            } else if self.frame_disp(i) + margin > known {
+                // At the frontier, browsing: keep decoding the single next page
+                // — stepping frame by frame wants it resident, not merely known.
+                // The shown frame first: a lookahead queued ahead of it would
+                // delay it (`stage` only asks once the pane is fitted).
+                let shown = self.frame_disp(i);
+                if self.panes[i].media.resident(shown).is_none() {
+                    self.request(i, shown);
+                }
+                self.request(i, known);
             }
         }
     }
@@ -435,7 +451,8 @@ impl CimApp {
         // next's would front-load the queue and starve the very pane that gates
         // the commit. Interleaving keeps each pane's nearest-needed frame near
         // the front.
-        let plans = self.upcoming(self.advancing_panes(), depth);
+        let skip = self.commit_stride();
+        let plans = self.upcoming(self.advancing_panes(), depth, skip);
         for (i, f) in interleave_prefetch(&plans) {
             if self.panes[i].media.resident(f).is_none() {
                 self.request(i, f);
@@ -473,14 +490,15 @@ impl CimApp {
     /// frontier discovery stays with `ensure_lookahead`).
     ///
     /// When the display can't keep up with `fps` and frames are skipped, the
-    /// walk takes the stride the commits are actually taking
-    /// (`steps_per_commit`), so the frames it names are the ones shown.
-    fn upcoming(&self, panes: Vec<usize>, depth: usize) -> Vec<(usize, Vec<usize>)> {
+    /// walk takes `skip` steps at a time: the stride the commits are actually
+    /// taking (`commit_stride`) for the decode prefetch, so it decodes the
+    /// frames shown; every step for `render_ahead` while renders are cheap
+    /// (`ahead_stride`).
+    fn upcoming(&self, panes: Vec<usize>, depth: usize, skip: usize) -> Vec<(usize, Vec<usize>)> {
         let (tl, at_end) = self.playback_limit();
         let (lo, hi) = self.loop_bounds(tl);
         let full = self.playback.loop_range.is_none();
-        let skip = (self.playback.steps_per_commit.round() as usize).max(1);
-        let ff = self.playback.stride() * skip;
+        let ff = self.playback.stride() * skip.max(1);
         let walk = super::input::Walk {
             lo,
             hi,
@@ -950,7 +968,7 @@ impl CimApp {
         let mut used = vec![0usize; self.panes.len()];
         let ppp = ctx.pixels_per_point();
         let max_side = max_side(ctx);
-        let plans = self.upcoming(panes, depth);
+        let plans = self.upcoming(panes, depth, self.ahead_stride());
         for (idx, f) in interleave_prefetch(&plans) {
             // A pane past its share of the budget renders no further ahead.
             if used[idx] < budget {
@@ -1027,9 +1045,39 @@ impl CimApp {
         if !self.playback.playing || self.render_ema_secs <= 0.0 {
             return RENDER_AHEAD_MIN;
         }
-        let interval = self.playback.steps_per_commit.max(1.0) / self.playback.fps.max(0.1);
-        let need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        let skip = self.ahead_stride();
+        let interval = skip as f32 / self.playback.fps.max(0.1);
+        let mut need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        if skip == 1 {
+            // Every step rendered: also cover the steps one commit takes, and
+            // the one past them `advance_playback` may hold for.
+            need += self.playback.steps_per_commit.ceil() as usize + 1;
+        }
         need.clamp(RENDER_AHEAD_MIN, RENDER_AHEAD_CAP)
+    }
+
+    /// The steps one commit takes on average (`steps_per_commit`, rounded):
+    /// more than one when the display presents slower than `fps`.
+    fn commit_stride(&self) -> usize {
+        (self.playback.steps_per_commit.round() as usize).max(1)
+    }
+
+    /// The stride `render_ahead` renders at. The commits' own when renders are
+    /// dear. But they take a varying number of steps (2, 3, 3, 2… for 2.6 on
+    /// average), and a stride rendered at 3 leaves the frame a 2-step commit
+    /// lands on unrendered: the step then waited, and gave up the time it was
+    /// owed — 160 fps asked on a 60 Hz display played at ~118. So while a
+    /// pane's renders take at most [`RENDER_EVERY_STEP_LOAD`] of the worker's
+    /// time at every step, every step is rendered and any count lands on one.
+    pub(super) fn ahead_stride(&self) -> usize {
+        let stride = self.commit_stride();
+        // Two jobs a frame at most (base, region).
+        let load = 2.0 * self.render_ema_secs * self.playback.fps;
+        if stride > 1 && load <= RENDER_EVERY_STEP_LOAD {
+            1
+        } else {
+            stride
+        }
     }
 
     /// Whether the frame the transport would show at `next` is ready to commit
@@ -1060,13 +1108,23 @@ impl CimApp {
                 sig: self.tone_sig(idx),
                 step: self.want_step(idx, target, ppp, max_side, plan.is_some()),
             };
-            // Landed but waiting to upload counts: staging takes it at once.
+            // Landed but waiting to upload counts: staging takes it at once. So
+            // does what staging renders inline — a plain render of a small
+            // output (`stage` / `render_region`'s own rule): it is ready the
+            // update it is asked for.
             let id = self.panes[idx].id;
-            (self.panes[idx].tex.has(key) || self.work.queued(id, &Flown::Base(key)))
+            let cmap = crate::tone::uses_colormap(self.visual(idx).contrast, &frame);
+            let heavy = !cmap && crate::imageproc::ops_active(&frame, self.ops_of(idx));
+            let out = decimated_size(frame.size, key.step);
+            let inline = |texels: usize| !heavy && texels < ASYNC_RENDER_PIXELS;
+            (self.panes[idx].tex.has(key)
+                || self.work.queued(id, &Flown::Base(key))
+                || (inline(out[0] * out[1]) && self.gpu.is_none()))
                 && plan.is_none_or(|plan| {
                     let rkey = self.region_key(idx, &frame, plan, key.sig);
                     self.work.regions.get(&rkey).is_some()
                         || self.work.queued(id, &Flown::Region(rkey))
+                        || inline(rkey.region().texels())
                 })
         })
     }
@@ -1087,9 +1145,10 @@ impl CimApp {
             sig: key.sig,
             data: frame.clone(),
             tone: crate::imageproc::Display {
-                curve: self.tone_curve(idx, frame),
+                curve: self.render_curve(idx, frame),
                 palette: cmap.then(|| self.visual(idx).tone.palette),
                 ops: self.ops_of(idx),
+                invert: self.visual(idx).tone.invert,
             },
             // The whole image; `step` is 1 except for an adaptive pane's capped
             // base (`want_step` — an operator pane then runs on the reduced
@@ -1334,6 +1393,9 @@ impl CimApp {
             && step == 1
             && self.gpu.is_some()
             && (!frame.is_float() || self.tone_curve(idx, &frame).is_linear())
+            // The GPU tone map has no Invert pass, nor a bit mask.
+            && !self.visual(idx).tone.invert
+            && self.visual(idx).tone.bits_off == 0
         {
             let tone = crate::gpu::Tone {
                 curve: self.tone_curve(idx, &frame),
@@ -1387,7 +1449,7 @@ impl CimApp {
             // the full-resolution band, decimate to ~display resolution so a grid
             // of panes doesn't render/copy/upload far more pixels than the screen
             // can show (each dropped sample is still a true source value).
-            let curve = self.tone_curve(idx, &frame);
+            let curve = self.render_curve(idx, &frame);
             let debug = crate::debug::enabled();
             let t = debug.then(std::time::Instant::now);
             // Rendered straight into egui's pixel type (see `media::RgbaSink`):
@@ -1408,6 +1470,9 @@ impl CimApp {
                 Some(pal) => frame.render_cmap(curve, region, pal, lut, &mut pixels),
                 None => frame.render_lut(curve, region, lut, &mut pixels),
             });
+            if self.visual(idx).tone.invert {
+                crate::cpu::install(|| media::RgbaSink::invert(&mut pixels));
+            }
             if let Some(t) = t {
                 self.metrics.lut.record(t.elapsed());
             }
@@ -1520,6 +1585,8 @@ impl CimApp {
         tone.curve.hash(&mut h);
         // The Colormap palette changes the rendered colour.
         tone.palette.id().hash(&mut h);
+        tone.invert.hash(&mut h);
+        tone.bits_off.hash(&mut h);
         self.visual(idx).details.hash(&mut h);
         // The operators' construction parameters (only those of the operators
         // that run — the mapping `ops_of` hands the render).
@@ -1556,6 +1623,18 @@ impl CimApp {
     /// The tone curve pane `idx` renders through. With "Share clip" on, the
     /// Control media's own curve, so panes lock to an identical tone; otherwise
     /// this pane's own ([`own_tone_curve`](Self::own_tone_curve)).
+    /// The curve pane `idx` renders `frame` with: [`tone_curve`](Self::tone_curve)
+    /// keeping only the bits the pane's Bits section leaves on (an integer
+    /// frame; a float one has none to drop).
+    pub(super) fn render_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
+        let curve = self.tone_curve(idx, frame);
+        match self.visual(idx).tone.bits_off {
+            0 => curve,
+            _ if frame.is_float() => curve,
+            off => curve.with_keep(!off),
+        }
+    }
+
     pub(super) fn tone_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
         // "Share clip" locks the tone to the Control media's own. Falls through
         // to this pane's own tone when the Control frame isn't resident yet.
@@ -1591,6 +1670,15 @@ impl CimApp {
     pub(super) fn own_window(&self, idx: usize) -> ToneWindow {
         if let Some(curve) = self.manual_curve(idx) {
             return ToneWindow::Fixed(curve);
+        }
+        // Bits turned off: the kept bits' range, over global statistics, the
+        // clip and a region alike.
+        let v = self.visual(idx);
+        if v.tone.bits_off != 0 && !v.contrast.full_range() && self.media_is_integer(idx) {
+            return ToneWindow::Frame {
+                clip: crate::tone::Stretch::Bits(!v.tone.bits_off),
+                region: None,
+            };
         }
         if let Some((lo, hi)) = self.global_bounds(idx) {
             return ToneWindow::Fixed(Curve::linear(lo, hi));
@@ -1988,11 +2076,15 @@ fn set_cached_tex(
     t.retired = 0; // new contents, not yet on screen
 }
 
+/// The share of a pane's render worker rendering every playback step may
+/// take for `render_ahead` to do so rather than render the commits' stride.
+const RENDER_EVERY_STEP_LOAD: f32 = 0.6;
+
 /// The fewest frames per pane `render_ahead` keeps ahead of playback.
 const RENDER_AHEAD_MIN: usize = 2;
 /// The most — each is a texture per pane (two with a region), so this bounds
 /// the memory as much as [`AHEAD_BYTES`] does.
-const RENDER_AHEAD_CAP: usize = 6;
+const RENDER_AHEAD_CAP: usize = 8;
 /// Texture memory all panes' frames rendered ahead may take together.
 const AHEAD_BYTES: usize = 256 << 20;
 
@@ -2022,22 +2114,25 @@ pub(super) fn write_texture(handle: &mut TextureHandle, img: ColorImage, opts: T
 }
 
 /// How many frames per pane to prefetch, adapting to how slow decoding actually
-/// is. `PLAY_PREFETCH` is the floor; depth grows toward `PREFETCH_CAP` when the
-/// decode work in flight per committed frame — `latency × panes ÷ workers`,
-/// relative to the frame interval — exceeds what the floor buffers, so a slow /
-/// heavy sequence (or many panes) doesn't chronically under-prefetch, while a
-/// cheap one doesn't over-queue. `latency <= 0` (no measurement yet) → the floor.
+/// is. `PLAY_PREFETCH` is the floor; above it the depth is the **lead** a frame
+/// needs: asked for `latency` before it is due, i.e. `latency ÷ interval`
+/// frames ahead, + 1 slack — stretched by `panes ÷ workers` when the panes
+/// outnumber the workers and so queue behind each other. Not divided by the
+/// workers otherwise: they shorten no single decode (pages of one file now
+/// decode side by side, so a deeper queue is what keeps them all busy).
+/// `latency <= 0` (no measurement yet) → the floor.
 fn prefetch_depth(latency_secs: f32, fps: f32, workers: usize, panes: usize) -> usize {
-    const PREFETCH_CAP: usize = 8;
     if latency_secs <= 0.0 || panes == 0 {
         return PLAY_PREFETCH;
     }
     let interval = 1.0 / fps.max(0.1);
-    let workers = workers.max(1) as f32;
-    // Frames of decode in flight per committed frame, rounded up, + 1 slack.
-    let need = ((latency_secs * panes as f32) / (workers * interval)).ceil() as usize + 1;
+    let queueing = (panes as f32 / workers.max(1) as f32).max(1.0);
+    let need = (latency_secs / interval * queueing).ceil() as usize + 1;
     need.clamp(PLAY_PREFETCH, PREFETCH_CAP)
 }
+
+/// The deepest playback prefetch per pane.
+const PREFETCH_CAP: usize = 12;
 
 /// Flatten per-pane prefetch frame lists into dispatch order, round-robin **by
 /// distance**: every pane's nearest frame first, then every pane's next, and so
@@ -2134,9 +2229,13 @@ mod tests {
         // Slow decode (40 ms) at 30 fps with 4 panes / 2 workers pushes above it.
         assert!(prefetch_depth(0.040, 30.0, 2, 4) > PLAY_PREFETCH);
         // Never exceeds the cap even when pathologically slow.
-        assert_eq!(prefetch_depth(5.0, 30.0, 1, 8), 8);
+        assert_eq!(prefetch_depth(5.0, 30.0, 1, 8), super::PREFETCH_CAP);
         // More workers reduce (or hold) the depth for the same work.
         assert!(prefetch_depth(0.040, 30.0, 6, 4) <= prefetch_depth(0.040, 30.0, 2, 4));
+        // One pane, 30 ms pages at 120 fps: a page is asked for 3.6 frames
+        // before it is due, so 5 ahead — however many workers share them.
+        assert_eq!(prefetch_depth(0.030, 120.0, 4, 1), 5);
+        assert_eq!(prefetch_depth(0.030, 120.0, 8, 1), 5);
     }
 
     /// Dispatch is round-robin by prefetch distance, and panes whose lists run

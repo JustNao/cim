@@ -31,6 +31,11 @@ pub enum Stretch {
     Extent,
     /// Clip this per-tail percentile off each end.
     Clip(f32),
+    /// An integer frame shown through its `keep` bits only (Transformations >
+    /// Bits, some bit off): the kept bits' whole range, `0` to every kept bit
+    /// up to the frame's highest one set — a bit plane at full contrast,
+    /// whatever the clip or a region would say.
+    Bits(u16),
 }
 
 /// The stretch a pane's tone applies to each frame.
@@ -73,6 +78,9 @@ pub fn uses_colormap(contrast: ContrastMode, frame: &FrameData) -> bool {
 /// A region that doesn't cover a pixel of this frame falls back to whole-frame
 /// bounds rather than yielding nothing.
 pub fn frame_bounds(frame: &FrameData, stretch: Stretch, region: Option<Zone>) -> (f32, f32) {
+    if let Stretch::Bits(keep) = stretch {
+        return (0.0, (bits_below_max(frame) & keep) as f32);
+    }
     if let Some(px) = region.and_then(|z| Pixels::of(&z, frame.size)) {
         return match stretch {
             Stretch::Clip(pct) => frame.region_display_bounds(&px, true, pct),
@@ -85,6 +93,13 @@ pub fn frame_bounds(frame: &FrameData, stretch: Stretch, region: Option<Zone>) -
         Stretch::Extent if frame.hi_depth() => frame.value_extent(),
         _ => frame.display_bounds(false),
     }
+}
+
+/// Every bit up to the highest one set in `frame`'s largest sample (from its
+/// memoized extent): the bits the frame's range spans.
+fn bits_below_max(frame: &FrameData) -> u16 {
+    let top = frame.value_extent().1.max(0.0) as u32;
+    (u32::MAX.checked_shr(top.leading_zeros()).unwrap_or(0)) as u16
 }
 
 /// Percentile handed to `region_display_bounds` when the clip is *off* — unused
@@ -114,6 +129,25 @@ mod tests {
     use super::*;
     use crate::media::{FrameData, Samples};
     use eframe::egui::{Pos2, Rect};
+
+    /// With bits off, the window is the kept bits up to the frame's highest
+    /// bit set, whatever a region says; and `bits_used` ORs the samples.
+    #[test]
+    fn a_bit_window_spans_the_kept_bits() {
+        let f = FrameData::new(
+            [4, 1],
+            1,
+            Samples::U16(vec![0x0001, 0x0100, 0x0a00, 0x0004]),
+        );
+        assert_eq!(f.bits_used(), Some(0x0b05));
+        assert_eq!(frame_bounds(&f, Stretch::Bits(0xffff), None), (0.0, 4095.0));
+        assert_eq!(frame_bounds(&f, Stretch::Bits(0x00ff), None), (0.0, 255.0));
+        assert_eq!(frame_bounds(&f, Stretch::Bits(0xfffe), None), (0.0, 4094.0));
+        let zero = FrameData::new([1, 1], 1, Samples::U8(vec![0]));
+        assert_eq!(frame_bounds(&zero, Stretch::Bits(0x0f), None), (0.0, 0.0));
+        let float = FrameData::new([1, 1], 1, Samples::F32(vec![1.5]));
+        assert_eq!(float.bits_used(), None);
+    }
 
     /// A 4×4 u16 ramp 0..15, plus one outlier so a clip has something to cut.
     fn ramp_u16() -> FrameData {

@@ -65,6 +65,15 @@ impl CimApp {
         } else {
             0.0
         };
+        // A computed Compute pane has "Modify" in that place instead: back to
+        // its form, to change the mode or the sources.
+        let modify_label = t!("pane.modify").into_owned();
+        let modifiable = self.panes[idx].compute.as_ref().is_some_and(|c| c.computed);
+        let watch_w = if modifiable {
+            text_w(ui, &modify_label)
+        } else {
+            watch_w
+        };
 
         let name = self.pane_name(idx);
         // The index number must always show; the filename is elided below if the
@@ -264,6 +273,33 @@ impl CimApp {
             }
         }
 
+        if modifiable {
+            let modify = Rect::from_min_size(
+                Pos2::new(reload.min.x - watch_w, header.min.y),
+                Vec2::new(watch_w, HEADER_H),
+            );
+            let resp = ui
+                .interact(modify, Id::unique(("modify", idx)), Sense::click())
+                .on_hover_text(t!("pane.modify_hover"));
+            if resp.hovered() {
+                hp.rect_filled(modify, 0.0, BUTTON_HOVER_FILL);
+            }
+            hp.text(
+                modify.center(),
+                Align2::CENTER_CENTER,
+                modify_label,
+                FontId::proportional(12.0),
+                if resp.hovered() {
+                    TEXT_BUTTON_HOVER
+                } else {
+                    TEXT_BUTTON
+                },
+            );
+            if resp.clicked() {
+                self.modify_compute(idx);
+            }
+        }
+
         let hide_resp = ui
             .interact(hide, Id::unique(("hide", idx)), Sense::click())
             .on_hover_text(self.hover_for(Action::HideMedia, ""));
@@ -324,6 +360,14 @@ impl CimApp {
     /// the first frame file) it was opened from. A Compute pane has no file, so
     /// it keeps its bare name — which, until renamed, is built live from its
     /// sources' names, so renaming a source renames the result too.
+    /// Backdrop behind a pane's image, in every layout — the letterbox around a
+    /// fitted image and the area a panned image has moved off (Settings >
+    /// Background). One value so the grid/single and A/B paths can't drift.
+    pub(in crate::app) fn pane_bg(&self) -> Color32 {
+        let [r, g, b] = self.config.background;
+        Color32::from_rgb(r, g, b)
+    }
+
     pub(in crate::app) fn pane_name(&self, idx: usize) -> String {
         self.pane_name_at(idx, 0)
     }

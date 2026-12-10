@@ -427,28 +427,32 @@ len)` grows length by one.
 
 - `ensure_lookahead` keeps **one page beyond the shown frame** discovered while
   browsing; playback **holds at the frontier** rather than wrapping until `at_end`.
-- **The frontier is probed a run of pages at a time** (`CimApp::probe_ahead`,
-  `FRONTIER_PROBES`), not one per update. Discovery must stay serial — `note_len`
-  grows only at `idx == len`, so page N+1 isn't confirmed until N is — but it need
-  not cost a **UI round trip** per page, which one-probe-per-update did: request →
-  worker → `request_repaint` → drain → `note_len` → next update. That loop latency,
-  *not* decode speed, is what capped playback and "Load all" of an undiscovered
-  sequence (~20 fps against 60+ once the length was known: the decode pool ran dry
-  between frames, where a known length lets `drive_eager` queue every missing frame
-  at once). While playing, `ensure_lookahead` therefore keeps a **whole prefetch
-  window** discovered ahead (`margin = ff × FRONTIER_PROBES + 1`) — `prefetch_playback`
-  never queues past the known length, so a frontier one or two pages out left it
-  able to see exactly one frame.
-  Over-probing is safe **by construction**: a result landing away from the frontier
-  is dropped and re-issued later — `note_frontier` ignores `idx != len`, and
-  `Media::frontier_ended(idx)` follows the same rule (it takes the index for exactly
-  this reason; without it a miss probed past the real end could land while earlier
-  pages were still in flight and fix the length short of pages that exist). The
-  frontier is extended by **probing, never decoding** — including at `ff == 1` —
-  since a decode landing past the frontier is dropped by `insert`, throwing away a
-  whole frame read. A `ConcatSeq` can't be probed ahead at all (an undiscovered
-  global index has no known `(file, page)` until the ones before it land, so
-  `job` returns `None` past the frontier) and quietly does the single probe as before.
+- **The frontier is walked ahead by headers on the probe thread** (`CimApp::walk_ahead` →
+  `BackgroundDecoder::walk`), not probed a page per UI update. Discovery must stay serial
+  — `note_len` grows only at `idx == len`, so page N+1 isn't confirmed until N is — but it
+  need not cost a **UI round trip** per page, which one-probe-per-update did (request →
+  worker → `request_repaint` → drain → `note_len` → next update), and which a run of
+  `FRONTIER_PROBES` per update only divided. That loop latency, *not* decode speed, capped
+  playback and "Load all" of an undiscovered sequence. One `Walk` message now tells the probe
+  thread to probe page after page up to a target (`decoder::run_walk`, at most `WALK_CHUNK`
+  = 256 a message), following the frontier's own rule — the next page of the file, else
+  page 0 of a concatenation's next file, on a miss or an unreadable page — and answering each
+  page as a probe would (`Exists` / `End` / `Err`), in order, so the UI applies them as they
+  land. It starts from `Media::walk_start` (the frontier's `(file, page, frame)`) and
+  resumes where the pane's last walk stopped (same `render_gen`); the decoder asks again
+  only for a further target (`walks`, cleared by `cancel_pending` and `forget`). Used while
+  **playing** (about a second of playback ahead — `walk_lookahead`, at least the prefetch's
+  reach — re-asked once down to half), for a pane **catching up**, by **Load offsets**,
+  **Load all**'s frontier and an Add/Sub input's discovery. Browsing still decodes the next
+  page, but not while a walk is answering (`walking`). Answers carry the `(file, page)`
+  they are about (`Done::at`) and a concatenation takes one only at its frontier
+  (`note_frontier_at` / `frontier_ended_at`), so a walk's miss and a decode's miss for the
+  same page can't each roll it past a file (`a_walk_discovers_a_concatenation_in_order`).
+  Over-answering is otherwise safe by construction: `note_frontier` ignores `idx != len`,
+  and `frontier_ended` follows the same rule (without it a miss past the real end could
+  land while earlier pages were still in flight and fix the length short of pages that
+  exist). The frontier is extended by **probing, never decoding** — a decode landing past
+  the frontier is dropped by `insert`, throwing away a whole frame read.
 - Headers show `N+` while more frames may exist.
 - **Seeking past the frontier** (`--frame N` at launch — so exported view commands
   restore instantly — or **typing an index** in the frame bar's readout — a `TextEdit`
@@ -647,20 +651,29 @@ opened with it (`open_entry`):
   demand).
 - **Jobs addressed by stable pane `id`**, not Vec index, so results land after
   reorder/close.
-- **Persistent readers:** `readers: HashMap<(pane id, file), Arc<Slot>>`, a `Slot`
-  holding the file's `Reader = Tiff(SeqReader) | Video(VideoReader)` (opened by the
-  first job to need it; a key only ever maps to one kind — reload/close `forget`
-  first). Different files decode in parallel; pages/frames of one file serialise **in
-  queue order**: a job takes a **ticket** from its file's slot while still holding the
-  queue lock (`take_ticket`, after the epoch check, so ticket order *is* queue order)
-  and waits for that number (`Slot::wait_turn`, a `Condvar`); the `Held` guard passes
-  the reader on when dropped, however the job ends. A plain mutex guaranteed no order:
+- **Persistent readers.** A **TIFF** file has a small **pool** of `SeqReader`s
+  (`tiff: HashMap<(pane id, file), Arc<TiffPool>>`): a job takes the most recently used
+  idle one, or opens another when every one is busy, and puts it back when done (a reader
+  whose decode failed is dropped). So **the pages of one file decode in parallel** on the
+  workers that would otherwise serve other sequences — no thread added, never more readers
+  than workers — and they share the file's `PageTable`, so each re-bases onto pages another
+  found. Before, a single multi-page TIFF decoded one page at a time on one reader, which
+  capped playback at 1 ÷ (read + decode) — ~40 Hz on 25 ms LZW pages — and the decode timer,
+  started before the job's turn, read the queueing as decode time (110 ms against 30 ms at
+  120 fps). `one_file_s_pages_decode_on_several_readers` pins the result against one walking
+  reader. A **video** keeps one reader, `readers: HashMap<(pane id, 0), Arc<Slot>>`, a `Slot`
+  holding its `VideoReader` (a streaming ffmpeg child can't be shared or cloned cheaply),
+  served **in queue order**: a job takes a **ticket** while still holding the queue lock
+  (`take_ticket`, after the epoch check, so ticket order *is* queue order) and waits for that
+  number (`Slot::wait_turn`, a `Condvar`); the `Held` guard passes the reader on when
+  dropped, however the job ends. A plain mutex guaranteed no order:
   on Windows one worker re-won a video's reader through a run of later frames while the
   worker holding the frame playback waited on starved, and that frame then lay behind
   the stream and cost a seek — measured on a 4K GOP-40 clip with 4 workers and 6 frames
   queued, 120 frames took **44 s** with 0.6–2.6 s stalls every few frames, against
   **2.7 s** in order. `forget(id)` drops all of a pane's readers (killing a video's
-  ffmpeg child via `Drop`). A `File` job has no persistent reader and takes no ticket.
+  ffmpeg child via `Drop`; a TIFF reader in use goes back to an unreachable pool). A
+  `File` job has no persistent reader and takes no ticket.
   A video job's `elapsed` is timed from its turn, not its wait, so the latency EMA below
   measures decode rather than queueing.
 - **Frontier probes run on their own thread and file handles** (`spawn_probe_thread`):
@@ -696,10 +709,12 @@ opened with it (`open_entry`):
     distance** (`interleave_prefetch` — every pane's `+1`, then every pane's `+2`, …), so
     one pane's whole burst can't front-load the single decode queue and starve the pane
     that gates the commit.
-  - **Adaptive depth:** `prefetch_depth` scales from a fixed floor (`PLAY_PREFETCH`) up to
-    a cap using an always-on decode-latency **EMA** (`decode_ema_secs`, maintained in
-    `pump_decoder` independent of `CIM_DEBUG`), the displayed-pane count, and the pool
-    size — deeper when decode is slow / many panes, shallower when cheap.
+  - **Adaptive depth:** `prefetch_depth` is the **lead** a frame needs — asked for one
+    decode latency (`decode_ema_secs`, an always-on EMA kept in `pump_decoder`) before it
+    is due, i.e. `latency ÷ interval` frames ahead, + 1 — stretched by `panes ÷ workers`
+    when the panes outnumber the workers, between `PLAY_PREFETCH` (3) and `PREFETCH_CAP`
+    (12). It used to divide by the workers, which left a single pane 3 frames ahead of a
+    30 ms decode at 120 fps (it needs ~4.6) even once its pages could decode in parallel.
 
 ### 5.1 CPU thread budget (`cpu.rs`)
 
@@ -1139,6 +1154,28 @@ and the Control's for a Share-clip pane), as does the hover preview's key throug
 pins the live global window as the pane's fixed `ExportPane::window` (for a Share-clip pane
 with a global Control too, instead of the per-frame `ControlBounds`).
 
+Plus a per-pane **Invert** toggle (`ToneOptions::invert`, the last row of the
+Visualization group, before the Overlay; `--invert`): every channel `255 − v` **after the
+whole tone** — curve, palette, operators, Details — so it swaps black and white on exactly
+what was shown. `imageproc::Display::invert`, applied by `render_display` /
+`render_display16` (`65535 − v`) through `RgbaSink::invert`, and after the inline renders
+(`stage`, `render_region`, thumbnails); part of `tone_sig`; the GPU path doesn't take it.
+Overlays are drawn over the inverted image, uninverted.
+
+**Bits** (`ToneOptions::bits_off`, `--bits-off 0x00f0,…`): the first section of the
+Transformations panel, collapsed by default, shown only for an integer (8- or 16-bit),
+non-mask frame. One small toggle per bit, top bit to bit 0 (16 to a row when they fit,
+else 8, `draw_bits`); a bit no sample sets (`FrameData::bits_used`, an OR scan cached per
+frame in `Pane::bits_used`) shows off and disabled. A bit turned off reads as 0: the
+render's curve carries the kept mask (`Curve::with_keep` — `map_u8` / `map_u16` map
+`v & keep`, so the integer tables, the operator input and the small-output arithmetic all
+take it), applied by `CimApp::render_curve` at every render site (job, inline, region),
+the export (`ExportPane::keep`) and the thumbnails. With any bit off, an automatic tone
+maps the **kept bits' range** — `0` to every kept bit up to the frame's highest set one
+(`tone::Stretch::Bits`, from the memoized extent), over the clip, global statistics and a
+region (`own_window`); a manual curve still applies, and a full-range tone keeps its own
+map. Rides the Visualization sync; part of `tone_sig`; the GPU path doesn't take it.
+
 (The old separate **Linear + Clip** mode was folded into Linear's clip toggle.)
 
 **Tone curve (`crate::curve::Curve`).** Every render maps through a `Curve` — points
@@ -1498,10 +1535,22 @@ the update it is due:
   are actually taking (`Playback.steps_per_commit`, an EMA). Dispatch is round-robin by
   distance (`interleave_prefetch`), so no pane's burst starves the one gating the commit.
   Only decoded frames are rendered; `prefetch_playback` decodes at least one further.
+- **Every step, when renders are cheap** (`ahead_stride`). The commits take a varying
+  number of steps (2, 3, 3, 2… for 2.6 on average), so frames rendered at the *average*
+  stride left the frame a 2-step commit lands on unrendered: that step waited, and a step
+  that waited also gives up the time it was owed — 160 fps asked on a ~60 Hz display
+  played at ~119, a third of the steps waiting. While rendering every step would take at
+  most `RENDER_EVERY_STEP_LOAD` (0.6) of the pane's worker (`2 × render_ema × fps`), every
+  step is rendered, so any count lands on a ready frame; dearer renders keep the commits'
+  stride (`commit_stride`). The decode prefetch keeps the commits' stride either way —
+  decoding the skipped frames would cost reads, not just a render
+  (`cheap_renders_cover_every_step_a_commit_may_take`). `step_ready` also counts a frame
+  `stage` would render inline (a plain render of a small output) as ready.
 - **How deep.** `render_ahead_depth` covers a render's latency at the playback rate (two jobs
   a frame — base and region — measured by `render_ema_secs`, always on like the decode EMA),
-  plus one, within `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..6); `AHEAD_BYTES` (256 MiB,
-  shared between the panes) stops a pane earlier for big frames.
+  plus one — and, rendering every step, the steps one commit takes plus one — within
+  `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..8); `AHEAD_BYTES` (256 MiB, shared between the
+  panes) stops a pane earlier for big frames.
 - **What is queued.** Base jobs (`base_job`, shared with `stage`) and region jobs
   (`render_region` with `ahead`, which always goes off-thread) filed as *ahead* in
   `Workers`, at most `2 × depth` per pane. The textures are staged under their `TexKey` and
@@ -1979,7 +2028,7 @@ differently — and its lens draws from the base and region on screen. The mask 
 is drawn over either.
 
 Both footers, and every layout's image backdrop and right-drag threshold, are driven by
-shared values rather than per-path literals: `PANE_BG` and `MIN_DRAG_PX` in `app/mod.rs`.
+shared values rather than per-path literals: `CimApp::pane_bg` (the Background setting) and `MIN_DRAG_PX` in `app/mod.rs`.
 Both had silently drifted (gray 24 vs 18; a per-axis 4 px test for the export crop
 against a diagonal one for the stats region, so a long thin crop was discarded while the
 same drag made a valid stats region). The **profile line** keeps its own threshold: it
@@ -2386,7 +2435,7 @@ stats overlay) hit-tests the press: near an endpoint → drag it (`LineGrab::Sta
 near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
 same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
-after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). The
+after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom). The
 **Line profile** tab (`app/profile.rs::draw_profile`) is a window that shows **only while a
 line exists** — it opens when a fresh line's drag is **released** (not while it is drawn;
 it stays up while a line is redrawn), clearing it (or its **Clear line** button) closes it
@@ -2414,7 +2463,8 @@ resets `line_hover` each frame and only re-sets it while hovered); since the pan
 **Zooming the comparison plots** (`app/plot_zoom.rs::PlotZoom`). The Measure, Line profile and
 Zone statistics plots take the DAI graph's gestures on their x axis: wheel zooms about the
 cursor, drag pans, right-drag / Shift+drag zooms to a part, **Whole axis** (top right
-of every one, the DAI's too — `plot_zoom::whole_button`), or zooming fully out, resets. The y axis then follows what is in view (the values; each media's peak on the
+of every one; the DAI graph has **Reset graph** there, as it resets its lanes' y zooms too),
+or zooming fully out, resets. The y axis then follows what is in view (the values; each media's peak on the
 histogram); the tables still sum up the whole series. The range is kept as the user left it
 and only *clamped when drawn*, so a frame whose axis is shorter doesn't lose it. The line's
 resets with a new line, the zone's with a new zone or on closing the window. Zoomed, the zone
@@ -2534,6 +2584,15 @@ asked for.) `media::Reduce` modes:
   `compute:fft:<src>[:phase|:domain]` (Magnitude, the default, left out). Export replays it per frame (`ExportSource::Computed` with no `b`).
   A `B` left over from the form is dropped when a one-source mode computes
   (`recompute_pane`).
+- **Divide** (`Reduce::Divide`, after Sub in the picker) — a generated sequence over **one**
+  source like FFT's: frame `k` is the source's frame at `k` divided by the pane's
+  `media::Divisor` (`Compute::div`, chosen in the form under the source): a **Constant**
+  (any non-zero number → `f32`, `x / c`) or a **Power of 2** `2^n` (`n` 0–16), which
+  shifts an integer frame right and **keeps its type** (`u8`/`u16`, the quotient rounded
+  down) and divides a float one. `media::divide_frame`; the divisor is part of
+  `compute_sig` and the name (`Divide 2^3 · a.tif`), and rides with the FFT view in
+  `media::GenOpts` through `ComputeJob::Frame`, `generate_frame` and
+  `ExportSource::Computed`. View command `compute:div:<src>:<c2.5|p3>`.
 - **Surface** (`Reduce::is_surface`) — not an image at all: an interactive **3D height
   field of one source pane's current frame** (x/y = pixel, height = value), ImageJ's
   *Surface Plot* adapted to cim. Described below.
@@ -2700,7 +2759,7 @@ timeline (synced, or pinned to which frame) — **not** the shown frame: moving 
 timeline only computes more of the existing sequence, while a changed signature rebuilds
 it from scratch. A reduction reading a generated sequence that is still `filling` waits
 too (`waits_on_source`) rather than re-reducing a growing stack every update.
-Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute.
+Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute. A computed pane's header has **Modify** where a file pane has Auto-reload (`modify_compute`): back to the form with its mode and sources as they were, unarmed (nothing refreshes it until Compute is pressed again) and with its queued jobs cancelled, so none lands over the form.
 
 **No black flash on recompute.** `recompute_pane` swaps in the new result media but
 does **not** null `tex`; instead it bumps a per-pane data generation
@@ -2794,17 +2853,24 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   (`preview_slot`, tested to equal `move_column`'s order), and the open slot is tinted.
   After the drop they glide into place until `lane_settle`; otherwise they snap, so a
   resize never lags. Every lane draws the same line colour: the media
-  palette keeps meaning "this pane". Text columns are left out of the graph (a note
-  says so). A button at the middle of the list/view divider (`divider`) folds the
+  palette keeps meaning "this pane". A **text** column graphs as **categories** (`Series::cats`): its distinct values on
+  the lane's y axis, alphabetical (case aside), the ones meaning *nothing* — `NONE`, `0`,
+  `FAUX`, `FALSE`, `AUCUNE`, `NON`, quoted or not, any case (`is_null_category`) — first, at 0
+  (`categories`); each frame plots its category's index, the axis labels are the names
+  (elided to the gutter, every k-th when they don't fit) and the readout gives the name. A
+  column of more than `MAX_CATEGORIES` (40) distinct texts stays in the table (the lane says
+  so); only a column without values is left out of the graph. A button at the middle of the list/view divider (`divider`) folds the
   column list away (`list_hidden`). **Follow** keeps the view on the current
   frame — the table scrolls to it whenever it moves (`followed`), a zoomed graph keeps its
   width centred on it (wheel zoom and a selection then centre on the playhead too); a
   drag-pan of the graph or a wheel over the table turns it off. The column list is filtered and ranked by
   `dai::fuzzy_score` (best *alignment*, word starts and runs score up). A numeric column
   graphs over `Dai::span` frames (the known length, or a lone file's csv row count when
-  longer — those rows are still its pages): wheel zooms x about the cursor, drag pans,
-  right-drag / Shift+drag zooms to a part, **Whole axis** resets (`x_range = None`,
-  also reached by zooming fully out), more frames than pixels draw a per-column min/max
+  longer — those rows are still its pages): wheel zooms x about the cursor (over the
+  plots and the frame axis), and over a lane's y labels zooms **that lane's y axis only**
+  about the cursor (`DaiPanel::y_zoom`, by column name; the others fit the values in view),
+  drag pans, right-drag / Shift+drag zooms to a part, **Reset graph** resets both
+  (`x_range = None` — also reached by zooming fully out — and every lane's y zoom), more frames than pixels draw a per-column min/max
   envelope (`envelope`; each column also reaches the frame before it, so a steep line has
   no holes between columns), painted as one quad per column in a single mesh — not as line
   segments, whose ends egui snaps to the pixel grid: a flat column's one-point segment
@@ -3230,7 +3296,7 @@ the parameters over the default; §7),
   Only present flags override defaults,
   and `view_command` **omits any flag left at its default** to keep the line short; a
   restored `--zoom`/`--center` clears `needs_fit`. Only the *shared* view is captured.
-  The per-pane **on/off** flags (`--share-clip --global-stats --detail
+  The per-pane **on/off** flags (`--share-clip --global-stats --invert --detail
   --show --scale --dai-rotate`) are one table: `cli::PANE_FLAGS` names them (parsed alike
   into `ViewState::pane_flags`), and `app::lifecycle::PANE_FLAGS` gives each its getter,
   setter, sync group and default (emitted only when some pane differs from it). Apply and
@@ -3254,7 +3320,7 @@ the parameters over the default; §7),
   unquoted (a comma-separated arg joins back into one string for a native command);
   `,@…` would not — PowerShell reads it as splatting — hence no comma in the
   page-less form.
-- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub|surface`;
+- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub|div|surface|fft`;
   `srcs` = one pane index for the reductions and Surface or `A,B` for the binary ops;
   Surface takes an optional `:<opts>` tail, §9) →
   `Input::Compute`, recreating a **Compute pane** from a
@@ -3315,8 +3381,9 @@ the parameters over the default; §7),
 
 ## 12. Settings & persistence (`settings.rs`)
 
-`Config { language, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
+`Config { language, background, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
 cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
+(`background` = the panes' backdrop, sRGB, default gray 24 — `CimApp::pane_bg`, read by every layout, the lens and the docked panels' cells)
 (`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
 own, colours as premultiplied `[r, g, b, a]`) (`header_parents` = how many
@@ -3339,7 +3406,7 @@ saved as JSON via `ProjectDirs("dev","cim","cim")` — Windows
 operator presets sit beside it in `op_presets.json`, written as soon as one is saved,
 renamed or deleted — §7). Loaded on
 start; **written automatically** once an edit settles — there is no Save button.
-The window groups them: **Interface** (language, UI scale, parent folders
+The window groups them: **Interface** (language, background, UI scale — a typed factor or percentage applied on Enter / focus loss only (`parse_ui_scale`), since rescaling on each keystroke moved the field under the cursor — parent folders
 in the title, cursor square + filled, timeline preview), **Performance** (adaptive rendering, frame
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings
@@ -3730,7 +3797,7 @@ decimation of `render_lut`, not a second tone path) and `step_for` bringing ever
 and never decimates one step more than needed — a `floor` instead of a `div_ceil` leaves the
 texture a texel too wide, which is a crash, not a blemish); **out-of-order probe
 results can't truncate a sequence** (a batch's misses delivered before the hits ahead of
-them — the ordering `probe_ahead` can genuinely produce); `app::help` inline-span parsing (every character of a line survives, an
+them — the ordering a walk racing a probe can genuinely produce); `app::help` inline-span parsing (every character of a line survives, an
 unterminated marker stays literal); **localisation** (§12.1 — `en.yml` and `fr.yml`
 carry identical, duplicate-free key sets; every literal `t!` key in the source is
 defined; every bindable `Action` has an `action.<id>` entry — the three gaps that

@@ -128,7 +128,7 @@ impl PlotZoom {
 }
 
 /// The **Whole axis** button, greyed unless `zoomed`; whether it was clicked.
-pub(super) fn whole_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
+fn whole_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
     ui.add_enabled(zoomed, egui::Button::new(t!("plot.whole")))
         .on_hover_text(t!("plot.whole_hover"))
         .on_disabled_hover_text(t!("plot.zoom_hint"))
