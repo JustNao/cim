@@ -39,6 +39,26 @@ impl CimApp {
             painter.circle_filled(p, 4.0, LINE_COL);
             painter.circle_stroke(p, 4.0, Stroke::new(1.0_f32, Color32::from_black_alpha(180)));
         }
+        // The line's length in image pixels (the x1 referential, whatever the
+        // zoom), beside its middle on the side away from the line.
+        let len = (lp.b - lp.a).length();
+        let d = sb - sa;
+        if d.length() > 1.0 {
+            let font = egui::FontId::proportional(11.0);
+            let galley = painter.layout_no_wrap(format!("{len:.1} px"), font, LINE_COL);
+            // The normal that points up the screen, so the label sits above a
+            // flat line and never flips under the pointer.
+            let mut n = Vec2::new(-d.y, d.x).normalized();
+            if n.y > 0.0 {
+                n = -n;
+            }
+            let half = galley.size() / 2.0;
+            let off = 6.0 + (n.x.abs() * half.x).max(n.y.abs() * half.y);
+            let centre = sa + d / 2.0 + n * off;
+            let rect = Rect::from_center_size(centre, galley.size()).expand(2.0);
+            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(170));
+            painter.galley(rect.min + Vec2::splat(2.0), galley, LINE_COL);
+        }
         // The position hovered in the Line-profile plot, echoed back onto the line
         // itself: the plot's x axis is the distance along the line in pixels, so
         // the marker sits at that fraction of the segment.

@@ -2381,7 +2381,7 @@ stats overlay) hit-tests the press: near an endpoint → drag it (`LineGrab::Sta
 near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
 same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
-after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). The
+after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom). The
 **Line profile** tab (`app/profile.rs::draw_profile`) is a window that shows **only while a
 line exists** — it opens when a fresh line's drag is **released** (not while it is drawn;
 it stays up while a line is redrawn), clearing it (or its **Clear line** button) closes it
