@@ -3323,7 +3323,7 @@ saved as JSON via `ProjectDirs("dev","cim","cim")` — Windows
 operator presets sit beside it in `op_presets.json`, written as soon as one is saved,
 renamed or deleted — §7). Loaded on
 start; **written automatically** once an edit settles — there is no Save button.
-The window groups them: **Interface** (language, background, UI scale, parent folders
+The window groups them: **Interface** (language, background, UI scale — a typed factor or percentage applied on Enter / focus loss only (`parse_ui_scale`), since rescaling on each keystroke moved the field under the cursor — parent folders
 in the title, cursor square + filled, timeline preview), **Performance** (adaptive rendering, frame
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings

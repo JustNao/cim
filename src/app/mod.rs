@@ -1395,6 +1395,9 @@ pub struct CimApp {
     /// Edit buffer for the toolbar's typeable zoom factor (`x2`, `x1/4`): the
     /// live zoom unless the field has focus.
     zoom_edit: String,
+    /// Edit buffer for the Settings UI-scale field: the configured scale
+    /// unless the field has focus (applied on Enter / focus loss only).
+    ui_scale_edit: String,
 
     mode: Mode,
     current: usize, // focused pane (single view / keyboard target)
@@ -1814,6 +1817,7 @@ impl CimApp {
             pending_seek: None,
             frame_edit: String::new(),
             zoom_edit: String::new(),
+            ui_scale_edit: String::new(),
             mode: Mode::Grid,
             current: 0,
             pending_current: None,
