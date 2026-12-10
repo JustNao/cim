@@ -2052,22 +2052,25 @@ pub(super) fn write_texture(handle: &mut TextureHandle, img: ColorImage, opts: T
 }
 
 /// How many frames per pane to prefetch, adapting to how slow decoding actually
-/// is. `PLAY_PREFETCH` is the floor; depth grows toward `PREFETCH_CAP` when the
-/// decode work in flight per committed frame — `latency × panes ÷ workers`,
-/// relative to the frame interval — exceeds what the floor buffers, so a slow /
-/// heavy sequence (or many panes) doesn't chronically under-prefetch, while a
-/// cheap one doesn't over-queue. `latency <= 0` (no measurement yet) → the floor.
+/// is. `PLAY_PREFETCH` is the floor; above it the depth is the **lead** a frame
+/// needs: asked for `latency` before it is due, i.e. `latency ÷ interval`
+/// frames ahead, + 1 slack — stretched by `panes ÷ workers` when the panes
+/// outnumber the workers and so queue behind each other. Not divided by the
+/// workers otherwise: they shorten no single decode (pages of one file now
+/// decode side by side, so a deeper queue is what keeps them all busy).
+/// `latency <= 0` (no measurement yet) → the floor.
 fn prefetch_depth(latency_secs: f32, fps: f32, workers: usize, panes: usize) -> usize {
-    const PREFETCH_CAP: usize = 8;
     if latency_secs <= 0.0 || panes == 0 {
         return PLAY_PREFETCH;
     }
     let interval = 1.0 / fps.max(0.1);
-    let workers = workers.max(1) as f32;
-    // Frames of decode in flight per committed frame, rounded up, + 1 slack.
-    let need = ((latency_secs * panes as f32) / (workers * interval)).ceil() as usize + 1;
+    let queueing = (panes as f32 / workers.max(1) as f32).max(1.0);
+    let need = (latency_secs / interval * queueing).ceil() as usize + 1;
     need.clamp(PLAY_PREFETCH, PREFETCH_CAP)
 }
+
+/// The deepest playback prefetch per pane.
+const PREFETCH_CAP: usize = 12;
 
 /// Flatten per-pane prefetch frame lists into dispatch order, round-robin **by
 /// distance**: every pane's nearest frame first, then every pane's next, and so
@@ -2164,9 +2167,13 @@ mod tests {
         // Slow decode (40 ms) at 30 fps with 4 panes / 2 workers pushes above it.
         assert!(prefetch_depth(0.040, 30.0, 2, 4) > PLAY_PREFETCH);
         // Never exceeds the cap even when pathologically slow.
-        assert_eq!(prefetch_depth(5.0, 30.0, 1, 8), 8);
+        assert_eq!(prefetch_depth(5.0, 30.0, 1, 8), super::PREFETCH_CAP);
         // More workers reduce (or hold) the depth for the same work.
         assert!(prefetch_depth(0.040, 30.0, 6, 4) <= prefetch_depth(0.040, 30.0, 2, 4));
+        // One pane, 30 ms pages at 120 fps: a page is asked for 3.6 frames
+        // before it is due, so 5 ahead — however many workers share them.
+        assert_eq!(prefetch_depth(0.030, 120.0, 4, 1), 5);
+        assert_eq!(prefetch_depth(0.030, 120.0, 8, 1), 5);
     }
 
     /// Dispatch is round-robin by prefetch distance, and panes whose lists run

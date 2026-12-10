@@ -644,20 +644,29 @@ opened with it (`open_entry`):
   demand).
 - **Jobs addressed by stable pane `id`**, not Vec index, so results land after
   reorder/close.
-- **Persistent readers:** `readers: HashMap<(pane id, file), Arc<Slot>>`, a `Slot`
-  holding the file's `Reader = Tiff(SeqReader) | Video(VideoReader)` (opened by the
-  first job to need it; a key only ever maps to one kind — reload/close `forget`
-  first). Different files decode in parallel; pages/frames of one file serialise **in
-  queue order**: a job takes a **ticket** from its file's slot while still holding the
-  queue lock (`take_ticket`, after the epoch check, so ticket order *is* queue order)
-  and waits for that number (`Slot::wait_turn`, a `Condvar`); the `Held` guard passes
-  the reader on when dropped, however the job ends. A plain mutex guaranteed no order:
+- **Persistent readers.** A **TIFF** file has a small **pool** of `SeqReader`s
+  (`tiff: HashMap<(pane id, file), Arc<TiffPool>>`): a job takes the most recently used
+  idle one, or opens another when every one is busy, and puts it back when done (a reader
+  whose decode failed is dropped). So **the pages of one file decode in parallel** on the
+  workers that would otherwise serve other sequences — no thread added, never more readers
+  than workers — and they share the file's `PageTable`, so each re-bases onto pages another
+  found. Before, a single multi-page TIFF decoded one page at a time on one reader, which
+  capped playback at 1 ÷ (read + decode) — ~40 Hz on 25 ms LZW pages — and the decode timer,
+  started before the job's turn, read the queueing as decode time (110 ms against 30 ms at
+  120 fps). `one_file_s_pages_decode_on_several_readers` pins the result against one walking
+  reader. A **video** keeps one reader, `readers: HashMap<(pane id, 0), Arc<Slot>>`, a `Slot`
+  holding its `VideoReader` (a streaming ffmpeg child can't be shared or cloned cheaply),
+  served **in queue order**: a job takes a **ticket** while still holding the queue lock
+  (`take_ticket`, after the epoch check, so ticket order *is* queue order) and waits for that
+  number (`Slot::wait_turn`, a `Condvar`); the `Held` guard passes the reader on when
+  dropped, however the job ends. A plain mutex guaranteed no order:
   on Windows one worker re-won a video's reader through a run of later frames while the
   worker holding the frame playback waited on starved, and that frame then lay behind
   the stream and cost a seek — measured on a 4K GOP-40 clip with 4 workers and 6 frames
   queued, 120 frames took **44 s** with 0.6–2.6 s stalls every few frames, against
   **2.7 s** in order. `forget(id)` drops all of a pane's readers (killing a video's
-  ffmpeg child via `Drop`). A `File` job has no persistent reader and takes no ticket.
+  ffmpeg child via `Drop`; a TIFF reader in use goes back to an unreachable pool). A
+  `File` job has no persistent reader and takes no ticket.
   A video job's `elapsed` is timed from its turn, not its wait, so the latency EMA below
   measures decode rather than queueing.
 - **Frontier probes run on their own thread and file handles** (`spawn_probe_thread`):
@@ -693,10 +702,12 @@ opened with it (`open_entry`):
     distance** (`interleave_prefetch` — every pane's `+1`, then every pane's `+2`, …), so
     one pane's whole burst can't front-load the single decode queue and starve the pane
     that gates the commit.
-  - **Adaptive depth:** `prefetch_depth` scales from a fixed floor (`PLAY_PREFETCH`) up to
-    a cap using an always-on decode-latency **EMA** (`decode_ema_secs`, maintained in
-    `pump_decoder` independent of `CIM_DEBUG`), the displayed-pane count, and the pool
-    size — deeper when decode is slow / many panes, shallower when cheap.
+  - **Adaptive depth:** `prefetch_depth` is the **lead** a frame needs — asked for one
+    decode latency (`decode_ema_secs`, an always-on EMA kept in `pump_decoder`) before it
+    is due, i.e. `latency ÷ interval` frames ahead, + 1 — stretched by `panes ÷ workers`
+    when the panes outnumber the workers, between `PLAY_PREFETCH` (3) and `PREFETCH_CAP`
+    (12). It used to divide by the workers, which left a single pane 3 frames ahead of a
+    30 ms decode at 120 fps (it needs ~4.6) even once its pages could decode in parallel.
 
 ### 5.1 CPU thread budget (`cpu.rs`)
 

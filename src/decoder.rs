@@ -5,13 +5,20 @@
 //! a stable `id` (not Vec index) so results still land correctly after the user
 //! reorders or closes media.
 //!
-//! Each sequence keeps one persistent [`SeqReader`] (keyed by pane id) so
-//! seeking to a page reuses the crate's cached IFD offsets instead of
-//! re-walking the file every decode. Different sequences decode in parallel;
-//! frames of the same sequence serialise on that sequence's reader **in the
-//! order they were queued**, via a ticket per job ([`Slot`]): with a plain
-//! mutex one worker can win the reader repeatedly while the frame playback
-//! waits on starves (for a video, falling behind the stream costs a seek).
+//! Each TIFF file keeps persistent [`SeqReader`]s (keyed by pane id and file)
+//! so seeking to a page reuses cached IFD offsets instead of re-walking the
+//! file every decode — a small **pool** of them ([`TiffPool`]): a worker takes
+//! an idle one, or opens another when every one is busy, so the pages of one
+//! file decode in parallel on the workers that would otherwise serve other
+//! sequences. No thread is added for it; a file never has more readers than
+//! there are workers, and they share the file's [`PageTable`], so each
+//! reaches a page another one found without walking to it.
+//!
+//! A video can't do that — its reader is one streaming ffmpeg child — so its
+//! frames serialise on it **in the order they were queued**, via a ticket per
+//! job ([`Slot`]): with a plain mutex one worker can win the reader repeatedly
+//! while the frame playback waits on starves (falling behind the stream costs
+//! a seek).
 //!
 //! **Frontier probes** (metadata-only length discovery: "Load offsets", seeks,
 //! lookahead) don't go through that queue. They run on a dedicated thread with
@@ -97,10 +104,23 @@ pub(crate) enum Reader {
     Video(VideoReader),
 }
 
-/// Persistent readers, keyed by `(pane id, file index)`. A lone TIFF or a video
-/// uses file index 0; a concatenation keeps one reader per file so each file's
-/// IFD offset cache stays warm. The map mutex is held only for the lookup.
+/// Each video's persistent reader, keyed by `(pane id, 0)`. The map mutex is
+/// held only for the lookup.
 type Readers = Arc<Mutex<HashMap<(u64, usize), Arc<Slot>>>>;
+
+/// One TIFF file's idle readers: a decode takes one (the most recently used,
+/// whose IFD cache is nearest the pages playback asks for next) and puts it
+/// back when done, or opens another when none is idle.
+#[derive(Default)]
+struct TiffPool {
+    idle: Mutex<Vec<SeqReader>>,
+}
+
+/// Each TIFF file's [`TiffPool`], keyed by `(pane id, file index)` — a lone
+/// TIFF is file 0, a concatenation has one pool per file. `forget` drops a
+/// pane's pools; a reader in use then goes back to a pool no one can reach,
+/// and closes with it.
+type TiffReaders = Arc<Mutex<HashMap<(u64, usize), Arc<TiffPool>>>>;
 
 /// Each TIFF file's shared IFD offsets, keyed like [`Readers`]: what lets the
 /// decode reader and the probe thread's reader (separate handles) reuse each
@@ -182,13 +202,13 @@ impl Drop for Held<'_> {
     }
 }
 
-/// The persistent reader a job decodes through, or `None` for a standalone
-/// file (a numbered still run's frame).
+/// The ticketed reader a job decodes through — a video's — or `None` for a
+/// TIFF page (its file's [`TiffPool`]) or a standalone file (a numbered still
+/// run's frame).
 fn reader_key(id: u64, req: &DecodeReq) -> Option<(u64, usize)> {
     match req {
-        DecodeReq::Tiff { file, .. } => Some((id, *file)),
         DecodeReq::Video { .. } => Some((id, 0)),
-        DecodeReq::File(_) => None,
+        DecodeReq::Tiff { .. } | DecodeReq::File(_) => None,
     }
 }
 
@@ -214,6 +234,7 @@ pub struct BackgroundDecoder {
     probe_tx: mpsc::Sender<ProbeMsg>,
     done_rx: mpsc::Receiver<Done>,
     readers: Readers,
+    tiff: TiffReaders,
     pages: Pages,
     /// Bumped by `cancel_pending`; workers skip any job queued under an older
     /// epoch. Jobs stamp the value at submit time (see `request`).
@@ -231,6 +252,7 @@ impl BackgroundDecoder {
         let (done_tx, done_rx) = mpsc::channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let readers: Readers = Arc::new(Mutex::new(HashMap::new()));
+        let tiff: TiffReaders = Arc::new(Mutex::new(HashMap::new()));
         let pages: Pages = Arc::new(Mutex::new(HashMap::new()));
         let epoch = Arc::new(AtomicU64::new(0));
         let probe_tx = spawn_probe_thread(
@@ -244,12 +266,13 @@ impl BackgroundDecoder {
             let job_rx = Arc::clone(&job_rx);
             let done_tx = done_tx.clone();
             let readers = Arc::clone(&readers);
+            let tiff = Arc::clone(&tiff);
             let pages = Arc::clone(&pages);
             let epoch = Arc::clone(&epoch);
             let ctx = ctx.clone();
             thread::spawn(move || loop {
-                // Hold the job lock only for the hand-off (and the ticket, so
-                // the reader serves jobs in queue order), then decode unlocked
+                // Hold the job lock only for the hand-off (and a video's ticket,
+                // so its reader serves jobs in queue order), then decode unlocked
                 // so other workers can pick up queued jobs in parallel.
                 let (job, ticket) = {
                     let rx = job_rx.lock().unwrap();
@@ -276,10 +299,11 @@ impl BackgroundDecoder {
                 let mut started = std::time::Instant::now();
                 let mut io = std::time::Duration::ZERO;
                 let result = match &job.req {
-                    // Multi-page TIFF: decode `page` through the file's
-                    // persistent reader (keyed by pane id + file) so seeks reuse
-                    // cached IFD offsets. Probes never come here — `request`
-                    // routes them to the probe thread.
+                    // Multi-page TIFF: decode `page` through one of the file's
+                    // persistent readers (keyed by pane id + file) so seeks reuse
+                    // cached IFD offsets — an idle one, else a new one, so pages
+                    // of one file decode side by side. Probes never come here —
+                    // `request` routes them to the probe thread.
                     DecodeReq::Tiff {
                         file,
                         page,
@@ -288,23 +312,28 @@ impl BackgroundDecoder {
                         entry,
                     } => {
                         debug_assert!(!probe, "probes go to the probe thread");
-                        let (slot, n) = slot(&ticket);
-                        let mut held = slot.wait_turn(n);
-                        let open = || {
-                            let pages = pages_for(&pages, (job.id, *file));
-                            SeqReader::open_entry(path, pages, *entry).map(Reader::Tiff)
+                        let key = (job.id, *file);
+                        let pool = Arc::clone(tiff.lock().unwrap().entry(key).or_default());
+                        let idle = pool.idle.lock().unwrap().pop();
+                        let reader = match idle {
+                            Some(r) => Ok(r),
+                            None => SeqReader::open_entry(path, pages_for(&pages, key), *entry),
                         };
-                        match held.reader(open) {
-                            Ok(Reader::Tiff(reader)) => {
+                        match reader {
+                            Ok(mut reader) => {
                                 reader.take_io(); // clear residue from prior reads
                                 let res = reader.decode(*page).map(|f| match f {
                                     Some(f) => Decoded::Frame(Arc::new(f)),
                                     None => Decoded::End,
                                 });
                                 io = reader.take_io(); // this decode's file-I/O share
+                                                       // A reader that failed may be mid-chain: drop it
+                                                       // rather than hand it to the next page.
+                                if res.is_ok() {
+                                    pool.idle.lock().unwrap().push(reader);
+                                }
                                 res
                             }
-                            Ok(_) => Err(anyhow::anyhow!("reader kind mismatch")),
                             Err(e) => Err(e),
                         }
                     }
@@ -372,6 +401,7 @@ impl BackgroundDecoder {
             probe_tx,
             done_rx,
             readers,
+            tiff,
             pages,
             epoch,
         }
@@ -419,6 +449,7 @@ impl BackgroundDecoder {
     /// the next decode reopens them. Call when a sequence is reloaded or removed.
     pub fn forget(&self, id: u64) {
         self.readers.lock().unwrap().retain(|(k, _), _| *k != id);
+        self.tiff.lock().unwrap().retain(|(k, _), _| *k != id);
         self.pages.lock().unwrap().retain(|(k, _), _| *k != id);
         let _ = self.probe_tx.send(ProbeMsg::Forget(id));
     }
@@ -499,6 +530,55 @@ fn spawn_probe_thread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pages of one TIFF decode side by side on several workers, each
+    /// through a reader of the file's pool, and every page still comes back
+    /// exactly as one reader walking the file reads it — in any order asked.
+    #[test]
+    fn one_file_s_pages_decode_on_several_readers() {
+        let dir = crate::testutil::fixture_dir("decode_pool");
+        let tif = dir.join("stack.tif");
+        let n = 24;
+        crate::testutil::write_multipage_tiff_u16_lzw(&tif, &vec![[64, 48]; n]);
+        let dec = BackgroundDecoder::new(4, eframe::egui::Context::default());
+        let order: Vec<usize> = (0..n).rev().chain(0..n).collect();
+        for &page in &order {
+            let req = DecodeReq::Tiff {
+                file: 0,
+                page,
+                path: tif.clone(),
+                probe: false,
+                entry: Default::default(),
+            };
+            dec.request(7, page, req, None, 0, None);
+        }
+        let mut got = Vec::new();
+        let from = std::time::Instant::now();
+        while got.len() < order.len() {
+            assert!(
+                from.elapsed() < std::time::Duration::from_secs(20),
+                "stalled"
+            );
+            got.extend(dec.drain());
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let readers = dec.tiff.lock().unwrap()[&(7, 0)].idle.lock().unwrap().len();
+        assert!((1..=4).contains(&readers), "{readers} readers");
+        let mut walk = SeqReader::open(&tif).unwrap();
+        for d in got {
+            let Ok(Decoded::Frame(f)) = d.result else {
+                panic!("page {} didn't decode", d.frame);
+            };
+            let want = walk.decode(d.frame).unwrap().unwrap();
+            let (media::Samples::U16(a), media::Samples::U16(b)) = (&f.samples, &want.samples)
+            else {
+                panic!("u16 pages");
+            };
+            assert_eq!(a, b, "page {}", d.frame);
+        }
+        dec.forget(7);
+        assert!(dec.tiff.lock().unwrap().is_empty());
+    }
 
     /// A file's jobs use its reader in ticket (= queue) order, however the
     /// workers holding them are scheduled: here every later ticket is already
