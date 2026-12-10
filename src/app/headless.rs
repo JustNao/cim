@@ -914,6 +914,53 @@ mod tests {
         assert_eq!(app.stats_region, Some(region));
     }
 
+    /// **Modify** sends a computed pane back to its form with its choices, no
+    /// longer refreshing itself; pressing Compute again computes the new mode.
+    #[test]
+    fn modify_reopens_a_compute_pane_s_form() {
+        let pngs = testutil::write_png_run(&testutil::fixture_dir("modify_compute"), 2, 40, 30);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![
+            cli::Input::Single(pngs[0].clone()),
+            cli::Input::Single(pngs[1].clone()),
+        ];
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.add_compute_pane();
+        let (a, b) = (app.panes[0].id, app.panes[1].id);
+        let press = |app: &mut CimApp, kind: Reduce| {
+            let c = app.panes[2].compute.as_mut().unwrap();
+            (c.kind, c.source_id, c.source_b, c.armed) = (kind, Some(a), Some(b), true);
+            app.recompute_pane(2);
+        };
+        press(&mut app, Reduce::Add);
+        for _ in 0..8 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(!app.shows_compute_form(2));
+
+        app.modify_compute(2);
+        let c = app.panes[2].compute.as_ref().unwrap();
+        assert!(!c.armed && c.kind == Reduce::Add && c.source_b == Some(b));
+        for _ in 0..4 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(app.shows_compute_form(2), "nothing recomputes it meanwhile");
+
+        press(&mut app, Reduce::Sub);
+        for _ in 0..8 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        assert!(!app.shows_compute_form(2));
+        assert!(app.pane_name(2).contains('−'), "{}", app.pane_name(2));
+    }
+
     /// The region's size box on a current pane whose image is smaller than
     /// the region shows its size without shrinking it to fit that image.
     #[test]

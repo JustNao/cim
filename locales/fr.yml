@@ -73,6 +73,8 @@ canvas.all_hidden: Tous les médias sont masqués — réactivez-en dans Médias
 
 # ---- en-tête / pied de panneau ---------------------------------------------
 pane.reload: Reload
+pane.modify: Modifier
+pane.modify_hover: Revenir au formulaire de ce calcul, pour changer son mode ou ses sources
 pane.reload_hover: Reload ce média depuis le disque
 pane.auto_reload: Auto-reload
 pane.auto_reload_on_hover: >-

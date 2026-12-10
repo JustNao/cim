@@ -74,6 +74,8 @@ canvas.all_hidden: All media hidden — enable some in Media
 
 # ---- pane header / footer --------------------------------------------------
 pane.reload: Reload
+pane.modify: Modify
+pane.modify_hover: Back to this Compute pane's form, to change its mode or sources
 pane.reload_hover: Reload this media from disk
 pane.auto_reload: Auto-reload
 pane.auto_reload_on_hover: "Auto-reload on: reloads when the file changes on disk. Click to stop."

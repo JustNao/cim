@@ -209,6 +209,21 @@ impl CimApp {
             .is_some_and(|c| !c.computed)
     }
 
+    /// Send Compute pane `idx` back to its form (the header's **Modify**), its
+    /// mode and sources as they were, to change them: nothing refreshes it
+    /// until **Compute** is pressed again, and a job on its way is dropped so it
+    /// can't land a result over the form.
+    pub(super) fn modify_compute(&mut self, idx: usize) {
+        let id = self.panes[idx].id;
+        self.work.compute.cancel_where(|&(p, _)| p == id);
+        if let Some(c) = self.panes[idx].compute.as_mut() {
+            c.computed = false;
+            c.armed = false;
+            c.filling = false;
+            c.status.clear();
+        }
+    }
+
     /// Add a new, *unconfigured* Compute pane (from the toolbar "Compute"
     /// button). It shows the in-pane config form (mode + source pickers + a
     /// Compute button); the result appears once that button computes it.

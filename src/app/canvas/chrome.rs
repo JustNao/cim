@@ -65,6 +65,15 @@ impl CimApp {
         } else {
             0.0
         };
+        // A computed Compute pane has "Modify" in that place instead: back to
+        // its form, to change the mode or the sources.
+        let modify_label = t!("pane.modify").into_owned();
+        let modifiable = self.panes[idx].compute.as_ref().is_some_and(|c| c.computed);
+        let watch_w = if modifiable {
+            text_w(ui, &modify_label)
+        } else {
+            watch_w
+        };
 
         let count = self.panes[idx].media.frame_count();
         let name = self.pane_name(idx);
@@ -303,6 +312,33 @@ impl CimApp {
                 // the first signature the watcher thread reports back.
                 self.rebaseline_watch(idx);
                 self.panes[idx].watch.on = on;
+            }
+        }
+
+        if modifiable {
+            let modify = Rect::from_min_size(
+                Pos2::new(reload.min.x - watch_w, header.min.y),
+                Vec2::new(watch_w, HEADER_H),
+            );
+            let resp = ui
+                .interact(modify, Id::unique(("modify", idx)), Sense::click())
+                .on_hover_text(t!("pane.modify_hover"));
+            if resp.hovered() {
+                hp.rect_filled(modify, 0.0, BUTTON_HOVER_FILL);
+            }
+            hp.text(
+                modify.center(),
+                Align2::CENTER_CENTER,
+                modify_label,
+                FontId::proportional(12.0),
+                if resp.hovered() {
+                    TEXT_BUTTON_HOVER
+                } else {
+                    TEXT_BUTTON
+                },
+            );
+            if resp.clicked() {
+                self.modify_compute(idx);
             }
         }
 

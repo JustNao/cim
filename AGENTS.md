@@ -2683,7 +2683,7 @@ timeline (synced, or pinned to which frame) — **not** the shown frame: moving 
 timeline only computes more of the existing sequence, while a changed signature rebuilds
 it from scratch. A reduction reading a generated sequence that is still `filling` waits
 too (`waits_on_source`) rather than re-reducing a growing stack every update.
-Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute.
+Only an `armed` pane refreshes, so an unconfigured one keeps its form. `Source::Computed` makes the manager's Reload button recompute. A computed pane's header has **Modify** where a file pane has Auto-reload (`modify_compute`): back to the form with its mode and sources as they were, unarmed (nothing refreshes it until Compute is pressed again) and with its queued jobs cancelled, so none lands over the form.
 
 **No black flash on recompute.** `recompute_pane` swaps in the new result media but
 does **not** null `tex`; instead it bumps a per-pane data generation
