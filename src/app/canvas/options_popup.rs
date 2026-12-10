@@ -615,17 +615,28 @@ impl CimApp {
 /// sample of the frame sets (`used`) shows off and can't be toggled: dropping
 /// it would change nothing. Writes the bits turned off into `bits_off`.
 fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
-    const BTN_W: f32 = 22.0;
+    let font = egui::FontId::proportional(11.0);
+    // One width for every button — the widest label's — so `15` and `0` take
+    // the same room and the rows line up column for column.
+    let widest = ui.fonts_mut(|f| {
+        f.layout_no_wrap((depth - 1).to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    });
+    let size = Vec2::new(
+        (widest + 2.0 * ui.spacing().button_padding.x)
+            .max(22.0)
+            .ceil(),
+        18.0,
+    );
     let gap = ui.spacing().item_spacing.x;
-    let per_row = if depth as f32 * (BTN_W + gap) <= ui.available_width() {
+    let per_row = if depth as f32 * (size.x + gap) <= ui.available_width() {
         depth
     } else {
         8
     };
-    let font = egui::FontId::proportional(11.0);
     for row in 0..depth.div_ceil(per_row) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
             for k in 0..per_row {
                 let bit = depth - 1 - (row * per_row + k);
                 let mask = 1u16 << bit;
@@ -633,10 +644,10 @@ fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
                 let on = in_use && *bits_off & mask == 0;
                 let text = egui::RichText::new(bit.to_string()).font(font.clone());
                 let resp = ui
-                    .add_enabled(
-                        in_use,
-                        egui::Button::selectable(on, text).min_size(Vec2::new(BTN_W, 18.0)),
-                    )
+                    .add_enabled_ui(in_use, |ui| {
+                        ui.add_sized(size, egui::Button::selectable(on, text))
+                    })
+                    .inner
                     .on_hover_text(t!("transform.bit_hover", bit = bit))
                     .on_disabled_hover_text(t!("transform.bit_unused", bit = bit));
                 if resp.clicked() {
