@@ -66,11 +66,6 @@ const HEADER_H: f32 = 24.0;
 const FOOTER_H: f32 = 20.0;
 const HANDLE_HIT: f32 = 24.0; // px around the A/B divider that grabs it
 
-/// Backdrop behind a pane's image, in every layout — the letterbox around a
-/// fitted image and the area a panned image has moved off. One constant so the
-/// grid/single and A/B paths can't drift to different shades.
-const PANE_BG: Color32 = Color32::from_gray(24);
-
 /// Shortest right-drag (screen px, on the diagonal) that counts as selecting a
 /// rectangle rather than a click; below it the export crop and the stats region
 /// both treat the gesture as "clear". The profile line has its own threshold,

@@ -397,7 +397,7 @@ impl CimApp {
         open: Option<Rect>,
     ) {
         if let Some(slot) = open {
-            paint_open_slot(ui, slot);
+            paint_open_slot(ui, slot, self.pane_bg());
         }
         let layer = ui.layer_id();
         let mut lifted = None;
@@ -452,7 +452,7 @@ impl CimApp {
         let cell = slots[k].1;
         let (target, time) = match panel_drag {
             Some((from, _, to)) => {
-                paint_open_slot_under(ui, start, slots[to].1);
+                paint_open_slot_under(ui, start, slots[to].1, self.pane_bg());
                 (slots[preview_slot(k, from, to)].1.min, GLIDE)
             }
             None if ctx.input(|i| i.time) < self.drag_settle => (cell.min, GLIDE),
@@ -601,7 +601,7 @@ impl CimApp {
         let tex = self.pane_texture(idx);
         let overlay = self.prepare_overlay(ctx, idx);
         let painter = ui.painter_at(self.bleed(img_area));
-        painter.rect_filled(painter.clip_rect(), 0.0, PANE_BG);
+        painter.rect_filled(painter.clip_rect(), 0.0, self.pane_bg());
         if let Some(id) = tex {
             let v = *self.view_ref(idx);
             let rect = v.image_rect(self.disp_size(idx), img_area);
@@ -804,8 +804,8 @@ impl CimApp {
 }
 
 /// The slot a held item would land in: left open, tinted and outlined.
-fn paint_open_slot(ui: &egui::Ui, slot: Rect) {
-    ui.painter().rect_filled(slot, 0.0, PANE_BG);
+fn paint_open_slot(ui: &egui::Ui, slot: Rect, bg: Color32) {
+    ui.painter().rect_filled(slot, 0.0, bg);
     ui.painter()
         .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
     ui.painter().rect_stroke(
@@ -818,9 +818,9 @@ fn paint_open_slot(ui: &egui::Ui, slot: Rect) {
 
 /// [`paint_open_slot`] under what was painted from shape `start` on: the
 /// picture that glides away from the slot stays over it.
-fn paint_open_slot_under(ui: &egui::Ui, start: egui::layers::ShapeIdx, slot: Rect) {
+fn paint_open_slot_under(ui: &egui::Ui, start: egui::layers::ShapeIdx, slot: Rect, bg: Color32) {
     let end = shapes_mark(ui);
-    paint_open_slot(ui, slot);
+    paint_open_slot(ui, slot, bg);
     // Lift the picture back over the slot just painted.
     shift_shapes(ui.ctx(), ui.layer_id(), start, end, Vec2::ZERO, true);
 }

@@ -607,6 +607,10 @@ pub struct Config {
     /// `--help` is localised too) and whenever the Settings picker changes it.
     #[serde(default = "default_language")]
     pub language: String,
+    /// The backdrop behind every pane's image (the letterbox around a fitted
+    /// image and the area a panned image has moved off), as sRGB `[r, g, b]`.
+    #[serde(default = "default_background")]
+    pub background: [u8; 3],
     pub max_columns: usize,
     /// How many of a file's parent folders to prefix to its name in the pane
     /// header (`0` = the file name alone). Tells apart same-named files from
@@ -748,6 +752,13 @@ fn default_language() -> String {
     DEFAULT_LANGUAGE.to_owned()
 }
 
+/// The panes' default backdrop: a dark gray.
+pub const DEFAULT_BACKGROUND: [u8; 3] = [24, 24, 24];
+
+fn default_background() -> [u8; 3] {
+    DEFAULT_BACKGROUND
+}
+
 fn default_ui_scale() -> f32 {
     1.0
 }
@@ -785,6 +796,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: default_language(),
+            background: DEFAULT_BACKGROUND,
             max_columns: DEFAULT_MAX_COLUMNS,
             header_parents: 0,
             ui_scale: default_ui_scale(),

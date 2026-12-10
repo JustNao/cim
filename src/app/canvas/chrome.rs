@@ -366,6 +366,14 @@ impl CimApp {
     /// the first frame file) it was opened from. A Compute pane has no file, so
     /// it keeps its bare name — which, until renamed, is built live from its
     /// sources' names, so renaming a source renames the result too.
+    /// Backdrop behind a pane's image, in every layout — the letterbox around a
+    /// fitted image and the area a panned image has moved off (Settings >
+    /// Background). One value so the grid/single and A/B paths can't drift.
+    pub(in crate::app) fn pane_bg(&self) -> Color32 {
+        let [r, g, b] = self.config.background;
+        Color32::from_rgb(r, g, b)
+    }
+
     pub(in crate::app) fn pane_name(&self, idx: usize) -> String {
         self.pane_name_at(idx, 0)
     }

@@ -265,7 +265,7 @@ impl CimApp {
                             } else {
                                 // No spinner, as everywhere else here: an empty
                                 // plate that fills in when it lands.
-                                ui.painter().rect_filled(r, 0.0, PANE_BG);
+                                ui.painter().rect_filled(r, 0.0, self.pane_bg());
                             }
                             ui.monospace(format!("{t}"));
                             if subst {

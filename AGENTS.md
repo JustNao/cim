@@ -1974,7 +1974,7 @@ differently — and its lens draws from the base and region on screen. The mask 
 is drawn over either.
 
 Both footers, and every layout's image backdrop and right-drag threshold, are driven by
-shared values rather than per-path literals: `PANE_BG` and `MIN_DRAG_PX` in `app/mod.rs`.
+shared values rather than per-path literals: `CimApp::pane_bg` (the Background setting) and `MIN_DRAG_PX` in `app/mod.rs`.
 Both had silently drifted (gray 24 vs 18; a per-axis 4 px test for the export crop
 against a diagonal one for the stats region, so a long thin crop was discarded while the
 same drag made a valid stats region). The **profile line** keeps its own threshold: it
@@ -3298,8 +3298,9 @@ the parameters over the default; §7),
 
 ## 12. Settings & persistence (`settings.rs`)
 
-`Config { language, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
+`Config { language, background, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
 cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
+(`background` = the panes' backdrop, sRGB, default gray 24 — `CimApp::pane_bg`, read by every layout, the lens and the docked panels' cells)
 (`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
 own, colours as premultiplied `[r, g, b, a]`) (`header_parents` = how many
@@ -3322,7 +3323,7 @@ saved as JSON via `ProjectDirs("dev","cim","cim")` — Windows
 operator presets sit beside it in `op_presets.json`, written as soon as one is saved,
 renamed or deleted — §7). Loaded on
 start; **written automatically** once an edit settles — there is no Save button.
-The window groups them: **Interface** (language, UI scale, parent folders
+The window groups them: **Interface** (language, background, UI scale, parent folders
 in the title, cursor square + filled, timeline preview), **Performance** (adaptive rendering, frame
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings

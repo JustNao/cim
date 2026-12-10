@@ -531,6 +531,8 @@ settings.header_parents_hover: >-
   Nombre de dossiers parents affichés devant le nom du fichier dans le titre de
   chaque média (0 = le nom du fichier seul), pour distinguer des fichiers de
   même nom venant de dossiers différents.
+settings.background: Arrière-plan
+settings.background_reset: Réinitialiser
 settings.ui_scale: Échelle de l'interface
 settings.frame_cache: Cache d'images
 settings.frame_cache_hover: >-

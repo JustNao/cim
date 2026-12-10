@@ -1513,6 +1513,22 @@ impl CimApp {
                         });
                 });
                 ui.horizontal(|ui| {
+                    ui.label(t!("settings.background"));
+                    let mut c = self.pane_bg();
+                    if ui.color_edit_button_srgba(&mut c).changed() {
+                        self.config.background = [c.r(), c.g(), c.b()];
+                    }
+                    if ui
+                        .add_enabled(
+                            self.config.background != crate::settings::DEFAULT_BACKGROUND,
+                            egui::Button::new(t!("settings.background_reset")),
+                        )
+                        .clicked()
+                    {
+                        self.config.background = crate::settings::DEFAULT_BACKGROUND;
+                    }
+                });
+                ui.horizontal(|ui| {
                     ui.label(t!("settings.ui_scale"));
                     ui.add(
                         egui::Slider::new(&mut self.config.ui_scale, 0.6..=2.0)
