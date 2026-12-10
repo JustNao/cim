@@ -1636,6 +1636,62 @@ mod tests {
         assert!(moved >= 32, "only {moved} frames in 16 updates");
     }
 
+    /// More fps than the display shows, on frames rendered off-thread: a
+    /// commit is due 2 or 3 steps by turns. Rendered ahead at the average
+    /// stride, the frame a 2-step commit lands on was never rendered, and a
+    /// third of the steps waited (160 fps on ~60 updates/s played at ~119);
+    /// rendering every step while renders are cheap leaves none waiting.
+    #[test]
+    fn cheap_renders_cover_every_step_a_commit_may_take() {
+        let dir = testutil::fixture_dir("headless_every_step");
+        let tif = dir.join("big.tif");
+        let len = 40;
+        // At the off-thread threshold, shown 1:1 with adaptive rendering off.
+        testutil::write_multipage_tiff_u16(&tif, &vec![[1024, 1024]; len]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[0].media.resident_count() < len {
+            assert!(from.elapsed() < Duration::from_secs(30), "load stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app.playback.fps = 160.0;
+        app.playback.playing = true;
+        let pass = |app: &mut CimApp| {
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(16)); // a ~60 Hz display
+        };
+        for _ in 0..30 {
+            pass(&mut app);
+        }
+        assert_eq!(app.ahead_stride(), 1, "renders this cheap cover every step");
+        let (waited, commits) = (app.steps_waited, app.steps_committed);
+        let mut frames = 0;
+        for _ in 0..60 {
+            let before = app.shared_frame;
+            pass(&mut app);
+            frames += (app.shared_frame + len - before) % len;
+        }
+        assert_eq!(app.steps_waited, waited, "a due step waited");
+        let commits = app.steps_committed - commits;
+        assert!(
+            frames >= 2 * commits as usize,
+            "{frames} frames in {commits} commits"
+        );
+    }
+
     /// Geometry-synced Surface panes share one 3D view: moving one moves the
     /// others, an unsynced one keeps its own, and one re-joining the sync
     /// takes the shared view.

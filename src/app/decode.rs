@@ -451,7 +451,8 @@ impl CimApp {
         // next's would front-load the queue and starve the very pane that gates
         // the commit. Interleaving keeps each pane's nearest-needed frame near
         // the front.
-        let plans = self.upcoming(self.advancing_panes(), depth);
+        let skip = self.commit_stride();
+        let plans = self.upcoming(self.advancing_panes(), depth, skip);
         for (i, f) in interleave_prefetch(&plans) {
             if self.panes[i].media.resident(f).is_none() {
                 self.request(i, f);
@@ -489,14 +490,15 @@ impl CimApp {
     /// frontier discovery stays with `ensure_lookahead`).
     ///
     /// When the display can't keep up with `fps` and frames are skipped, the
-    /// walk takes the stride the commits are actually taking
-    /// (`steps_per_commit`), so the frames it names are the ones shown.
-    fn upcoming(&self, panes: Vec<usize>, depth: usize) -> Vec<(usize, Vec<usize>)> {
+    /// walk takes `skip` steps at a time: the stride the commits are actually
+    /// taking (`commit_stride`) for the decode prefetch, so it decodes the
+    /// frames shown; every step for `render_ahead` while renders are cheap
+    /// (`ahead_stride`).
+    fn upcoming(&self, panes: Vec<usize>, depth: usize, skip: usize) -> Vec<(usize, Vec<usize>)> {
         let (tl, at_end) = self.playback_limit();
         let (lo, hi) = self.loop_bounds(tl);
         let full = self.playback.loop_range.is_none();
-        let skip = (self.playback.steps_per_commit.round() as usize).max(1);
-        let ff = self.playback.stride() * skip;
+        let ff = self.playback.stride() * skip.max(1);
         let walk = super::input::Walk {
             lo,
             hi,
@@ -966,7 +968,7 @@ impl CimApp {
         let mut used = vec![0usize; self.panes.len()];
         let ppp = ctx.pixels_per_point();
         let max_side = max_side(ctx);
-        let plans = self.upcoming(panes, depth);
+        let plans = self.upcoming(panes, depth, self.ahead_stride());
         for (idx, f) in interleave_prefetch(&plans) {
             // A pane past its share of the budget renders no further ahead.
             if used[idx] < budget {
@@ -1043,9 +1045,39 @@ impl CimApp {
         if !self.playback.playing || self.render_ema_secs <= 0.0 {
             return RENDER_AHEAD_MIN;
         }
-        let interval = self.playback.steps_per_commit.max(1.0) / self.playback.fps.max(0.1);
-        let need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        let skip = self.ahead_stride();
+        let interval = skip as f32 / self.playback.fps.max(0.1);
+        let mut need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        if skip == 1 {
+            // Every step rendered: also cover the steps one commit takes, and
+            // the one past them `advance_playback` may hold for.
+            need += self.playback.steps_per_commit.ceil() as usize + 1;
+        }
         need.clamp(RENDER_AHEAD_MIN, RENDER_AHEAD_CAP)
+    }
+
+    /// The steps one commit takes on average (`steps_per_commit`, rounded):
+    /// more than one when the display presents slower than `fps`.
+    fn commit_stride(&self) -> usize {
+        (self.playback.steps_per_commit.round() as usize).max(1)
+    }
+
+    /// The stride `render_ahead` renders at. The commits' own when renders are
+    /// dear. But they take a varying number of steps (2, 3, 3, 2… for 2.6 on
+    /// average), and a stride rendered at 3 leaves the frame a 2-step commit
+    /// lands on unrendered: the step then waited, and gave up the time it was
+    /// owed — 160 fps asked on a 60 Hz display played at ~118. So while a
+    /// pane's renders take at most [`RENDER_EVERY_STEP_LOAD`] of the worker's
+    /// time at every step, every step is rendered and any count lands on one.
+    pub(super) fn ahead_stride(&self) -> usize {
+        let stride = self.commit_stride();
+        // Two jobs a frame at most (base, region).
+        let load = 2.0 * self.render_ema_secs * self.playback.fps;
+        if stride > 1 && load <= RENDER_EVERY_STEP_LOAD {
+            1
+        } else {
+            stride
+        }
     }
 
     /// Whether the frame the transport would show at `next` is ready to commit
@@ -1076,13 +1108,23 @@ impl CimApp {
                 sig: self.tone_sig(idx),
                 step: self.want_step(idx, target, ppp, max_side, plan.is_some()),
             };
-            // Landed but waiting to upload counts: staging takes it at once.
+            // Landed but waiting to upload counts: staging takes it at once. So
+            // does what staging renders inline — a plain render of a small
+            // output (`stage` / `render_region`'s own rule): it is ready the
+            // update it is asked for.
             let id = self.panes[idx].id;
-            (self.panes[idx].tex.has(key) || self.work.queued(id, &Flown::Base(key)))
+            let cmap = crate::tone::uses_colormap(self.visual(idx).contrast, &frame);
+            let heavy = !cmap && crate::imageproc::ops_active(&frame, self.ops_of(idx));
+            let out = decimated_size(frame.size, key.step);
+            let inline = |texels: usize| !heavy && texels < ASYNC_RENDER_PIXELS;
+            (self.panes[idx].tex.has(key)
+                || self.work.queued(id, &Flown::Base(key))
+                || (inline(out[0] * out[1]) && self.gpu.is_none()))
                 && plan.is_none_or(|plan| {
                     let rkey = self.region_key(idx, &frame, plan, key.sig);
                     self.work.regions.get(&rkey).is_some()
                         || self.work.queued(id, &Flown::Region(rkey))
+                        || inline(rkey.region().texels())
                 })
         })
     }
@@ -2034,11 +2076,15 @@ fn set_cached_tex(
     t.retired = 0; // new contents, not yet on screen
 }
 
+/// The share of a pane's render worker rendering every playback step may
+/// take for `render_ahead` to do so rather than render the commits' stride.
+const RENDER_EVERY_STEP_LOAD: f32 = 0.6;
+
 /// The fewest frames per pane `render_ahead` keeps ahead of playback.
 const RENDER_AHEAD_MIN: usize = 2;
 /// The most — each is a texture per pane (two with a region), so this bounds
 /// the memory as much as [`AHEAD_BYTES`] does.
-const RENDER_AHEAD_CAP: usize = 6;
+const RENDER_AHEAD_CAP: usize = 8;
 /// Texture memory all panes' frames rendered ahead may take together.
 const AHEAD_BYTES: usize = 256 << 20;
 

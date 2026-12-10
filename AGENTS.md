@@ -1532,10 +1532,22 @@ the update it is due:
   are actually taking (`Playback.steps_per_commit`, an EMA). Dispatch is round-robin by
   distance (`interleave_prefetch`), so no pane's burst starves the one gating the commit.
   Only decoded frames are rendered; `prefetch_playback` decodes at least one further.
+- **Every step, when renders are cheap** (`ahead_stride`). The commits take a varying
+  number of steps (2, 3, 3, 2… for 2.6 on average), so frames rendered at the *average*
+  stride left the frame a 2-step commit lands on unrendered: that step waited, and a step
+  that waited also gives up the time it was owed — 160 fps asked on a ~60 Hz display
+  played at ~119, a third of the steps waiting. While rendering every step would take at
+  most `RENDER_EVERY_STEP_LOAD` (0.6) of the pane's worker (`2 × render_ema × fps`), every
+  step is rendered, so any count lands on a ready frame; dearer renders keep the commits'
+  stride (`commit_stride`). The decode prefetch keeps the commits' stride either way —
+  decoding the skipped frames would cost reads, not just a render
+  (`cheap_renders_cover_every_step_a_commit_may_take`). `step_ready` also counts a frame
+  `stage` would render inline (a plain render of a small output) as ready.
 - **How deep.** `render_ahead_depth` covers a render's latency at the playback rate (two jobs
   a frame — base and region — measured by `render_ema_secs`, always on like the decode EMA),
-  plus one, within `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..6); `AHEAD_BYTES` (256 MiB,
-  shared between the panes) stops a pane earlier for big frames.
+  plus one — and, rendering every step, the steps one commit takes plus one — within
+  `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..8); `AHEAD_BYTES` (256 MiB, shared between the
+  panes) stops a pane earlier for big frames.
 - **What is queued.** Base jobs (`base_job`, shared with `stage`) and region jobs
   (`render_region` with `ahead`, which always goes off-thread) filed as *ahead* in
   `Workers`, at most `2 × depth` per pane. The textures are staged under their `TexKey` and
