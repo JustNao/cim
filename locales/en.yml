@@ -217,11 +217,12 @@ dai.search_hint: Search columns…
 dai.columns: "%{shown} / %{total} columns"
 dai.no_column: Pick a column on the left.
 dai.graph: Graph
-dai.graph_needs_numbers: A text column has no graph
+dai.graph_needs_numbers: A column without values has no graph
 dai.table: Table
 dai.whole: Whole sequence
 dai.whole_hover: Show every frame on the x axis again
-dai.text_in_table: Text columns are in the table only
+dai.text_in_table: Columns without values are in the table only
+dai.too_many_categories: "More than %{n} different texts: in the table only"
 dai.list_hide: Hide the column list
 dai.list_show: Show the column list
 dai.jump_hover: Go to this frame

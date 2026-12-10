@@ -226,11 +226,12 @@ dai.search_hint: Rechercher une colonne…
 dai.columns: "%{shown} / %{total} colonnes"
 dai.no_column: Choisir une colonne à gauche.
 dai.graph: Graphe
-dai.graph_needs_numbers: Une colonne de texte n'a pas de graphe
+dai.graph_needs_numbers: Une colonne sans valeur n'a pas de graphe
 dai.table: Tableau
 dai.whole: Séquence entière
 dai.whole_hover: Afficher à nouveau toutes les images sur l'axe x
-dai.text_in_table: Les colonnes de texte ne sont que dans le tableau
+dai.text_in_table: Les colonnes sans valeur ne sont que dans le tableau
+dai.too_many_categories: "Plus de %{n} textes différents : dans le tableau seulement"
 dai.list_hide: Masquer la liste des colonnes
 dai.list_show: Afficher la liste des colonnes
 dai.jump_hover: Aller à cette image

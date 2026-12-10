@@ -2808,8 +2808,13 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   (`preview_slot`, tested to equal `move_column`'s order), and the open slot is tinted.
   After the drop they glide into place until `lane_settle`; otherwise they snap, so a
   resize never lags. Every lane draws the same line colour: the media
-  palette keeps meaning "this pane". Text columns are left out of the graph (a note
-  says so). A button at the middle of the list/view divider (`divider`) folds the
+  palette keeps meaning "this pane". A **text** column graphs as **categories** (`Series::cats`): its distinct values on
+  the lane's y axis, alphabetical (case aside), the ones meaning *nothing* — `NONE`, `0`,
+  `FAUX`, `FALSE`, `AUCUNE`, `NON`, quoted or not, any case (`is_null_category`) — first, at 0
+  (`categories`); each frame plots its category's index, the axis labels are the names
+  (elided to the gutter, every k-th when they don't fit) and the readout gives the name. A
+  column of more than `MAX_CATEGORIES` (40) distinct texts stays in the table (the lane says
+  so); only a column without values is left out of the graph. A button at the middle of the list/view divider (`divider`) folds the
   column list away (`list_hidden`). **Follow** keeps the view on the current
   frame — the table scrolls to it whenever it moves (`followed`), a zoomed graph keeps its
   width centred on it (wheel zoom and a selection then centre on the playhead too); a
