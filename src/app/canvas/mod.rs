@@ -706,9 +706,20 @@ impl CimApp {
                 }
             }
         }
+        // The rail's tool takes the left-drag over from the pan, on an image a
+        // zone or a line can be drawn on.
+        self.tool_start = if over_chrome || self.shows_compute_form(idx) {
+            None
+        } else {
+            self.tool_drag_start(ctx, &resp)
+        };
+        if self.tool != Tool::Pan && resp.hovered() && !over_chrome && self.lens.is_none() {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
         if resp.dragged_by(PointerButton::Primary)
             && self.drag_src.is_none()
             && self.rotate_drag.is_none()
+            && !self.tool_drawing()
         {
             let d = resp.drag_delta();
             self.view_mut(idx).pan(d);

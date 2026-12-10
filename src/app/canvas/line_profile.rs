@@ -73,7 +73,7 @@ impl CimApp {
         }
     }
 
-    /// Track the shift+right drag: on press, decide whether it grabs an endpoint,
+    /// Track the shift+right drag (or the Line tool's left one): on press, decide whether it grabs an endpoint,
     /// the body, or draws a new line; follow while held; finalize on release
     /// (a near-zero *new* line is discarded). Shift is only needed to *start* a
     /// drag — once one is in flight it runs to the button release, so letting go
@@ -90,16 +90,25 @@ impl CimApp {
         if self.export.selecting {
             return;
         }
-        let down = ctx.input(|i| i.pointer.secondary_down());
-        let shift = ctx.input(|i| i.modifiers.shift);
-        let pos = ctx.input(|i| i.pointer.interact_pos());
+        let left = self.tool_start.filter(|_| self.tool == Tool::Line);
+        if self.line_sel.grab.is_none() {
+            self.line_sel.button = match left {
+                Some(_) => PointerButton::Primary,
+                None => PointerButton::Secondary,
+            };
+        }
+        let button = self.line_sel.button;
+        let down = ctx.input(|i| i.pointer.button_down(button));
+        // The Line tool's left-drag starts where it was pressed, without Shift.
+        let start = left.is_some() || ctx.input(|i| i.modifiers.shift);
+        let pos = left.or_else(|| ctx.input(|i| i.pointer.interact_pos()));
         match self.line_sel.grab {
             None => {
                 // Never while a stats-zone drag is going: pressing shift once
                 // that drag started must not draw a line on top of it (the
                 // zone's own input likewise ignores a press while a line drag
                 // is going), so one gesture makes one or the other.
-                if !(shift && down && hovered) || self.region_sel.pane.is_some() {
+                if !(start && down && hovered) || self.region_sel.pane.is_some() {
                     return;
                 }
                 let Some(p) = pos.filter(|p| hit_rect.contains(*p)) else {

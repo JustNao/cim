@@ -233,6 +233,8 @@ src/
     panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows, live:
                  see "Live drag-to-reorder", §9), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
+    rail.rs      The tool rail: the icon strip that slides in at the left edge, and
+                 the tool a left-drag on an image uses (§18).
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
     plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
@@ -2096,7 +2098,7 @@ these that works —
 
 (An unsynced pane sets its own `frame`; a synced loop driver re-`seek_to`s the shared
 timeline; other synced panes follow `shared_frame` via `catching_up`.)
-(The Transformations controls are the global toolbar panel, not a per-pane header
+(The Transformations controls are a global panel opened from the tool rail, not a per-pane header
 button.)
 
 **Auto-reload (file watch).** The **Auto-reload** toggle (fills blue while on, left of
@@ -2153,7 +2155,7 @@ sits on a hidden pane while others are visible. egui window/popup **shadows are
 disabled** in `new` so nothing casts under panes or the Compute form.
 
 **Transformations panel** (`draw_transform_panel`). A **single global** floating
-window (not a per-pane popup), toggled by the **Transformations** toolbar button
+window (not a per-pane popup), toggled by the tool rail's **Transformations** button
 (between Media and Compute) or `Action::ToggleVis` (default `V`), and stored on
 `CimApp.show_transform`. Its contents **track the selected pane** (`current`) — the
 title shows that pane's name, and selecting another pane updates it live. It is split
@@ -2478,8 +2480,7 @@ runs of bins (`ZoneAxis::groups`), so a zoom shows single values and, past the f
 never rescans the zone. The DAI graph keeps its own state (lanes, **Follow**) over the same
 `clamp_to`.
 
-**Measure window** (`app/measure.rs::draw_measure`, toolbar **Measure** between Compute and
-Export, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
+**Measure window** (`app/measure.rs::draw_measure`, tool rail's **Measure**, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
 timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
 marker at `shared_frame` in `PLAYHEAD_COL` — the gold every timeline graph marks the current
 frame with, the DAI graph's too — a click on the plot `seek_to`s), y = one statistic of each
@@ -2496,7 +2497,7 @@ stay up until the new ones land, so the plot follows the drag rather than blanki
 window cancels the queue. Masks and Surfaces are not measured.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The
-**toolbar** "Compute" button sets `pending_compute_create`; the deferred
+**tool rail**'s "Compute" button sets `pending_compute_create`; the deferred
 `add_compute_pane` adds an **unconfigured** Compute pane. `draw_compute_ui` (a
 foreground `Area` over the pane) has two states keyed on `Compute.computed`:
 while `false` it shows the **config form** (mode + source combos — a binary op draws its
@@ -2838,7 +2839,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `Dai::columns` merges same-named columns across the media's tables (a csv per file, a
   yaml per image); `Dai::value(media, frame, col)` reads one. The yaml parser is a small
   hand-written subset (no YAML dependency).
-- **The DAI window** (`app/dai_panel.rs`, toolbar **DAI**, shown while any pane has DAI;
+- **The DAI window** (`app/dai_panel.rs`, tool rail's **DAI**, shown while any pane has DAI;
   `Action::ToggleDai`, default `Z` — Fit has no default key any more (`X` went to
   Settings), and a saved config with Fit on `Z` keeps it, leaving the DAI window unbound
   since `migrate` never takes a key in use)
@@ -3414,7 +3415,7 @@ the parameters over the default; §7),
 ## 12. Settings & persistence (`settings.rs`)
 
 `Config { language, background, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
-cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, keybindings }`
+cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, rail_pinned, keybindings }`
 (`background` = the panes' backdrop, sRGB, default gray 24 — `CimApp::pane_bg`, read by every layout, the lens and the docked panels' cells)
 (`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
@@ -3671,8 +3672,9 @@ Deferred actions (`pending_remove`, `pending_reload(_all)`, `pending_compute_cre
   stroke). Guarded by `headless::the_transform_panel_does_not_grow`.
 - Every `egui::Window` is built with `.fade_in(false).fade_out(false)`, and every
   floating `egui::Area` (LUT editor, export preview, op params, compute controls,
-  toolbar/frame-bar overlays, timeline preview) with `.fade_in(false)`: panels appear
-  and vanish at once. Keep that on new ones.
+  toolbar/frame-bar overlays, tool rail, timeline preview) with `.fade_in(false)`: panels
+  appear and vanish at once. Keep that on new ones. (The tool rail slides, at the user's
+  request, but doesn't fade.)
 
 ---
 
@@ -4032,6 +4034,22 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   docked set is per session, not persisted. Known gap: a Grid export's `--canvas` replay
   has no panels, so its cells (and the content they show) differ from the view's while
   panels are docked.
+- **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
+  tools and the windows that work on the media; the toolbar keeps the files, the view and the
+  app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it
+  leaves a tab on the edge; the pointer staying at the edge (`EDGE_W`, `DWELL`) slides it in
+  (`SLIDE_SECS`) and it goes `LINGER` after the pointer left (`Rail::update`, pure,
+  unit-tested). A held button never opens it, nor does an edge covered by a window. Its pin is
+  `Config::rail_pinned`. It floats over the images between the pane headers and footers, and
+  hides with the rest of the chrome.
+  Its first group is the **tool** (`Tool`: Pan, Zone, Line; per session) of a **left-drag** on
+  an image. Zone and Line go through the right-drag gestures' own code (`region_input`,
+  `line_input`), which read the pressed point from `tool_start` and then follow the button
+  noted in `RegionSel` / `LineSel`; the right-drag gestures work with every tool. Ctrl / Alt
+  drags, the A/B divider and a plain click (selects the pane) are unchanged. With Line the
+  zone has no handles, and with either the export crop has none, so the drag draws over them
+  (`region_handles`). While another tool than Pan is picked, the tab shows its icon on the
+  accent and the cursor is a crosshair. Guarded by `headless::the_picked_tool_takes_the_left_drag`.
 - **Windows fit their content, both ways.** A window that is a form (Export, Settings)
   is `Window::auto_sized()`: a row that appears widens it and it shrinks back when the
   row goes, and a side panel docked to it (`dock_beside`, from this frame's rect) moves

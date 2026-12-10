@@ -100,8 +100,8 @@ impl CimApp {
         self.draw_zone_chip(ui, idx, r, clip_rect);
     }
 
-    /// Track the right-button drag with simple edge detection on the secondary
-    /// button: start on the pane under the cursor, follow while held, finalize
+    /// Track the right-button drag (or the Zone tool's left one) with simple
+    /// edge detection on the button: start on the pane under the cursor, follow while held, finalize
     /// on release. A near-zero drag clears the region instead.
     fn region_input(
         &mut self,
@@ -120,12 +120,27 @@ impl CimApp {
         // mid-drag — otherwise releasing shift before the button would start a
         // region right on top of the line being drawn.
         if self.region_sel.pane.is_none()
-            && (ctx.input(|i| i.modifiers.shift) || self.line_sel.grab.is_some())
+            && ((ctx.input(|i| i.modifiers.shift) && self.tool_start.is_none())
+                || self.line_sel.grab.is_some())
         {
             return;
         }
-        let down = ctx.input(|i| i.pointer.secondary_down());
-        let pos = ctx.input(|i| i.pointer.interact_pos());
+        let left = self.tool_start.filter(|_| self.tool == Tool::Zone);
+        let (down, pos) = match (self.region_sel.pane, left) {
+            // The Zone tool's left-drag, from where it was pressed.
+            (None, Some(p)) => {
+                self.region_sel.button = PointerButton::Primary;
+                (true, Some(p))
+            }
+            (None, None) => {
+                self.region_sel.button = PointerButton::Secondary;
+                ctx.input(|i| (i.pointer.secondary_down(), i.pointer.interact_pos()))
+            }
+            (Some(_), _) => {
+                let b = self.region_sel.button;
+                ctx.input(|i| (i.pointer.button_down(b), i.pointer.interact_pos()))
+            }
+        };
         match self.region_sel.pane {
             None => {
                 if down && hovered {

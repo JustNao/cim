@@ -2143,6 +2143,95 @@ mod tests {
         assert_eq!((kept.a, kept.b), (line.a, line.b));
     }
 
+    /// The rail's tool is what a left-drag on an image does: pan it, or draw
+    /// the zone or the line from where the button was pressed, the view left
+    /// alone. A click still only selects the pane, and keeps the line.
+    #[test]
+    fn the_picked_tool_takes_the_left_drag() {
+        use super::rail::Tool;
+        let dir = testutil::fixture_dir("headless_rail_tool");
+        let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.export.show = false; // `prepare` opened it, over the image
+        app.show_chrome = true;
+        screen.pass(&mut app, |_, _| {});
+
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let drag = |app: &mut CimApp, a: Pos2, b: Pos2| {
+            for events in [
+                vec![egui::Event::PointerMoved(a)],
+                vec![button(a, true)],
+                vec![egui::Event::PointerMoved(a + (b - a) * 0.5)],
+                vec![egui::Event::PointerMoved(b)],
+                vec![button(b, false)],
+                vec![],
+            ] {
+                screen.pass_with(app, events, |_, _| {});
+            }
+        };
+        let (a, b) = (Pos2::new(700.0, 400.0), Pos2::new(900.0, 520.0));
+        let on_image = |app: &CimApp, p: Pos2| {
+            app.view_ref(0)
+                .screen_to_img(p, app.panes[0].cell)
+                .to_pos2()
+        };
+
+        let before = on_image(&app, a);
+        drag(&mut app, a, b);
+        let after = on_image(&app, b);
+        assert!(
+            (after - before).length() < 0.5,
+            "Pan pans: {before:?} {after:?} cell {:?}",
+            app.panes[0].cell
+        );
+        assert!(app.stats_region.is_none() && app.line_profile.is_none());
+
+        let (ia, ib) = (on_image(&app, a), on_image(&app, b));
+        app.tool = Tool::Zone;
+        drag(&mut app, a, b);
+        let zone = app.stats_region.expect("a zone");
+        assert!((zone.min - ia).length() < 2.0, "{zone:?} from {ia:?}");
+        assert!((zone.max - ib).length() < 2.0, "{zone:?} to {ib:?}");
+
+        // Across the zone: it isn't moved.
+        app.tool = Tool::Line;
+        let (c, d) = (Pos2::new(780.0, 450.0), Pos2::new(860.0, 500.0));
+        drag(&mut app, c, d);
+        let line = app.line_profile.expect("a line");
+        assert!((line.a - on_image(&app, c)).length() < 0.5);
+        assert!((line.b - on_image(&app, d)).length() < 0.5);
+        assert_eq!(app.stats_region, Some(zone));
+        assert_eq!(on_image(&app, a), ia, "the view didn't move");
+
+        // Clear of the Line profile window that opened.
+        let clear = Pos2::new(150.0, 800.0);
+        for events in [
+            vec![egui::Event::PointerMoved(clear)],
+            vec![button(clear, true)],
+            vec![button(clear, false)],
+        ] {
+            screen.pass_with(&mut app, events, |_, ctx| {
+                let at = ctx.layer_id_at(clear).map(|l| l.order);
+                assert_eq!(at, Some(egui::Order::Background));
+            });
+        }
+        let kept = app.line_profile.expect("a click keeps the line");
+        assert_eq!((kept.a, kept.b), (line.a, line.b));
+    }
+
     /// Hiding the UI puts an image-only window over the whole monitor
     /// (`overlay`), whose client area starts higher and is taller than this
     /// window's (no title bar, no taskbar). Pinned to the screen rect the image

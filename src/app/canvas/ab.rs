@@ -88,11 +88,19 @@ impl CimApp {
             if resp.drag_started_by(PointerButton::Primary) {
                 self.ab_handle_grabbed = ptr.is_some_and(|p| (p.x - split_x).abs() <= HANDLE_HIT);
             }
+            // The rail's tool takes the left-drag over from the pan, not from
+            // the divider.
+            self.tool_start = self
+                .tool_drag_start(ctx, &resp)
+                .filter(|_| !self.ab_handle_grabbed);
+            if self.tool != Tool::Pan && resp.hovered() && self.lens.is_none() {
+                ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
             if resp.dragged_by(PointerButton::Primary) {
                 let d = resp.drag_delta();
                 if self.ab_handle_grabbed {
                     self.ab_split = ((split_x + d.x - img.min.x) / img.width()).clamp(0.02, 0.98);
-                } else if let Some(pos) = ptr {
+                } else if let Some(pos) = ptr.filter(|_| !self.tool_drawing()) {
                     let side = if pos.x < split_x { a } else { b };
                     self.view_mut(side).pan(d);
                 }

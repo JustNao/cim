@@ -116,6 +116,16 @@ impl CimApp {
         clip: Rect,
         full: Rect,
     ) {
+        // A tool of the rail draws with the left button, over these too: the
+        // Zone tool leaves only the zone its own handles. (The tool can't
+        // change during a drag, so none is cut short.)
+        let free = match t {
+            EditTarget::Export => self.tool == Tool::Pan,
+            EditTarget::Stats => self.tool != Tool::Line,
+        };
+        if !free {
+            return;
+        }
         const GRIP: f32 = 5.0;
         use egui::CursorIcon as C;
         let (x0, y0, x1, y1) = (full.min.x, full.min.y, full.max.x, full.max.y);

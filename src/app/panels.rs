@@ -103,52 +103,6 @@ impl CimApp {
                 self.show_manager = !self.show_manager;
             }
             if ui
-                .selectable_label(self.show_transform, t!("toolbar.transformations"))
-                .on_hover_text(
-                    self.hover_for(Action::ToggleVis, &t!("toolbar.transformations_hover")),
-                )
-                .clicked()
-            {
-                self.show_transform = !self.show_transform;
-            }
-            // Only offered once some media has DAI beside it.
-            if self.any_dai()
-                && ui
-                    .selectable_label(self.dai_panel.show, t!("toolbar.dai"))
-                    .on_hover_text(self.hover_for(Action::ToggleDai, &t!("toolbar.dai_hover")))
-                    .clicked()
-            {
-                self.dai_panel.show = !self.dai_panel.show;
-            }
-            if ui
-                .selectable_label(false, t!("toolbar.compute"))
-                .on_hover_text(self.hover_for(Action::OpenCompute, &t!("toolbar.compute_hover")))
-                .clicked()
-            {
-                self.deferred.push(Deferred::CreateCompute);
-            }
-            if ui
-                .selectable_label(self.measure.show, t!("toolbar.measure"))
-                .on_hover_text(t!("toolbar.measure_hover"))
-                .clicked()
-            {
-                self.measure.show = !self.measure.show;
-            }
-            if ui
-                .selectable_label(self.export.show, t!("toolbar.export"))
-                .on_hover_text(t!("toolbar.export_hover"))
-                .clicked()
-            {
-                self.toggle_export();
-            }
-            if ui
-                .selectable_label(self.show_viewcmd, t!("toolbar.view_cmd"))
-                .on_hover_text(self.hover_for(Action::ToggleExport, &t!("toolbar.view_cmd_hover")))
-                .clicked()
-            {
-                self.show_viewcmd = !self.show_viewcmd;
-            }
-            if ui
                 .selectable_label(self.show_settings, t!("toolbar.settings"))
                 .on_hover_text(
                     self.hover_for(Action::ToggleSettings, &t!("toolbar.settings_hover")),

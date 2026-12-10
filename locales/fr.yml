@@ -13,16 +13,6 @@ toolbar.single: Unique
 toolbar.ab: A/B
 toolbar.fit: Ajuster
 toolbar.media: Médias
-toolbar.transformations: Transformations
-toolbar.transformations_hover: Transformations du panneau sélectionné
-toolbar.compute: Calcul
-toolbar.compute_hover: Ajouter un panneau de calcul
-toolbar.measure: Mesure
-toolbar.measure_hover: Tracer une statistique de la zone (ou de l'image entière) au fil du temps
-toolbar.export: Export
-toolbar.export_hover: Exporter la vue courante avec ffmpeg
-toolbar.view_cmd: Commande
-toolbar.view_cmd_hover: Reproduire la vue courante
 toolbar.settings: Réglages
 toolbar.settings_hover: Ouvrir les réglages
 toolbar.help: Aide
@@ -30,10 +20,30 @@ toolbar.help_hover: Commandes souris et modificateurs
 toolbar.zoom_hover: "Facteur de zoom (x2 = 2 pixels écran par pixel image, x0.25 = un quart). Cliquer pour en saisir un : x4, 1/2, 300%"
 toolbar.cols: Col.
 toolbar.cols_hover: Nombre maximal de panneaux côte à côte dans la grille ; les autres passent aux rangées suivantes.
-toolbar.dai: DAI
-toolbar.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
 toolbar.debug: Debug
 toolbar.debug_hover: Temps par étape (de la lecture à l'affichage)
+
+# ---- barre d'outils (bord gauche) ------------------------------------------
+rail.pan: "Déplacer"
+rail.pan_hover: "Glisser (clic gauche) pour déplacer l'image"
+rail.zone: "Statistiques de zone"
+rail.zone_hover: "Glisser (clic gauche) pour tracer la zone. Avec tout outil : glisser (clic droit)"
+rail.line: "Profil de ligne"
+rail.line_hover: "Glisser (clic gauche) pour tracer la ligne. Avec tout outil : Maj + glisser (clic droit)"
+rail.pin: "Garder ouvert"
+rail.pin_hover: "Ne plus masquer les outils"
+rail.transformations: Transformations
+rail.transformations_hover: Transformations du panneau sélectionné
+rail.compute: Calcul
+rail.compute_hover: Ajouter un panneau de calcul
+rail.measure: Mesure
+rail.measure_hover: Tracer une statistique de la zone (ou de l'image entière) au fil du temps
+rail.dai: DAI
+rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
+rail.export: Export
+rail.export_hover: Exporter la vue courante avec ffmpeg
+rail.view_cmd: Commande
+rail.view_cmd_hover: Reproduire la vue courante
 
 # ---- barre de lecture (bas) ------------------------------------------------
 frame_bar.play: Lire

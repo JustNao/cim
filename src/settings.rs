@@ -717,6 +717,9 @@ pub struct Config {
     /// open — kept across runs.
     #[serde(default)]
     pub lut_editor: bool,
+    /// The tool rail stays open instead of hiding (its pin) — kept across runs.
+    #[serde(default)]
+    pub rail_pinned: bool,
     pub keybindings: Keybindings,
 }
 
@@ -822,6 +825,7 @@ impl Default for Config {
             hardware_accel: false,
             export: ExportSettings::default(),
             lut_editor: false,
+            rail_pinned: false,
             keybindings: Keybindings::default(),
         }
     }

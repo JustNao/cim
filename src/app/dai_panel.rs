@@ -194,7 +194,7 @@ impl CimApp {
         let idx = (!self.panes.is_empty()).then(|| self.current.min(self.panes.len() - 1));
         let title = match idx {
             Some(i) => t!("dai.title", name = self.pane_name(i)).into_owned(),
-            None => t!("toolbar.dai").into_owned(),
+            None => t!("rail.dai").into_owned(),
         };
         // Opened from the top like the other tool windows (centred, it
         // overflowed the bottom), no taller than the screen leaves room for.

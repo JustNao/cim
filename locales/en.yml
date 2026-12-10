@@ -14,16 +14,6 @@ toolbar.single: Single
 toolbar.ab: A/B
 toolbar.fit: Fit
 toolbar.media: Media
-toolbar.transformations: Transformations
-toolbar.transformations_hover: Transformations for the selected pane
-toolbar.compute: Compute
-toolbar.compute_hover: Add a Compute pane
-toolbar.measure: Measure
-toolbar.measure_hover: Plot a statistic of the zone (or the whole frame) over time
-toolbar.export: Export
-toolbar.export_hover: Export the current view with ffmpeg
-toolbar.view_cmd: View cmd
-toolbar.view_cmd_hover: Replicate the current view
 toolbar.settings: Settings
 toolbar.settings_hover: Open the settings
 toolbar.help: Help
@@ -31,10 +21,30 @@ toolbar.help_hover: Mouse and modifier commands (reads help.md)
 toolbar.zoom_hover: "Zoom factor (x2 = 2 screen pixels per image pixel, x0.25 = a quarter). Click to type one: x4, 1/2, 300%"
 toolbar.cols: Cols
 toolbar.cols_hover: The most panes side by side in the grid; more go on further rows.
-toolbar.dai: DAI
-toolbar.dai_hover: Browse the auxiliary information (DAI) of the selected media
 toolbar.debug: Debug
 toolbar.debug_hover: Per-stage timing (from read to display)
+
+# ---- tool rail (left edge) -------------------------------------------------
+rail.pan: "Pan"
+rail.pan_hover: "Left-drag an image to move it"
+rail.zone: "Zone statistics"
+rail.zone_hover: "Left-drag an image to draw the zone. With any tool: right-drag"
+rail.line: "Line profile"
+rail.line_hover: "Left-drag an image to draw the line. With any tool: Shift + right-drag"
+rail.pin: "Keep open"
+rail.pin_hover: "Stop hiding the tools"
+rail.transformations: Transformations
+rail.transformations_hover: Transformations for the selected pane
+rail.compute: Compute
+rail.compute_hover: Add a Compute pane
+rail.measure: Measure
+rail.measure_hover: Plot a statistic of the zone (or the whole frame) over time
+rail.dai: DAI
+rail.dai_hover: Browse the auxiliary information (DAI) of the selected media
+rail.export: Export
+rail.export_hover: Export the current view with ffmpeg
+rail.view_cmd: View cmd
+rail.view_cmd_hover: Replicate the current view
 
 # ---- bottom frame bar ------------------------------------------------------
 frame_bar.play: Play

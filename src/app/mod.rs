@@ -27,6 +27,7 @@ pub use lifecycle::Preload;
 mod util;
 mod watch;
 
+use rail::Tool;
 use toggle::{toggle, Toggle};
 use util::*;
 mod decode;
@@ -40,6 +41,7 @@ mod panels;
 mod plot_zoom;
 mod preview;
 mod profile;
+mod rail;
 mod roi;
 mod workers;
 #[cfg(target_os = "linux")]
@@ -658,6 +660,9 @@ struct RegionSel {
     now: Option<Pos2>,
     pane: Option<usize>,
     area: Rect,
+    /// The button it is drawn with: the right one, or the left with the Zone
+    /// tool.
+    button: PointerButton,
 }
 
 impl Default for RegionSel {
@@ -667,6 +672,7 @@ impl Default for RegionSel {
             now: None,
             pane: None,
             area: Rect::NOTHING,
+            button: PointerButton::Secondary,
         }
     }
 }
@@ -679,6 +685,9 @@ struct LineSel {
     pane: Option<usize>,
     area: Rect,
     last: Option<Pos2>,
+    /// The button it is drawn with: the right one, or the left with the Line
+    /// tool.
+    button: PointerButton,
 }
 
 impl Default for LineSel {
@@ -688,6 +697,7 @@ impl Default for LineSel {
             pane: None,
             area: Rect::NOTHING,
             last: None,
+            button: PointerButton::Secondary,
         }
     }
 }
@@ -1512,6 +1522,12 @@ pub struct CimApp {
     line_profile: Option<LineProfile>,
     /// In-progress profile-line shift+right-drag. See [`LineSel`].
     line_sel: LineSel,
+    /// What a left-drag on an image does, picked on the rail.
+    tool: rail::Tool,
+    /// Where the left-drag that started this pass on the pane being drawn was
+    /// pressed, when the tool draws with it (`tool_drag_start`).
+    tool_start: Option<Pos2>,
+    rail: rail::Rail,
     /// Position along the profile line (in line pixels, `0..length`) currently
     /// hovered in the Line-profile plot, echoed back as a green marker on the
     /// line in every pane. `None` whenever the pointer is off the plot.
@@ -1895,6 +1911,9 @@ impl CimApp {
 
             line_profile: None,
             line_sel: LineSel::default(),
+            tool: Default::default(),
+            tool_start: None,
+            rail: Default::default(),
             line_hover: None,
             line_window: false,
             line_zoom: Default::default(),
@@ -3190,6 +3209,7 @@ impl CimApp {
                     });
                 self.framebar_h = fb.response.rect.height();
             }
+            self.draw_rail(ctx);
         }
 
         // The hover preview sits above the scrubber, in a foreground layer, so it

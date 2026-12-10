@@ -1,8 +1,17 @@
 # cim — mouse & modifier commands
 
+## Tools (left edge)
+
+- Move the mouse to the **left edge** of the window: the tools slide in. The pin
+  at the bottom keeps them there.
+- The first three choose what a **left-drag** on an image does: **Pan**, draw the
+  **statistics zone**, or draw the **profile line**. While one of the last two is
+  chosen, the tab on the left edge is blue and shows its icon.
+- The right-drag gestures below work whichever tool is chosen.
+
 ## On an image pane
 
-- **Left-drag** — pan the image. Panning follows the pane's own view, or the
+- **Left-drag** — pan the image (with the Pan tool). Panning follows the pane's own view, or the
   shared one when the pane is spatially synced.
 - **Left-click** — focus that pane (it becomes the target of the keyboard
   shortcuts, of Single view, and of the Transformations panel).
