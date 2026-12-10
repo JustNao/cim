@@ -3892,6 +3892,13 @@ of the prefix, each make the relevant test fail.
   synchronously — the lock-step commit, the export plan, a test's ordering — or a
   behaviour change the user would notice), **ask the user before doing it** rather
   than choosing silently.
+- **Clean up the disk space you used** (agents), before ending the turn. Each test run leaves
+  its fixtures (~150 MB) in `<temp>/cim_fixtures/<pid>` until a run over an hour later:
+  delete the folders of your finished runs, and after each run when repeating the suite
+  (100+ runs once filled the disk). Delete any build folder of your own (a separate
+  `CARGO_TARGET_DIR`, a copy of the sources) once the work is done, and the
+  `incremental/` folders your builds left in `target/`. Keep the rest of `target/` (the
+  user's builds), and never touch what a running `cim` or `cargo` is using.
 - **Build target:** Windows, debug, during development.
 - **Style:** match surrounding code (comment density, naming, `pub(super)` methods,
   free helpers in `app/mod.rs`).
