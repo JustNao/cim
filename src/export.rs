@@ -128,8 +128,8 @@ pub enum ExportSource {
     /// the view exactly.
     Computed {
         kind: crate::media::Reduce,
-        /// What an FFT shows (`Magnitude` for the other ops).
-        fft: crate::fft::FftView,
+        /// What an FFT shows, what a Divide divides by.
+        opts: crate::media::GenOpts,
         a: Box<SourceInput>,
         b: Option<Box<SourceInput>>,
     },
@@ -341,13 +341,13 @@ fn decode_source(
         }
         // `idx` is the timeline position here (a Compute pane is set up to pass
         // `t` straight through); each input maps it to its own frame.
-        ExportSource::Computed { kind, fft, a, b } => {
+        ExportSource::Computed { kind, opts, a, b } => {
             let fa = a.frame_at(idx)?;
             let fb = match b {
                 Some(b) => Some(b.frame_at(idx)?),
                 None => None,
             };
-            crate::media::generate_frame(*kind, *fft, &fa, fb.as_deref()).map(Arc::new)
+            crate::media::generate_frame(*kind, *opts, &fa, fb.as_deref()).map(Arc::new)
         }
         // `idx` is the timeline position, as for `Computed`.
         ExportSource::Surface { input, draw } => {
@@ -2454,7 +2454,7 @@ mod tests {
 
         let make_source = || ExportSource::Computed {
             kind: crate::media::Reduce::Sub,
-            fft: Default::default(),
+            opts: Default::default(),
             a: Box::new(SourceInput::new(
                 ExportSource::Seq {
                     path: seq.clone(),

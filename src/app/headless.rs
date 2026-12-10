@@ -450,6 +450,7 @@ mod tests {
                 b: Some(1),
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -490,6 +491,7 @@ mod tests {
             b,
             surface: None,
             fft: Default::default(),
+            div: Default::default(),
         };
         use crate::media::Reduce;
         let inputs = vec![
@@ -581,6 +583,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -649,6 +652,56 @@ mod tests {
         assert!(app.panes[1].media.name().starts_with("FFT Domain"));
     }
 
+    /// A Divide pane is a generated sequence of its source's frames divided:
+    /// by a power of two, a u16 stack stays u16, shifted; the view command
+    /// round-trips the divisor.
+    #[test]
+    fn a_divide_pane_fills_with_each_frame_divided() {
+        let dir = testutil::fixture_dir("divide_fill");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[12, 6]; 3]);
+        let inputs = vec![
+            cli::Input::Single(tif),
+            cli::Input::Compute {
+                kind: crate::media::Reduce::Divide,
+                a: 0,
+                b: None,
+                surface: None,
+                fft: Default::default(),
+                div: crate::media::Divisor::Pow2(2),
+            },
+        ];
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[1].media.resident_count() < 3 {
+            assert!(from.elapsed() < Duration::from_secs(10), "the fill stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for k in 0..3 {
+            let src = app.panes[0].media.resident(k).expect("source frame");
+            let got = app.panes[1].media.resident(k).expect("divided frame");
+            let (crate::media::Samples::U16(s), crate::media::Samples::U16(g)) =
+                (&src.samples, &got.samples)
+            else {
+                panic!("a u16 frame shifted stays u16");
+            };
+            assert!(s.iter().zip(g).all(|(x, y)| x >> 2 == *y));
+        }
+        let token = app.compute_token(&app.panes[1]).expect("token");
+        assert_eq!(token, "compute:div:0:p2");
+        assert!(app.panes[1].media.name().contains("2^2"));
+    }
+
     /// A reduction is computed on the Compute worker and lands later; a pane
     /// chained on it (FFT of the Mean) waits for it instead of reading its
     /// placeholder, then follows each new result — ending on the mean of
@@ -666,6 +719,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
             cli::Input::Compute {
                 kind: crate::media::Reduce::Fft,
@@ -673,6 +727,7 @@ mod tests {
                 b: None,
                 surface: None,
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -748,6 +803,7 @@ mod tests {
                 b: None,
                 surface: Some(opts),
                 fft: Default::default(),
+                div: Default::default(),
             },
         ];
         let screen = Screen::new(DEFAULT_CANVAS, 1.0);
@@ -1557,6 +1613,7 @@ mod tests {
             b: None,
             surface: None,
             fft: Default::default(),
+            div: Default::default(),
         };
         let inputs = vec![
             cli::Input::Single(pngs[0].clone()),

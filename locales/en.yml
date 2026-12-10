@@ -349,6 +349,11 @@ compute.reduce_median: Median
 compute.reduce_std: Std
 compute.reduce_add: Add
 compute.reduce_sub: Subtract
+compute.reduce_div: Divide
+compute.divide_by: By
+compute.divide_constant: Constant
+compute.divide_pow2: Power of 2
+compute.divide_pow2_hover: An integer image is shifted right and keeps its type (the quotient rounded down); a float one is divided
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
 compute.fft_mag: Magnitude

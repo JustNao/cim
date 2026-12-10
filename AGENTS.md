@@ -2517,6 +2517,15 @@ asked for.) `media::Reduce` modes:
   `compute:fft:<src>[:phase|:domain]` (Magnitude, the default, left out). Export replays it per frame (`ExportSource::Computed` with no `b`).
   A `B` left over from the form is dropped when a one-source mode computes
   (`recompute_pane`).
+- **Divide** (`Reduce::Divide`, after Sub in the picker) — a generated sequence over **one**
+  source like FFT's: frame `k` is the source's frame at `k` divided by the pane's
+  `media::Divisor` (`Compute::div`, chosen in the form under the source): a **Constant**
+  (any non-zero number → `f32`, `x / c`) or a **Power of 2** `2^n` (`n` 0–16), which
+  shifts an integer frame right and **keeps its type** (`u8`/`u16`, the quotient rounded
+  down) and divides a float one. `media::divide_frame`; the divisor is part of
+  `compute_sig` and the name (`Divide 2^3 · a.tif`), and rides with the FFT view in
+  `media::GenOpts` through `ComputeJob::Frame`, `generate_frame` and
+  `ExportSource::Computed`. View command `compute:div:<src>:<c2.5|p3>`.
 - **Surface** (`Reduce::is_surface`) — not an image at all: an interactive **3D height
   field of one source pane's current frame** (x/y = pixel, height = value), ImageJ's
   *Surface Plot* adapted to cim. Described below.
@@ -3237,7 +3246,7 @@ the parameters over the default; §7),
   unquoted (a comma-separated arg joins back into one string for a native command);
   `,@…` would not — PowerShell reads it as splatting — hence no comma in the
   page-less form.
-- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub|surface`;
+- A positional **`compute:<kind>:<srcs>`** token (kind = `mean|std|add|sub|div|surface|fft`;
   `srcs` = one pane index for the reductions and Surface or `A,B` for the binary ops;
   Surface takes an optional `:<opts>` tail, §9) →
   `Input::Compute`, recreating a **Compute pane** from a

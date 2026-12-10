@@ -109,6 +109,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
             b,
             surface,
             fft,
+            div,
         } => {
             return Ok(OpenItem::Compute {
                 kind,
@@ -116,6 +117,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
                 b,
                 surface,
                 fft,
+                div,
             })
         }
     };
@@ -785,6 +787,7 @@ impl CimApp {
                     b,
                     surface,
                     fft,
+                    div,
                 } => {
                     let i = self.add_configured_compute_pane(kind);
                     if let Some(c) = self.panes[i].compute.as_mut() {
@@ -792,6 +795,7 @@ impl CimApp {
                             c.surface.opts = opts;
                         }
                         c.fft = fft;
+                        c.div = div;
                     }
                     computes.push((i, a, b));
                 }

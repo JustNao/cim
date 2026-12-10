@@ -32,7 +32,7 @@ pub use loader::{
 pub use percentile::{CountsSum, LevelCounts};
 pub use render::{expand_gray16, Region, RgbaSink, ToneLut};
 pub use source::{DecodeReq, Media, TiffEntry};
-pub use stats::{generate_frame, reduce_frames, Reduce, ZoneStats};
+pub use stats::{generate_frame, reduce_frames, Divisor, GenOpts, Reduce, ZoneStats};
 pub use video::VideoReader;
 pub use zone::{Pixels, PixelsKey, Zone};
 

@@ -321,7 +321,7 @@ impl CimApp {
                 if !c.kind.is_binary() || b.is_some() {
                     return ExportSource::Computed {
                         kind: c.kind,
-                        fft: c.fft,
+                        opts: c.gen_opts(),
                         a: Box::new(a),
                         // FFT reads A only (its `source_b` is never set).
                         b: b.filter(|_| c.kind.is_binary()).map(Box::new),

@@ -1053,6 +1053,8 @@ enum OpenItem {
         surface: Option<crate::surface::SurfaceOpts>,
         /// An FFT pane's view (see `cli::Input::Compute`).
         fft: crate::fft::FftView,
+        /// A Divide pane's divisor (see `cli::Input::Compute`).
+        div: media::Divisor,
     },
 }
 
@@ -1105,6 +1107,18 @@ struct Compute {
     /// What an FFT pane shows of the spectrum (its three buttons); kept, like
     /// `surface`, while the mode is switched back and forth.
     fft: crate::fft::FftView,
+    /// What a Divide pane divides by (chosen in its form); kept likewise.
+    div: media::Divisor,
+}
+
+impl Compute {
+    /// The options its generated frames are made with.
+    fn gen_opts(&self) -> media::GenOpts {
+        media::GenOpts {
+            fft: self.fft,
+            div: self.div,
+        }
+    }
 }
 
 /// The page of a multi-page TIFF whose IFD offset the View command window's
