@@ -29,6 +29,12 @@
 //! learns are shared through a per-file [`PageTable`], so the decode reader
 //! still jumps straight to pages the probes discovered instead of re-walking
 //! the chain.
+//!
+//! While playing, the frontier is pushed ahead by a **header walk** instead
+//! ([`BackgroundDecoder::walk`]): one message tells the probe thread to keep
+//! probing page after page — rolling into a concatenation's next file as
+//! discovery does — up to a target, answering each in order. Discovery then
+//! runs at header-reading speed rather than a few pages per UI update.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,6 +84,10 @@ pub struct Done {
     /// the rest is CPU decompress). Only the persistent-reader TIFF path splits
     /// this out; a standalone `File` job reports zero.
     pub io: std::time::Duration,
+    /// The TIFF `(file, page)` the answer is about, when it is one: a
+    /// concatenation's frontier takes an answer only about the page it is at
+    /// (`Media::frontier_ended_at`).
+    pub at: Option<(usize, usize)>,
 }
 
 /// The outcome of a job.
@@ -135,8 +145,23 @@ fn pages_for(pages: &Pages, key: (u64, usize)) -> Arc<PageTable> {
 /// probes queued before it and before any queued after.
 enum ProbeMsg {
     Probe(Job),
+    Walk(Walk),
     Forget(u64),
 }
+
+/// A header walk: probe pane `id`'s pages from `start` up to global frame `to`.
+struct Walk {
+    id: u64,
+    gen: u64,
+    epoch: u64,
+    scale: Option<[usize; 2]>,
+    start: media::WalkStart,
+    to: usize,
+}
+
+/// Most pages one walk message probes: the probe thread serves nothing else
+/// meanwhile, and the UI asks again as the frontier moves.
+pub const WALK_CHUNK: usize = 256;
 
 /// One file's persistent reader, used by one job at a time **in queue order**.
 ///
@@ -236,6 +261,9 @@ pub struct BackgroundDecoder {
     readers: Readers,
     tiff: TiffReaders,
     pages: Pages,
+    /// Each pane's last walk asked for: its data generation and target frame,
+    /// so the same walk isn't asked for again every update.
+    walks: Mutex<HashMap<u64, (u64, usize)>>,
     /// Bumped by `cancel_pending`; workers skip any job queued under an older
     /// epoch. Jobs stamp the value at submit time (see `request`).
     epoch: Arc<AtomicU64>,
@@ -377,6 +405,10 @@ impl BackgroundDecoder {
                         }
                     });
                 }
+                let at = match &job.req {
+                    DecodeReq::Tiff { file, page, .. } => Some((*file, *page)),
+                    _ => None,
+                };
                 if done_tx
                     .send(Done {
                         id: job.id,
@@ -386,6 +418,7 @@ impl BackgroundDecoder {
                         result,
                         elapsed: started.elapsed(),
                         io,
+                        at,
                     })
                     .is_err()
                 {
@@ -403,6 +436,7 @@ impl BackgroundDecoder {
             readers,
             tiff,
             pages,
+            walks: Mutex::new(HashMap::new()),
             epoch,
         }
     }
@@ -443,6 +477,49 @@ impl BackgroundDecoder {
     /// entire backlog is already sitting in the queue.
     pub fn cancel_pending(&self) {
         self.epoch.fetch_add(1, Ordering::Relaxed);
+        // A walk stops at the new epoch too: ask for it afresh.
+        self.walks.lock().unwrap().clear();
+    }
+
+    /// Discover pane `id`'s pages ahead of its frontier, by headers alone, up
+    /// to global frame `to` (at most [`WALK_CHUNK`] past `start.frame`), on the
+    /// probe thread. Each page found lands as a probe's `Exists` would, in
+    /// order, and a missing one as its `End`. Asked again only for a target
+    /// past the last one (`gen` being the pane's data generation): the thread
+    /// carries on from where the last walk stopped. False when nothing was sent.
+    pub fn walk(
+        &self,
+        id: u64,
+        gen: u64,
+        scale: Option<[usize; 2]>,
+        start: media::WalkStart,
+        to: usize,
+    ) -> bool {
+        let to = to.min(start.frame + WALK_CHUNK);
+        let mut walks = self.walks.lock().unwrap();
+        if to <= start.frame || walks.get(&id).is_some_and(|&(g, t)| g == gen && t >= to) {
+            return false;
+        }
+        walks.insert(id, (gen, to));
+        let walk = Walk {
+            id,
+            gen,
+            epoch: self.epoch.load(Ordering::Relaxed),
+            scale,
+            start,
+            to,
+        };
+        self.probe_tx.send(ProbeMsg::Walk(walk)).is_ok()
+    }
+
+    /// Whether a walk asked for pane `id` may still be answering past `known`
+    /// (its frontier): a decode of the frontier page then would only race it.
+    pub fn walking(&self, id: u64, known: usize) -> bool {
+        self.walks
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|&(_, to)| to > known)
     }
 
     /// Drop every persistent reader for `id` (all of a concatenation's files) so
@@ -451,6 +528,7 @@ impl BackgroundDecoder {
         self.readers.lock().unwrap().retain(|(k, _), _| *k != id);
         self.tiff.lock().unwrap().retain(|(k, _), _| *k != id);
         self.pages.lock().unwrap().retain(|(k, _), _| *k != id);
+        self.walks.lock().unwrap().remove(&id);
         let _ = self.probe_tx.send(ProbeMsg::Forget(id));
     }
 
@@ -473,10 +551,27 @@ fn spawn_probe_thread(
     let (tx, rx) = mpsc::channel::<ProbeMsg>();
     thread::spawn(move || {
         let mut readers: HashMap<(u64, usize), SeqReader> = HashMap::new();
+        // Where each pane's last walk stopped: (gen, file, page, frame).
+        let mut walked: HashMap<u64, (u64, usize, usize, usize)> = HashMap::new();
         while let Ok(msg) = rx.recv() {
             let job = match msg {
                 ProbeMsg::Forget(id) => {
                     readers.retain(|(k, _), _| *k != id);
+                    walked.remove(&id);
+                    continue;
+                }
+                ProbeMsg::Walk(w) => {
+                    if !run_walk(
+                        &w,
+                        &mut readers,
+                        &mut walked,
+                        &pages,
+                        &epoch,
+                        &done_tx,
+                        &ctx,
+                    ) {
+                        break;
+                    }
                     continue;
                 }
                 ProbeMsg::Probe(job) => job,
@@ -517,6 +612,7 @@ fn spawn_probe_thread(
                 result,
                 elapsed: started.elapsed(),
                 io: std::time::Duration::ZERO,
+                at: Some((*file, *page)),
             };
             if done_tx.send(done).is_err() {
                 break;
@@ -527,9 +623,126 @@ fn spawn_probe_thread(
     tx
 }
 
+/// Run one header walk on the probe thread: from where the pane's last walk
+/// stopped (same data generation, further on) or else `w.start`, probe page
+/// after page up to `w.to`, answering each as a probe would — rolling to the
+/// next file on a miss or an unreadable page, as the frontier does. Stops early
+/// at a newer epoch. False when the UI is gone.
+fn run_walk(
+    w: &Walk,
+    readers: &mut HashMap<(u64, usize), SeqReader>,
+    walked: &mut HashMap<u64, (u64, usize, usize, usize)>,
+    pages: &Pages,
+    epoch: &AtomicU64,
+    done_tx: &mpsc::Sender<Done>,
+    ctx: &eframe::egui::Context,
+) -> bool {
+    let s = &w.start;
+    let (mut file, mut page, mut frame) = match walked.get(&w.id) {
+        Some(&(g, f, p, fr)) if g == w.gen && fr > s.frame => (f, p, fr),
+        _ => (s.file, s.page, s.frame),
+    };
+    let mut alive = true;
+    while frame < w.to && file < s.files.len() && epoch.load(Ordering::Relaxed) <= w.epoch {
+        let started = std::time::Instant::now();
+        let key = (w.id, file);
+        let reader = match readers.entry(key) {
+            std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                SeqReader::open_entry(&s.files[file], pages_for(pages, key), s.entry)
+                    .map(|r| e.insert(r))
+            }
+        };
+        let result = reader.and_then(|r| r.probe(page));
+        let at = Some((file, page));
+        let result = match result {
+            Ok(true) => {
+                page += 1;
+                Ok(Decoded::Exists)
+            }
+            r => {
+                // The file ends here (or can't be read): on to the next one,
+                // at the same global frame — the frontier does likewise.
+                file += 1;
+                page = 0;
+                r.map(|_| Decoded::End)
+            }
+        };
+        let found = matches!(result, Ok(Decoded::Exists));
+        let done = Done {
+            id: w.id,
+            frame,
+            scale: w.scale,
+            gen: w.gen,
+            result,
+            elapsed: started.elapsed(),
+            io: std::time::Duration::ZERO,
+            at,
+        };
+        if done_tx.send(done).is_err() {
+            alive = false;
+            break;
+        }
+        ctx.request_repaint();
+        if found {
+            frame += 1;
+        }
+    }
+    walked.insert(w.id, (w.gen, file, page, frame));
+    alive
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A header walk discovers a concatenation as probing does — every page,
+    /// rolling across files, the real end after the last — with its answers
+    /// applied as they land; and a second answer for the same frontier (the
+    /// walk's and a decode's) doesn't roll it twice.
+    #[test]
+    fn a_walk_discovers_a_concatenation_in_order() {
+        let dir = crate::testutil::fixture_dir("walk_concat");
+        let files = vec![
+            dir.join("w_000.tif"),
+            dir.join("w_001.tif"),
+            dir.join("w_002.tif"),
+        ];
+        crate::testutil::write_multipage_tiff_u16(&files[0], &[[16, 12]; 5]);
+        crate::testutil::write_multipage_tiff_u16(&files[1], &[[16, 12]; 1]);
+        crate::testutil::write_multipage_tiff_u16_lzw(&files[2], &[[16, 12]; 4]);
+        let mut m = media::load_sequence(&files, "w".into()).expect("open concat");
+        let dec = BackgroundDecoder::new(2, eframe::egui::Context::default());
+        let from = std::time::Instant::now();
+        while !m.at_end() {
+            assert!(
+                from.elapsed() < std::time::Duration::from_secs(20),
+                "stalled"
+            );
+            if let Some(start) = m.walk_start() {
+                dec.walk(9, 0, None, start, 3 + m.frame_count()); // small chunks
+            }
+            for d in dec.drain() {
+                match d.result {
+                    Ok(Decoded::Exists) => m.note_frontier_at(d.frame, d.at),
+                    Ok(Decoded::End) => {
+                        m.frontier_ended_at(d.frame, d.at);
+                        // The same miss again, as a decode racing the walk
+                        // would report it: the frontier has moved on.
+                        m.frontier_ended_at(d.frame, d.at);
+                    }
+                    _ => panic!("frame {} failed", d.frame),
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(m.frame_count(), 10, "5 + 1 + 4 pages");
+        let (_, map) = m.concat_layout().expect("concat layout");
+        assert_eq!(map[5], (1, 0));
+        assert_eq!(map[6], (2, 0));
+        assert_eq!(map[9], (2, 3));
+        assert!(m.walk_start().is_none());
+    }
 
     /// The pages of one TIFF decode side by side on several workers, each
     /// through a reader of the file's pool, and every page still comes back

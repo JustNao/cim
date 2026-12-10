@@ -59,7 +59,7 @@ impl CimApp {
                     // Metadata-only probe confirmed a page without decoding it:
                     // grow the known length by one empty slot (the seek fast-path).
                     if let Some(p) = self.panes.iter_mut().find(|p| p.id == d.id) {
-                        p.media.note_frontier(d.frame);
+                        p.media.note_frontier_at(d.frame, d.at);
                     }
                 }
                 Ok(Decoded::End) => {
@@ -69,7 +69,7 @@ impl CimApp {
                     // miss past the end can land while earlier pages are still
                     // in flight.
                     if let Some(p) = self.panes.iter_mut().find(|p| p.id == d.id) {
-                        p.media.frontier_ended(d.frame);
+                        p.media.frontier_ended_at(d.frame, d.at);
                     }
                 }
                 Err(e) => {
@@ -83,7 +83,7 @@ impl CimApp {
                         // offsets, lookahead, a windowless export waiting on the
                         // length — re-probes the same file forever. Away from
                         // the frontier this is a no-op, like a miss.
-                        p.media.frontier_ended(d.frame);
+                        p.media.frontier_ended_at(d.frame, d.at);
                     }
                 }
             }
@@ -138,22 +138,27 @@ impl CimApp {
         }
     }
 
-    /// Probe the next `count` undiscovered pages at once, so discovering a
-    /// sequence costs one UI round trip per run rather than per page.
-    ///
-    /// Discovery stays serial (`SeqCache::note_len` grows only at `idx == len`);
-    /// a result landing ahead of the frontier is dropped and re-issued when the
-    /// frontier reaches it. A `ConcatSeq` can't be probed ahead (an undiscovered
-    /// index has no known `(file, page)`), so `probe_job` returns `None` past
-    /// the frontier and only the next page is probed.
-    pub(super) fn probe_ahead(&mut self, i: usize, count: usize) {
-        if self.panes[i].media.at_end() {
+    /// Discover pane `i`'s pages up to frame `to` by a **header walk** on the
+    /// probe thread (`BackgroundDecoder::walk`): one message, answered page by
+    /// page in order, instead of a run of probes per update. A pane that can't
+    /// be walked (its end known, an error) asks for nothing.
+    pub(super) fn walk_ahead(&mut self, i: usize, to: usize) {
+        let p = &self.panes[i];
+        if p.error.is_some() {
             return;
         }
-        let known = self.panes[i].media.frame_count();
-        for f in known..known.saturating_add(count.max(1)) {
-            self.probe(i, f);
+        if let Some(start) = p.media.walk_start() {
+            let scale = p.media.scale_to();
+            self.work.decoder.walk(p.id, p.render_gen, scale, start, to);
         }
+    }
+
+    /// How far ahead of the playhead a playing pane's frontier is walked: about
+    /// a second of playback, and never less than the decode prefetch's reach.
+    fn walk_lookahead(&self) -> usize {
+        let ff = self.playback.stride();
+        let second = (self.playback.fps.max(1.0) * ff as f32).ceil() as usize;
+        second.max(ff * (PREFETCH_CAP + 1))
     }
 
     /// "Load all": decode every frame of every sequence and drive its frontier to
@@ -267,15 +272,16 @@ impl CimApp {
                         }
                     }
                     if !self.panes[i].media.at_end() {
-                        // Extend the known length by **probing** a run of pages,
-                        // never by decoding one. Two reasons: a decode landing at
-                        // `idx > len` is dropped by `insert` (which only grows the
-                        // length contiguously), so speculating with decodes would
-                        // throw away whole frame reads; and probing several at once
-                        // lets the loop above queue many frames next update instead
-                        // of one, which is the difference between the pool running
-                        // dry between frames and running back to back.
-                        self.probe_ahead(i, FRONTIER_PROBES);
+                        // Extend the known length by **walking** the headers on
+                        // the probe thread, never by decoding a page. Two reasons:
+                        // a decode landing at `idx > len` is dropped by `insert`
+                        // (which only grows the length contiguously), so
+                        // speculating with decodes would throw away whole frame
+                        // reads; and a walk runs ahead on its own, so the loop
+                        // above can queue many frames each update, which is the
+                        // difference between the pool running dry between frames
+                        // and running back to back.
+                        self.walk_ahead(i, usize::MAX);
                         pending = true;
                     }
                     if !pending {
@@ -286,9 +292,9 @@ impl CimApp {
                     if self.panes[i].media.at_end() {
                         self.panes[i].eager = Eager::Off;
                     } else {
-                        // Headers only, no pixel decode — and a run of them, so
-                        // discovery advances by more than one page per update.
-                        self.probe_ahead(i, FRONTIER_PROBES);
+                        // Headers only, no pixel decode — walked by the probe
+                        // thread a chunk at a time, not a run per update.
+                        self.walk_ahead(i, usize::MAX);
                     }
                 }
             }
@@ -376,32 +382,42 @@ impl CimApp {
                 continue; // a bulk load (drive_eager) already drives this pane's frontier
             }
             let known = self.panes[i].media.frame_count();
+            let id = self.panes[i].id;
             if self.catching_up(i) {
                 // Target far past the frontier (a sequence behind an advanced
-                // timeline): discover with metadata-only probes so the pages in
-                // between aren't decoded — only the target lands (see `stage`).
-                self.probe_ahead(i, FRONTIER_PROBES);
-            } else if self.frame_disp(i) + margin > known {
-                // At the frontier. **While playing** (or skimming with a stride)
-                // extend it by header probes, a run at a time: the pages crossed
-                // must not be decoded, and the length has to stay far enough ahead
-                // for `prefetch_playback` to have anything to queue. Frames that
-                // will actually be shown are decoded by prefetch/`stage`.
-                //
-                // Browsing, keep decoding the single next page instead — stepping
-                // frame by frame wants it resident, not merely known.
-                if self.playback.playing || ff > 1 {
-                    self.probe_ahead(i, FRONTIER_PROBES);
+                // timeline): walk the headers to it so the pages in between
+                // aren't decoded — only the target lands (see `stage`).
+                let want = if self.panes[i].sync_temporal {
+                    self.shared_frame
                 } else {
-                    // The shown frame first: pages of one file decode in queue
-                    // order, so a lookahead queued ahead of it delays it by a
-                    // whole decode (`stage` only asks once the pane is fitted).
-                    let shown = self.frame_disp(i);
-                    if self.panes[i].media.resident(shown).is_none() {
-                        self.request(i, shown);
-                    }
-                    self.request(i, known);
+                    self.panes[i].frame
+                };
+                self.walk_ahead(i, want + margin);
+            } else if self.playback.playing || ff > 1 {
+                // **Playing** (or skimming with a stride): the frontier is
+                // walked by headers about a second ahead, asked again once it
+                // is down to half that. The pages crossed must not be decoded,
+                // and the length has to stay far enough ahead for
+                // `prefetch_playback` to have anything to queue; the frames
+                // actually shown are decoded by prefetch / `stage`.
+                let ahead = self.walk_lookahead().max(margin);
+                let shown = self.frame_disp(i);
+                if shown + ahead / 2 > known {
+                    self.walk_ahead(i, shown + ahead);
                 }
+            } else if self.work.decoder.walking(id, known) {
+                // A walk is still answering: a decode of the frontier page
+                // would only race it.
+            } else if self.frame_disp(i) + margin > known {
+                // At the frontier, browsing: keep decoding the single next page
+                // — stepping frame by frame wants it resident, not merely known.
+                // The shown frame first: a lookahead queued ahead of it would
+                // delay it (`stage` only asks once the pane is fitted).
+                let shown = self.frame_disp(i);
+                if self.panes[i].media.resident(shown).is_none() {
+                    self.request(i, shown);
+                }
+                self.request(i, known);
             }
         }
     }

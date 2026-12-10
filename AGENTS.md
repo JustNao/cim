@@ -424,28 +424,32 @@ len)` grows length by one.
 
 - `ensure_lookahead` keeps **one page beyond the shown frame** discovered while
   browsing; playback **holds at the frontier** rather than wrapping until `at_end`.
-- **The frontier is probed a run of pages at a time** (`CimApp::probe_ahead`,
-  `FRONTIER_PROBES`), not one per update. Discovery must stay serial — `note_len`
-  grows only at `idx == len`, so page N+1 isn't confirmed until N is — but it need
-  not cost a **UI round trip** per page, which one-probe-per-update did: request →
-  worker → `request_repaint` → drain → `note_len` → next update. That loop latency,
-  *not* decode speed, is what capped playback and "Load all" of an undiscovered
-  sequence (~20 fps against 60+ once the length was known: the decode pool ran dry
-  between frames, where a known length lets `drive_eager` queue every missing frame
-  at once). While playing, `ensure_lookahead` therefore keeps a **whole prefetch
-  window** discovered ahead (`margin = ff × FRONTIER_PROBES + 1`) — `prefetch_playback`
-  never queues past the known length, so a frontier one or two pages out left it
-  able to see exactly one frame.
-  Over-probing is safe **by construction**: a result landing away from the frontier
-  is dropped and re-issued later — `note_frontier` ignores `idx != len`, and
-  `Media::frontier_ended(idx)` follows the same rule (it takes the index for exactly
-  this reason; without it a miss probed past the real end could land while earlier
-  pages were still in flight and fix the length short of pages that exist). The
-  frontier is extended by **probing, never decoding** — including at `ff == 1` —
-  since a decode landing past the frontier is dropped by `insert`, throwing away a
-  whole frame read. A `ConcatSeq` can't be probed ahead at all (an undiscovered
-  global index has no known `(file, page)` until the ones before it land, so
-  `job` returns `None` past the frontier) and quietly does the single probe as before.
+- **The frontier is walked ahead by headers on the probe thread** (`CimApp::walk_ahead` →
+  `BackgroundDecoder::walk`), not probed a page per UI update. Discovery must stay serial
+  — `note_len` grows only at `idx == len`, so page N+1 isn't confirmed until N is — but it
+  need not cost a **UI round trip** per page, which one-probe-per-update did (request →
+  worker → `request_repaint` → drain → `note_len` → next update), and which a run of
+  `FRONTIER_PROBES` per update only divided. That loop latency, *not* decode speed, capped
+  playback and "Load all" of an undiscovered sequence. One `Walk` message now tells the probe
+  thread to probe page after page up to a target (`decoder::run_walk`, at most `WALK_CHUNK`
+  = 256 a message), following the frontier's own rule — the next page of the file, else
+  page 0 of a concatenation's next file, on a miss or an unreadable page — and answering each
+  page as a probe would (`Exists` / `End` / `Err`), in order, so the UI applies them as they
+  land. It starts from `Media::walk_start` (the frontier's `(file, page, frame)`) and
+  resumes where the pane's last walk stopped (same `render_gen`); the decoder asks again
+  only for a further target (`walks`, cleared by `cancel_pending` and `forget`). Used while
+  **playing** (about a second of playback ahead — `walk_lookahead`, at least the prefetch's
+  reach — re-asked once down to half), for a pane **catching up**, by **Load offsets**,
+  **Load all**'s frontier and an Add/Sub input's discovery. Browsing still decodes the next
+  page, but not while a walk is answering (`walking`). Answers carry the `(file, page)`
+  they are about (`Done::at`) and a concatenation takes one only at its frontier
+  (`note_frontier_at` / `frontier_ended_at`), so a walk's miss and a decode's miss for the
+  same page can't each roll it past a file (`a_walk_discovers_a_concatenation_in_order`).
+  Over-answering is otherwise safe by construction: `note_frontier` ignores `idx != len`,
+  and `frontier_ended` follows the same rule (without it a miss past the real end could
+  land while earlier pages were still in flight and fix the length short of pages that
+  exist). The frontier is extended by **probing, never decoding** — a decode landing past
+  the frontier is dropped by `insert`, throwing away a whole frame read.
 - Headers show `N+` while more frames may exist.
 - **Seeking past the frontier** (`--frame N` at launch — so exported view commands
   restore instantly — or **typing an index** in the frame bar's readout — a `TextEdit`
@@ -3763,7 +3767,7 @@ decimation of `render_lut`, not a second tone path) and `step_for` bringing ever
 and never decimates one step more than needed — a `floor` instead of a `div_ceil` leaves the
 texture a texel too wide, which is a crash, not a blemish); **out-of-order probe
 results can't truncate a sequence** (a batch's misses delivered before the hits ahead of
-them — the ordering `probe_ahead` can genuinely produce); `app::help` inline-span parsing (every character of a line survives, an
+them — the ordering a walk racing a probe can genuinely produce); `app::help` inline-span parsing (every character of a line survives, an
 unterminated marker stays literal); **localisation** (§12.1 — `en.yml` and `fr.yml`
 carry identical, duplicate-free key sets; every literal `t!` key in the source is
 defined; every bindable `Action` has an `action.<id>` entry — the three gaps that

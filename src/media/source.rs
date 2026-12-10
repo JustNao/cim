@@ -318,6 +318,18 @@ pub struct TiffEntry {
     pub known: Option<(usize, u64)>,
 }
 
+/// The frontier a header walk (`decoder::BackgroundDecoder::walk`) starts
+/// from: the media's files, the next `(file, page)` to discover and the global
+/// frame it would be. The walk follows the rule discovery does — the next page
+/// of the file, else page 0 of the next file — so its answers land in order.
+pub struct WalkStart {
+    pub files: Vec<PathBuf>,
+    pub entry: TiffEntry,
+    pub file: usize,
+    pub page: usize,
+    pub frame: usize,
+}
+
 pub struct TiffSeq {
     pub(super) name: String,
     pub(super) path: PathBuf,
@@ -810,8 +822,17 @@ impl Media {
     /// can land while earlier pages are still in flight. Ending the sequence on it
     /// would fix the length short of pages that do exist. A dropped result costs
     /// nothing: the probe is re-issued once the frontier reaches it.
+    #[cfg(test)]
     pub fn frontier_ended(&mut self, idx: usize) {
-        if idx != self.frame_count() {
+        self.frontier_ended_at(idx, None);
+    }
+
+    /// [`frontier_ended`](Self::frontier_ended) for an answer about `(file,
+    /// page)`: a concatenation rolls on only when that is the page its frontier
+    /// is at. Two answers for one frontier — a header walk's and a decode's —
+    /// would otherwise each roll it, skipping a whole file.
+    pub fn frontier_ended_at(&mut self, idx: usize, at: Option<(usize, usize)>) {
+        if idx != self.frame_count() || !self.frontier_is(at) {
             return;
         }
         match self {
@@ -825,11 +846,53 @@ impl Media {
     /// without decoding it: grow the known length by one empty (non-resident)
     /// slot so a seek can pass it. The frame decodes on demand when actually
     /// shown. Only advances at the frontier (`idx == len`).
+    #[cfg(test)]
     pub fn note_frontier(&mut self, idx: usize) {
+        self.note_frontier_at(idx, None);
+    }
+
+    /// [`note_frontier`](Self::note_frontier) for an answer about `(file,
+    /// page)`, taken only when that is the page the frontier is at.
+    pub fn note_frontier_at(&mut self, idx: usize, at: Option<(usize, usize)>) {
+        if !self.frontier_is(at) {
+            return;
+        }
         match self {
             Media::TiffSeq(t) => t.frames.note_len(idx),
             Media::ConcatSeq(c) => c.note_frontier(idx),
             _ => {}
+        }
+    }
+
+    /// Whether `at` (a `(file, page)` an answer was about, `None` = unsaid) is
+    /// where a concatenation's frontier is; anything else has one file.
+    fn frontier_is(&self, at: Option<(usize, usize)>) -> bool {
+        match (self, at) {
+            (Media::ConcatSeq(c), Some(at)) => at == (c.disc_file, c.disc_page),
+            _ => true,
+        }
+    }
+
+    /// Where a header walk past the known length starts (see
+    /// [`WalkStart`]): `None` once the end is known, or for media whose length
+    /// isn't discovered (stills, numbered runs, videos).
+    pub fn walk_start(&self) -> Option<WalkStart> {
+        match self {
+            Media::TiffSeq(t) if !t.at_end => Some(WalkStart {
+                files: vec![t.path.clone()],
+                entry: t.entry,
+                file: 0,
+                page: t.frames.len(),
+                frame: t.frames.len(),
+            }),
+            Media::ConcatSeq(c) if !c.at_end => Some(WalkStart {
+                files: c.files.clone(),
+                entry: TiffEntry::default(),
+                file: c.disc_file,
+                page: c.disc_page,
+                frame: c.map.len(),
+            }),
+            _ => None,
         }
     }
 

@@ -446,7 +446,7 @@ impl CimApp {
                     self.discover_binary_input(j, k, depth + 1);
                 }
             }
-            None => self.probe_ahead(j, FRONTIER_PROBES),
+            None => self.walk_ahead(j, k + 1),
         }
     }
 

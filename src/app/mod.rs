@@ -211,9 +211,9 @@ const PREVIEW_GAP: f32 = 8.0;
 /// smallest vertical drift. See `draw_scrubber`.
 const PREVIEW_SLACK: f32 = 8.0;
 
-/// How many undiscovered pages the frontier is probed for at once
-/// (`CimApp::probe_ahead`), keeping the known length far enough ahead that
-/// `prefetch_playback` always has frames to queue. Header-only reads.
+/// The least a frontier is kept discovered past the shown frame while playing,
+/// in strides (`ensure_lookahead`; the header walk itself goes about a second
+/// ahead, `walk_lookahead`).
 const FRONTIER_PROBES: usize = 8;
 
 /// Opening more sequences than this at once triggers a resource-warning
