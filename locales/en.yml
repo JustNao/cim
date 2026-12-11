@@ -244,6 +244,9 @@ dai.frame: Frame
 dai.follow: Follow
 dai.follow_hover: Keep the view on the current frame — the table scrolls to it, a zoomed graph stays centred on it. Panning or scrolling turns it off
 dai.filter: Filter
+dai.cancel_seek: Cancel seek
+dai.cancel_seek_hover: Stop discovering the sequence up to the clicked frame; the timeline stays where it is
+dai.clear_search: Clear the search
 dai.filter_hover: "Play and step through the frames that pass the filter only. Its conditions are set at the right of the DAI window"
 dai.filter_show: Show the filter
 dai.filter_hide: Hide the filter

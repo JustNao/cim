@@ -403,11 +403,26 @@ impl CimApp {
 
     /// The searchable column list.
     fn draw_dai_columns(&mut self, ui: &mut egui::Ui, dai: &Dai) {
-        ui.add(
-            egui::TextEdit::singleline(&mut self.dai_panel.query)
-                .hint_text(t!("dai.search_hint"))
-                .desired_width(f32::INFINITY),
-        );
+        // The field, and at its right a cross that clears it.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled_ui(!self.dai_panel.query.is_empty(), |ui| {
+                        crate::app::canvas::close_button(ui)
+                    })
+                    .inner
+                    .on_hover_text(t!("dai.clear_search"))
+                    .clicked()
+                {
+                    self.dai_panel.query.clear();
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.dai_panel.query)
+                        .hint_text(t!("dai.search_hint"))
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        });
         let mut hits: Vec<(i32, usize)> = dai
             .columns
             .iter()
@@ -522,6 +537,21 @@ impl CimApp {
                 self.dai_panel.followed = None;
             }
             self.filter_toggle(ui, self.panes[i].id, alone);
+            // While a click past the discovered frames is riding there.
+            if self.pending_seek.is_some()
+                && ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(t!("dai.cancel_seek")).color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(200, 40, 40)),
+                    )
+                    .on_hover_text(t!("dai.cancel_seek_hover"))
+                    .clicked()
+            {
+                self.pending_seek = None;
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
             // At the right end.
             let label = t!("dai.reset");
             let text = egui::WidgetText::from(label.as_ref()).into_galley(

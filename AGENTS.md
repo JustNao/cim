@@ -2848,7 +2848,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   Settings), and a saved config with Fit on `Z` keeps it, leaving the DAI window unbound
   since `migrate` never takes a key in use)
   follows `current` and keeps the selected columns **by name**, so switching to a media
-  with the same layout keeps them. Ctrl+click selects several: the table shows them side
+  with the same layout keeps them. The column search has a cross at its right that clears
+  it. Ctrl+click selects several: the table shows them side
   by side (sticky header, horizontal scroll for many, truncated cells with the full value
   on hover), the graph **stacks a lane per numeric column** in selection order — each
   lane on its own y range (its values in view), so columns of wildly different scales
@@ -2891,7 +2892,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   collapsed to nothing at 125 % scaling (`a_flat_line_has_no_holes_at_any_scale` renders it). Each lane's series is cached per (pane, `Dai::uid`, column, span); only a new key is built. The table is
   virtualised (`show_rows`). Clicking a frame in either jumps there through `dai_jump`:
   a `fast_jump` past the frontier, then the transport / pane-own / shared seek — offsets,
-  never a decode sweep.
+  never a decode sweep. While such a seek rides the frontier (`pending_seek`), a red
+  **Cancel seek** button after the Filter toggle drops it, the timeline staying put.
 - **The DAI filter** (`app/dai_filter.rs`): a condition per selected column, all of them to
   pass; the player and Next / Prev then stop on the passing frames only. Conditions are kept
   by column **name** (`conds`); a deselected column's rests until selected again. By column:

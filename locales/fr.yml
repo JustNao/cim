@@ -253,6 +253,9 @@ dai.frame: Image
 dai.follow: Suivre
 dai.follow_hover: Garder la vue sur l'image courante — le tableau y défile, un graphe zoomé reste centré dessus. Déplacer ou faire défiler la vue le désactive
 dai.filter: Filtre
+dai.cancel_seek: Annuler la recherche
+dai.cancel_seek_hover: Arrêter la découverte de la séquence jusqu'à l'image cliquée ; la timeline reste où elle est
+dai.clear_search: Effacer la recherche
 dai.filter_hover: "Ne lire et ne parcourir que les images qui passent le filtre. Ses conditions se règlent à droite de la fenêtre DAI"
 dai.filter_show: Afficher le filtre
 dai.filter_hide: Masquer le filtre
