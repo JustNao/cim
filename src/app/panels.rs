@@ -1871,8 +1871,11 @@ impl CimApp {
                     .striped(true)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        for group in crate::settings::ActionGroup::ALL {
-                            ui.strong(group.label());
+                        for (k, group) in crate::settings::ActionGroup::ALL.into_iter().enumerate()
+                        {
+                            // Bold, larger and set apart, so a group's name
+                            // doesn't read as one more shortcut row.
+                            bold_heading(ui, &group.label(), if k > 0 { 10.0 } else { 0.0 });
                             ui.end_row();
                             for action in Action::all() {
                                 if action.group() == group {
@@ -1949,6 +1952,24 @@ fn parse_ui_scale(text: &str) -> Option<f32> {
     let v: f32 = t.trim().replace(',', ".").parse().ok()?;
     let v = if pct { v / 100.0 } else { v };
     v.is_finite().then(|| v.clamp(0.6, 2.0))
+}
+
+/// A heading in bold: the UI font has one weight (light), so the text is
+/// painted twice, the second a fraction of a point to the right. `gap_above`
+/// is left empty over it (a grid cell takes no `add_space`).
+fn bold_heading(ui: &mut egui::Ui, text: &str, gap_above: f32) {
+    const SIZE: f32 = 16.0;
+    const EMBOLDEN: f32 = 0.7;
+    let color = ui.visuals().strong_text_color();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(SIZE), color);
+    let size = galley.size() + Vec2::new(EMBOLDEN, gap_above);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let at = rect.min + Vec2::new(0.0, gap_above);
+    let painter = ui.painter();
+    painter.galley(at, galley.clone(), color);
+    painter.galley(at + Vec2::new(EMBOLDEN, 0.0), galley, color);
 }
 
 #[cfg(test)]
