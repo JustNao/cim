@@ -844,6 +844,7 @@ cli.help: |
                                  (utilisé par les compléteurs ci-dessous ; les
                                  fichiers numérotés consécutifs sont regroupés
                                  sous la forme PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN)
+          --complete-dai <MOT>   Idem pour l'argument de --dai : fichiers DAI
           --completions <SHELL>  Afficher un script de complétion pour SHELL
                                  (bash | powershell)
 
@@ -883,7 +884,9 @@ cli.help: |
                                  (1/0, défaut 1)
           --dai <[N=]CHEMIN>       Lire la DAI du panneau N dans CHEMIN (csv / yaml /
                                  dai / dai2) au lieu de la chercher (répétable) ;
-                                 sans N=, celle de tous les médias
+                                 sans N=, celle de tous les médias. Un motif
+                                 numéroté (PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN) donne
+                                 un fichier DAI par fichier du média, dans l'ordre
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0)

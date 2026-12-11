@@ -3406,7 +3406,10 @@ the parameters over the default; §7),
   re-reads a **list file** the same way (stdin can't be re-read, so it keeps its files)
   (§9), sharing `list_dir_files` with `dir_inputs` so the order matches the open's.
 - `--complete <word>` lists loadable completions (collapses numbered runs into the
-  token — videos are listed literally, never collapsed); `--completions
+  token — videos are listed literally, never collapsed); `--complete-dai <word>` does the
+  same for `--dai`'s argument over DAI files (`dai::is_dai_file`), keeping a leading `N=`
+  — both completers route to it when the previous word is `--dai` (bash also when
+  readline split `N=PATH` at the `=`); `--completions
   <bash|powershell>` prints a completer. A folder candidate ends with **one**
   `MAIN_SEPARATOR`, and the bash completer sets `compopt -o filenames -o noquote` — the
   two are a pair. `filenames` is what makes the list readable (readline then shows only

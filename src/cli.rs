@@ -263,9 +263,14 @@ pub fn parse(args: Vec<String>) -> Cli {
                 println!("cim {}", env!("CARGO_PKG_VERSION"));
                 return Cli::Exit(0);
             }
-            "--complete" => {
+            "--complete" | "--complete-dai" => {
                 let word = args.get(i + 1).map(String::as_str).unwrap_or("");
-                for c in complete(word) {
+                let found = if args[i] == "--complete" {
+                    complete(word)
+                } else {
+                    complete_dai(word)
+                };
+                for c in found {
                     println!("{c}");
                 }
                 return Cli::Exit(0);
@@ -1272,6 +1277,28 @@ fn split_at_specifier(s: &str) -> Option<(&str, usize, &str)> {
 /// consecutive numbered runs collapsed into a compact token), plus directories
 /// so the user can descend into them.
 pub fn complete(word: &str) -> Vec<String> {
+    complete_as(word, false)
+}
+
+/// Completion candidates for `--dai`'s argument: DAI files (`.csv`, `.yaml`…),
+/// numbered runs collapsed into a `%0Xu` token as media files are (one DAI
+/// file per media file, `dai::load_file`), plus directories. A leading `N=`
+/// (pane `N`'s DAI) is kept on every candidate.
+pub fn complete_dai(word: &str) -> Vec<String> {
+    let pane = word
+        .split_once('=')
+        .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    match pane {
+        Some((n, rest)) => complete_as(rest, true)
+            .into_iter()
+            .map(|c| format!("{n}={c}"))
+            .collect(),
+        None => complete_as(word, true),
+    }
+}
+
+/// [`complete`], or with `dai` [`complete_dai`] (without its `N=`).
+fn complete_as(word: &str, dai: bool) -> Vec<String> {
     // Split the typed word into the directory part (kept verbatim so the shell
     // replaces the whole word) and the partial base name we match against.
     let sep = word.rfind(['/', '\\']);
@@ -1318,6 +1345,10 @@ pub fn complete(word: &str) -> Vec<String> {
         let full = path.to_string_lossy();
         if path.is_dir() {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
+        } else if dai {
+            if crate::dai::is_dai_file(&path) {
+                files.push(name);
+            }
         } else if is_video(&full) {
             // Videos are never grouped into a `%0Xu` token (each is its own
             // timeline), so list them literally.
@@ -1465,8 +1496,16 @@ fn completion_script(shell: &str) -> Option<&'static str> {
 // a previous Tab).
 const BASH_COMPLETION: &str = r#"_cim() {
     local cur="${COMP_WORDS[COMP_CWORD]//\\ / }"
-    local IFS=$'\n'
-    COMPREPLY=( $(cim --complete "$cur") )
+    local IFS=$'\n' what=--complete
+    # `--dai` completes DAI files; readline splits `--dai N=PATH` at the `=`.
+    if [[ ${COMP_WORDS[COMP_CWORD-1]} == --dai ]] ||
+        [[ ${COMP_WORDS[COMP_CWORD-1]} == = && ${COMP_WORDS[COMP_CWORD-3]} == --dai ]]; then
+        what=--complete-dai
+    elif [[ $cur == = && ${COMP_WORDS[COMP_CWORD-2]} == --dai ]]; then
+        what=--complete-dai
+        cur=
+    fi
+    COMPREPLY=( $(cim $what "$cur") )
     compopt -o filenames -o noquote
     if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *[/\\] ]]; then
         compopt -o nospace
@@ -1489,7 +1528,13 @@ complete -F _cim cim
 
 const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -CommandName cim -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    cim --complete "$wordToComplete" | ForEach-Object {
+    # The word before the one completed: after `--dai`, DAI files.
+    $prev = $null
+    foreach ($e in $commandAst.CommandElements) {
+        if ($e.Extent.EndOffset -lt $cursorPosition) { $prev = $e.Extent.Text }
+    }
+    $what = if ($prev -eq '--dai') { '--complete-dai' } else { '--complete' }
+    cim $what "$wordToComplete" | ForEach-Object {
         $full = $_
         $leaf = $full.TrimEnd('\', '/') -replace '.*[\\/]', ''
         if ($full -match '[\\/]$') {
@@ -1519,10 +1564,8 @@ mod tests {
     #[test]
     fn bash_lists_folders_with_one_slash() {
         let run_at = |cur: &str, reply: &str| -> Option<String> {
-            let script = BASH_COMPLETION.replace(
-                "$(cim --complete \"$cur\")",
-                &format!("$(printf '{reply}')"),
-            );
+            let script =
+                BASH_COMPLETION.replace("$(cim $what \"$cur\")", &format!("$(printf '{reply}')"));
             let out = std::process::Command::new("bash")
                 .arg("-c")
                 .arg(format!(
@@ -2307,6 +2350,34 @@ mod tests {
         assert_eq!(at("seq_%0"), ["seq_%05u.tif,1,3", "seq_%05u.tif,20,22"]);
         assert_eq!(at("SEQ_%05U.TIF,2"), ["seq_%05u.tif,20,22"]);
         assert!(at("seq_%04u").is_empty());
+    }
+
+    /// `--dai` completes DAI files only, numbered runs as one token, and keeps
+    /// a pane's `N=`.
+    #[test]
+    fn dai_completion_offers_dai_files_and_runs() {
+        let dir = fixture_dir("complete_dai");
+        touch(
+            &dir,
+            &[
+                "d_001.csv",
+                "d_002.csv",
+                "d_003.csv",
+                "d.yaml",
+                "d_001.tif",
+                "d.txt",
+            ],
+        );
+        let d = format!("{}{}", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
+        let strip = |v: Vec<String>, at: usize| -> Vec<String> {
+            v.into_iter().map(|c| c[at..].to_string()).collect()
+        };
+        assert_eq!(
+            strip(complete_dai(&format!("{d}d")), d.len()),
+            ["d.yaml", "d_%03u.csv,1,3"]
+        );
+        let with_pane = complete_dai(&format!("2={d}d_"));
+        assert_eq!(with_pane, [format!("2={d}d_%03u.csv,1,3")]);
     }
 
     /// Videos are never a sequence: a numbered video token opens one pane per

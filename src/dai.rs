@@ -1150,7 +1150,13 @@ pub fn fuzzy_score(query: &str, name: &str) -> Option<i32> {
 /// media's frames from the first (row `k` = frame `k`, across all its files),
 /// a yaml describes every frame. Unlike the automatic lookup, a file that
 /// can't be read is always reported — it was asked for.
+///
+/// A numbered token (`seq_%05u.csv,1,40`) names one DAI file per media file,
+/// in order: file `k` of the run describes the media's file `k` ([`load_run`]).
 pub fn load_file(dai: &Path, paths: &[PathBuf]) -> Loaded {
+    if let Some(files) = dai.to_str().and_then(crate::cli::expand_sequence_token) {
+        return load_run(&files, paths);
+    }
     match read_table(dai) {
         Ok(t) => {
             let binding = match t.kind {
@@ -1174,6 +1180,40 @@ pub fn load_file(dai: &Path, paths: &[PathBuf]) -> Loaded {
             errors: vec![format!("{}: {e}", dai.display())],
         },
     }
+}
+
+/// A run of DAI files named by the user (`--dai seq_%05u.csv,1,40`), bound in
+/// order to the media's files: a csv's rows are its file's pages, a yaml
+/// describes all of them. Media files past the run have none; each file that
+/// can't be read is reported, and leaves its media file without DAI.
+fn load_run(dai: &[PathBuf], paths: &[PathBuf]) -> Loaded {
+    let mut tables = Vec::new();
+    let mut errors = Vec::new();
+    let mut files = vec![Binding::None; paths.len().max(1)];
+    for (k, (slot, f)) in files.iter_mut().zip(dai).enumerate() {
+        match read_table(f) {
+            Ok(t) => {
+                let table = tables.len();
+                *slot = match t.kind {
+                    Kind::Yaml => Binding::Record(table),
+                    Kind::Csv => Binding::Rows {
+                        table,
+                        first_file: k,
+                    },
+                };
+                tables.push(t);
+            }
+            Err(e) => errors.push(format!("{}: {e}", f.display())),
+        }
+    }
+    let dai = (!tables.is_empty()).then(|| Dai::new(paths.to_vec(), files, tables));
+    Loaded { dai, errors }
+}
+
+/// Whether `path` is named like a DAI file (`.csv`, `.yaml`/`.yml`,
+/// `.dai`/`.dai2`) — what `--dai` completes to.
+pub fn is_dai_file(path: &Path) -> bool {
+    Kind::of(path).is_some()
 }
 
 /// A DAI lookup for one pane's files.
@@ -1831,6 +1871,27 @@ after: 7
         }
         let missing = load_file(&dir.join("nope.csv"), &files);
         assert!(missing.dai.is_none() && missing.errors.len() == 1);
+    }
+
+    /// A numbered token named by hand gives each media file its own DAI file,
+    /// in order: a csv's rows are its file's pages.
+    #[test]
+    fn a_named_dai_run_binds_file_by_file() {
+        let dir = fixture_dir("dai_named_run");
+        let files: Vec<PathBuf> = (1..=2).map(|k| dir.join(format!("s_{k:03}.tif"))).collect();
+        write_multipage_tiff_u16(&files[0], &[[4, 4], [4, 4]]);
+        write_multipage_tiff_u16(&files[1], &[[4, 4], [4, 4], [4, 4]]);
+        let csvs = dir.join("dai");
+        std::fs::create_dir_all(&csvs).unwrap();
+        std::fs::write(csvs.join("d_001.csv"), "camRotation;\n0;\n1;\n").unwrap();
+        std::fs::write(csvs.join("d_002.csv"), "camRotation;\n10;\n11;\n12;\n").unwrap();
+        let mut media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        crate::media::apply_offset_counts(&mut media, &[2, 3]).unwrap();
+        let token = format!("{}/d_%03u.csv,1,2", csvs.display());
+        let dai = load_file(Path::new(&token), &files).dai.unwrap();
+        let deg = |v: f64| Some(v.to_degrees() as f32);
+        let got: Vec<_> = (0..5).map(|k| dai.rotation_deg(&media, k, None)).collect();
+        assert_eq!(got, [deg(0.0), deg(1.0), deg(10.0), deg(11.0), deg(12.0)]);
     }
 
     #[test]

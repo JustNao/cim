@@ -816,6 +816,7 @@ cli.help: |
                                  (used by the shell completers below; consecutive
                                  numbered files collapse into the compact
                                  PREFIX%0Xu SUFFIX,START,END form)
+          --complete-dai <WORD>  The same for --dai's argument: DAI files
           --completions <SHELL>  Print a completion script for SHELL to stdout
                                  (bash | powershell)
 
@@ -851,7 +852,9 @@ cli.help: |
           --dai-rotate <B,B,...>   Per-pane add the DAI camera rotation (1/0, default 1)
           --dai <[N=]PATH>         Read pane N's DAI from PATH (csv / yaml / dai /
                                  dai2) instead of looking for it (repeatable);
-                                 without N=, every media's
+                                 without N=, every media's. A numbered token
+                                 (PREFIX%0Xu SUFFIX,START,END) gives one DAI
+                                 file per media file, in order
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
