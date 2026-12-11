@@ -68,6 +68,7 @@ enum RailIcon {
     Transform,
     Compute,
     Measure,
+    Lens,
     Dai,
     Export,
     ViewCmd,
@@ -135,6 +136,8 @@ impl RailIcon {
                 &[(3.0, 3.0), (3.0, 17.0), (17.0, 17.0)],
                 &[(5.5, 13.0), (8.5, 9.0), (11.5, 11.5), (16.0, 5.5)],
             ],
+            // Its glass is a circle (`paint`).
+            RailIcon::Lens => &[&[(12.5, 12.5), (17.0, 17.0)]],
             RailIcon::Dai => &[
                 &[
                     (3.0, 4.0),
@@ -190,6 +193,9 @@ impl RailIcon {
             for p in [(4.5, 15.5), (15.5, 4.5)] {
                 painter.circle_stroke(at(p), 2.0, stroke);
             }
+        }
+        if matches!(self, RailIcon::Lens) {
+            painter.circle_stroke(at((8.5, 8.5)), 5.5, stroke);
         }
     }
 }
@@ -348,6 +354,16 @@ impl CimApp {
         let (name, hint) = (t!("rail.measure"), t!("rail.measure_hover"));
         if rail_button(ui, RailIcon::Measure, self.measure.show, &name, &hint) {
             self.measure.show = !self.measure.show;
+        }
+        let hint = self.hover_for(Action::ToggleLens, &t!("rail.lens_hover"));
+        if rail_button(
+            ui,
+            RailIcon::Lens,
+            self.lens.is_some(),
+            &t!("rail.lens"),
+            &hint,
+        ) {
+            self.toggle_lens();
         }
         // Only offered once some media has DAI beside it.
         if self.any_dai() {

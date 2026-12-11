@@ -5,8 +5,8 @@
 //! A reduction is a still. A binary op or an FFT is a **generated sequence**
 //! (`Media::Computed`): one `A ± B` (or spectrum-of-A) frame per timeline
 //! position, computed from
-//! whatever input frames are in memory — the shown frame first, synchronously,
-//! then the rest a slice per update (`drive_binary_compute`). Its frames sit in
+//! whatever input frames are in memory — the shown frame first, queued urgent,
+//! then the rest a few jobs at a time (`drive_binary_compute`). Its frames sit in
 //! the shared frame cache like any decoded frame, so they count against the
 //! cache budget and are evicted by the same LRU.
 //!

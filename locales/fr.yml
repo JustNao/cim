@@ -38,6 +38,8 @@ rail.compute: Calcul
 rail.compute_hover: Ajouter un panneau de calcul
 rail.measure: Mesure
 rail.measure_hover: Tracer une statistique de la zone (ou de l'image entière) au fil du temps
+rail.lens: Loupe
+rail.lens_hover: "Agrandir chaque image sous le curseur (la molette règle le facteur)"
 rail.dai: DAI
 rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
 rail.export: Export
@@ -74,6 +76,7 @@ frame_bar.load_offsets_slow: "La découverte rapide des offsets n'est pas possib
 frame_bar.step: Pas
 frame_bar.step_hover: Images par pas, quand Pas est actif (la modifier active Pas)
 frame_bar.step_toggle_hover: "Avancer de la valeur à droite : lecture, Tout charger et image suivante / précédente. Inactif : chaque image"
+frame_bar.step_keys_hover: "%{next} / %{prev} : un pas en avant / en arrière, que Pas soit activé ou non"
 frame_bar.reverse: Inverser
 frame_bar.reverse_hover: Lire à l'envers
 frame_bar.frame: image

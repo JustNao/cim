@@ -8,6 +8,15 @@ impl CimApp {
     /// action the button replicates: `"Ctrl+R. <desc>"`, or just `"Ctrl+R"` when
     /// the button had no description. Reads the live keybinding, so a rebind is
     /// reflected immediately; an unbound action falls back to `desc` unchanged.
+    /// Show or hide the magnifying glass (its key and its rail button). Every
+    /// use starts afresh at the default magnification.
+    pub(super) fn toggle_lens(&mut self) {
+        self.lens = match self.lens {
+            Some(_) => None,
+            None => Some(canvas::LENS_DEFAULT),
+        };
+    }
+
     pub(super) fn hover_for(&self, action: Action, desc: &str) -> String {
         match self.config.keybindings.chord_for(action) {
             Some(c) if desc.is_empty() => c.name(),
@@ -180,13 +189,7 @@ impl CimApp {
                     ov.shown = !ov.shown;
                 }
             }
-            // Every use starts afresh at the default magnification.
-            Action::ToggleLens => {
-                self.lens = match self.lens {
-                    Some(_) => None,
-                    None => Some(canvas::LENS_DEFAULT),
-                };
-            }
+            Action::ToggleLens => self.toggle_lens(),
             Action::SelectMedia(i) if i < n => {
                 self.focus_media(i);
                 self.mode = Mode::Single;

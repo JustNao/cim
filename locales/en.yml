@@ -39,6 +39,8 @@ rail.compute: Compute
 rail.compute_hover: Add a Compute pane
 rail.measure: Measure
 rail.measure_hover: Plot a statistic of the zone (or the whole frame) over time
+rail.lens: Magnifying glass
+rail.lens_hover: "Magnify each image under the cursor (the wheel sets the factor)"
 rail.dai: DAI
 rail.dai_hover: Browse the auxiliary information (DAI) of the selected media
 rail.export: Export
@@ -75,6 +77,7 @@ frame_bar.load_offsets_slow: "Fast offset discovery isn't available here: %{reas
 frame_bar.step: Step
 frame_bar.step_hover: Frames per step, while Step is on (editing it turns Step on)
 frame_bar.step_toggle_hover: "Step by the value on the right: playback, Load all and next / previous. Off: every frame"
+frame_bar.step_keys_hover: "%{next} / %{prev}: one step forward / back, whether Step is on or not"
 frame_bar.reverse: Reverse
 frame_bar.reverse_hover: Play backward
 frame_bar.frame: frame

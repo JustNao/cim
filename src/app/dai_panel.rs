@@ -190,9 +190,11 @@ const PLAYHEAD: Color32 = PLAYHEAD_COL;
 /// The line over the frames the filter keeps out.
 const LINE_OUT: Color32 = Color32::from_gray(106);
 
-/// The tint over the frames that pass the filter, in the graph and the table.
+/// The tint over the frames that pass the filter, in the graph and the table:
+/// green, so it never reads as the blue band of a zoom being selected
+/// (`plot_zoom`).
 fn pass_tint() -> Color32 {
-    Color32::from_rgba_unmultiplied(120, 160, 240, 40)
+    Color32::from_rgba_unmultiplied(110, 200, 140, 36)
 }
 
 /// One graphed column: a number per frame (NaN where it has none) and, for a
@@ -1971,8 +1973,6 @@ fn divider(ui: &mut egui::Ui, rect: Rect, side: Side, hidden: bool) -> bool {
     resp.clicked()
 }
 
-/// A lane's y range: its finite values padded by 5 %, a flat series opened
-/// to ±0.5, and 0..1 when it has none.
 /// `text` cut to `width` points in `font`, ending in `…` when it was cut.
 fn elide(painter: &egui::Painter, text: &str, font: &FontId, width: f32) -> String {
     let w = |s: &str| {
@@ -1995,6 +1995,8 @@ fn elide(painter: &egui::Painter, text: &str, font: &FontId, width: f32) -> Stri
     "…".into()
 }
 
+/// A lane's y range: its finite values padded by 5 %, a flat series opened
+/// to ±0.5, and 0..1 when it has none.
 fn y_range(values: &[f64]) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for &v in values {

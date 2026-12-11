@@ -424,14 +424,17 @@ impl CimApp {
                                 )));
                             out.state.store(ui.ctx(), out.response.id);
                         }
+                        // Escape abandons the edit; Enter or a click away commits.
+                        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
                         if out.response.lost_focus() {
-                            if let Ok(v) = self
-                                .rotation_edit
-                                .trim()
-                                .trim_end_matches('°')
-                                .trim()
-                                .parse::<f32>()
-                            {
+                            if let (false, Ok(v)) = (
+                                escaped,
+                                self.rotation_edit
+                                    .trim()
+                                    .trim_end_matches('°')
+                                    .trim()
+                                    .parse::<f32>(),
+                            ) {
                                 rotation = wrap180(v);
                             }
                             self.rotation_edit_pane = None;
