@@ -198,9 +198,6 @@ impl CimApp {
         let Some(p) = self.panes.get_mut(i) else {
             return;
         };
-        // A new scan supersedes a walk in progress (a reload: the files may
-        // have changed); the DAI landing again starts the next.
-        self.work.dai_walks.remove(&p.id);
         if p.media.at_end() {
             return; // length already fully known (a still / numbered run / done)
         }
@@ -208,90 +205,24 @@ impl CimApp {
             return; // not a lazily-discovered TIFF sequence
         };
         let id = p.id;
-        self.work.scanner.request(
-            id,
-            crate::offsets::ScanJob {
-                paths,
-                walk_from: None,
-            },
-        );
-    }
-
-    /// Discover the whole of pane `i`'s concatenation in the background once
-    /// its DAI has landed — headers only, a chunk of [`DAI_WALK_CHUNK`] files
-    /// at a time, each applied as it lands. A frame's DAI is found through the
-    /// file and page it is in, so a frame not discovered yet shows none: without
-    /// this a numbered run of compressed TIFFs (which the scan on open can't
-    /// measure) had its DAI only as far as browsing had discovered. Started once
-    /// per DAI lookup; a no-op for anything but a still-discovering
-    /// concatenation.
-    pub(super) fn walk_for_dai(&mut self, i: usize) {
-        let p = &self.panes[i];
-        if !matches!(p.media, Media::ConcatSeq(_))
-            || p.media.at_end()
-            || self.work.dai_walks.contains_key(&p.id)
-        {
-            return;
-        }
-        self.work.dai_walks.insert(p.id, Vec::new());
-        self.request_dai_walk(i, 0);
-    }
-
-    /// Queue the walk of pane `i`'s files from `from` on (one chunk).
-    fn request_dai_walk(&mut self, i: usize, from: usize) {
-        let p = &self.panes[i];
-        let Some(paths) = media::offset_paths(&p.media) else {
-            return;
-        };
-        let end = (from + DAI_WALK_CHUNK).min(paths.len());
-        self.work.scanner.request(
-            p.id,
-            crate::offsets::ScanJob {
-                paths: paths[..end].to_vec(),
-                walk_from: Some(from),
-            },
-        );
+        self.work.scanner.request(id, paths);
     }
 
     /// Drain finished background offset scans and apply their page counts to the
     /// still-matching pane. A scan whose generation no longer matches (the pane
     /// was reloaded, or closed) is discarded; an `Err` (layout not fast-scannable)
-    /// is ignored, leaving the sequence to discover its length lazily. A chunk
-    /// of a DAI walk (`walk_for_dai`) asks for the next while every file of it
-    /// measured.
+    /// is ignored, leaving the sequence to discover its length lazily.
     pub(super) fn pump_offset_scans(&mut self) {
-        for (id, (walk_from, result)) in self.work.scanner.drain() {
+        for (id, result) in self.work.scanner.drain() {
             let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed
             };
-            let Ok(counts) = result else {
-                continue;
-            };
-            let Some(from) = walk_from else {
+            if let Ok(counts) = result {
                 // Skip if lazy discovery already reached the end meanwhile; else
                 // apply (a ConcatSeq re-verifies against the discovered prefix).
                 if !self.panes[i].media.at_end() {
                     let _ = media::apply_offset_counts(&mut self.panes[i].media, &counts);
                 }
-                continue;
-            };
-            let files = media::offset_paths(&self.panes[i].media).map_or(0, |f| f.len());
-            let Some(walked) = self.work.dai_walks.get_mut(&id) else {
-                continue; // superseded
-            };
-            if walked.len() != from {
-                continue;
-            }
-            let asked = (from + DAI_WALK_CHUNK).min(files) - from.min(files);
-            let complete = counts.len() == asked;
-            walked.extend(counts);
-            let walked = walked.clone();
-            let applied = self.panes[i].media.at_end()
-                || media::apply_offset_counts(&mut self.panes[i].media, &walked).is_ok();
-            // A file that didn't measure, or a layout that disagrees with what
-            // discovery found, leaves the rest to lazy discovery.
-            if applied && complete && walked.len() < files && !self.panes[i].media.at_end() {
-                self.request_dai_walk(i, walked.len());
             }
         }
     }

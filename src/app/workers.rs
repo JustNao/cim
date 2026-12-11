@@ -34,9 +34,6 @@ pub(super) struct Workers {
     pub regions: roi::RegionCache,
     /// Page counts of fast-scannable sequences, measured off the UI thread.
     pub scanner: crate::offsets::OffsetScanner,
-    /// The page counts a sequence with DAI has been walked through so far
-    /// (`CimApp::walk_for_dai`), one per file from the first, by pane id.
-    pub dai_walks: HashMap<u64, Vec<usize>>,
     /// Source-file signatures for auto-reload.
     pub watcher: crate::watcher::FileWatcher,
     /// Rate limit on signing requests, independent of the repaint rate.
@@ -80,7 +77,6 @@ impl Workers {
             uploads: std::collections::VecDeque::new(),
             regions: roi::RegionCache::default(),
             scanner: crate::offsets::scanner(ctx.clone()),
-            dai_walks: HashMap::new(),
             watcher: crate::watcher::watcher(ctx.clone()),
             watch_polled_at: f64::NEG_INFINITY,
             dai: crate::dai::loader(ctx.clone()),
@@ -131,7 +127,6 @@ impl Workers {
     /// not drop the length or DAI lookups still due for its files.)
     pub fn forget_closed(&mut self, id: u64) {
         self.scanner.cancel(id);
-        self.dai_walks.remove(&id);
         self.watcher.cancel(id);
         self.dai.cancel(id);
         self.dai_progress.remove(&id);

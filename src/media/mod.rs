@@ -22,8 +22,7 @@ mod zone;
 
 pub use fastscan::{
     apply_offset_counts, availability as fast_jump_availability, check_ifd, fast_jump,
-    fast_jump_to_file, offset_jump, offset_paths, page_offset, scan_offset_counts,
-    walk_offset_counts, PageAnchor,
+    fast_jump_to_file, offset_jump, offset_paths, page_offset, scan_offset_counts, PageAnchor,
 };
 pub use format::{Format, LOADABLE_EXTS, VIDEO_EXTS};
 pub use loader::{

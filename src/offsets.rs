@@ -21,34 +21,14 @@ use std::path::PathBuf;
 
 use crate::worker::KeyedWorker;
 
-/// A scan: the sequence's files, and how to measure them.
-pub struct ScanJob {
-    pub paths: Vec<PathBuf>,
-    /// `None`: the scan on open — every file from the first, by stride
-    /// prediction only. `Some(k)`: one chunk of a **walk** (the IFD chains,
-    /// whatever the layout) over the files `paths[k..]` — what a sequence with
-    /// DAI is discovered by, so every DAI row finds its frame
-    /// (`CimApp::walk_for_dai`).
-    pub walk_from: Option<usize>,
-}
-
-/// What a scan measured: the job's `walk_from`, and the per-file page counts
-/// — those of the leading files that measured — or why not even the first did
-/// (the caller then leaves the sequence to discover its length lazily).
-pub type ScanDone = (Option<usize>, Result<Vec<usize>, String>);
-
-/// The scanner: a file list in, the measured per-file page counts out.
-pub type OffsetScanner = KeyedWorker<ScanJob, ScanDone>;
+/// The scanner: a file list in, the measured per-file page counts out — or the
+/// reason the layout isn't fast-scannable (in which case the caller simply
+/// leaves the sequence to discover its length lazily, as before).
+pub type OffsetScanner = KeyedWorker<Vec<PathBuf>, Result<Vec<usize>, String>>;
 
 /// Start the scanner thread; `ctx` is woken when a scan lands.
 pub fn scanner(ctx: eframe::egui::Context) -> OffsetScanner {
-    KeyedWorker::new(ctx, |job: ScanJob| match job.walk_from {
-        None => (None, crate::media::scan_offset_counts(&job.paths)),
-        Some(k) => (
-            Some(k),
-            Ok(crate::media::walk_offset_counts(
-                &job.paths[k.min(job.paths.len())..],
-            )),
-        ),
+    KeyedWorker::new(ctx, |paths: Vec<PathBuf>| {
+        crate::media::scan_offset_counts(&paths)
     })
 }

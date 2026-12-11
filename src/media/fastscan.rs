@@ -907,16 +907,6 @@ pub fn scan_offset_counts(paths: &[PathBuf]) -> Result<Vec<usize>, String> {
     Ok(counts)
 }
 
-/// [`scan_offset_counts`] for any layout: a file stride prediction can't
-/// measure has its IFD chain walked instead (headers only). The counts of the
-/// leading files that measured — empty when the first didn't.
-pub fn walk_offset_counts(paths: &[PathBuf]) -> Vec<usize> {
-    scan_counts_batch(paths, Measure::Walk)
-        .into_iter()
-        .map_while(Result::ok)
-        .collect()
-}
-
 /// How many files a scan measures at once.
 ///
 /// Unlike the frame path, this is **header** I/O: `page_count` binary-searches a

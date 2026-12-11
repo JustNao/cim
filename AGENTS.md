@@ -2961,23 +2961,13 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `Binding::None` and the rest as usual. `row_of` places a frame by its own file only: a
   frame a multi-file media can't place yet (a concatenation not discovered that far)
   has *no* DAI — it used to fall back to the first file's
-  (`images_without_dai_leave_the_others_theirs`). So once a still-discovering
-  concatenation's DAI lands (first snapshot or final), `walk_for_dai` discovers the whole
-  run in the background: headers only, on the offset scanner (`ScanJob { walk_from }`,
-  `media::walk_offset_counts` — stride prediction, else the IFD chain, so compressed runs
-  too), `DAI_WALK_CHUNK` (64) files a job, each chunk applied as it lands
-  (`apply_offset_counts`, `Workers::dai_walks` holding the counts so far) and the next asked
-  for. A file that doesn't measure, or a layout disagreeing with discovery, leaves the rest
-  lazy; a new offset scan (reload) drops the walk, and the DAI landing again restarts it
-  (`a_run_with_dai_is_discovered_in_the_background`). Likewise the yaml subset **skips** lines
+  (`images_without_dai_leave_the_others_theirs`). Likewise the yaml subset **skips** lines
   past it (a list of mappings, a block scalar) rather than failing the file, and errors
   only when nothing at all is `key: value`.
 - **Named by hand** (`--dai [N=]PATH`, `Pane.dai_file`, kept across reloads): `load_file`
   binds that one file to the whole media — csv row `k` = frame `k` across all its files,
   a yaml for every frame — instead of the lookup by name; without `N=` it is every
-  media's. A **numbered token** (`--dai d_%05u.csv,1,40`) instead names one DAI file per
-  media file, bound in order (`load_run`: a csv's rows are its file's pages, a yaml all of
-  them). A named file that can't be read is reported, unlike the lookup's silence. The
+  media's. A named file that can't be read is reported, unlike the lookup's silence. The
   view command emits one `--dai PATH` when every media shares it, else one per pane.
 - **Directory:** `dai_dir` — the file's own folder, or `.` for a bare file name, whose
   parent is the *empty* path, which `read_dir` refuses (`cim seq.tif` from the file's own
