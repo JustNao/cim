@@ -87,6 +87,45 @@ pub(super) struct Dock {
     title: String,
     /// The move button was pressed.
     toggle: bool,
+    /// Where the window was left last time (`Config::windows`), even in an
+    /// earlier run.
+    saved: Option<Rect>,
+    /// Whether the saved size applies too: not to a window that sizes itself
+    /// to its content.
+    sized: bool,
+    /// Where it is now, floating in the app's window: saved by `apply_dock`.
+    shown: Option<Rect>,
+}
+
+impl Dock {
+    /// The window sizes itself to its content: only its place is kept.
+    pub(super) fn auto_sized(mut self) -> Self {
+        self.sized = false;
+        self
+    }
+}
+
+impl PanelKind {
+    /// Its key in `Config::windows`. Never changed: it is in the saved config.
+    fn key(self) -> &'static str {
+        match self {
+            PanelKind::Manager => "manager",
+            PanelKind::Transform => "transform",
+            PanelKind::OpParams => "op_params",
+            PanelKind::LutEditor => "lut_editor",
+            PanelKind::Profile => "profile",
+            PanelKind::Export => "export",
+            PanelKind::ExportPreview => "export_preview",
+            PanelKind::Settings => "settings",
+            PanelKind::Shortcuts => "shortcuts",
+            PanelKind::ViewCmd => "view_cmd",
+            PanelKind::Help => "help",
+            PanelKind::Dai => "dai",
+            PanelKind::Zone => "zone",
+            PanelKind::Measure => "measure",
+            PanelKind::Debug => "debug",
+        }
+    }
 }
 
 impl CimApp {
@@ -433,13 +472,23 @@ impl CimApp {
             cell: self.panel_placed(ctx, kind),
             title: title.into(),
             toggle: false,
+            saved: self.config.windows.get(kind.key()).map(|r| r.rect()),
+            sized: true,
+            shown: None,
         }
     }
 
-    /// Apply what the window's move button asked for.
+    /// Apply what the window's move button asked for, and keep where the
+    /// window is for the next time it opens (in this run or a later one).
     pub(super) fn apply_dock(&mut self, dock: Dock) {
         if dock.toggle {
             self.toggle_dock(dock.kind);
+        }
+        if let Some(rect) = dock.shown {
+            let place = crate::settings::WindowPlace::of(rect);
+            if self.config.windows.get(dock.kind.key()) != Some(&place) {
+                self.config.windows.insert(dock.kind.key().into(), place);
+            }
         }
     }
 }
@@ -478,9 +527,23 @@ impl ShowPanel for egui::Window<'_> {
             let shown = show_docked(ctx, dock.kind, cell, Some(&mut header), add);
             return Some(egui::InnerResponse::new(Some(shown.inner), shown.response));
         }
+        // In the app's own window (not an OS window of its own, `native_window`),
+        // it opens where it was left, even in an earlier run: egui takes a
+        // default only the first time a window shows.
+        let root = ctx.viewport_id() == egui::ViewportId::ROOT;
+        let mut window = self;
+        if let Some(r) = dock.saved.filter(|_| root) {
+            window = window.default_pos(r.min);
+            if dock.sized {
+                window = window.default_size(r.size());
+            }
+        }
         // No collapse: the move button replaces it.
-        let shown = self.collapsible(false).show(ctx, add)?;
+        let shown = window.collapsible(false).show(ctx, add)?;
         let win = &shown.response;
+        if root {
+            dock.shown = Some(win.rect);
+        }
         // egui's title bar: one row inside the window margin, as tall as the
         // (Heading) title or an interactive widget; its close button sits at
         // the row's right end, inset so the icon is on the diagonal. Ours go

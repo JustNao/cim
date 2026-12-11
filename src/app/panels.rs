@@ -288,6 +288,8 @@ impl CimApp {
             {
                 self.playback.fast_forward = ff.max(1);
                 self.playback.step_on = true;
+                // Kept for the next run.
+                self.config.step = self.playback.fast_forward;
             }
             if toggle(ui, &mut self.playback.reverse, t!("frame_bar.reverse"))
                 .on_hover_text(t!("frame_bar.reverse_hover"))
@@ -1452,7 +1454,9 @@ impl CimApp {
 
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
-        let mut dock = self.dock(ctx, PanelKind::Settings, t!("settings.title"));
+        let mut dock = self
+            .dock(ctx, PanelKind::Settings, t!("settings.title"))
+            .auto_sized();
         let shown = egui::Window::new(t!("settings.title"))
             .id(Id::unique(SETTINGS_WINDOW))
             .fade_in(false)

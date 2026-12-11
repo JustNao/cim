@@ -1861,6 +1861,7 @@ impl CimApp {
         crate::imageproc::set_gpu_operators(config.gpu_operators);
         let cpp_dir_active = config.cpp_lib_dir.clone();
         let accel_active = config.hardware_accel;
+        let step = config.step.max(1);
 
         let mut app = Self {
             saved_config: config.clone(),
@@ -1886,7 +1887,10 @@ impl CimApp {
             slot_b: 0,
             ab_split: 0.5,
             ab_handle_grabbed: false,
-            playback: Playback::default(),
+            playback: Playback {
+                fast_forward: step,
+                ..Default::default()
+            },
             show_settings: false,
             show_manager: false,
             show_transform: false,

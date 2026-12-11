@@ -1732,7 +1732,9 @@ impl CimApp {
         let (start, end) = self.export_frames();
         let total = end - start + 1;
 
-        let mut dock = self.dock(ctx, PanelKind::Export, t!("export.title"));
+        let mut dock = self
+            .dock(ctx, PanelKind::Export, t!("export.title"))
+            .auto_sized();
         let shown = egui::Window::new(t!("export.title"))
             .id(Id::unique(EXPORT_WINDOW))
             .fade_in(false)

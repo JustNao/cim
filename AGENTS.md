@@ -3419,7 +3419,12 @@ the parameters over the default; §7),
 ## 12. Settings & persistence (`settings.rs`)
 
 `Config { language, background, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
-cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, rail_pinned, keybindings }`
+cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, rail_pinned, step, windows, keybindings }`
+(`step` = the frame bar's Step value, written when it is edited and read back as the
+next run's `Playback::fast_forward` — the toggle itself starts off)
+(`windows` = where each tool window was left and its outer size, keyed by
+`PanelKind::key` — a key that is in saved configs, so never renamed — or `os:<title>` for
+an OS window: §18)
 (`background` = the panes' backdrop, sRGB, default gray 24 — `CimApp::pane_bg`, read by every layout, the lens and the docked panels' cells)
 (`gpu_operators` = run each operator's GPU build when one is loaded, default on — §7)
 (`export` = the export panel's lasting settings, §10 — every field `serde(default)`s on its
@@ -4014,8 +4019,11 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   minimize). Not while the UI-hidden overlay is up: raising an owned window may raise its
   owner too, over the overlay. Opened hidden (Windows: cloaked, uncloaked at `REVEAL_AT` once
   drawn; 40 switches sampled on screen: no white or black flash), without taking the focus
-  (X11: `_NET_WM_USER_TIME` 0); it runs `handle_input`, so the shortcuts work there. Reopened
-  where it was left, for the session (`NativeWindow::place`). In the view, and wherever
+  (X11: `_NET_WM_USER_TIME` 0); it runs `handle_input`, so the shortcuts work there — which is why
+  `draw_dai_panel` ANDs its result into `dai_panel.show` rather than overwriting it: the
+  DAI shortcut pressed in its own window had just closed it. Reopened
+  where it was left (`NativeWindow::place`), in later runs too (`Config::windows`,
+  `os:<title>`). In the view, and wherever
   viewports are embedded (headless), it is the in-app panel. Checked on screen on Windows
   only: the X11 part compiles but has not been run.
   A test script that clicks by jumping the cursor must not land on the same pixel twice:
@@ -4051,7 +4059,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   leaves a tab on the edge; the pointer staying at the edge (`EDGE_W`, `DWELL`) slides it in
   (`SLIDE_SECS`) and it goes `LINGER` after the pointer left (`Rail::update`, pure,
   unit-tested). A held button never opens it, nor does an edge covered by a window. Its pin is
-  `Config::rail_pinned`. It floats over the images, centred on the window's height whether or not
+  `Config::rail_pinned`, **on by default** so the rail is seen. It floats over the images, centred on the window's height whether or not
   the frame bar is there (`headless::the_frame_bar_does_not_move_the_rail`), and hides with the rest of the chrome.
   Its first group is the **tool** (`Tool`: Pan, Zone, Line; per session) of a **left-drag** on
   an image. Zone and Line go through the right-drag gestures' own code (`region_input`,
@@ -4061,6 +4069,13 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   zone has no handles, and with either the export crop has none, so the drag draws over them
   (`region_handles`). While another tool than Pan is picked, the tab shows its icon on the
   accent and the cursor is a crosshair. Guarded by `headless::the_picked_tool_takes_the_left_drag`.
+- **Windows reopen where they were left, across runs.** `show_panel` seeds a floating
+  window's `default_pos` / `default_size` (outer size, egui ≥ 0.38) from
+  `Config::windows`, which egui honours only on a window's first showing, and hands its
+  rect back through `Dock::shown`; `apply_dock` writes it (whole points, so the autosave
+  doesn't churn). A window that sizes itself (`Dock::auto_sized`: Export, Settings) keeps
+  only its place. Not for a window drawn in an OS window of its own (`native_window`
+  keeps that one's place itself), nor docked in the view.
 - **Windows fit their content, both ways.** A window that is a form (Export, Settings)
   is `Window::auto_sized()`: a row that appears widens it and it shrinks back when the
   row goes, and a side panel docked to it (`dock_beside`, from this frame's rect) moves

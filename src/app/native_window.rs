@@ -18,6 +18,7 @@
 //! Wayland, which winit gives no way to ask it, it is a plain window.
 
 use super::*;
+use crate::settings::WindowPlace;
 use overlay::Overlay;
 
 /// The passes after it was created (hidden) at which it is shown — cloaked on
@@ -158,13 +159,19 @@ impl CimApp {
         mut add: impl FnMut(&mut CimApp, &egui::Context, &mut bool) -> Option<egui::Response>,
     ) -> bool {
         let (clock, root) = (self.clock, self.root_hwnd);
+        // Where it was left in an earlier run, under its title key.
+        let saved_key = format!("os:{key}");
+        let saved = self.config.windows.get(&saved_key).map(|r| {
+            let r = r.rect();
+            (r.min, r.size())
+        });
         // Under the fullscreen overlay the app's window must stay at the back,
         // and activating a window it owns would bring it forward with it.
         let own = self.overlay == Overlay::Off;
         let w = win(self);
         if w.age == 0 || clock.wrapping_sub(w.drawn) > 1 {
             let app_at = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min));
-            w.opened = match w.place {
+            w.opened = match w.place.or(saved) {
                 Some((at, size)) => (Some(at), size),
                 // Wayland tells no window's position: the compositor places it.
                 None => (app_at.map(|p| p + offset), size),
@@ -219,6 +226,10 @@ impl CimApp {
             });
             if let Some((outer, inner)) = place.filter(|_| age > REVEAL_AT) {
                 win(self).place = Some((outer.min, inner.size()));
+                let keep = WindowPlace::of(Rect::from_min_size(outer.min, inner.size()));
+                if self.config.windows.get(&saved_key) != Some(&keep) {
+                    self.config.windows.insert(saved_key.clone(), keep);
+                }
             }
             self.handle_input(&ctx);
             // Under the window, should it round to a pixel less.

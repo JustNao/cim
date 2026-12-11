@@ -793,8 +793,16 @@ pub struct Config {
     #[serde(default)]
     pub lut_editor: bool,
     /// The tool rail stays open instead of hiding (its pin) — kept across runs.
-    #[serde(default)]
+    /// Pinned by default, so the rail is seen.
+    #[serde(default = "default_true")]
     pub rail_pinned: bool,
+    /// The frame bar's Step value (frames per step), kept across runs.
+    #[serde(default = "default_step")]
+    pub step: usize,
+    /// Where each tool window was left (by its panel key), and its size —
+    /// reopened there, across runs.
+    #[serde(default)]
+    pub windows: BTreeMap<String, WindowPlace>,
     pub keybindings: Keybindings,
 }
 
@@ -862,6 +870,35 @@ pub fn cursor_size(n: u32) -> u32 {
     (n | 1).clamp(*CURSOR_SIZE.start(), *CURSOR_SIZE.end())
 }
 
+fn default_step() -> usize {
+    10
+}
+
+/// A window's place and outer size, in points (whole ones: a sub-point jitter
+/// must not rewrite the config).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl WindowPlace {
+    pub fn of(r: egui::Rect) -> Self {
+        Self {
+            x: r.min.x.round(),
+            y: r.min.y.round(),
+            w: r.width().round(),
+            h: r.height().round(),
+        }
+    }
+
+    pub fn rect(&self) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(self.x, self.y), egui::vec2(self.w, self.h))
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -900,7 +937,9 @@ impl Default for Config {
             hardware_accel: false,
             export: ExportSettings::default(),
             lut_editor: false,
-            rail_pinned: false,
+            rail_pinned: true,
+            step: default_step(),
+            windows: BTreeMap::new(),
             keybindings: Keybindings::default(),
         }
     }
