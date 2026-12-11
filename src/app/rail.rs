@@ -369,7 +369,8 @@ impl CimApp {
         if rail_button(ui, RailIcon::Export, self.export.show, &name, &hint) {
             self.toggle_export();
         }
-        let (name, hint) = (t!("rail.view_cmd"), t!("rail.view_cmd_hover"));
+        let hint = self.hover_for(Action::ToggleViewCmd, &t!("rail.view_cmd_hover"));
+        let name = t!("rail.view_cmd");
         if rail_button(ui, RailIcon::ViewCmd, self.show_viewcmd, &name, &hint) {
             self.show_viewcmd = !self.show_viewcmd;
         }

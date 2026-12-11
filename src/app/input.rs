@@ -157,6 +157,7 @@ impl CimApp {
                 self.show_transform = !self.show_transform;
             }
             Action::ToggleDai => self.dai_panel.show = !self.dai_panel.show,
+            Action::ToggleViewCmd => self.show_viewcmd = !self.show_viewcmd,
             Action::ToggleExport => self.toggle_export(),
             Action::OpenCompute => self.deferred.push(Deferred::CreateCompute),
             Action::PlayPause => self.playback.playing = !self.playback.playing,

@@ -66,6 +66,8 @@ pub enum Action {
     /// Show / hide the magnifying glass (the lens that replaces the cursor
     /// over the panes).
     ToggleLens,
+    /// Show / hide the View command window.
+    ToggleViewCmd,
     SelectMedia(usize),
 }
 
@@ -102,6 +104,7 @@ impl Action {
             Action::ToggleChrome => "toggle_chrome".into(),
             Action::ToggleOverlay => "toggle_overlay".into(),
             Action::ToggleLens => "toggle_lens".into(),
+            Action::ToggleViewCmd => "toggle_view_cmd".into(),
             Action::SelectMedia(i) => format!("select_media_{}", i + 1),
         }
     }
@@ -132,7 +135,8 @@ impl Action {
             | Action::ToggleExport
             | Action::OpenCompute
             | Action::ToggleOverlay
-            | Action::ToggleLens => ActionGroup::Tools,
+            | Action::ToggleLens
+            | Action::ToggleViewCmd => ActionGroup::Tools,
             Action::NextMedia
             | Action::PrevMedia
             | Action::NextFrame
@@ -184,6 +188,7 @@ impl Action {
             Action::ToggleChrome,
             Action::ToggleOverlay,
             Action::ToggleLens,
+            Action::ToggleViewCmd,
         ];
         v.extend((0..12).map(Action::SelectMedia));
         v
@@ -458,6 +463,16 @@ impl Default for Keybindings {
                 shift: false,
                 alt: false,
                 input: Trigger::Key(Key::R),
+            }
+            .name(),
+        );
+        map.insert(
+            Action::ToggleViewCmd.id(),
+            Chord {
+                ctrl: true,
+                shift: false,
+                alt: false,
+                input: Trigger::Key(Key::E),
             }
             .name(),
         );
