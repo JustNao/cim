@@ -321,12 +321,11 @@ pub(in crate::app) fn draw_line_plot(
             );
         }
     }
-    // Positions along the axis, ticked on the labels' own scale (frames count
-    // from 1), and only on whole frames.
-    let origin = unit.origin();
-    let xt = nice_ticks(lo + origin as f64, hi + origin as f64, 6);
+    // Positions along the axis (frames count from 0, like the frame bar), and
+    // only on whole frames.
+    let xt = nice_ticks(lo, hi, 6);
     for label in xt.values.iter().map(|&v| v as f32) {
-        let v = label - origin;
+        let v = label;
         if !shown.contains(&v) || (unit == XUnit::Frame && label.fract() != 0.0) {
             continue;
         }
@@ -416,7 +415,7 @@ pub(in crate::app) fn draw_line_plot(
             XUnit::Frame => t!(
                 "measure.tip",
                 value = value,
-                frame = (xv + origin).round() as i64
+                frame = crate::app::util::frame_label(xv.round().max(0.0) as usize)
             ),
         };
         paint_series_tip(ui, plot, dot, col, text.into_owned());
@@ -437,17 +436,8 @@ pub(in crate::app) struct XAxis {
 pub(in crate::app) enum XUnit {
     /// Pixels along a line, from 0.
     Px,
-    /// Timeline frames, labelled from 1 like the frame bar.
+    /// Timeline frames, labelled from 0 like the frame bar (`util::frame_label`).
     Frame,
-}
-
-impl XUnit {
-    fn origin(self) -> f32 {
-        match self {
-            XUnit::Px => 0.0,
-            XUnit::Frame => 1.0,
-        }
-    }
 }
 
 /// The shown-frame marker on a temporal plot.

@@ -531,7 +531,11 @@ impl CimApp {
     fn frame_info(&self, idx: usize) -> Option<[String; 2]> {
         if let Some((src, f)) = self.surface_frame(idx) {
             // A Surface shows one frame of its source: which one.
-            let at = format!("{}/{}", f + 1, self.panes[src].media.frame_count());
+            let at = format!(
+                "{}/{}",
+                util::frame_label(f),
+                self.panes[src].media.frame_count()
+            );
             return Some([format!("{} {at}", t!("surface.frame")), at]);
         }
         let pane = &self.panes[idx];
@@ -542,7 +546,7 @@ impl CimApp {
         // Until the real end is found, show the known count with a "+" so it's
         // clear more frames may still be discovered.
         let more = if pane.media.at_end() { "" } else { "+" };
-        let at = format!("{}/{count}{more}", self.frame_disp(idx) + 1);
+        let at = format!("{}/{count}{more}", util::frame_label(self.frame_disp(idx)));
         let resident = t!("pane.in_memory", n = pane.media.resident_count());
         let mut full = format!("{at}  ({resident})");
         if !pane.sync_spatial {

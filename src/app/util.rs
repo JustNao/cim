@@ -26,6 +26,18 @@ pub(super) fn remap_move(v: &mut usize, from: usize, to: usize) {
 // against — however far its picture glides.
 
 /// Seconds an item takes to slide to a new place.
+/// A frame index as the UI writes it: **0-based** everywhere — the frame bar,
+/// the loop fields, the pane footer, the DAI window, Measure, a Surface — so
+/// one frame reads the same number wherever it is shown.
+pub(super) fn frame_label(f: usize) -> String {
+    f.to_string()
+}
+
+/// A typed frame index, as [`frame_label`] writes it.
+pub(super) fn parse_frame(text: &str) -> Option<usize> {
+    text.trim().parse().ok()
+}
+
 pub(super) const GLIDE: f32 = 0.12;
 
 /// The slot item `k` takes when item `from` is moved to slot `to` — the order

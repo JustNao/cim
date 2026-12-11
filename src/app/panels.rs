@@ -239,7 +239,7 @@ impl CimApp {
             {
                 self.playback.loop_range = None;
             }
-            // 1-based start/end fields (typeable or draggable). Editing either
+            // 0-based start/end fields (typeable or draggable). Editing either
             // sets a sub-range; they mirror the timeline brackets.
             let (lo, hi) = self.loop_bounds(len);
             let last = len.saturating_sub(1);
@@ -299,8 +299,13 @@ impl CimApp {
             // between by header only. Affects Load all, playback and the
             // next/previous steps. The toggle switches it on and off (off = every
             // frame) without losing the value; editing the value switches it on.
-            toggle(ui, &mut self.playback.step_on, t!("frame_bar.step"))
-                .on_hover_text(t!("frame_bar.step_toggle_hover"));
+            let keys = |a| self.config.keybindings.chord_for(a).map(|c| c.name());
+            let mut hover = t!("frame_bar.step_toggle_hover").into_owned();
+            if let (Some(next), Some(prev)) = (keys(Action::NextStep), keys(Action::PrevStep)) {
+                hover += "\n";
+                hover += &t!("frame_bar.step_keys_hover", next = next, prev = prev);
+            }
+            toggle(ui, &mut self.playback.step_on, t!("frame_bar.step")).on_hover_text(hover);
             let mut ff = self.playback.fast_forward.max(1);
             if ui
                 .add(
@@ -396,15 +401,15 @@ impl CimApp {
                     // so this must be checked before the not-focused sync below).
                     // Try a fast jump first (instant on a regular layout); it
                     // falls back to riding the frontier when that isn't possible.
-                    if let Ok(target) = self.frame_edit.trim().parse::<usize>() {
+                    if let Some(target) = util::parse_frame(&self.frame_edit) {
                         self.do_fast_jump(target);
                     }
-                    self.frame_edit = self.step_origin().to_string();
+                    self.frame_edit = util::frame_label(self.step_origin());
                 } else if !resp.has_focus() {
                     // Keep the buffer showing the live frame while not editing —
                     // or, while a seek catches up, the frame it is heading to,
                     // so queued steps count up as they're pressed.
-                    self.frame_edit = self.step_origin().to_string();
+                    self.frame_edit = util::frame_label(self.step_origin());
                 }
                 ui.monospace(t!("frame_bar.frame"));
                 // What actually reaches the screen, next to the fps asked for on
