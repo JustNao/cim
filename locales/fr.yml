@@ -55,6 +55,8 @@ frame_bar.loop: Boucle
 frame_bar.loop_hover: Reboucler la lecture à la fin de la fenêtre
 frame_bar.full: Tout
 frame_bar.full_hover: Rétablir la plage de boucle sur toute la séquence
+frame_bar.loop_start_hover: "Commencer la boucle à l'image courante (%{n})"
+frame_bar.loop_end_hover: "Terminer la boucle à l'image courante (%{n})"
 frame_bar.filter_place: "%{k} sur %{n} du filtre"
 frame_bar.filter_out: hors du filtre
 frame_bar.stop: Arrêter
@@ -695,6 +697,8 @@ action.next_media: Média suivant
 action.prev_media: Média précédent
 action.next_frame: Image suivante
 action.prev_frame: Image précédente
+action.loop_start_here: Commencer la boucle à l'image courante
+action.loop_end_here: Terminer la boucle à l'image courante
 action.reset_view: Ajuster à la vue
 action.actual_size: Taille réelle (100 %)
 action.zoom_in: Zoom avant

@@ -56,6 +56,8 @@ frame_bar.loop: Loop
 frame_bar.loop_hover: Loop playback when it reaches the window end
 frame_bar.full: Full
 frame_bar.full_hover: Reset the loop range to the whole sequence
+frame_bar.loop_start_hover: "Start the loop at the current frame (%{n})"
+frame_bar.loop_end_hover: "End the loop at the current frame (%{n})"
 frame_bar.filter_place: "%{k} of %{n} in the filter"
 frame_bar.filter_out: outside the filter
 frame_bar.stop: Stop
@@ -676,6 +678,8 @@ action.next_media: Next media
 action.prev_media: Previous media
 action.next_frame: Next frame
 action.prev_frame: Previous frame
+action.loop_start_here: Start the loop at the current frame
+action.loop_end_here: End the loop at the current frame
 action.reset_view: Fit to view
 action.actual_size: Actual size (100%)
 action.zoom_in: Zoom in

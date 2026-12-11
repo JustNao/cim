@@ -244,16 +244,41 @@ impl CimApp {
             let (lo, hi) = self.loop_bounds(len);
             let last = len.saturating_sub(1);
             let (mut s, mut e) = (lo, hi);
-            ui.label("[");
+            // The brackets are buttons: put that end on the current frame.
+            let here = self.transport_frame().min(last);
+            let bracket =
+                |ui: &mut egui::Ui, text: &str, action: Action, desc: std::borrow::Cow<str>| {
+                    let tip = self.hover_for(action, &desc);
+                    ui.add(egui::Button::new(text).min_size(Vec2::new(18.0, 0.0)))
+                        .on_hover_text(tip)
+                        .clicked()
+                };
+            let start_here = bracket(
+                ui,
+                "[",
+                Action::LoopStartHere,
+                t!("frame_bar.loop_start_hover", n = here),
+            );
             let s_resp = ui.add(egui::DragValue::new(&mut s).range(0..=hi).speed(0.25));
             ui.label("–");
             let e_resp = ui.add(egui::DragValue::new(&mut e).range(lo..=last).speed(0.25));
-            ui.label("]");
+            let end_here = bracket(
+                ui,
+                "]",
+                Action::LoopEndHere,
+                t!("frame_bar.loop_end_hover", n = here),
+            );
             if s_resp.changed() {
                 self.playback.loop_range = Some((s.min(hi), hi));
             }
             if e_resp.changed() {
                 self.playback.loop_range = Some((lo, e.clamp(lo, last)));
+            }
+            if start_here {
+                self.loop_here(true);
+            }
+            if end_here {
+                self.loop_here(false);
             }
             // The DAI filter, once one is set: the window it is set in may be
             // closed while it still keeps frames out.

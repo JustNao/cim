@@ -126,6 +126,8 @@ impl CimApp {
             // By the Step stride, like playback.
             Action::NextFrame => self.step_frames(self.playback.stride(), true),
             Action::PrevFrame => self.step_frames(self.playback.stride(), false),
+            Action::LoopStartHere => self.loop_here(true),
+            Action::LoopEndHere => self.loop_here(false),
             Action::ResetView => {
                 self.shared_view.request_fit();
                 for p in &mut self.panes {

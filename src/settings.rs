@@ -40,6 +40,10 @@ pub enum Action {
     PrevMedia,
     NextFrame,
     PrevFrame,
+    /// Start the loop window at the transport's current frame.
+    LoopStartHere,
+    /// End the loop window at the transport's current frame.
+    LoopEndHere,
     ResetView,
     ActualSize,
     ZoomIn,
@@ -77,6 +81,8 @@ impl Action {
             Action::PrevMedia => "prev_media".into(),
             Action::NextFrame => "next_frame".into(),
             Action::PrevFrame => "prev_frame".into(),
+            Action::LoopStartHere => "loop_start_here".into(),
+            Action::LoopEndHere => "loop_end_here".into(),
             Action::ResetView => "reset_view".into(),
             Action::ActualSize => "actual_size".into(),
             Action::ZoomIn => "zoom_in".into(),
@@ -131,6 +137,8 @@ impl Action {
             | Action::PrevMedia
             | Action::NextFrame
             | Action::PrevFrame
+            | Action::LoopStartHere
+            | Action::LoopEndHere
             | Action::ResetView
             | Action::ActualSize
             | Action::ZoomIn
@@ -155,6 +163,8 @@ impl Action {
             Action::PrevMedia,
             Action::NextFrame,
             Action::PrevFrame,
+            Action::LoopStartHere,
+            Action::LoopEndHere,
             Action::ResetView,
             Action::ActualSize,
             Action::ZoomIn,
@@ -410,6 +420,10 @@ impl Default for Keybindings {
         set(Action::PrevMedia, Key::ArrowLeft);
         set(Action::NextFrame, Key::F);
         set(Action::PrevFrame, Key::D);
+        // I for "in" (O is Open), P beside it — away from D / F, so a slip
+        // while stepping doesn't move the loop.
+        set(Action::LoopStartHere, Key::I);
+        set(Action::LoopEndHere, Key::P);
         set(Action::ActualSize, Key::S);
         set(Action::ZoomIn, Key::Plus);
         set(Action::ZoomOut, Key::Minus);

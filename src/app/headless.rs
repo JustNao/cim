@@ -1466,6 +1466,44 @@ mod tests {
         assert_eq!(app.transport_frame(), 14);
     }
 
+    /// Loop start / end here put that end of the loop window on the playhead,
+    /// keeping the other unless the playhead is past it.
+    #[test]
+    fn loop_ends_go_to_the_current_frame() {
+        let dir = testutil::fixture_dir("headless_loop_here");
+        let tif = dir.join("stack.tif");
+        testutil::write_multipage_tiff_u16(&tif, &[[8, 8]; 20]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        for _ in 0..500 {
+            if app.transport_at_end() {
+                break;
+            }
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.transport_len(), 20);
+        let ctx = screen.ctx.clone();
+        let here = |app: &mut CimApp, f: usize, a: Action| {
+            app.set_transport_frame(f);
+            app.apply_action(a, &ctx);
+            app.playback.loop_range
+        };
+        assert_eq!(here(&mut app, 8, Action::LoopStartHere), Some((8, 19)));
+        assert_eq!(here(&mut app, 12, Action::LoopEndHere), Some((8, 12)));
+        assert_eq!(here(&mut app, 10, Action::LoopStartHere), Some((10, 12)));
+        // Past the other end: that end goes to the sequence's.
+        assert_eq!(here(&mut app, 15, Action::LoopStartHere), Some((15, 19)));
+        assert_eq!(here(&mut app, 3, Action::LoopEndHere), Some((0, 3)));
+    }
+
     /// The DAI filter: playback and the steps stop on the passing frames only,
     /// also past the frontier (the csv tells which pass before the pages are
     /// discovered); several conditions add up; a deselected column's rests; and

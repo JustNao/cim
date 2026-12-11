@@ -2538,6 +2538,22 @@ impl CimApp {
         }
     }
 
+    /// Put one end of the loop window on the transport's playhead (the frame
+    /// bar's `[` / `]` buttons and their shortcuts). The other end stays,
+    /// unless the playhead is past it — then it goes to that end of the
+    /// sequence. The same range a drag of the bracket to the playhead sets.
+    pub(super) fn loop_here(&mut self, start: bool) {
+        let len = self.transport_len();
+        let last = len.saturating_sub(1);
+        let f = self.transport_frame().min(last);
+        let (lo, hi) = self.loop_bounds(len);
+        self.playback.loop_range = Some(if start {
+            (f, if f > hi { last } else { hi })
+        } else {
+            (if f < lo { 0 } else { lo }, f)
+        });
+    }
+
     /// Keep `control` in range. The Control pane may be **any** media (it is the
     /// shared clip-bounds source); only a sequence drives the loop, which
     /// `loop_control` derives — so this no longer repoints Control onto a
