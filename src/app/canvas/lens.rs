@@ -153,7 +153,14 @@ impl CimApp {
             painter.add(egui::Shape::mesh(mesh));
         }
 
+        // The rim: black on the content, white around it, so it shows on a
+        // dark image as on a light one.
         painter.circle_stroke(centre, LENS_RADIUS, Stroke::new(2.0_f32, Color32::BLACK));
+        painter.circle_stroke(
+            centre,
+            LENS_RADIUS + 1.75,
+            Stroke::new(1.5_f32, Color32::WHITE),
+        );
         // The magnification, under the lens the cursor drives.
         if hovered {
             let text = crate::view::fmt_zoom(k);

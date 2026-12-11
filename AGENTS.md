@@ -2014,7 +2014,7 @@ format (`kind_label`, shared with `draw_footer`) — the two media may differ in
 which is exactly what A/B is for.
 
 **Magnifying glass (`canvas/lens.rs`, `Action::ToggleLens`, default Ctrl+T).** A
-toggle: on, a round lens (`LENS_RADIUS` points, thin black rim) replaces the cursor over
+toggle: on, a round lens (`LENS_RADIUS` points, a thin black rim inside a white one, so it shows on any image) replaces the cursor over
 the panes and shows what is under it at `CimApp.lens` × **each pane's own zoom** —
 `LENS_DEFAULT` (x4) on every use; while it is on the wheel changes the factor
 (`lens_wheel`, x1–x64, same speed as zooming; Ctrl+wheel still scrubs) instead of the view.
