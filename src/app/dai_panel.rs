@@ -6,8 +6,11 @@
 //! It tracks `current` like the Transformations panel. The columns are kept by
 //! **name**, so switching to another media with the same DAI layout keeps the
 //! same columns on screen, which is the usual way to compare two acquisitions.
-//! Several columns can be selected (Ctrl + click): the table shows them side by
-//! side, the graph stacks a lane per numeric column — each on its own y range,
+//! A click **previews** a column: it takes the one preview lane (or table
+//! column), replaced by the next click, so columns can be flipped through
+//! quickly. Ctrl + click, a double-click or the row's pin **pins** it: pinned
+//! columns stay whatever is clicked, the preview after them. The table shows
+//! them side by side, the graph stacks a lane per numeric column — each on its own y range,
 //! all on one frame axis with one playhead, reordered by dragging a lane by
 //! its left margin (⠿). A button on the divider folds the column list away, and
 //! one on the other side unfolds the **filter** ([`super::dai_filter`]): a
@@ -37,10 +40,13 @@ pub(super) struct DaiPanel {
     rot_pick: Option<(u64, String)>,
     /// The column-name search field.
     query: String,
-    /// The selected columns, by name (see the module docs), in the order they
-    /// were picked (or the lanes were dragged into): the table's columns and
-    /// the graph's lanes, top to bottom.
+    /// The pinned columns, by name (see the module docs), in the order they
+    /// were pinned (or the lanes were dragged into): the table's columns and
+    /// the graph's lanes, top to bottom. The filter's conditions are theirs.
     pub columns: Vec<String>,
+    /// The column a plain click shows after the pinned ones, replaced by the
+    /// next click; never one of `columns`.
+    pub preview: Option<String>,
     /// The **Follow** toggle: keep the view on the current frame.
     follow: bool,
     /// The frame the table last scrolled to while following, so it scrolls
@@ -76,6 +82,64 @@ pub(super) struct DaiPanel {
     /// Until this time (`InputState::time`) the lanes glide into place: the
     /// moment after a drop. Otherwise they snap, so a resize never lags.
     lane_settle: f64,
+}
+
+impl DaiPanel {
+    /// A plain click on a column: preview it (on a pinned one, the preview
+    /// goes: it is already shown).
+    fn show(&mut self, name: &str) {
+        self.preview = (!self.columns.iter().any(|c| c == name)).then(|| name.to_owned());
+    }
+
+    /// Pin `name` after the others; a previewed one stays where it is shown.
+    fn pin(&mut self, name: &str) {
+        if !self.columns.iter().any(|c| c == name) {
+            self.columns.push(name.to_owned());
+        }
+        if self.preview.as_deref() == Some(name) {
+            self.preview = None;
+        }
+    }
+
+    fn unpin(&mut self, name: &str) {
+        self.columns.retain(|c| c != name);
+    }
+
+    fn toggle_pin(&mut self, name: &str) {
+        if self.columns.iter().any(|c| c == name) {
+            self.unpin(name);
+        } else {
+            self.pin(name);
+        }
+    }
+
+    /// A click on a column's row: Ctrl pins or unpins, else it previews.
+    fn click(&mut self, name: &str, ctrl: bool) {
+        if ctrl {
+            self.toggle_pin(name);
+        } else {
+            self.show(name);
+        }
+    }
+
+    /// The lane `from` dropped on lane `to` of `names` (the pinned columns,
+    /// then the preview): pinned ones reorder, and the preview dropped among
+    /// them is pinned there.
+    fn drop_lane(&mut self, names: &[&str], from: usize, to: usize) {
+        let (a, b) = (names[from], names[to]);
+        if self.preview.as_deref() == Some(a) {
+            let at = self.columns.iter().position(|c| c == b);
+            self.preview = None;
+            self.columns
+                .insert(at.unwrap_or(self.columns.len()), a.to_owned());
+        } else if self.preview.as_deref() == Some(b) {
+            // Onto the preview's slot, the last: after every pinned one.
+            self.unpin(a);
+            self.columns.push(a.to_owned());
+        } else {
+            move_column(&mut self.columns, a, b);
+        }
+    }
 }
 
 /// A lane held by its grip.
@@ -361,6 +425,20 @@ impl CimApp {
                         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     }
                 }
+                // The preview has no condition: it would vanish on the next
+                // click. Pinning it gives it one.
+                if let Some(name) = self.dai_panel.preview.clone() {
+                    ui.horizontal(|ui| {
+                        ui.add_enabled(false, egui::Label::new(&name));
+                        if ui
+                            .button(t!("dai.pin_to_filter"))
+                            .on_hover_text(t!("dai.pin_to_filter_hover"))
+                            .clicked()
+                        {
+                            self.dai_panel.pin(&name);
+                        }
+                    });
+                }
                 if self.dai_filter.active(pane) > 1 {
                     ui.separator();
                     ui.weak(t!("dai.filter_every"));
@@ -401,28 +479,35 @@ impl CimApp {
         }
     }
 
-    /// The searchable column list.
+    /// The searchable column list: a click previews a column, Ctrl + click,
+    /// a double-click or its pin pins it. In the search field Up / Down move
+    /// the preview along the list, Enter previews the best match and
+    /// Ctrl + Enter pins it.
     fn draw_dai_columns(&mut self, ui: &mut egui::Ui, dai: &Dai) {
         // The field, and at its right a cross that clears it.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled_ui(!self.dai_panel.query.is_empty(), |ui| {
-                        crate::app::canvas::close_button(ui)
-                    })
-                    .inner
-                    .on_hover_text(t!("dai.clear_search"))
-                    .clicked()
-                {
-                    self.dai_panel.query.clear();
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.dai_panel.query)
-                        .hint_text(t!("dai.search_hint"))
-                        .desired_width(f32::INFINITY),
-                );
-            });
-        });
+        let field = ui
+            .horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled_ui(!self.dai_panel.query.is_empty(), |ui| {
+                            crate::app::canvas::close_button(ui)
+                        })
+                        .inner
+                        .on_hover_text(t!("dai.clear_search"))
+                        .clicked()
+                    {
+                        self.dai_panel.query.clear();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.dai_panel.query)
+                            .hint_text(t!("dai.search_hint"))
+                            .desired_width(f32::INFINITY),
+                    )
+                    .on_hover_text(t!("dai.search_hover"))
+                })
+                .inner
+            })
+            .inner;
         let mut hits: Vec<(i32, usize)> = dai
             .columns
             .iter()
@@ -433,6 +518,7 @@ impl CimApp {
             .collect();
         // Best match first; ties keep the file's column order.
         hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+        self.search_keys(ui, &field, dai, &hits);
         ui.weak(t!("dai.multi_hint"));
         // The count's hover names the DAI file(s) the columns come from.
         let files: Vec<String> = dai
@@ -452,40 +538,111 @@ impl CimApp {
             .show(ui, |ui| {
                 for (_, k) in hits {
                     let col = &dai.columns[k];
-                    let selected = self.dai_panel.columns.contains(&col.name);
+                    let pinned = self.dai_panel.columns.contains(&col.name);
+                    let preview = self.dai_panel.preview.as_ref() == Some(&col.name);
                     ui.horizontal(|ui| {
-                        let r = ui.selectable_label(selected, &col.name);
+                        // The preview's fill, under its row.
+                        let bg = ui.painter().add(egui::Shape::Noop);
+                        let mut name = egui::RichText::new(&col.name);
+                        if preview {
+                            name = name.italics();
+                        }
+                        let r = ui.selectable_label(pinned, name);
+                        let mut pin = false;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            pin = pin_button(ui, pinned, preview)
+                                .on_hover_text(if pinned {
+                                    t!("dai.unpin_hover")
+                                } else {
+                                    t!("dai.pin_hover")
+                                })
+                                .clicked();
                             ui.weak(type_label(col.ty));
                         });
-                        if r.clicked() {
-                            let cols = &mut self.dai_panel.columns;
-                            if ui.input(|i| i.modifiers.command) {
-                                // Ctrl + click adds or removes a column.
-                                match cols.iter().position(|c| *c == col.name) {
-                                    Some(at) => {
-                                        cols.remove(at);
-                                    }
-                                    None => cols.push(col.name.clone()),
-                                }
-                            } else {
-                                *cols = vec![col.name.clone()];
-                            }
-                            self.dai_panel.followed = None; // re-centre on the new table
+                        if preview {
+                            let row = r.rect.with_max_x(ui.max_rect().right());
+                            ui.painter()
+                                .set(bg, egui::Shape::rect_filled(row, 0.0, ROW_PREVIEW));
+                            dashed_rect(ui.painter(), row.shrink(0.5), PREVIEW_LINE);
+                        }
+                        let ctrl = ui.input(|i| i.modifiers.command);
+                        let panel = &mut self.dai_panel;
+                        if pin {
+                            panel.toggle_pin(&col.name);
+                        } else if r.double_clicked() {
+                            panel.pin(&col.name);
+                        } else if r.clicked() {
+                            panel.click(&col.name, ctrl);
+                            panel.followed = None; // re-centre on the new table
                         }
                     });
                 }
             });
     }
 
+    /// The search field's keys: Up / Down move the preview along the listed
+    /// columns (past the pinned ones), Enter previews the best match and
+    /// Ctrl + Enter pins it, the field keeping the focus.
+    fn search_keys(
+        &mut self,
+        ui: &mut egui::Ui,
+        field: &egui::Response,
+        dai: &Dai,
+        hits: &[(i32, usize)],
+    ) {
+        let names: Vec<&str> = hits
+            .iter()
+            .map(|&(_, k)| dai.columns[k].name.as_str())
+            .collect();
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if let Some(&best) = names.first() {
+                if ui.input(|i| i.modifiers.command) {
+                    self.dai_panel.pin(best);
+                } else {
+                    self.dai_panel.show(best);
+                }
+                self.dai_panel.followed = None;
+            }
+            field.request_focus();
+            return;
+        }
+        if !field.has_focus() {
+            return;
+        }
+        let (down, up) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            )
+        });
+        if down == up {
+            return;
+        }
+        let free: Vec<&str> = names
+            .into_iter()
+            .filter(|n| !self.dai_panel.columns.iter().any(|c| c == n))
+            .collect();
+        let at =
+            (self.dai_panel.preview.as_deref()).and_then(|p| free.iter().position(|n| *n == p));
+        let next = match (at, down) {
+            (None, true) => free.first(),
+            (None, false) => free.last(),
+            (Some(a), true) => free.get(a + 1),
+            (Some(a), false) => a.checked_sub(1).and_then(|a| free.get(a)),
+        };
+        if let Some(n) = next {
+            self.dai_panel.show(n);
+            self.dai_panel.followed = None;
+        }
+    }
+
     /// The selected columns: the view switch and the graph or table.
     fn draw_dai_column(&mut self, ui: &mut egui::Ui, i: usize, dai: &Arc<Dai>) {
-        let sel: Vec<usize> = self
-            .dai_panel
-            .columns
-            .iter()
-            .filter_map(|name| dai.columns.iter().position(|c| c.name == *name))
-            .collect();
+        // The pinned columns, then the preview.
+        let find = |name: &String| dai.columns.iter().position(|c| c.name == *name);
+        let mut sel: Vec<usize> = self.dai_panel.columns.iter().filter_map(find).collect();
+        let preview = self.dai_panel.preview.as_ref().and_then(find);
+        sel.extend(preview);
         let Some(&first) = sel.first() else {
             ui.weak(t!("dai.no_column"));
             return;
@@ -509,13 +666,26 @@ impl CimApp {
             if alone {
                 if sel.len() == 1 {
                     let col = &dai.columns[first];
-                    ui.strong(&col.name);
+                    let mut name = egui::RichText::new(&col.name).strong();
+                    if preview.is_some() {
+                        name = name.italics();
+                    }
+                    ui.label(name);
                     ui.weak(type_label(col.ty));
                 } else {
                     ui.strong(t!("dai.n_columns", n = sel.len()));
                 }
                 ui.separator();
             }
+            let pinned = !self.dai_panel.columns.is_empty();
+            if ui
+                .add_enabled(pinned, egui::Button::new(t!("dai.unpin_all")))
+                .on_hover_text(t!("dai.unpin_all_hover"))
+                .clicked()
+            {
+                self.dai_panel.columns.clear();
+            }
+            ui.separator();
             ui.add_enabled_ui(numeric, |ui| {
                 if ui
                     .selectable_label(graph, t!("dai.graph"))
@@ -662,19 +832,45 @@ impl CimApp {
                 .auto_shrink([false, false])
                 .max_height(avail)
                 .show(ui, |ui| {
-                    self.draw_dai_graph(ui, &names, &keys, pass.as_deref(), avail, span, current)
+                    let graph = Graph {
+                        names: &names,
+                        keys: &keys,
+                        preview: preview.and_then(|p| lanes.iter().position(|&k| k == p)),
+                        pass: pass.as_deref(),
+                        avail,
+                        span,
+                        current,
+                    };
+                    self.draw_dai_graph(ui, graph)
                 })
                 .inner;
             if let Some((from, to)) = out.reorder {
-                move_column(&mut self.dai_panel.columns, names[from], names[to]);
+                self.dai_panel.drop_lane(&names, from, to);
+            }
+            if let Some(k) = out.pin {
+                self.dai_panel.toggle_pin(names[k]);
             }
             if let Some(target) = out.jump {
                 self.dai_jump(i, target);
             }
-        } else if let Some(target) =
-            self.draw_dai_table(ui, i, dai, &sel, pass.as_deref(), span, current)
-        {
-            self.dai_jump(i, target);
+        } else {
+            let (jump, pin) = self.draw_dai_table(
+                ui,
+                i,
+                dai,
+                &sel,
+                preview.is_some(),
+                pass.as_deref(),
+                span,
+                current,
+            );
+            if let Some(c) = pin {
+                let name = dai.columns[c].name.clone();
+                self.dai_panel.toggle_pin(&name);
+            }
+            if let Some(target) = jump {
+                self.dai_jump(i, target);
+            }
         }
     }
 
@@ -685,17 +881,19 @@ impl CimApp {
     /// The frames that `pass` the filter are tinted, the line greyed over the
     /// others, and each limit is a dashed line across its column's lane, which
     /// a drag moves.
-    #[allow(clippy::too_many_arguments)] // what to draw, all from the one caller
-    fn draw_dai_graph(
-        &mut self,
-        ui: &mut egui::Ui,
-        names: &[&str],
-        keys: &[SeriesKey],
-        pass: Option<&Pass>,
-        avail: f32,
-        span: usize,
-        current: usize,
-    ) -> GraphOut {
+    ///
+    /// The preview's lane is outlined dashed; the pin left of each lane's name
+    /// pins or unpins it.
+    fn draw_dai_graph(&mut self, ui: &mut egui::Ui, g: Graph) -> GraphOut {
+        let Graph {
+            names,
+            keys,
+            preview,
+            pass,
+            avail,
+            span,
+            current,
+        } = g;
         let mut out = GraphOut::default();
         let n = keys.len().max(1);
         let need = n as f32 * LANE_MIN_H + (n - 1) as f32 * LANE_GAP + AXIS_H;
@@ -731,6 +929,14 @@ impl CimApp {
             )
         };
         let on_grip = |p: Pos2| n > 1 && (0..n).any(|s| grip_in(slot_rect(s)).contains(p));
+        // A lane's pin, left of its name in the head strip.
+        let pin_in = |r: Rect| {
+            Rect::from_center_size(
+                Pos2::new(left + 8.0, r.top() + LANE_HEAD / 2.0),
+                Vec2::splat(LANE_HEAD),
+            )
+        };
+        let pin_at = |p: Pos2| (0..n).find(|&s| pin_in(slot_rect(s)).contains(p));
 
         // ---- Interaction: wheel zoom, drag pan, right / Shift drag select,
         // a grip drag reorders the lanes ----
@@ -854,7 +1060,9 @@ impl CimApp {
         {
             self.dai_panel.x_range = None; // zoomed all the way out: the default
         }
-        if resp.clicked() && !press.is_some_and(on_grip) {
+        if let Some(k) = press.filter(|_| resp.clicked()).and_then(pin_at) {
+            out.pin = Some(k);
+        } else if resp.clicked() && !press.is_some_and(on_grip) {
             if let Some(x) = pointer_x {
                 out.jump = Some((x.round().max(0.0) as usize).min(span - 1));
             }
@@ -1159,15 +1367,38 @@ impl CimApp {
             if v.is_finite() && hover.is_some() && !selecting && dragging.is_none() {
                 painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
             }
-            // The head strip: the name at the left, the readout at the right.
+            // The head strip: the pin and the name at the left (the preview's
+            // tagged), the readout at the right.
             let head_y = lane.top() + LANE_HEAD / 2.0;
-            painter.text(
-                Pos2::new(plot.left() + 2.0, head_y),
+            let is_preview = preview == Some(k);
+            let pin = pin_in(lane);
+            let hot = dragging.is_none() && raw_hover.is_some_and(|p| pin.contains(p));
+            if hot {
+                painter.rect_filled(pin, 0.0, Color32::from_gray(58));
+            }
+            let ink = match (hot, is_preview) {
+                (true, _) => TEXT_BUTTON_HOVER,
+                (false, true) => PREVIEW_LINE,
+                (false, false) => TEXT_DEFAULT,
+            };
+            paint_pin(&painter.with_clip_rect(pin), pin.center(), !is_preview, ink);
+            let name = painter.text(
+                Pos2::new(pin.right() + 4.0, head_y),
                 Align2::LEFT_CENTER,
                 names[k],
                 FontId::proportional(11.0),
                 TEXT_DEFAULT,
             );
+            if is_preview {
+                painter.text(
+                    Pos2::new(name.right() + 8.0, head_y),
+                    Align2::LEFT_CENTER,
+                    t!("dai.preview_tag"),
+                    FontId::proportional(10.0),
+                    PREVIEW_LINE,
+                );
+                dashed_rect(&painter, lane.shrink(0.5), PREVIEW_LINE);
+            }
             let text = format!(
                 "#{read_f}  {}",
                 match cats {
@@ -1208,6 +1439,8 @@ impl CimApp {
         if let Some(k) = lifted {
             draw_lane(k, true);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if raw_hover.is_some_and(|p| !selecting && pin_at(p).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         } else if raw_hover.is_some_and(|p| !selecting && on_grip(p)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         } else if self.dai_panel.limit_drag.is_some()
@@ -1230,7 +1463,9 @@ impl CimApp {
     /// virtualised (only the visible rows are laid out), with the column names
     /// in a header that stays put while the rows scroll and the current frame
     /// highlighted. Many columns scroll sideways. The rows that `pass` the
-    /// filter are tinted, the others dimmed. Returns a clicked frame.
+    /// filter are tinted, the others dimmed. Each header has its column's
+    /// pin; the last is the preview's when `preview`. Returns a clicked frame
+    /// and a column whose pin was clicked.
     #[allow(clippy::too_many_arguments)] // what to draw, all from the one caller
     fn draw_dai_table(
         &mut self,
@@ -1238,10 +1473,11 @@ impl CimApp {
         i: usize,
         dai: &Dai,
         cols: &[usize],
+        preview: bool,
         pass: Option<&Pass>,
         span: usize,
         current: usize,
-    ) -> Option<usize> {
+    ) -> (Option<usize>, Option<usize>) {
         let row_h = ui.text_style_height(&egui::TextStyle::Body).max(18.0);
         let mono = egui::TextStyle::Monospace.resolve(ui.style());
         let frame_w = ui.fonts_mut(|f| {
@@ -1267,7 +1503,7 @@ impl CimApp {
         // A separator and the gaps around it before each column.
         let sep_w = 6.0 + 2.0 * ui.spacing().item_spacing.x;
         let row_w = frame_w + widths.iter().map(|w| w + sep_w).sum::<f32>();
-        let mut jump = None;
+        let (mut jump, mut pin) = (None, None);
         let mut user_scrolled = false;
         let scroll_to = self.dai_panel.scroll_to.take();
         let media = &self.panes[i].media;
@@ -1280,18 +1516,37 @@ impl CimApp {
                         [frame_w, row_h],
                         egui::Label::new(egui::RichText::new(t!("dai.frame")).strong()),
                     );
-                    for (&c, &w) in cols.iter().zip(&widths) {
+                    for (n, (&c, &w)) in cols.iter().zip(&widths).enumerate() {
                         let col = &dai.columns[c];
+                        let is_preview = preview && n + 1 == cols.len();
                         ui.separator();
-                        ui.add_sized(
-                            [w, row_h],
-                            egui::Label::new(egui::RichText::new(&col.name).strong()).truncate(),
-                        )
-                        .on_hover_text(format!(
-                            "{} ({})",
-                            col.name,
-                            type_label(col.ty)
-                        ));
+                        // The cell: the column's pin, then its name.
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                        if is_preview {
+                            ui.painter().rect_filled(rect, 0.0, ROW_PREVIEW);
+                            dashed_rect(ui.painter(), rect.shrink(0.5), PREVIEW_LINE);
+                        }
+                        let mut cell = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(rect)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        if pin_button(&mut cell, !is_preview, is_preview)
+                            .on_hover_text(if is_preview {
+                                t!("dai.pin_hover")
+                            } else {
+                                t!("dai.unpin_hover")
+                            })
+                            .clicked()
+                        {
+                            pin = Some(c);
+                        }
+                        let mut name = egui::RichText::new(&col.name).strong();
+                        if is_preview {
+                            name = name.italics();
+                        }
+                        cell.add(egui::Label::new(name).truncate())
+                            .on_hover_text(format!("{} ({})", col.name, type_label(col.ty)));
                     }
                 });
                 ui.separator();
@@ -1347,7 +1602,7 @@ impl CimApp {
         if user_scrolled {
             self.dai_panel.follow = false;
         }
-        jump
+        (jump, pin)
     }
 
     /// Jump pane `i`'s timeline to `target` from the DAI window. A frame past
@@ -1526,6 +1781,23 @@ struct GraphOut {
     jump: Option<usize>,
     /// Lane `.0` dropped on lane `.1`: move its column there.
     reorder: Option<(usize, usize)>,
+    /// The pin of this lane clicked: pin or unpin its column.
+    pin: Option<usize>,
+}
+
+/// What the graph draws.
+struct Graph<'a> {
+    /// The lanes' columns and series, top to bottom.
+    names: &'a [&'a str],
+    keys: &'a [SeriesKey],
+    /// The previewed column's lane, the last.
+    preview: Option<usize>,
+    /// The frames passing the filter.
+    pass: Option<&'a Pass>,
+    /// The height the lanes share, the frames graphed and the playhead's.
+    avail: f32,
+    span: usize,
+    current: usize,
 }
 
 /// The note that no frame passes the filter: amber, as the other warnings.
@@ -1845,6 +2117,69 @@ fn move_column(cols: &mut Vec<String>, from: &str, to: &str) {
     cols.insert(b, item);
 }
 
+/// The previewed column's fill, in the list and the table header.
+const ROW_PREVIEW: Color32 = Color32::from_rgb(0x22, 0x2f, 0x42);
+/// The previewed column's dashed outline, in the list and around its lane.
+const PREVIEW_LINE: Color32 = Color32::from_rgb(0x5a, 0xa0, 0xf0);
+
+/// A column's pin, at the right of its row: solid when `pinned`, outlined
+/// otherwise — clear on the previewed row, faint on the others.
+fn pin_button(ui: &mut egui::Ui, pinned: bool, preview: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+    let ink = if pinned {
+        TEXT_BUTTON_ACTIVE
+    } else if resp.hovered() {
+        TEXT_BUTTON_HOVER
+    } else if preview {
+        PREVIEW_LINE
+    } else {
+        Color32::from_gray(100)
+    };
+    if resp.hovered() && !pinned {
+        ui.painter().rect_filled(rect, 0.0, Color32::from_gray(58));
+    }
+    paint_pin(ui.painter(), rect.center(), pinned, ink);
+    resp
+}
+
+/// A push pin centred on `c`, 14 px tall: its head (filled when `solid`)
+/// and its needle.
+fn paint_pin(p: &egui::Painter, c: Pos2, solid: bool, ink: Color32) {
+    let head = vec![
+        c + Vec2::new(-2.5, -7.0),
+        c + Vec2::new(2.5, -7.0),
+        c + Vec2::new(5.0, 1.0),
+        c + Vec2::new(-5.0, 1.0),
+    ];
+    let fill = if solid { ink } else { Color32::TRANSPARENT };
+    p.add(egui::Shape::convex_polygon(
+        head,
+        fill,
+        Stroke::new(1.2_f32, ink),
+    ));
+    p.line_segment(
+        [c + Vec2::new(0.0, 1.0), c + Vec2::new(0.0, 7.0)],
+        (1.2, ink),
+    );
+}
+
+/// A 1 px dashed outline of `r`.
+fn dashed_rect(p: &egui::Painter, r: Rect, color: Color32) {
+    let pts = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    p.extend(egui::Shape::dashed_line(
+        &pts,
+        Stroke::new(1.0_f32, color),
+        4.0,
+        3.0,
+    ));
+}
+
 fn type_label(ty: ColType) -> std::borrow::Cow<'static, str> {
     match ty {
         ColType::Int => t!("dai.type_int"),
@@ -1857,6 +2192,70 @@ fn type_label(ty: ColType) -> std::borrow::Cow<'static, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn panel(pinned: &[&str], preview: Option<&str>) -> DaiPanel {
+        DaiPanel {
+            columns: pinned.iter().map(|c| c.to_string()).collect(),
+            preview: preview.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    fn state(p: &DaiPanel) -> (Vec<&str>, Option<&str>) {
+        let pinned = p.columns.iter().map(String::as_str).collect();
+        (pinned, p.preview.as_deref())
+    }
+
+    /// A plain click previews, replacing the last preview and never a
+    /// pinned column; Ctrl + click pins and unpins, the preview staying.
+    #[test]
+    fn a_click_previews_and_ctrl_click_pins() {
+        let mut p = panel(&[], None);
+        p.click("a", false);
+        p.click("b", false);
+        assert_eq!(
+            state(&p),
+            (vec![], Some("b")),
+            "nothing pinned: today's view"
+        );
+        p.click("c", true);
+        assert_eq!(state(&p), (vec!["c"], Some("b")));
+        p.click("d", false);
+        assert_eq!(
+            state(&p),
+            (vec!["c"], Some("d")),
+            "the pin survives the click"
+        );
+        p.click("c", false);
+        assert_eq!(
+            state(&p),
+            (vec!["c"], None),
+            "a pinned column is not previewed"
+        );
+        p.click("d", false);
+        p.pin("d");
+        assert_eq!(
+            state(&p),
+            (vec!["c", "d"], None),
+            "pinning the preview takes it"
+        );
+        p.click("c", true);
+        assert_eq!(state(&p), (vec!["d"], None));
+    }
+
+    /// Lanes reorder among the pinned; the preview dropped among them is
+    /// pinned there, and a pinned lane dropped on the preview goes last.
+    #[test]
+    fn dropping_lanes_reorders_and_pins_the_preview() {
+        let mut p = panel(&["a", "b", "c"], Some("x"));
+        p.drop_lane(&["a", "b", "c", "x"], 3, 1);
+        assert_eq!(state(&p), (vec!["a", "x", "b", "c"], None));
+        let mut p = panel(&["a", "b", "c"], Some("x"));
+        p.drop_lane(&["a", "b", "c", "x"], 0, 3);
+        assert_eq!(state(&p), (vec!["b", "c", "a"], Some("x")));
+        p.drop_lane(&["b", "c", "a", "x"], 2, 0);
+        assert_eq!(state(&p), (vec!["a", "b", "c"], Some("x")));
+    }
 
     /// A steep line drawn as an envelope stays connected: every column's bar
     /// meets the previous one's, and a gap in the data is still a gap.

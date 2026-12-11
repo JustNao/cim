@@ -240,7 +240,15 @@ dai.too_many_categories: "More than %{n} different texts: in the table only"
 dai.list_hide: Hide the column list
 dai.list_show: Show the column list
 dai.jump_hover: Go to this frame
-dai.multi_hint: "Ctrl+click: several columns"
+dai.multi_hint: "Click: preview. Ctrl+click, double-click or the pin: keep"
+dai.search_hover: "Up / Down: preview the next / previous column. Enter: preview the best match, Ctrl+Enter: pin it"
+dai.pin_hover: "Pin: keep this column whatever is clicked next (Ctrl+click, double-click)"
+dai.unpin_hover: Unpin this column
+dai.unpin_all: Unpin all
+dai.unpin_all_hover: Unpin every column; the preview stays
+dai.preview_tag: PREVIEW
+dai.pin_to_filter: Pin to filter
+dai.pin_to_filter_hover: The previewed column is replaced by the next click; pin it to give it a condition
 dai.n_columns: "%{n} columns"
 dai.frame: Frame
 dai.follow: Follow

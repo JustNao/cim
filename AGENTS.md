@@ -190,9 +190,10 @@ src/
                  cursor).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
-    dai_panel.rs The DAI window: fuzzy column search, graph / table of a column,
-                 click a frame to jump there (dai_jump); its filter side.
-    dai_filter.rs The DAI filter: a condition per selected column, the frames
+    dai_panel.rs The DAI window: fuzzy column search, the preview + pinned columns
+                 as graph / table, click a frame to jump there (dai_jump); its
+                 filter side.
+    dai_filter.rs The DAI filter: a condition per pinned column, the frames
                  passing them (Pass, computed on a worker), which pane's apply.
     watch.rs     Auto-reload file watching (poll_watches / rebaseline_watch):
                  rate-limited requests + the debounce, signing done off-thread.
@@ -2854,7 +2855,17 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   since `migrate` never takes a key in use)
   follows `current` and keeps the selected columns **by name**, so switching to a media
   with the same layout keeps them. The column search has a cross at its right that clears
-  it. Ctrl+click selects several: the table shows them side
+  it. **A click previews, a pin keeps** (`DaiPanel::preview` / `columns`): a plain click
+  shows the column in the one *preview* lane (table column), which the next click
+  replaces, so columns can be flipped through quickly; Ctrl+click, a double-click or the
+  row's painted pin (`pin_button`) **pins** it, and a plain click never removes a pinned
+  column (with nothing pinned it is the old single-column view). The preview comes last,
+  outlined dashed (`PREVIEW_LINE`, italic in the list, a PREVIEW tag on its lane); each
+  lane's head and each table header has a pin that pins / unpins; dragging the preview
+  lane among the pinned pins it there (`drop_lane`); **Unpin all** in the toolbar. In
+  the search field Up / Down move the preview along the list, Enter previews the best
+  match, Ctrl+Enter pins it. The filter's conditions are the pinned columns' (the preview
+  shows greyed with *Pin to filter*). The pinned columns stand side
   by side (sticky header, horizontal scroll for many, truncated cells with the full value
   on hover), the graph **stacks a lane per numeric column** in selection order — each
   lane on its own y range (its values in view), so columns of wildly different scales
