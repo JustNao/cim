@@ -255,7 +255,6 @@ dai.pin_hover: "Épingler : garder cette colonne quoi qu'on clique ensuite (Ctrl
 dai.unpin_hover: Désépingler cette colonne
 dai.unpin_all: Tout désépingler
 dai.unpin_all_hover: Désépingler toutes les colonnes ; l'aperçu reste
-dai.preview_tag: APERÇU
 dai.pin_to_filter: Épingler pour filtrer
 dai.pin_to_filter_hover: La colonne en aperçu est remplacée au prochain clic ; l'épingler pour lui donner une condition
 dai.n_columns: "%{n} colonnes"

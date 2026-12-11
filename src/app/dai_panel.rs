@@ -929,11 +929,11 @@ impl CimApp {
             )
         };
         let on_grip = |p: Pos2| n > 1 && (0..n).any(|s| grip_in(slot_rect(s)).contains(p));
-        // A lane's pin, left of its name in the head strip.
+        // A lane's pin, at the top left of its gutter (its handle).
         let pin_in = |r: Rect| {
-            Rect::from_center_size(
-                Pos2::new(left + 8.0, r.top() + LANE_HEAD / 2.0),
-                Vec2::splat(LANE_HEAD),
+            Rect::from_min_size(
+                r.left_top() + Vec2::new(1.0, 1.0),
+                Vec2::splat(LANE_HEAD + 2.0),
             )
         };
         let pin_at = |p: Pos2| (0..n).find(|&s| pin_in(slot_rect(s)).contains(p));
@@ -1367,8 +1367,9 @@ impl CimApp {
             if v.is_finite() && hover.is_some() && !selecting && dragging.is_none() {
                 painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
             }
-            // The head strip: the pin and the name at the left (the preview's
-            // tagged), the readout at the right.
+            // The pin at the top of the gutter; the head strip: the name at
+            // the left, the readout at the right. The preview's lane is
+            // outlined dashed.
             let head_y = lane.top() + LANE_HEAD / 2.0;
             let is_preview = preview == Some(k);
             let pin = pin_in(lane);
@@ -1381,22 +1382,15 @@ impl CimApp {
                 (false, true) => PREVIEW_LINE,
                 (false, false) => TEXT_DEFAULT,
             };
-            paint_pin(&painter.with_clip_rect(pin), pin.center(), !is_preview, ink);
-            let name = painter.text(
-                Pos2::new(pin.right() + 4.0, head_y),
+            paint_pin(&painter, pin.center(), !is_preview, ink);
+            painter.text(
+                Pos2::new(plot.left() + 2.0, head_y),
                 Align2::LEFT_CENTER,
                 names[k],
                 FontId::proportional(11.0),
                 TEXT_DEFAULT,
             );
             if is_preview {
-                painter.text(
-                    Pos2::new(name.right() + 8.0, head_y),
-                    Align2::LEFT_CENTER,
-                    t!("dai.preview_tag"),
-                    FontId::proportional(10.0),
-                    PREVIEW_LINE,
-                );
                 dashed_rect(&painter, lane.shrink(0.5), PREVIEW_LINE);
             }
             let text = format!(
@@ -2142,25 +2136,38 @@ fn pin_button(ui: &mut egui::Ui, pinned: bool, preview: bool) -> egui::Response 
     resp
 }
 
-/// A push pin centred on `c`, 14 px tall: its head (filled when `solid`)
-/// and its needle.
+/// A push pin centred on `c`, 14 px tall: a narrow body over a wide collar
+/// (filled when `solid`), then its needle.
 fn paint_pin(p: &egui::Painter, c: Pos2, solid: bool, ink: Color32) {
-    let head = vec![
-        c + Vec2::new(-2.5, -7.0),
-        c + Vec2::new(2.5, -7.0),
-        c + Vec2::new(5.0, 1.0),
-        c + Vec2::new(-5.0, 1.0),
-    ];
-    let fill = if solid { ink } else { Color32::TRANSPARENT };
-    p.add(egui::Shape::convex_polygon(
-        head,
-        fill,
-        Stroke::new(1.2_f32, ink),
-    ));
-    p.line_segment(
-        [c + Vec2::new(0.0, 1.0), c + Vec2::new(0.0, 7.0)],
-        (1.2, ink),
+    let at = |x: f32, y: f32| c + Vec2::new(x - 8.0, y - 8.0);
+    let (body, collar) = (
+        // overlapping the collar, so no seam shows between them
+        vec![at(6.0, 1.5), at(10.0, 1.5), at(9.9, 6.2), at(6.1, 6.2)],
+        vec![
+            at(6.6, 5.7),
+            at(9.4, 5.7),
+            at(12.0, 8.3),
+            at(12.0, 9.5),
+            at(4.0, 9.5),
+            at(4.0, 8.3),
+        ],
     );
+    if solid {
+        p.add(egui::Shape::convex_polygon(body, ink, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(collar, ink, Stroke::NONE));
+    }
+    let outline = vec![
+        at(6.0, 1.5),
+        at(10.0, 1.5),
+        at(9.4, 5.7),
+        at(12.0, 8.3),
+        at(12.0, 9.5),
+        at(4.0, 9.5),
+        at(4.0, 8.3),
+        at(6.6, 5.7),
+    ];
+    p.add(egui::Shape::closed_line(outline, Stroke::new(1.2_f32, ink)));
+    p.line_segment([at(8.0, 9.5), at(8.0, 14.5)], (1.2, ink));
 }
 
 /// A 1 px dashed outline of `r`.

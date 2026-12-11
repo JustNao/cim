@@ -2860,8 +2860,8 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   replaces, so columns can be flipped through quickly; Ctrl+click, a double-click or the
   row's painted pin (`pin_button`) **pins** it, and a plain click never removes a pinned
   column (with nothing pinned it is the old single-column view). The preview comes last,
-  outlined dashed (`PREVIEW_LINE`, italic in the list, a PREVIEW tag on its lane); each
-  lane's head and each table header has a pin that pins / unpins; dragging the preview
+  outlined dashed (`PREVIEW_LINE`, italic in the list); each lane (at the top left of
+  its gutter) and each table header has a pin (`paint_pin`) that pins / unpins; dragging the preview
   lane among the pinned pins it there (`drop_lane`); **Unpin all** in the toolbar. In
   the search field Up / Down move the preview along the list, Enter previews the best
   match, Ctrl+Enter pins it. The filter's conditions are the pinned columns' (the preview

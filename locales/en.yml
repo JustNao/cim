@@ -246,7 +246,6 @@ dai.pin_hover: "Pin: keep this column whatever is clicked next (Ctrl+click, doub
 dai.unpin_hover: Unpin this column
 dai.unpin_all: Unpin all
 dai.unpin_all_hover: Unpin every column; the preview stays
-dai.preview_tag: PREVIEW
 dai.pin_to_filter: Pin to filter
 dai.pin_to_filter_hover: The previewed column is replaced by the next click; pin it to give it a condition
 dai.n_columns: "%{n} columns"
