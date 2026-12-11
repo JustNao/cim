@@ -91,6 +91,10 @@ const VIEWCMD_SHOW_MAX: usize = 8191;
 /// finish (often finding nothing) in milliseconds, and a note on every open
 /// would only flash.
 const DAI_NOTE_DELAY: f64 = 0.3;
+
+/// How many files of a concatenation with DAI one background walk job
+/// measures (`walk_for_dai`): each chunk lands, and shows, on its own.
+const DAI_WALK_CHUNK: usize = 64;
 /// Hairline that separates a floating chrome bar (pane header/footer, global
 /// toolbar / frame bar) from the image it overlays.
 const CHROME_BORDER: Color32 = Color32::from_gray(50);

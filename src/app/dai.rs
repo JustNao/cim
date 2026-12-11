@@ -84,11 +84,15 @@ impl CimApp {
     /// progress has read so far (when its pane shows it), then the finished
     /// ones. A file that was found but couldn't be read is worth a status note;
     /// a media with no DAI at all is the ordinary case and says nothing.
+    /// A sequence of several files that has DAI is then discovered whole in
+    /// the background (`walk_for_dai`), so every frame's DAI can be placed.
     pub(super) fn pump_dai(&mut self) {
-        for p in &mut self.panes {
+        let mut landed = Vec::new();
+        for (i, p) in self.panes.iter_mut().enumerate() {
             if let Some((progress, true)) = self.work.dai_progress.get(&p.id) {
                 if let Some(dai) = progress.take() {
                     p.dai = Some(dai);
+                    landed.push(i);
                 }
             }
         }
@@ -98,9 +102,15 @@ impl CimApp {
                 continue; // pane closed
             };
             self.panes[i].dai = done.dai;
+            if self.panes[i].dai.is_some() {
+                landed.push(i);
+            }
             if let Some(err) = done.errors.first() {
                 self.status.set(t!("status.dai_read_failed", err = err));
             }
+        }
+        for i in landed {
+            self.walk_for_dai(i);
         }
     }
 

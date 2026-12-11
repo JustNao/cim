@@ -408,6 +408,46 @@ mod tests {
         assert_eq!(note(&mut app), None, "gone once it lands");
     }
 
+    /// A numbered run of compressed TIFFs (which the scan on open can't
+    /// measure) with DAI is discovered whole in the background once its DAI
+    /// lands — over more than one walk chunk — so every frame's DAI is placed.
+    #[test]
+    fn a_run_with_dai_is_discovered_in_the_background() {
+        let dir = testutil::fixture_dir("dai_walk");
+        let n = DAI_WALK_CHUNK + 6;
+        let files: Vec<PathBuf> = (0..n).map(|k| dir.join(format!("s_{k:03}.tif"))).collect();
+        for (k, f) in files.iter().enumerate() {
+            testutil::write_multipage_tiff_u16_lzw(f, &[[4, 4]; 2]);
+            std::fs::write(dir.join(format!("s_{k:03}.dai2")), format!("v: {k}\n")).unwrap();
+        }
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Sequence {
+                token: "run".into(),
+                files,
+            }]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        let start = std::time::Instant::now();
+        while app.panes.is_empty() || !app.panes[0].media.at_end() {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "never discovered"
+            );
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let p = &app.panes[0];
+        assert_eq!(p.media.frame_count(), 2 * n);
+        let dai = p.dai.as_ref().expect("DAI");
+        let col = dai.columns.iter().position(|c| c.name == "v").unwrap();
+        let v = dai.value(&p.media, 2 * n - 1, col).and_then(|v| v.as_f64());
+        assert_eq!(v, Some((n - 1) as f64));
+    }
+
     /// Scaling a pane onto its Control replaces its frames, so it goes through
     /// the one `frames_changed` teardown: the data generation moves (rejecting
     /// renders and decodes still in flight for the old size), the stats and
