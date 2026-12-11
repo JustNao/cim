@@ -635,14 +635,69 @@ impl Dai {
     /// single file with a csv, the csv's row count when that is longer, since a
     /// lazily discovered sequence knows its first pages only (each row is still
     /// its page, so a row past the frontier is a frame to seek to).
+    ///
+    /// A media of several files whose layout the csvs tell ([`Self::predict`])
+    /// spans their rows, discovered or not, the same way.
     pub fn span(&self, media: &Media) -> usize {
         let known = media.frame_count();
         match (self.paths.len(), self.files.first()) {
             (1, Some(&Binding::Rows { table, .. })) if media.local_file(0).is_none() => {
                 known.max(self.tables[table].rows.len())
             }
-            _ => known,
+            (1, _) => known,
+            _ if media.at_end() => known,
+            _ => known.max(self.predicted_len().unwrap_or(0)),
         }
+    }
+
+    /// Where global frame `frame` of a media of several files sits in its DAI
+    /// **as the csvs tell it**, for a frame the media hasn't discovered yet
+    /// (a concatenation knows a file's pages only once it has reached them):
+    /// each csv's rows are the frames of the files it covers, in order — a csv
+    /// per file gives that file's page count, one csv for the whole run gives
+    /// every frame. `None` past what the csvs cover, or at the first file
+    /// bound otherwise (no DAI, a yaml, not read yet), whose length nothing
+    /// tells.
+    fn predict(&self, frame: usize) -> Option<(usize, usize)> {
+        let mut start = 0;
+        let mut k = 0;
+        while let Some(&Binding::Rows { table, first_file }) = self.files.get(k) {
+            if first_file != k {
+                return None;
+            }
+            let n = self.tables[table].rows.len();
+            if frame < start + n {
+                return Some((table, frame - start));
+            }
+            start += n;
+            // The files the same csv goes on describing.
+            k += 1;
+            while self.files.get(k) == Some(&Binding::Rows { table, first_file }) {
+                k += 1;
+            }
+        }
+        None
+    }
+
+    /// How many frames the csvs describe across every file ([`Self::predict`]),
+    /// when they cover them all.
+    fn predicted_len(&self) -> Option<usize> {
+        let mut total = 0;
+        let mut k = 0;
+        while k < self.files.len() {
+            let Binding::Rows { table, first_file } = self.files[k] else {
+                return None;
+            };
+            if first_file != k {
+                return None;
+            }
+            total += self.tables[table].rows.len();
+            k += 1;
+            while self.files.get(k) == Some(&Binding::Rows { table, first_file }) {
+                k += 1;
+            }
+        }
+        (total > 0).then_some(total)
     }
 
     /// The table and row describing global frame `frame` of `media` (the media
@@ -659,9 +714,11 @@ impl Dai {
             Some((path, page)) => (*self.file_of.get(path)?, page),
             // A single file: the frame is its page. A media of several files
             // that can't place the frame (a concatenation not yet discovered
-            // that far) has no DAI for it — not the first file's.
+            // that far) has the DAI its csvs place it at — never the first
+            // file's by default.
             None if self.paths.len() <= 1 => (0, frame),
-            None => return None,
+            None if media.at_end() => return None,
+            None => return self.predict(frame),
         };
         match *self.files.get(file)? {
             Binding::None => None,
@@ -1886,12 +1943,49 @@ after: 7
         std::fs::write(csvs.join("d_001.csv"), "camRotation;\n0;\n1;\n").unwrap();
         std::fs::write(csvs.join("d_002.csv"), "camRotation;\n10;\n11;\n12;\n").unwrap();
         let mut media = crate::media::load_sequence(&files, "run".into()).unwrap();
-        crate::media::apply_offset_counts(&mut media, &[2, 3]).unwrap();
         let token = format!("{}/d_%03u.csv,1,2", csvs.display());
         let dai = load_file(Path::new(&token), &files).dai.unwrap();
         let deg = |v: f64| Some(v.to_degrees() as f32);
-        let got: Vec<_> = (0..5).map(|k| dai.rotation_deg(&media, k, None)).collect();
-        assert_eq!(got, [deg(0.0), deg(1.0), deg(10.0), deg(11.0), deg(12.0)]);
+        let want = [deg(0.0), deg(1.0), deg(10.0), deg(11.0), deg(12.0), None];
+        // Before the headers are read, the csvs' rows place the frames;
+        // once they are, the files' own pages do — the same.
+        assert!(media.frame_count() < 5);
+        assert_eq!(dai.span(&media), 5);
+        let got: Vec<_> = (0..6).map(|k| dai.rotation_deg(&media, k, None)).collect();
+        assert_eq!(got, want);
+        crate::media::apply_offset_counts(&mut media, &[2, 3]).unwrap();
+        let got: Vec<_> = (0..6).map(|k| dai.rotation_deg(&media, k, None)).collect();
+        assert_eq!(got, want);
+        assert_eq!(dai.span(&media), 5);
+    }
+
+    /// Found by name too: a csv per file, or one for the whole run, places
+    /// the frames of a concatenation not discovered yet; a yaml (which says
+    /// nothing of its file's length) stops the prediction.
+    #[test]
+    fn csvs_place_the_frames_not_discovered_yet() {
+        let dir = fixture_dir("dai_predict");
+        let files: Vec<PathBuf> = (0..3).map(|k| dir.join(format!("s_{k:03}.tif"))).collect();
+        for f in &files {
+            write_multipage_tiff_u16(f, &[[4, 4], [4, 4]]);
+        }
+        let media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        let deg = |v: f64| Some(v.to_degrees() as f32);
+        // One csv for the run.
+        std::fs::write(dir.join("s.csv"), "camRotation;\n0;\n1;\n2;\n3;\n4;\n5;\n").unwrap();
+        let dai = load(&files, true).dai.unwrap();
+        assert_eq!(dai.span(&media), 6);
+        assert_eq!(dai.rotation_deg(&media, 5, None), deg(5.0));
+        assert_eq!(dai.rotation_deg(&media, 6, None), None);
+        // A csv per file, but a yaml for the middle one.
+        std::fs::remove_file(dir.join("s.csv")).unwrap();
+        std::fs::write(dir.join("s_000.csv"), "camRotation;\n0;\n1;\n").unwrap();
+        std::fs::write(dir.join("s_001.yaml"), "camRotation: 9\n").unwrap();
+        std::fs::write(dir.join("s_002.csv"), "camRotation;\n4;\n5;\n").unwrap();
+        let dai = load(&files, true).dai.unwrap();
+        assert_eq!(dai.rotation_deg(&media, 1, None), deg(1.0));
+        assert_eq!(dai.rotation_deg(&media, 4, None), None);
+        assert_eq!(dai.span(&media), media.frame_count());
     }
 
     #[test]

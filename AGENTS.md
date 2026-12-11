@@ -2961,7 +2961,14 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `Binding::None` and the rest as usual. `row_of` places a frame by its own file only: a
   frame a multi-file media can't place yet (a concatenation not discovered that far)
   has *no* DAI — it used to fall back to the first file's
-  (`images_without_dai_leave_the_others_theirs`). Likewise the yaml subset **skips** lines
+  (`images_without_dai_leave_the_others_theirs`) — **unless the csvs place it**
+  (`Dai::predict`): no headers are read for that, each csv's rows are the frames of the
+  files it covers in order (a csv per file = that file's page count, one for the run =
+  every frame), up to the first file bound otherwise (no DAI, a yaml, not read yet). So a
+  `%0Xu` run of TIFFs shows its whole DAI at once, `span` covers it (`predicted_len`), and
+  a click on a frame not discovered yet seeks there by header probes (Cancel seek stops
+  it). Not once the media's real end is known; a discovered frame is placed by its own
+  file (`csvs_place_the_frames_not_discovered_yet`). Likewise the yaml subset **skips** lines
   past it (a list of mappings, a block scalar) rather than failing the file, and errors
   only when nothing at all is `key: value`.
 - **Named by hand** (`--dai [N=]PATH`, `Pane.dai_file`, kept across reloads): `load_file`
