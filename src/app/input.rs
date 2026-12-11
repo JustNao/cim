@@ -429,6 +429,16 @@ impl CimApp {
             }
         }
 
+        // Escape removes the statistics zone and the profile line — unless a
+        // text field, a popup or the export crop's selection has it.
+        if !typing
+            && !self.export.selecting
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.clear_shapes();
+        }
+
         // Ctrl+Shift+C copies the reopen command line from anywhere, not just via
         // the "View command" window's button. A dedicated combo (rather than plain
         // Ctrl+C) so it never collides with copying selected text in a field.

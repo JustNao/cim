@@ -726,6 +726,7 @@ impl CimApp {
         }
         if !self.export.selecting && !over_chrome && resp.clicked() {
             self.current = idx;
+            self.tool_click(ctx, &resp, idx, img_area);
         }
 
         // Right-drag statistics region (selection + outline + stats panel) — not

@@ -2339,7 +2339,11 @@ plot. **The reference is
 selecting a pane any other way moves it too; with no row for `current` the first row
 stands in. The per-media zone histograms (`zone_hist`, keyed on
 `(frame, pixels, axis)`) are computed **only while the window is open**, so a closed
-one costs nothing beyond the chips. A near-zero drag / plain right-click clears the
+one costs nothing beyond the chips. **Escape** clears the zone and the profile line
+(`clear_shapes`, from `handle_input` — not while a text field, a popup or the export
+crop's selection has the key, nor mid-drag), and so does a plain left **click** (egui's
+`clicked`: no drag, no long hold) off both of them while the rail's Zone or Line tool is
+picked (`tool_click`). A near-zero drag / plain right-click clears the
 zone. Once drawn it is **edited exactly like the export crop** (§10 — the shared
 `canvas/region_edit.rs`, `EditTarget::Stats`, live edit in `stats_edit`, committed through
 `set_stats_region` on release): edge/corner handles resize, a left-drag inside moves, and

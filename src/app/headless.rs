@@ -2228,8 +2228,41 @@ mod tests {
                 assert_eq!(at, Some(egui::Order::Background));
             });
         }
-        let kept = app.line_profile.expect("a click keeps the line");
-        assert_eq!((kept.a, kept.b), (line.a, line.b));
+        assert!(
+            app.line_profile.is_none() && app.stats_region.is_none(),
+            "a click off them clears the zone and the line"
+        );
+
+        // A click inside the zone keeps both; Escape then removes them. Low on
+        // the image, clear of the Line profile window.
+        let (za, zb) = (Pos2::new(700.0, 600.0), Pos2::new(900.0, 780.0));
+        app.tool = Tool::Zone;
+        drag(&mut app, za, zb);
+        app.tool = Tool::Line;
+        drag(&mut app, Pos2::new(720.0, 620.0), Pos2::new(880.0, 640.0));
+        assert!(app.stats_region.is_some() && app.line_profile.is_some());
+        let inside = Pos2::new(800.0, 750.0);
+        for events in [
+            vec![egui::Event::PointerMoved(inside)],
+            vec![button(inside, true)],
+            vec![button(inside, false)],
+            vec![],
+        ] {
+            screen.pass_with(&mut app, events, |_, ctx| {
+                let at = ctx.layer_id_at(inside).map(|l| l.order);
+                assert_eq!(at, Some(egui::Order::Background));
+            });
+        }
+        assert!(app.stats_region.is_some() && app.line_profile.is_some());
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        screen.pass_with(&mut app, vec![esc], |_, _| {});
+        assert!(app.stats_region.is_none() && app.line_profile.is_none());
     }
 
     /// The rail and its tab stay centred on the window when a sequence brings

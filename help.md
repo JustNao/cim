@@ -2,12 +2,16 @@
 
 ## Tools (left edge)
 
-- Move the mouse to the **left edge** of the window: the tools slide in. The pin
-  at the bottom keeps them there.
+- The tools are on the **left edge** of the window, pinned there at first. Unpin
+  them (the pin at the bottom) and they hide, sliding in when the mouse goes to
+  the left edge.
 - The first three choose what a **left-drag** on an image does: **Pan**, draw the
   **statistics zone**, or draw the **profile line**. While one of the last two is
   chosen, the tab on the left edge is blue and shows its icon.
+- With Zone or Line chosen, a **left-click** (not a drag) off the zone and the
+  line removes them both.
 - The right-drag gestures below work whichever tool is chosen.
+- **Escape** removes the statistics zone and the profile line.
 
 ## On an image pane
 

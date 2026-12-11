@@ -26,6 +26,58 @@ impl CimApp {
         self.draw_line_overlay(ui, idx, coord_area, clip_rect);
     }
 
+    /// A plain left click on pane `idx` (`resp`, mapped through `coord_area`)
+    /// with the Zone or Line tool picked: off the zone and the line, it clears
+    /// them both.
+    pub(super) fn tool_click(
+        &mut self,
+        ctx: &egui::Context,
+        resp: &egui::Response,
+        idx: usize,
+        coord_area: Rect,
+    ) {
+        if self.tool == Tool::Pan
+            || self.export.selecting
+            || !resp.clicked_by(PointerButton::Primary)
+            || ctx.input(|i| i.modifiers.ctrl || i.modifiers.alt)
+        {
+            return;
+        }
+        let Some(p) = ctx.input(|i| i.pointer.interact_pos()) else {
+            return;
+        };
+        let v = *self.view_ref(idx);
+        let on_zone = self.stats_region.is_some_and(|reg| {
+            let a = v.img_to_screen(reg.min.to_vec2(), coord_area);
+            let b = v.img_to_screen(reg.max.to_vec2(), coord_area);
+            Rect::from_two_pos(a, b).expand(LINE_HANDLE).contains(p)
+        });
+        let on_line = self.line_profile.is_some_and(|lp| {
+            let a = self.rot_img_to_screen(idx, lp.a.to_vec2(), coord_area);
+            let b = self.rot_img_to_screen(idx, lp.b.to_vec2(), coord_area);
+            dist_to_segment(p, a, b) <= LINE_HANDLE
+        });
+        if !on_zone && !on_line {
+            self.clear_shapes();
+        }
+    }
+
+    /// Remove the statistics zone and the profile line (Escape, or a click off
+    /// them with the Zone / Line tool). Not while one is being drawn or moved.
+    pub(in crate::app) fn clear_shapes(&mut self) {
+        if self.region_sel.pane.is_some()
+            || self.line_sel.grab.is_some()
+            || self.stats_edit.resize.is_some()
+            || self.stats_edit.grab.is_some()
+        {
+            return;
+        }
+        if self.stats_region.is_some() {
+            self.set_stats_region(None);
+        }
+        self.line_profile = None;
+    }
+
     // ---- right-drag statistics region ------------------------------------
     // ---- shift+right-drag intensity-profile line -------------------------
     /// Draw the profile line and its endpoint handles onto pane `idx`.

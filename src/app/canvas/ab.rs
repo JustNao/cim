@@ -108,6 +108,10 @@ impl CimApp {
             if resp.drag_stopped_by(PointerButton::Primary) {
                 self.ab_handle_grabbed = false;
             }
+            if let Some(pos) = ptr.filter(|_| resp.clicked()) {
+                let side = if pos.x < split_x { a } else { b };
+                self.tool_click(ctx, &resp, side, img);
+            }
             if resp.hovered() {
                 let scroll = wheel_delta(ctx);
                 if scroll != 0.0 {
