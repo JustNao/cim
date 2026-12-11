@@ -366,6 +366,14 @@ fn decode_source(
     }
 }
 
+/// The one angle a pane shows a frame at: the user's `rotation` plus the
+/// frame's `dai` angle, which levels the raw image before the flip, so a single
+/// mirrored axis reverses its sense (the live view's `Orient::compose`).
+fn orientation(rotation: f32, flip: [bool; 2], dai: Option<&f32>) -> f32 {
+    let dai = dai.copied().unwrap_or(0.0);
+    rotation + if flip[0] != flip[1] { -dai } else { dai }
+}
+
 /// The Control media, snapshotted so the export can recompute the shared "Share
 /// clip" window **per exported frame** (mirroring the live `control_clip_bounds`,
 /// which re-derives the Control's bounds every frame). Holds its own persistent
@@ -379,6 +387,12 @@ pub(crate) struct ControlBounds {
     /// crop or its stats region, as the Control pane shows it — or `None` for
     /// the whole frame.
     region: Option<crate::media::Zone>,
+    /// The Control pane's orientation, as `ExportPane`'s: the user's angle
+    /// (radians), its flip and its DAI angle per source frame — so the region
+    /// is re-oriented on each frame, as the live Control's is.
+    rotation: f32,
+    flip: [bool; 2],
+    dai_rotation: Vec<f32>,
     /// The last computed `(idx, bounds)` so an unchanged source frame is reused.
     cur_idx: Option<usize>,
     cur_bounds: Option<(f32, f32)>,
@@ -394,7 +408,11 @@ impl ControlBounds {
             return self.cur_bounds;
         }
         let frame = self.input.decode(idx)?;
-        let b = frame_bounds(&frame, self.clip, self.region);
+        let theta = orientation(self.rotation, self.flip, self.dai_rotation.get(idx));
+        let region = self
+            .region
+            .map(|z| crate::media::Zone::new(z.rect, theta, self.flip));
+        let b = frame_bounds(&frame, self.clip, region);
         self.cur_idx = Some(idx);
         self.cur_bounds = Some(b);
         Some(b)
@@ -626,17 +644,11 @@ impl ExportPane {
     /// levels the raw image, before the flip, so a single mirrored axis
     /// reverses its sense (see the live view's `Orient::compose`).
     fn orientation(&self) -> f32 {
-        let dai = self
-            .raw_idx
-            .and_then(|i| self.dai_rotation.get(i))
-            .copied()
-            .unwrap_or(0.0);
-        self.rotation
-            + if self.flip[0] != self.flip[1] {
-                -dai
-            } else {
-                dai
-            }
+        orientation(
+            self.rotation,
+            self.flip,
+            self.raw_idx.and_then(|i| self.dai_rotation.get(i)),
+        )
     }
 
     /// Borrow the read-only slice of this pane the compositor samples through.
@@ -1010,11 +1022,16 @@ impl ExportPlan {
         own_frame: usize,
         clip: Stretch,
         region: Option<crate::media::Zone>,
+        orient: (f32, [bool; 2], Vec<f32>),
     ) {
+        let (rotation, flip, dai_rotation) = orient;
         self.control = Some(ControlBounds {
             input: SourceInput::new(source, count, sync_temporal, own_frame),
             clip,
             region,
+            rotation,
+            flip,
+            dai_rotation,
             cur_idx: None,
             cur_bounds: None,
         });
@@ -2571,6 +2588,7 @@ mod tests {
             0,
             Stretch::Clip(0.5),
             None,
+            (0.0, [false; 2], Vec::new()),
         );
 
         // Expected per-frame windows = each Control page's own clip bounds.

@@ -23,7 +23,7 @@ pub(super) struct ExportRun {
 
 /// What `export_control_snapshot` hands to `ExportPlan::set_share_clip_control`:
 /// the Control media's `(source, frame count, temporal sync, own frame, tone
-/// stretch, region)`.
+/// stretch, region, (rotation, flip, DAI angle per frame))`.
 type ControlSnapshot = (
     ExportSource,
     usize,
@@ -31,6 +31,7 @@ type ControlSnapshot = (
     usize,
     crate::tone::Stretch,
     Option<media::Zone>,
+    (f32, [bool; 2], Vec<f32>),
 );
 
 /// Pane geometry the label preview draws from, in **composition space** (the
@@ -993,8 +994,10 @@ impl CimApp {
         // Attach the Control media so its "Share clip" bounds are recomputed per
         // exported frame (the live view does this every frame via `tone_sig`).
         if has_share_clip {
-            if let Some((source, count, sync, own, clip, region)) = self.export_control_snapshot() {
-                plan.set_share_clip_control(source, count, sync, own, clip, region);
+            if let Some((source, count, sync, own, clip, region, orient)) =
+                self.export_control_snapshot()
+            {
+                plan.set_share_clip_control(source, count, sync, own, clip, region, orient);
             }
         }
         Ok(plan)
@@ -1016,7 +1019,20 @@ impl CimApp {
         let clip = crate::tone::stretch(self.visual(c).contrast, &self.visual(c).tone);
         let region = self.tone_region(c);
         let (count, sync) = self.export_timeline(c);
-        Some((self.export_source(c), count, sync, p.frame, clip, region))
+        let orient = (
+            self.rotation_of(c).to_radians(),
+            self.flip_of(c),
+            self.dai_rotation_track(c),
+        );
+        Some((
+            self.export_source(c),
+            count,
+            sync,
+            p.frame,
+            clip,
+            region,
+            orient,
+        ))
     }
 
     /// Format an export produces, decided by the output file's extension
