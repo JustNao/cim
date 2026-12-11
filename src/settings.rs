@@ -40,6 +40,10 @@ pub enum Action {
     PrevMedia,
     NextFrame,
     PrevFrame,
+    /// Step forward by the Step value, whether Step is on or not.
+    NextStep,
+    /// Step back by the Step value, whether Step is on or not.
+    PrevStep,
     /// Start the loop window at the transport's current frame.
     LoopStartHere,
     /// End the loop window at the transport's current frame.
@@ -83,6 +87,8 @@ impl Action {
             Action::PrevMedia => "prev_media".into(),
             Action::NextFrame => "next_frame".into(),
             Action::PrevFrame => "prev_frame".into(),
+            Action::NextStep => "next_step".into(),
+            Action::PrevStep => "prev_step".into(),
             Action::LoopStartHere => "loop_start_here".into(),
             Action::LoopEndHere => "loop_end_here".into(),
             Action::ResetView => "reset_view".into(),
@@ -141,6 +147,8 @@ impl Action {
             | Action::PrevMedia
             | Action::NextFrame
             | Action::PrevFrame
+            | Action::NextStep
+            | Action::PrevStep
             | Action::LoopStartHere
             | Action::LoopEndHere
             | Action::ResetView
@@ -167,6 +175,8 @@ impl Action {
             Action::PrevMedia,
             Action::NextFrame,
             Action::PrevFrame,
+            Action::NextStep,
+            Action::PrevStep,
             Action::LoopStartHere,
             Action::LoopEndHere,
             Action::ResetView,
@@ -430,6 +440,8 @@ impl Default for Keybindings {
         set(Action::PrevMedia, key(Key::ArrowLeft));
         set(Action::NextFrame, key(Key::F));
         set(Action::PrevFrame, key(Key::D));
+        set(Action::NextStep, ctrl(Key::F));
+        set(Action::PrevStep, ctrl(Key::D));
         // I for "in" (O is Open), P beside it — away from D / F, so a slip
         // while stepping doesn't move the loop.
         set(Action::LoopStartHere, key(Key::I));

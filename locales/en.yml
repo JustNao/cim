@@ -678,6 +678,8 @@ action.next_media: Next media
 action.prev_media: Previous media
 action.next_frame: Next frame
 action.prev_frame: Previous frame
+action.next_step: Next step (by the Step value)
+action.prev_step: Previous step (by the Step value)
 action.loop_start_here: Start the loop at the current frame
 action.loop_end_here: End the loop at the current frame
 action.reset_view: Fit to view

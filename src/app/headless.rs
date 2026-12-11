@@ -1464,6 +1464,9 @@ mod tests {
         app.playback.step_on = false;
         app.step_frames(app.playback.fast_forward, false);
         assert_eq!(app.transport_frame(), 14);
+        // Next / previous step: the Step value, Step on or off.
+        assert_eq!(step(&mut app, Action::PrevStep), 9);
+        assert_eq!(step(&mut app, Action::NextStep), 14);
     }
 
     /// Loop start / end here put that end of the loop window on the playhead,

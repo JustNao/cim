@@ -1716,7 +1716,8 @@ for the longer sequence's end, which the loop never needs. The pane
 being waited on catches up by **probe**, not decode (`catching_up`, §4), and a
 fast-scannable one usually needs no wait at all — the background offset scan (§4)
 completes its length outright. **The manual next/previous-frame controls obey the same window**
-(`apply_action(NextFrame/PrevFrame)` → `step_frames(stride, forward)`, shared by the keys,
+(`apply_action(NextFrame/PrevFrame)` → `step_frames(stride, forward)` — and `NextStep` /
+`PrevStep`, default Ctrl+F / Ctrl+D, by the Step value whether Step is on or not — shared by the keys,
 the wheel scrub, and the frame-bar Prev/Next buttons via `ui.ctx()`), applied to the
 **transport's** timeline (above): stepping inside `[lo, hi]` moves one **stride** (the
 Step value while it is on, else one frame); a stride that would overshoot an edge stops on

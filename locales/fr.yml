@@ -697,6 +697,8 @@ action.next_media: Média suivant
 action.prev_media: Média précédent
 action.next_frame: Image suivante
 action.prev_frame: Image précédente
+action.next_step: Pas suivant (de la valeur de Pas)
+action.prev_step: Pas précédent (de la valeur de Pas)
 action.loop_start_here: Commencer la boucle à l'image courante
 action.loop_end_here: Terminer la boucle à l'image courante
 action.reset_view: Ajuster à la vue

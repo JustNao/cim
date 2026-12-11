@@ -126,6 +126,9 @@ impl CimApp {
             // By the Step stride, like playback.
             Action::NextFrame => self.step_frames(self.playback.stride(), true),
             Action::PrevFrame => self.step_frames(self.playback.stride(), false),
+            // By the Step value, on or off (Ctrl+Shift+wheel's stride).
+            Action::NextStep => self.step_frames(self.playback.fast_forward.max(1), true),
+            Action::PrevStep => self.step_frames(self.playback.fast_forward.max(1), false),
             Action::LoopStartHere => self.loop_here(true),
             Action::LoopEndHere => self.loop_here(false),
             Action::ResetView => {
