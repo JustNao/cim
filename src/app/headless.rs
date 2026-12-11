@@ -1139,6 +1139,71 @@ mod tests {
         assert!(replay.panes[0].sync_tone, "{cmd}");
     }
 
+    /// The DAI window's pinned columns replay in their order, with the
+    /// filter's conditions on them while it is on — any text in a name or a
+    /// value — and nothing of the preview or of an unpinned column's
+    /// condition.
+    #[test]
+    fn dai_pins_and_filter_round_trip_through_the_view_command() {
+        use super::super::dai_filter::{Cond, Mode};
+        let dir = testutil::fixture_dir("dai_pins_cmd");
+        let a = dir.join("a.tif");
+        testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 2]);
+        let open = |view| {
+            let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+            let inputs = vec![cli::Input::Single(a.clone())];
+            let mut app =
+                CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+            app.headless = true;
+            assert!(screen.prepare(&mut app, false));
+            app
+        };
+        let replay = |live: &CimApp| {
+            let cmd = live.view_command();
+            let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+            let cli::Cli::Run { view, .. } = cli::parse(args) else {
+                panic!("the command parses: {cmd}");
+            };
+            (open(view), cmd)
+        };
+        let mut live = open(cli::ViewState::default());
+        let pinned: Vec<String> = vec!["t = \"c\", x".into(), "mode".into(), "z".into()];
+        live.dai_panel.columns = pinned.clone();
+        live.dai_panel.preview = Some("free".into());
+        let range = Cond {
+            mode: Mode::Outside,
+            lo: "-1,5".into(),
+            ..Default::default()
+        };
+        let picks = Cond {
+            values: ["a b".to_string(), "x:y=1".to_string()].into(),
+            text: "q r".into(),
+            ..Default::default()
+        };
+        live.dai_filter
+            .conds
+            .insert(pinned[0].clone(), range.clone());
+        live.dai_filter.conds.insert("mode".into(), picks.clone());
+        live.dai_filter
+            .conds
+            .insert("unpinned".into(), range.clone());
+
+        let (got, cmd) = replay(&live);
+        assert_eq!(got.dai_panel.columns, pinned, "{cmd}");
+        assert_eq!(got.dai_panel.preview, None, "{cmd}");
+        let want: std::collections::BTreeMap<_, _> =
+            [(pinned[0].clone(), range), ("mode".to_string(), picks)].into();
+        assert_eq!(got.dai_filter.conds, want, "{cmd}");
+        assert!(!got.dai_filter.off, "{cmd}");
+
+        // Off, the filter is left out; the pins are not.
+        live.dai_filter.off = true;
+        let (got, cmd) = replay(&live);
+        assert!(!cmd.contains("--dai-filter"), "{cmd}");
+        assert_eq!(got.dai_panel.columns, pinned, "{cmd}");
+        assert!(got.dai_filter.conds.is_empty(), "{cmd}");
+    }
+
     /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
     /// the view command carries the mask, and the replay renders the same.
     #[test]

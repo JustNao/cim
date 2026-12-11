@@ -162,6 +162,12 @@ pub struct ViewState {
     pub dai_files: Vec<(usize, PathBuf)>,
     /// One DAI file for every media (`--dai PATH`, no `N=`).
     pub dai_all: Option<PathBuf>,
+    /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
+    /// repeatable — a name may hold any character, so not a list).
+    pub dai_columns: Vec<String>,
+    /// The DAI filter's conditions (`--dai-filter K=SPEC`, repeatable), `K`
+    /// indexing `dai_columns`.
+    pub dai_filters: Vec<(usize, DaiCond)>,
     /// The shared image-space statistics region `X,Y,W,H` (`--stats-region`).
     pub stats_region: Option<[f32; 4]>,
     /// Whether the panes' tone follows that region (`--region-tone 1|0`).
@@ -169,6 +175,53 @@ pub struct ViewState {
     /// The export panel's settings (`--export-*`, label flags, `--canvas`), and
     /// the output that makes this a windowless export run (`--export`).
     pub export: ExportArgs,
+}
+
+/// One piece of a DAI filter condition (`--dai-filter K=SPEC`): a column's
+/// limits, one value it keeps (a flag per value), or the text it must hold.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DaiCond {
+    /// `inside:LO:HI` / `outside:LO:HI`, either limit possibly empty.
+    Range {
+        outside: bool,
+        lo: String,
+        hi: String,
+    },
+    /// `value:TEXT`.
+    Value(String),
+    /// `text:TEXT`.
+    Text(String),
+}
+
+impl DaiCond {
+    /// `SPEC` as written by [`DaiCond::token`].
+    pub fn parse(spec: &str) -> Option<Self> {
+        let (kind, rest) = spec.split_once(':')?;
+        Some(match kind {
+            "inside" | "outside" => {
+                let (lo, hi) = rest.split_once(':')?;
+                DaiCond::Range {
+                    outside: kind == "outside",
+                    lo: lo.to_owned(),
+                    hi: hi.to_owned(),
+                }
+            }
+            "value" => DaiCond::Value(rest.to_owned()),
+            "text" => DaiCond::Text(rest.to_owned()),
+            _ => return None,
+        })
+    }
+
+    pub fn token(&self) -> String {
+        match self {
+            DaiCond::Range { outside, lo, hi } => {
+                let kind = if *outside { "outside" } else { "inside" };
+                format!("{kind}:{lo}:{hi}")
+            }
+            DaiCond::Value(v) => format!("value:{v}"),
+            DaiCond::Text(t) => format!("text:{t}"),
+        }
+    }
 }
 
 /// The per-pane on/off view flags (`--NAME 1,0,…`), parsed alike into
@@ -415,6 +468,20 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                 {
                     Some((n, path)) => view.dai_files.push((n, PathBuf::from(path))),
                     None => view.dai_all = Some(PathBuf::from(arg)),
+                }
+            }
+            *i += 1;
+        }
+        "--dai-column" => {
+            if let Some(name) = next(*i) {
+                view.dai_columns.push(name.to_string());
+            }
+            *i += 1;
+        }
+        "--dai-filter" => {
+            if let Some((k, spec)) = next(*i).and_then(|s| s.split_once('=')) {
+                if let (Ok(k), Some(cond)) = (k.trim().parse(), DaiCond::parse(spec)) {
+                    view.dai_filters.push((k, cond));
                 }
             }
             *i += 1;
@@ -1963,6 +2030,48 @@ mod tests {
             view.names,
             vec![(1, "left, cam = 2".to_string()), (0, "ref".to_string())]
         );
+    }
+
+    #[test]
+    fn parses_dai_columns_and_filters() {
+        let (_, view) = run_args(&[
+            "a.tif",
+            "--dai-column",
+            "temp = c, ok",
+            "--dai-column",
+            "mode",
+            "--dai-filter",
+            "0=outside:-1.5:",
+            "--dai-filter",
+            "1=value:ON = 1",
+            "--dai-filter",
+            "1=text:a:b",
+            "--dai-filter",
+            "x=value:bogus",
+            "--dai-filter",
+            "0=sideways:1",
+        ]);
+        assert_eq!(view.dai_columns, vec!["temp = c, ok", "mode"]);
+        let range = DaiCond::Range {
+            outside: true,
+            lo: "-1.5".into(),
+            hi: String::new(),
+        };
+        assert_eq!(
+            view.dai_filters,
+            vec![
+                (0, range.clone()),
+                (1, DaiCond::Value("ON = 1".into())),
+                (1, DaiCond::Text("a:b".into())),
+            ]
+        );
+        for c in [
+            range,
+            DaiCond::Value("x:y".into()),
+            DaiCond::Text(String::new()),
+        ] {
+            assert_eq!(DaiCond::parse(&c.token()), Some(c));
+        }
     }
 
     #[test]

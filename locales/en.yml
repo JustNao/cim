@@ -870,6 +870,10 @@ cli.help: |
                                  without N=, every media's. A numbered token
                                  (PREFIX%0Xu SUFFIX,START,END) gives one DAI
                                  file per media file, in order
+          --dai-column <NAME>      Pin the DAI column NAME (repeat, in lane order)
+          --dai-filter <K=SPEC>    DAI filter on the K-th --dai-column (0-based):
+                                 inside:LO:HI, outside:LO:HI (either limit may be
+                                 empty), value:TEXT (repeat per value), text:TEXT
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane

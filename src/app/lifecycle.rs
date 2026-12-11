@@ -178,6 +178,33 @@ impl CimApp {
                 self.request_dai(i);
             }
         }
+        // The DAI window's pinned columns, and the filter's conditions on
+        // them (which switch the filter on).
+        if !vs.dai_columns.is_empty() {
+            self.dai_panel.columns = vs.dai_columns.clone();
+            self.dai_panel.preview = None;
+        }
+        for (k, piece) in &vs.dai_filters {
+            let Some(name) = vs.dai_columns.get(*k) else {
+                continue;
+            };
+            let cond = self.dai_filter.conds.entry(name.clone()).or_default();
+            match piece.clone() {
+                cli::DaiCond::Range { outside, lo, hi } => {
+                    cond.mode = if outside {
+                        super::dai_filter::Mode::Outside
+                    } else {
+                        super::dai_filter::Mode::Inside
+                    };
+                    (cond.lo, cond.hi) = (lo, hi);
+                }
+                cli::DaiCond::Value(v) => {
+                    cond.values.insert(v);
+                }
+                cli::DaiCond::Text(t) => cond.text = t,
+            }
+            self.dai_filter.off = false;
+        }
         if let Some(f) = vs.frame {
             // The sequence length isn't discovered yet, so we can't land on `f`
             // now — record it and let `drive_seek` walk discovery up to it.
@@ -514,6 +541,24 @@ impl CimApp {
                         parts.push(format!("--dai {}", quote_arg(&arg)));
                     }
                 }
+            }
+        }
+        // The DAI window's pinned columns in lane order (one flag each: a
+        // name is free text), then — while the filter is on — their
+        // conditions, keyed by that order.
+        for (k, name) in self.dai_panel.columns.iter().enumerate() {
+            parts.push(format!("--dai-column \"{}\"", name.replace('"', "\\\"")));
+            let Some(cond) = self
+                .dai_filter
+                .conds
+                .get(name)
+                .filter(|_| !self.dai_filter.off)
+            else {
+                continue;
+            };
+            for piece in dai_cond_pieces(cond) {
+                let arg = format!("{k}={}", piece.token()).replace('"', "\\\"");
+                parts.push(format!("--dai-filter \"{arg}\""));
             }
         }
         if n > 0 {
@@ -1172,6 +1217,25 @@ impl CimApp {
 
 /// Render a path for a shell command line, double-quoting it when it contains
 /// whitespace so the generated `cim …` command pastes back correctly.
+/// A DAI filter condition as `--dai-filter` pieces: its limits (unless
+/// `Any`), each value kept and its text, those set.
+fn dai_cond_pieces(cond: &super::dai_filter::Cond) -> Vec<cli::DaiCond> {
+    use super::dai_filter::Mode;
+    let mut pieces = Vec::new();
+    if cond.mode != Mode::Any && !(cond.lo.trim().is_empty() && cond.hi.trim().is_empty()) {
+        pieces.push(cli::DaiCond::Range {
+            outside: cond.mode == Mode::Outside,
+            lo: cond.lo.trim().to_owned(),
+            hi: cond.hi.trim().to_owned(),
+        });
+    }
+    pieces.extend(cond.values.iter().cloned().map(cli::DaiCond::Value));
+    if !cond.text.is_empty() {
+        pieces.push(cli::DaiCond::Text(cond.text.clone()));
+    }
+    pieces
+}
+
 fn quote_path(p: &Path) -> String {
     quote_arg(&p.display().to_string())
 }

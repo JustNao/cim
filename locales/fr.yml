@@ -902,6 +902,10 @@ cli.help: |
                                  sans N=, celle de tous les médias. Un motif
                                  numéroté (PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN) donne
                                  un fichier DAI par fichier du média, dans l'ordre
+          --dai-column <NOM>       Épingler la colonne DAI NOM (à répéter, dans l'ordre)
+          --dai-filter <K=SPEC>    Filtre DAI sur la K-ième --dai-column (à partir de 0) :
+                                 inside:BAS:HAUT, outside:BAS:HAUT (une limite peut
+                                 être vide), value:TEXTE (une par valeur), text:TEXTE
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
