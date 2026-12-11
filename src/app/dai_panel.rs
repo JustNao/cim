@@ -484,30 +484,35 @@ impl CimApp {
     /// the preview along the list, Enter previews the best match and
     /// Ctrl + Enter pins it.
     fn draw_dai_columns(&mut self, ui: &mut egui::Ui, dai: &Dai) {
-        // The field, and at its right a cross that clears it.
-        let field = ui
-            .horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled_ui(!self.dai_panel.query.is_empty(), |ui| {
-                            crate::app::canvas::close_button(ui)
-                        })
-                        .inner
-                        .on_hover_text(t!("dai.clear_search"))
-                        .clicked()
-                    {
-                        self.dai_panel.query.clear();
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.dai_panel.query)
-                            .hint_text(t!("dai.search_hint"))
-                            .desired_width(f32::INFINITY),
-                    )
-                    .on_hover_text(t!("dai.search_hover"))
-                })
-                .inner
-            })
-            .inner;
+        // The field, with a cross at its far right, inside it, that clears
+        // it (shown while there is something to clear).
+        const CROSS: f32 = 20.0;
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut self.dai_panel.query)
+                .hint_text(t!("dai.search_hint"))
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin {
+                    left: 4,
+                    right: CROSS as i8,
+                    top: 2,
+                    bottom: 2,
+                }),
+        );
+        let field = field.on_hover_text(t!("dai.search_hover"));
+        if !self.dai_panel.query.is_empty() {
+            let cross = Rect::from_min_max(
+                Pos2::new(field.rect.right() - CROSS, field.rect.top()),
+                field.rect.right_bottom(),
+            );
+            if ui
+                .put(cross, crate::app::canvas::close_button)
+                .on_hover_text(t!("dai.clear_search"))
+                .clicked()
+            {
+                self.dai_panel.query.clear();
+                field.request_focus();
+            }
+        }
         let mut hits: Vec<(i32, usize)> = dai
             .columns
             .iter()
@@ -547,7 +552,22 @@ impl CimApp {
                         if preview {
                             name = name.italics();
                         }
-                        let r = ui.selectable_label(pinned, name);
+                        let r = ui
+                            .scope(|ui| {
+                                // The previewed row keeps its own look under the
+                                // pointer: no hover fill, frame or brighter text.
+                                if preview {
+                                    let w = &mut ui.visuals_mut().widgets;
+                                    for state in [&mut w.hovered, &mut w.active] {
+                                        state.weak_bg_fill = Color32::TRANSPARENT;
+                                        state.bg_fill = Color32::TRANSPARENT;
+                                        state.bg_stroke = Stroke::NONE;
+                                        state.fg_stroke = w.inactive.fg_stroke;
+                                    }
+                                }
+                                ui.selectable_label(pinned, name)
+                            })
+                            .inner;
                         let mut pin = false;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             pin = pin_button(ui, pinned, preview)

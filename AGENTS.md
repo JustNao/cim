@@ -2854,7 +2854,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   Settings), and a saved config with Fit on `Z` keeps it, leaving the DAI window unbound
   since `migrate` never takes a key in use)
   follows `current` and keeps the selected columns **by name**, so switching to a media
-  with the same layout keeps them. The column search has a cross at its right that clears
+  with the same layout keeps them. The column search has a cross inside its right end that clears
   it. **A click previews, a pin keeps** (`DaiPanel::preview` / `columns`): a plain click
   shows the column in the one *preview* lane (table column), which the next click
   replaces, so columns can be flipped through quickly; Ctrl+click, a double-click or the
