@@ -3547,8 +3547,8 @@ cross-platform `command`). It serialises as a `Ctrl+Shift+Key` string, so an old
 config storing a bare key name still parses (a no-modifier chord). Matching is
 **exact** (`Chord::pressed` — key **and** modifier set), so `R` (reload focused) and
 `Ctrl+R` (reload all) stay distinct; rebinding captures the key press together with
-the modifiers held at that moment (`Chord::from_modifiers`, egui emits no Key event
-for a bare modifier). The input may also be a **spare mouse button** (`Trigger::Mouse`:
+the modifiers held at that moment (`Chord::from_modifiers`; since egui 0.38 a bare modifier
+is a Key event of its own, which the capture skips — §12). The input may also be a **spare mouse button** (`Trigger::Mouse`:
 `MiddleClick`, `Mouse4`, `Mouse5` — never the primary/secondary buttons, which pan and
 draw), matched on its press events and captured the same way when rebinding; a mouse
 chord never yields to a text field. Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media

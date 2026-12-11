@@ -366,17 +366,19 @@ impl CimApp {
     pub(super) fn handle_input(&mut self, ctx: &egui::Context) {
         if let Some(action) = self.rebinding {
             // Capture the pressed key together with the modifiers held at that
-            // moment, so a chord like Ctrl+Shift+R can be bound (egui emits no
-            // Key event for a bare modifier, so the first Key event is the one).
+            // moment, so a chord like Ctrl+Shift+R can be bound (the first Key
+            // event that isn't a modifier key is the one).
             // A spare mouse button (middle, side buttons) binds the same way.
             let hit = ctx.input(|i| {
                 i.events.iter().find_map(|e| match e {
+                    // egui reports the modifier keys themselves as keys
+                    // too: wait for the key they are held with.
                     egui::Event::Key {
                         key,
                         pressed: true,
                         modifiers,
                         ..
-                    } => Some((Trigger::Key(*key), *modifiers)),
+                    } if !is_modifier_key(*key) => Some((Trigger::Key(*key), *modifiers)),
                     egui::Event::PointerButton {
                         button,
                         pressed: true,
@@ -388,7 +390,7 @@ impl CimApp {
             });
             if let Some((k, m)) = hit {
                 if k != Trigger::Key(Key::Escape) {
-                    // Live immediately; persisted only on an explicit Save.
+                    // Live immediately; saved with the rest of the config.
                     self.config
                         .keybindings
                         .set(action, Chord::from_modifiers(k, m));
@@ -462,6 +464,22 @@ impl CimApp {
             self.open_paths(dropped, ctx);
         }
     }
+}
+
+/// A modifier key pressed on its own (egui reports them as keys too): never a
+/// shortcut's key.
+fn is_modifier_key(k: Key) -> bool {
+    matches!(
+        k,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
 }
 
 /// The loop window a playback step walks, and how: `[lo, hi]` (`full` = the
