@@ -271,6 +271,9 @@ impl CimApp {
             },
         };
         let contrast = src_vis.contrast;
+        // Bits and Invert, as the source's 2D pane renders (`render_curve`).
+        let keep = !src_vis.tone.bits_off;
+        let negative = src_vis.tone.invert;
         let palette = Box::new(*src_vis.tone.palette.table());
         let extent = src_vis
             .tone
@@ -305,10 +308,12 @@ impl CimApp {
             let extent = extent.unwrap_or_else(|| frame.value_extent());
             let (grid, mut cells) = crate::cpu::install(|| {
                 let grid = sf::build_grid(frame, [0, 0, fw, fh], factor, opts.cell);
-                let curve = window.unwrap_or_else(|| {
-                    let (lo, hi) = crate::tone::frame_bounds(frame, clip_pct, region);
-                    crate::curve::Curve::linear(lo, hi)
-                });
+                let curve = window
+                    .unwrap_or_else(|| {
+                        let (lo, hi) = crate::tone::frame_bounds(frame, clip_pct, region);
+                        crate::curve::Curve::linear(lo, hi)
+                    })
+                    .for_frame(keep, frame.is_float());
                 let tone = crate::app::surface::cell_tone(contrast, curve, src_ops, frame);
                 let cells = crate::app::surface::surface_cells(
                     &grid,
@@ -317,6 +322,7 @@ impl CimApp {
                     palette,
                     extent,
                     opts.centred,
+                    negative,
                     &mut ops_state,
                 );
                 (grid, cells)
@@ -587,8 +593,6 @@ impl CimApp {
     }
 }
 
-/// The read-only orbit indicator, top-right: the projected x / y / z axes in a
-/// circle, the angles under it.
 /// Stats zone `zone` in the source pixels it covers on a pane oriented by
 /// `o` showing a `size` image. The zone is held in the pane's unrotated view
 /// frame — drawn axis-aligned on screen — so on a turned or mirrored pane its
@@ -616,6 +620,8 @@ fn turned(mut cam: sf::Camera, deg: f32) -> sf::Camera {
     cam
 }
 
+/// The read-only orbit indicator, top-right: the projected x / y / z axes in a
+/// circle, the angles under it.
 fn orbit_indicator(
     painter: &egui::Painter,
     proj: &sf::Projector,
@@ -666,7 +672,6 @@ pub(super) fn hud_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(Color32::from_rgba_unmultiplied(20, 20, 20, 224))
         .stroke(Stroke::new(1.0, Color32::from_gray(0x3a)))
-        .corner_radius(4.0)
         .inner_margin(egui::Margin::symmetric(8, 5))
 }
 

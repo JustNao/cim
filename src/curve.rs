@@ -59,6 +59,17 @@ impl Curve {
         Self { keep, ..self }
     }
 
+    /// The curve a render of `frame` maps through when its pane keeps only
+    /// `keep`'s bits (Transformations > Bits): [`Self::with_keep`] on an
+    /// integer frame, unchanged on a float one, which has no bits to drop.
+    pub fn for_frame(self, keep: u16, frame_is_float: bool) -> Self {
+        if keep == u16::MAX || frame_is_float {
+            self
+        } else {
+            self.with_keep(keep)
+        }
+    }
+
     /// `s` with the bits not kept cleared — an integer sample, as a float.
     #[inline]
     fn kept(&self, s: f32) -> f32 {

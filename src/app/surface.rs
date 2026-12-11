@@ -123,7 +123,10 @@ pub(super) fn cell_tone(
 /// Level 2, the cells of `grid` (built from `frame`) coloured as `tone` says:
 /// [`sf::tone_cells`], with the colours of an operator source taken from its
 /// rendered output (`sf::colors_from_display`). Runs off the UI thread (an
-/// operator render is a whole-frame one), inside the CPU pool.
+/// operator render is a whole-frame one), inside the CPU pool. `invert` is
+/// the source's Invert toggle: every channel `255 − v` after the whole tone,
+/// as its 2D pane draws it.
+#[allow(clippy::too_many_arguments)] // the tone's pieces, as the job carries them
 pub(super) fn surface_cells(
     grid: &sf::Grid,
     frame: &media::FrameData,
@@ -131,9 +134,10 @@ pub(super) fn surface_cells(
     palette: Option<&[[u8; 3]; 256]>,
     extent: (f32, f32),
     centred: bool,
+    invert: bool,
     ops: &mut (crate::imageproc::PaneOps, media::ToneLut),
 ) -> sf::Cells {
-    match tone {
+    let mut cells = match tone {
         CellTone::Curve(curve) => sf::tone_cells(grid, curve, palette, extent, centred),
         CellTone::DefaultClip => {
             let pct = crate::settings::ClipOptions::default().percent;
@@ -154,14 +158,20 @@ pub(super) fn surface_cells(
                 curve,
                 palette: None,
                 ops: o,
-                invert: false,
+                invert,
             };
             let whole = media::Region::whole(frame.size, 1);
             pane_ops.render_display(frame, display, whole, lut, &mut rgba);
             cells.base = sf::colors_from_display(grid, &rgba, frame.size[0]);
-            cells
+            return cells;
+        }
+    };
+    if invert {
+        for c in &mut cells.base {
+            *c = egui::Color32::from_rgb(255 - c.r(), 255 - c.g(), 255 - c.b());
         }
     }
+    cells
 }
 
 /// A build of cache levels 1–2 for one Surface pane, run on the Compute worker.
@@ -181,6 +191,8 @@ pub(super) struct SurfaceJob {
     extent: (f32, f32),
     centred: bool,
     inverted: bool,
+    /// The source's Invert toggle (its colours), not the Z one.
+    negative: bool,
 }
 
 pub(super) struct SurfaceBuilt {
@@ -205,6 +217,7 @@ pub(super) fn build_surface(j: SurfaceJob) -> SurfaceBuilt {
         j.palette.as_deref(),
         j.extent,
         j.centred,
+        j.negative,
         &mut ops,
     );
     drop(ops);
@@ -358,7 +371,8 @@ impl CimApp {
 
             // Level 2's inputs: the source's tone exactly as its 2D pane draws.
             let src_vis = self.visual(src);
-            let curve = self.tone_curve(src, &frame);
+            let curve = self.render_curve(src, &frame);
+            let negative = src_vis.tone.invert;
             let tone = cell_tone(src_vis.contrast, curve, self.ops_of(src), &frame);
             let palette = crate::tone::uses_colormap(src_vis.contrast, &frame)
                 .then_some(src_vis.tone.palette);
@@ -375,7 +389,7 @@ impl CimApp {
                 tone.hash(h);
                 palette.map(|p| p.id()).hash(h);
                 (extent.0.to_bits(), extent.1.to_bits()).hash(h);
-                (opts.centred, opts.inverted).hash(h);
+                (opts.centred, opts.inverted, negative).hash(h);
             });
 
             let c = self.panes[i].compute.as_mut().unwrap();
@@ -410,6 +424,7 @@ impl CimApp {
                         extent,
                         centred: opts.centred,
                         inverted: opts.inverted,
+                        negative,
                     }),
                 );
             }
@@ -503,6 +518,7 @@ mod tests {
             None,
             ext,
             false,
+            false,
             &mut state(),
         );
         let read = surface_cells(
@@ -512,10 +528,19 @@ mod tests {
             None,
             ext,
             false,
+            false,
             &mut state(),
         );
         assert_eq!(plain.base, read.base);
         assert_eq!(plain.h, read.h);
+
+        // Invert turns the colours over the same way on either path.
+        let neg = |tone| surface_cells(&grid, &f, tone, None, ext, false, true, &mut state());
+        let (np, nr) = (neg(CellTone::Curve(curve)), neg(CellTone::Ops(curve, ops)));
+        assert_eq!(np.base, nr.base);
+        for (a, b) in plain.base.iter().zip(&np.base) {
+            assert_eq!(b.r(), 255 - a.r());
+        }
 
         let grid = sf::build_grid(&f, [0, 0, 16, 16], 4, sf::CellValue::Max);
         let read = surface_cells(
@@ -524,6 +549,7 @@ mod tests {
             CellTone::Ops(curve, ops),
             None,
             ext,
+            false,
             false,
             &mut state(),
         );
@@ -552,7 +578,16 @@ mod tests {
         }
         assert!(matches!(tone, CellTone::DefaultClip));
         let grid = sf::build_grid(&f, [0, 0, 16, 16], 1, sf::CellValue::Mean);
-        let cells = surface_cells(&grid, &f, tone, None, f.value_extent(), false, &mut state());
+        let cells = surface_cells(
+            &grid,
+            &f,
+            tone,
+            None,
+            f.value_extent(),
+            false,
+            false,
+            &mut state(),
+        );
         let brightest = cells.base.iter().map(|c| c.r()).max().unwrap();
         assert!(brightest > 200, "brightest level {brightest}");
         // A Linear source keeps its own curve.

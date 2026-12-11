@@ -1640,12 +1640,8 @@ impl CimApp {
     /// keeping only the bits the pane's Bits section leaves on (an integer
     /// frame; a float one has none to drop).
     pub(super) fn render_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
-        let curve = self.tone_curve(idx, frame);
-        match self.visual(idx).tone.bits_off {
-            0 => curve,
-            _ if frame.is_float() => curve,
-            off => curve.with_keep(!off),
-        }
+        self.tone_curve(idx, frame)
+            .for_frame(!self.visual(idx).tone.bits_off, frame.is_float())
     }
 
     pub(super) fn tone_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
