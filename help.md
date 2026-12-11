@@ -3,7 +3,7 @@
 ## Tools (left edge)
 
 - The tools are on the **left edge** of the window, pinned there at first. Unpin
-  them (the pin at the bottom) and they hide, sliding in when the mouse goes to
+  them (the pin at the bottom) and they hide, showing as soon as the mouse is on
   the left edge.
 - The first three choose what a **left-drag** on an image does: **Pan**, draw the
   **statistics zone**, or draw the **profile line**. While one of the last two is

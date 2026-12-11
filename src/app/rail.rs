@@ -34,20 +34,13 @@ impl Tool {
 #[derive(Default)]
 pub(super) struct Rail {
     open: bool,
-    /// When the pointer reached the edge, while the rail is hidden.
-    edge_since: Option<f64>,
-    /// When the pointer left the open rail.
-    left_at: Option<f64>,
     /// Its height, as last drawn (it has one button less without DAI).
     height: f32,
 }
 
 /// How near the left edge the pointer opens the rail.
 const EDGE_W: f32 = 10.0;
-/// How long it must stay there: passing over the edge doesn't open it.
-const DWELL: f64 = 0.08;
-/// How long the rail stays once the pointer has left it.
-const LINGER: f64 = 0.4;
+/// How long it takes to slide away. It appears at once.
 const SLIDE_SECS: f32 = 0.14;
 const BUTTON: Vec2 = Vec2::new(40.0, 36.0);
 const PAD: f32 = 4.0;
@@ -55,35 +48,15 @@ const RAIL_W: f32 = BUTTON.x + 2.0 * PAD;
 const TAB_H: f32 = 44.0;
 
 impl Rail {
-    /// Advance to `now`, with the pointer on the opening `edge` or `over` the
-    /// rail. A `pressed` button is a drag going on: it neither opens the rail
-    /// nor closes it. Returns in how long to look again, if it must.
-    fn update(&mut self, now: f64, edge: bool, over: bool, pressed: bool) -> Option<f64> {
+    /// Open it the moment the pointer is on the opening `edge`, and hide it
+    /// the moment it is neither there nor `over` the rail. A `pressed` button
+    /// is a drag going on: it neither opens the rail nor closes it.
+    fn update(&mut self, edge: bool, over: bool, pressed: bool) {
         if self.open {
-            self.edge_since = None;
-            if edge || over || pressed {
-                self.left_at = None;
-                return None;
-            }
-            let rest = LINGER - (now - *self.left_at.get_or_insert(now));
-            if rest > 0.0 {
-                return Some(rest);
-            }
-            self.open = false;
-            self.left_at = None;
-            return None;
+            self.open = edge || over || pressed;
+        } else {
+            self.open = edge && !pressed;
         }
-        if !edge || pressed {
-            self.edge_since = None;
-            return None;
-        }
-        let rest = DWELL - (now - *self.edge_since.get_or_insert(now));
-        if rest > 0.0 {
-            return Some(rest);
-        }
-        self.open = true;
-        self.edge_since = None;
-        None
     }
 }
 
@@ -275,8 +248,7 @@ impl CimApp {
 
         // Only over the images or the rail itself: a window lying over the
         // edge keeps the pointer.
-        let (now, pos, pressed) =
-            ctx.input(|i| (i.time, i.pointer.hover_pos(), i.pointer.any_down()));
+        let (pos, pressed) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
         let free = pos.filter(|p| {
             ctx.layer_id_at(*p).is_none_or(|l| {
                 l.order == egui::Order::Background || l.id == rail_id || l.id == tab_id
@@ -287,15 +259,14 @@ impl CimApp {
         });
         let shown = Rect::from_min_size(Pos2::new(screen.left(), y), Vec2::new(RAIL_W, height));
         let over = free.is_some_and(|p| shown.contains(p));
-        if let Some(wait) = self.rail.update(now, edge, over, pressed) {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
-        }
+        self.rail.update(edge, over, pressed);
 
         let open = self.rail.open || self.config.rail_pinned;
+        // In at once, away with a slide.
         let slide = ctx.animate_bool_with_time_and_easing(
             rail_id.with("slide"),
             open,
-            SLIDE_SECS,
+            if open { 0.0 } else { SLIDE_SECS },
             egui::emath::easing::cubic_out,
         );
         if slide < 1.0 {
@@ -442,25 +413,16 @@ impl CimApp {
 mod tests {
     use super::*;
 
-    /// It opens once the pointer has stayed on the edge, stays while the
-    /// pointer is on it, and hides a moment after it left.
+    /// It opens as soon as the pointer is on the edge, stays while the
+    /// pointer is on it or on the rail, and hides as soon as it left.
     #[test]
-    fn it_opens_at_the_edge_and_hides_after_the_pointer_left() {
+    fn it_opens_at_the_edge_and_hides_when_the_pointer_left() {
         let mut r = Rail::default();
-        assert!(r.update(0.0, true, false, false).is_some());
-        assert!(!r.open, "passing over the edge isn't enough");
-        r.update(0.02, false, false, false);
-        r.update(0.10, true, false, false);
-        assert!(!r.open, "the wait starts again");
-        r.update(0.20, true, false, false);
+        r.update(true, false, false);
         assert!(r.open);
-        assert_eq!(r.update(5.0, false, true, false), None);
-        assert!(r.update(6.0, false, false, false).is_some());
-        r.update(6.3, false, true, false); // back on it in time
-        r.update(6.5, false, false, false);
-        r.update(6.8, false, false, false);
+        r.update(false, true, false);
         assert!(r.open);
-        r.update(6.95, false, false, false);
+        r.update(false, false, false);
         assert!(!r.open);
     }
 
@@ -468,9 +430,10 @@ mod tests {
     #[test]
     fn a_drag_to_the_edge_does_not_open_it() {
         let mut r = Rail::default();
-        for k in 0..20 {
-            r.update(k as f64 * 0.1, true, false, true);
-        }
+        r.update(true, false, true);
         assert!(!r.open);
+        r.update(true, false, false);
+        r.update(false, false, true);
+        assert!(r.open, "nor does it close it");
     }
 }

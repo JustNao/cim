@@ -3689,8 +3689,8 @@ Deferred actions (`pending_remove`, `pending_reload(_all)`, `pending_compute_cre
 - Every `egui::Window` is built with `.fade_in(false).fade_out(false)`, and every
   floating `egui::Area` (LUT editor, export preview, op params, compute controls,
   toolbar/frame-bar overlays, tool rail, timeline preview) with `.fade_in(false)`: panels
-  appear and vanish at once. Keep that on new ones. (The tool rail slides, at the user's
-  request, but doesn't fade.)
+  appear and vanish at once. Keep that on new ones. (The tool rail slides away, at the user's
+  request, but appears at once and doesn't fade.)
 
 ---
 
@@ -4056,9 +4056,9 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it
-  leaves a tab on the edge; the pointer staying at the edge (`EDGE_W`, `DWELL`) slides it in
-  (`SLIDE_SECS`) and it goes `LINGER` after the pointer left (`Rail::update`, pure,
-  unit-tested). A held button never opens it, nor does an edge covered by a window. Its pin is
+  leaves a tab on the edge; the pointer reaching the edge (`EDGE_W`) shows it **at once** (no
+  wait, no slide), and it slides away (`SLIDE_SECS`) the moment the pointer has left it
+  (`Rail::update`, pure, unit-tested) — both as the user asked. A held button never opens it, nor does an edge covered by a window. Its pin is
   `Config::rail_pinned`, **on by default** so the rail is seen. It floats over the images, centred on the window's height whether or not
   the frame bar is there (`headless::the_frame_bar_does_not_move_the_rail`), and hides with the rest of the chrome.
   Its first group is the **tool** (`Tool`: Pan, Zone, Line; per session) of a **left-drag** on
