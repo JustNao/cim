@@ -156,7 +156,7 @@ impl Action {
         }
     }
 
-    /// The full ordered list of bindable actions (12 media slots).
+    /// The full ordered list of bindable actions (8 media slots).
     pub fn all() -> Vec<Action> {
         let mut v = vec![
             Action::ToggleView,
@@ -190,7 +190,7 @@ impl Action {
             Action::ToggleLens,
             Action::ToggleViewCmd,
         ];
-        v.extend((0..12).map(Action::SelectMedia));
+        v.extend((0..8).map(Action::SelectMedia));
         v
     }
 }
@@ -448,7 +448,7 @@ impl Default for Keybindings {
         set(Action::HideMedia, Key::T);
         set(Action::ToggleChrome, Key::A);
         set(Action::ToggleOverlay, Key::M);
-        // Media 1..=5 -> the digit row (AZERTY: `'` is the 4 key); 6..12 are left
+        // Media 1..=5 -> the digit row (AZERTY: `'` is the 4 key); 6..8 are left
         // unbound by default (rebindable) — the 6 key is `-`, which is Zoom out.
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Quote, Key::Num5];
         for (i, k) in digits.into_iter().enumerate() {
@@ -548,6 +548,11 @@ impl Keybindings {
         if let Some(v) = self.map.remove("toggle_headers") {
             self.map.entry(Action::ToggleChrome.id()).or_insert(v);
         }
+        // Bindings of actions that are gone (media slots 9 to 12) would still
+        // hold their keys away from the defaults below.
+        let known: std::collections::BTreeSet<String> =
+            Action::all().iter().map(Action::id).collect();
+        self.map.retain(|id, _| known.contains(id));
         let defaults = Self::default();
         for action in Action::all() {
             let id = action.id();
@@ -1039,6 +1044,22 @@ mod tests {
         for live in ["Ctrl+R", "Alt+F", "Ctrl+Shift+S", "Ctrl+Alt+C"] {
             assert!(!c(live).yields_to_text_edit(), "{live}");
         }
+    }
+
+    /// A saved binding of a media slot past 8 is dropped on load, so its key
+    /// can go to the action whose default it is.
+    #[test]
+    fn media_slots_past_eight_are_dropped() {
+        assert!(!Action::all().contains(&Action::SelectMedia(8)));
+        let mut kb = Keybindings::default();
+        kb.map.remove(&Action::LoopStartHere.id());
+        kb.map.insert("select_media_10".into(), "I".into());
+        kb.migrate();
+        assert!(!kb.map.contains_key("select_media_10"));
+        assert_eq!(
+            kb.chord_for(Action::LoopStartHere),
+            Some(Chord::plain(Key::I))
+        );
     }
 
     /// The spare mouse buttons bind like keys: stored by name, with

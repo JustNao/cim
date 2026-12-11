@@ -3567,7 +3567,7 @@ loads.
 
 `Action` = all bindable actions (view toggles, next/prev media & frame, fit/actual/
 zoom, load all, open, toggle panels, **open Compute pane** (default `C`), play/pause,
-**reload focused / reload all / hide media**, `SelectMedia(0..12)`). Buttons that
+**reload focused / reload all / hide media**, `SelectMedia(0..8)`). Buttons that
 replicate an action carry its current shortcut in their hover tooltip
 (`CimApp::hover_for` — `"Ctrl+R. <desc>"`, or just the chord when the button had no
 description); it reads the live binding, so a rebind updates the tooltip immediately.
@@ -3582,7 +3582,7 @@ is a Key event of its own, which the capture skips — §12). The input may also
 `MiddleClick`, `Mouse4`, `Mouse5` — never the primary/secondary buttons, which pan and
 draw), matched on its press events and captured the same way when rebinding; a mouse
 chord never yields to a text field. Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media
-1–5 on the (AZERTY) digit row, the magnifying glass on `MiddleClick`, 6–12 unbound (the 6 key is `-`, Zoom out), Fit unbound.
+1–5 on the (AZERTY) digit row, the magnifying glass on `MiddleClick`, 6–8 unbound (the 6 key is `-`, Zoom out), Fit unbound.
 The defaults skip `set`'s uniqueness, so `default_bindings_are_unique` guards them.
 The pane header also has a **Reload** button (left of Hide). New default bindings do
 **not** retroactively apply to a saved config (shows `—` until rebound).
