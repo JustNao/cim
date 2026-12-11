@@ -273,7 +273,7 @@ fn hue_rgb(phase: f64) -> [f64; 3] {
 }
 
 /// The FFT result frame of `f` under `view` (see [`FftView`]), of the
-/// unnormalised 2D DFT of its intensity (a colour frame's mean of R, G, B —
+/// unnormalised 2D DFT of its intensity (a colour frame's Rec. 709 luminance —
 /// the line profile's rule), **centred** (zero frequency at pixel `(w/2,
 /// h/2)`, as `fftshift` places it), `f32`, the frame's size: one channel for
 /// the magnitude and the phase, three for the domain colouring. A non-finite

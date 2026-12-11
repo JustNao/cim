@@ -604,7 +604,7 @@ impl FrameData {
 
     /// The level of the pixel whose first sample is at `base` (see [`ZoneStats`]).
     #[inline]
-    fn level_at(&self, base: usize) -> f32 {
+    pub(super) fn level_at(&self, base: usize) -> f32 {
         if self.color_channels() == 1 {
             self.sample_f(base)
         } else {

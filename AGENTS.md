@@ -2466,7 +2466,7 @@ it stays up while a line is redrawn), clearing it (or its **Clear line** button)
 pixel **intensity** (only `visible_indices` — a Hidden pane draws no curve and no
 legend entry; colour stays keyed on pane index so a media keeps its colour regardless
 of which others are hidden) (`FrameData::intensity_at` — mono
-value or mean of R/G/B) sampled along the line (`line_samples`, one point per line pixel,
+value or Rec. 709 luminance, the rule every per-pixel scalar uses) sampled along the line (`line_samples`, one point per line pixel,
 `NaN`/break where a pane's frame doesn't cover it): **position on the x axis, value on the
 y axis**, the y range spanning the samples exactly with the true **min / max** labelled at
 its ends (two decimals at most; the label column is as wide as its widest label) and
@@ -2585,8 +2585,8 @@ asked for.) `media::Reduce` modes:
   `compute_binary` builds it, `binary_inputs` returns `(kind, a, Option<b>)` (`None` for
   FFT) and every pass above walks `once(a).chain(b)`; `is_binary` still means *two
   sources* (the form's B picker, the `A,B` token, the `A ± B` name). The frame maths is
-  `media::generate_frame` → `crate::fft::fft_frame`: the frame's intensity (mean of
-  R/G/B, the line profile's rule; a non-finite pixel counts as the mean of the finite
+  `media::generate_frame` → `crate::fft::fft_frame`: the frame's intensity (its
+  Rec. 709 luminance, the line profile's rule; a non-finite pixel counts as the mean of the finite
   ones), its unnormalised DFT in `f64` (radix-2 for power-of-two lengths, Bluestein's
   chirp-z over a power-of-two convolution for any other — no FFT crate), **centred**
   (`fftshift`: zero frequency at pixel `(w/2, h/2)`), `f32` at the source's size, shown
