@@ -234,7 +234,9 @@ impl CimApp {
             );
         }
         self.apply_dock(dock);
-        self.dai_panel.show = open;
+        // Its own shortcut, pressed in its OS window, closed it meanwhile
+        // (`handle_input` runs there): that must stand.
+        self.dai_panel.show &= open;
     }
 
     /// The window's content, for pane `idx`.
