@@ -1781,6 +1781,43 @@ impl CimApp {
             });
     }
 
+    /// One action's row: its name, its chord (or the prompt while it is being
+    /// rebound), and Rebind / Clear / Reset.
+    fn draw_shortcut_row(&mut self, ui: &mut egui::Ui, action: Action) {
+        ui.label(action.label());
+        let chord = self.config.keybindings.chord_for(action);
+        if self.rebinding == Some(action) {
+            ui.colored_label(Color32::from_rgb(240, 200, 120), t!("settings.press_key"));
+        } else {
+            ui.monospace(chord.map(|c| c.name()).unwrap_or_else(|| "—".into()));
+        }
+        ui.horizontal(|ui| {
+            if ui.button(t!("settings.rebind")).clicked() {
+                self.rebinding = Some(action);
+            }
+            if ui.button(t!("settings.clear")).clicked() {
+                self.config.keybindings.clear(action);
+            }
+            let default = crate::settings::Keybindings::default_for(action);
+            let hover = match default {
+                Some(c) => t!("settings.reset_one_hover", chord = c.name()),
+                None => t!("settings.reset_one_unbound"),
+            };
+            if ui
+                .add_enabled(
+                    chord != default,
+                    egui::Button::new(t!("settings.reset_one")),
+                )
+                .on_hover_text(hover.clone())
+                .on_disabled_hover_text(hover)
+                .clicked()
+            {
+                self.config.keybindings.reset(action);
+            }
+        });
+        ui.end_row();
+    }
+
     fn draw_shortcut_list(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(t!("settings.shortcuts_help"))
@@ -1805,31 +1842,14 @@ impl CimApp {
                     .striped(true)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        for action in Action::all() {
-                            ui.label(action.label());
-                            let key_txt = self
-                                .config
-                                .keybindings
-                                .chord_for(action)
-                                .map(|c| c.name())
-                                .unwrap_or_else(|| "—".into());
-                            if self.rebinding == Some(action) {
-                                ui.colored_label(
-                                    Color32::from_rgb(240, 200, 120),
-                                    t!("settings.press_key"),
-                                );
-                            } else {
-                                ui.monospace(key_txt);
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.button(t!("settings.rebind")).clicked() {
-                                    self.rebinding = Some(action);
-                                }
-                                if ui.button(t!("settings.clear")).clicked() {
-                                    self.config.keybindings.clear(action);
-                                }
-                            });
+                        for group in crate::settings::ActionGroup::ALL {
+                            ui.strong(group.label());
                             ui.end_row();
+                            for action in Action::all() {
+                                if action.group() == group {
+                                    self.draw_shortcut_row(ui, action);
+                                }
+                            }
                         }
                     });
             });

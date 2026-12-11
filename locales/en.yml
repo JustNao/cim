@@ -655,6 +655,12 @@ settings.shortcuts_help: >-
 settings.press_key: press a key or chord…
 settings.rebind: Rebind
 settings.clear: Clear
+settings.reset_one: Reset
+settings.reset_one_hover: "Back to the default shortcut: %{chord}"
+settings.reset_one_unbound: Back to the default (no shortcut)
+settings.group_interface: Interface
+settings.group_control: Control
+settings.group_tools: Tools
 settings.reset: Reset shortcuts
 settings.reset_hover: Restore the default keyboard shortcuts. The other settings are left as they are.
 

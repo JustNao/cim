@@ -3446,7 +3446,14 @@ operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
 preview — margin-free frame, header strip, following Settings —
 open while Settings is, and movable into the view like any side panel; its footer holds
-**Reset shortcuts**. Its width is what the list took last frame (temp data under the
+**Reset shortcuts**. The actions are listed in three groups (`Action::group` →
+`ActionGroup`: **Interface** — views, windows, chrome; **Control** — media, frames,
+playback, zoom, reloads; **Tools** — the tool windows, overlay, lens), each row with
+Rebind, Clear and **Reset** (`Keybindings::reset`: back to its default chord, taken from
+any action holding it, or unbound when it has none; greyed while already at it).
+Rebinding waits for a key that isn't a modifier: egui reports Ctrl / Shift / Alt / Super
+as keys of their own (`Key::ControlLeft` …), so the first key event used to bind the
+modifier itself (`is_modifier_key`). Its width is what the list took last frame (temp data under the
 panel's id), since the action names and chords set it per language: a fixed width let the
 list overflow it and left the header's move button short of the panel's edge. `adaptive_render` defaults to `true` (serde
 `default_true` too), but a config file that already saved `false` keeps it.

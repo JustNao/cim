@@ -110,6 +110,40 @@ impl Action {
         }
     }
 
+    /// The group it is listed under in the shortcuts panel.
+    pub fn group(&self) -> ActionGroup {
+        match self {
+            Action::ToggleView
+            | Action::ViewGrid
+            | Action::ViewSingle
+            | Action::ViewAb
+            | Action::OpenFiles
+            | Action::ToggleSettings
+            | Action::ToggleManager
+            | Action::ToggleChrome => ActionGroup::Interface,
+            Action::ToggleVis
+            | Action::ToggleDai
+            | Action::ToggleExport
+            | Action::OpenCompute
+            | Action::ToggleOverlay
+            | Action::ToggleLens => ActionGroup::Tools,
+            Action::NextMedia
+            | Action::PrevMedia
+            | Action::NextFrame
+            | Action::PrevFrame
+            | Action::ResetView
+            | Action::ActualSize
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::LoadAll
+            | Action::PlayPause
+            | Action::ReloadMedia
+            | Action::ReloadAll
+            | Action::HideMedia
+            | Action::SelectMedia(_) => ActionGroup::Control,
+        }
+    }
+
     /// The full ordered list of bindable actions (12 media slots).
     pub fn all() -> Vec<Action> {
         let mut v = vec![
@@ -143,6 +177,33 @@ impl Action {
         ];
         v.extend((0..12).map(Action::SelectMedia));
         v
+    }
+}
+
+/// The groups the shortcuts panel lists the actions in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ActionGroup {
+    /// The windows and the layout.
+    Interface,
+    /// Moving through the media and the view.
+    Control,
+    /// The tools that work on the media.
+    Tools,
+}
+
+impl ActionGroup {
+    pub const ALL: [ActionGroup; 3] = [
+        ActionGroup::Interface,
+        ActionGroup::Control,
+        ActionGroup::Tools,
+    ];
+
+    pub fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            ActionGroup::Interface => t!("settings.group_interface"),
+            ActionGroup::Control => t!("settings.group_control"),
+            ActionGroup::Tools => t!("settings.group_tools"),
+        }
     }
 }
 
@@ -425,6 +486,20 @@ impl Keybindings {
         self.map.retain(|k, v| k == &this || v != &name);
         self.map.insert(this, name);
         self.parsed = Default::default();
+    }
+
+    /// The chord `action` has by default (`None`: unbound).
+    pub fn default_for(action: Action) -> Option<Chord> {
+        Keybindings::default().chord_for(action)
+    }
+
+    /// Give `action` its default chord back (taking it from any action that
+    /// holds it now), or unbind it when it has none.
+    pub fn reset(&mut self, action: Action) {
+        match Self::default_for(action) {
+            Some(chord) => self.set(action, chord),
+            None => self.clear(action),
+        }
     }
 
     /// Unbind `action`. Stored as an empty chord (not removed), so `migrate`

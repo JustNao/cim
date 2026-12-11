@@ -675,6 +675,12 @@ settings.shortcuts_help: >-
 settings.press_key: appuyez sur une touche ou un accord…
 settings.rebind: Réassigner
 settings.clear: Effacer
+settings.reset_one: Défaut
+settings.reset_one_hover: "Revenir au raccourci par défaut : %{chord}"
+settings.reset_one_unbound: Revenir au défaut (aucun raccourci)
+settings.group_interface: Interface
+settings.group_control: Contrôle
+settings.group_tools: Outils
 settings.reset: Réinitialiser les raccourcis
 settings.reset_hover: Rétablir les raccourcis clavier par défaut. Les autres réglages restent inchangés.
 # ---- actions assignables (clé = action.<id>) -------------------------------

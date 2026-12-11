@@ -2364,7 +2364,9 @@ mod tests {
     fn the_shortcuts_dock_beside_settings() {
         let dir = testutil::fixture_dir("headless_shortcuts");
         let pngs = testutil::write_png_run(&dir, 1, 96, 64);
-        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        // Wide enough for the panel on Settings' right (with its Reset
+        // column, it goes left of it on a 1600-point screen).
+        let screen = Screen::new((1800.0, 900.0, 1.0), 1.0);
         let mut app = CimApp::with_context(
             &screen.ctx,
             Config::default(),
@@ -2401,7 +2403,7 @@ mod tests {
             last.width()
         );
         assert!(last.width() >= super::panels::SHORTCUTS_W);
-        assert!(last.right() <= 1600.0 + 0.5 && last.left() >= -0.5);
+        assert!(last.right() <= 1800.0 + 0.5 && last.left() >= -0.5);
 
         // Dragging Settings by its title carries the shortcuts along.
         let win = egui::Id::unique(super::panels::SETTINGS_WINDOW);
