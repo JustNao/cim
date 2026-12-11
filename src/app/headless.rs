@@ -1971,6 +1971,81 @@ mod tests {
         );
     }
 
+    /// A commit stride stuck above one (left by a slow start) with dear
+    /// renders: rendered ahead at that stride, the frame a step away was
+    /// never rendered, so playback held for the one beyond — and the steps
+    /// it then landed counted as due, keeping the stride. 25 fps played every
+    /// other frame; at 10 fps, where no more than one step is ever due, the
+    /// hold never ended and playback froze. Now the stride follows the
+    /// display, and a hold never follows a hold.
+    #[test]
+    fn a_stale_commit_stride_neither_skips_nor_freezes() {
+        let dir = testutil::fixture_dir("headless_stale_stride");
+        let tif = dir.join("big.tif");
+        let len = 40;
+        testutil::write_multipage_tiff_u16(&tif, &vec![[1024, 1024]; len]);
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(tif)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.config.adaptive_render = false;
+        app.shared_view.zoom = 1.0;
+        app.shared_view.needs_fit = false;
+        app.load_all();
+        let from = Instant::now();
+        while app.panes[0].media.resident_count() < len {
+            assert!(from.elapsed() < Duration::from_secs(30), "load stalled");
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        screen.clock.set(Some(screen.t0.elapsed().as_secs_f64()));
+        // A 60 Hz display; renders measured dear enough that rendering every
+        // step is off at both rates (2 x 0.05 x 10 > 0.6).
+        let pass = |app: &mut CimApp| {
+            screen.clock.set(screen.clock.get().map(|t| t + 1.0 / 60.0));
+            screen.pass(app, |_, _| {});
+            let from = Instant::now();
+            while app.work.busy() {
+                assert!(from.elapsed() < Duration::from_secs(30), "render stalled");
+                std::thread::sleep(Duration::from_millis(1));
+                app.pump_render(&screen.ctx);
+            }
+            app.render_ema_secs = 0.05;
+        };
+        for fps in [25.0, 10.0] {
+            app.playback.fps = fps;
+            app.playback.playing = true;
+            app.playback.steps_per_commit = 2.0;
+            // Settle, then two seconds of playback.
+            for _ in 0..30 {
+                pass(&mut app);
+            }
+            let (mut frames, mut jumps) = (0, Vec::new());
+            for _ in 0..120 {
+                let before = app.shared_frame;
+                pass(&mut app);
+                let moved = (app.shared_frame + len - before) % len;
+                frames += moved;
+                if moved > 1 {
+                    jumps.push(moved);
+                }
+            }
+            let want = (2.0 * fps) as usize;
+            assert!(
+                frames + 2 >= want && frames <= want + 2,
+                "{frames} frames in 2 s at {fps} fps"
+            );
+            assert!(jumps.is_empty(), "frames skipped at {fps} fps: {jumps:?}");
+            app.playback.playing = false;
+            pass(&mut app);
+        }
+    }
+
     /// Geometry-synced Surface panes share one 3D view: moving one moves the
     /// others, an unsynced one keeps its own, and one re-joining the sync
     /// takes the shared view.

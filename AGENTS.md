@@ -1572,11 +1572,17 @@ the update it is due:
 - **Several steps due** (the display slower than `fps`): `advance_playback` lands on the
   furthest due frame already rendered on every displayed pane (`step_ready`) and keeps the
   steps it didn't take owed in `accum`, so the sequence keeps its rate. `steps_per_commit` —
-  the stride `upcoming` renders at — averages the steps **due**, not taken (taken can't exceed
-  what the stride already rendered, so it could never grow). When the steps due dip below
+  the stride `upcoming` renders at — averages the steps one **presented frame** spans
+  (`present_secs × fps`, at least 1), not the steps taken (they can't exceed what the stride
+  already rendered, so it could never grow) nor the steps due at a commit (a hold, below,
+  inflates those to the very stride it held for: a stride of 2 once reached — a slow start
+  on 3000×4096 frames — then showed every other frame for good). When the steps due dip below
   that stride, the frame due was never rendered: if the one a step further is, playback
   **holds** the current frame one more update (time still owed) and lands on it next, rather
-  than wait on a render; with nothing rendered it takes them all and waits, as before.
+  than wait on a render; with nothing rendered it takes them all and waits, as before. It
+  never holds **twice in a row** (`Playback.held`): at `MAX_SKIP_SECS` per step or slower
+  (≤ 10 fps) no more than one step is ever due, so a second hold would never end — playback
+  froze (`a_stale_commit_stride_neither_skips_nor_freezes`).
 - **Known cost.** A pane's worker runs its jobs in order, so after a seek while playing the
   newly wanted frame can queue behind up to `2 × depth` jobs rendered ahead for the old
   position (tens of ms at typical render times) before the queue refills from the new one.

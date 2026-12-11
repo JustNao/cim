@@ -329,12 +329,18 @@ impl CimApp {
             // rendered. Hold the current frame one more update (the time stays
             // owed, so this is no slower) and land on the rendered one next,
             // rather than wait on a render the stride was right to skip.
-            None if ready(n + 1) => {
+            //
+            // Never twice in a row: when the steps due can't reach the
+            // rendered frame (at most one is ever due at `MAX_SKIP_SECS` per
+            // step or slower), holding again would hold forever.
+            None if ready(n + 1) && !self.playback.held => {
                 self.playback.accum = due_secs;
+                self.playback.held = true;
                 return;
             }
             None => {}
         }
+        self.playback.held = false;
         match land(steps) {
             Land::To(nf) => {
                 // Pre-render this frame; `refresh_textures` commits it (and
@@ -345,11 +351,15 @@ impl CimApp {
                 // the user parked it.
                 self.playback.prefetch = Some(nf);
                 self.playback.prefetch_steps = steps;
-                // The steps *due*, not the ones taken: `render_ahead` renders
-                // at this stride, so following what was taken — never more
-                // than the stride already rendered — would never let it grow.
+                // The steps one presented frame spans: what the display lets
+                // a commit cover, whatever this one took. Not the steps taken
+                // — never more than the stride already rendered, they would
+                // never let it grow — nor the steps due here, which a hold
+                // inflates to the stride it held for, keeping a stride once
+                // reached (25 fps then showed every other frame for good).
+                let per = (self.playback.present_secs / step).max(1.0);
                 let avg = &mut self.playback.steps_per_commit;
-                *avg += (n as f32 - *avg) / 8.0;
+                *avg += (per - *avg) / 8.0;
             }
             Land::Hold => {}
             Land::Stop => self.playback.playing = false,

@@ -857,10 +857,14 @@ struct Playback {
     /// display can't keep up and frames are skipped (`advance_playback`), so the
     /// Hz readout counts the rate the sequence plays at, not just the commits.
     prefetch_steps: usize,
-    /// Average steps due per playback commit (EMA): about 1 while the display
-    /// keeps up with `fps`, more when frames are skipped. `render_ahead` renders
-    /// frames this far apart, so it renders the ones that will be shown.
+    /// Average steps one presented frame spans (EMA of `present_secs × fps`,
+    /// at least 1): about 1 while the display keeps up with `fps`, more when
+    /// frames are skipped. `render_ahead` renders frames this far apart, so it
+    /// renders the ones that will be shown.
     steps_per_commit: f32,
+    /// The last update held the current frame for a rendered one a step
+    /// further (`advance_playback`); the next never holds again.
+    held: bool,
     /// The time between updates whose frame didn't wait (EMA, seconds): how
     /// long one presented frame stays on screen — the display's refresh, or
     /// whatever the update rate settles at. What one commit may cover
@@ -953,6 +957,7 @@ impl Default for Playback {
             prefetch: None,
             prefetch_steps: 1,
             steps_per_commit: 1.0,
+            held: false,
             present_secs: 0.0,
             waited: false,
             shown: ShownRate::default(),
