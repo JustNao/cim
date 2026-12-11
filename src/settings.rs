@@ -414,73 +414,54 @@ impl Eq for Keybindings {}
 impl Default for Keybindings {
     fn default() -> Self {
         let mut map = BTreeMap::new();
-        let mut set = |a: Action, k: Key| {
-            map.insert(a.id(), Chord::plain(k).name());
+        let mut set = |a: Action, c: Chord| {
+            map.insert(a.id(), c.name());
         };
-        set(Action::ToggleView, Key::Tab);
-        set(Action::ViewGrid, Key::G);
-        set(Action::ViewSingle, Key::U);
-        set(Action::ViewAb, Key::B);
-        set(Action::NextMedia, Key::ArrowRight);
-        set(Action::PrevMedia, Key::ArrowLeft);
-        set(Action::NextFrame, Key::F);
-        set(Action::PrevFrame, Key::D);
+        let key = Chord::plain;
+        let ctrl = |k: Key| Chord {
+            ctrl: true,
+            ..Chord::plain(k)
+        };
+        set(Action::ToggleView, key(Key::Tab));
+        set(Action::ViewGrid, key(Key::G));
+        set(Action::ViewSingle, key(Key::U));
+        set(Action::ViewAb, key(Key::B));
+        set(Action::NextMedia, key(Key::ArrowRight));
+        set(Action::PrevMedia, key(Key::ArrowLeft));
+        set(Action::NextFrame, key(Key::F));
+        set(Action::PrevFrame, key(Key::D));
         // I for "in" (O is Open), P beside it — away from D / F, so a slip
         // while stepping doesn't move the loop.
-        set(Action::LoopStartHere, Key::I);
-        set(Action::LoopEndHere, Key::P);
-        set(Action::ActualSize, Key::S);
-        set(Action::ZoomIn, Key::Plus);
-        set(Action::ZoomOut, Key::Minus);
-        set(Action::LoadAll, Key::W);
-        set(Action::OpenFiles, Key::O);
+        set(Action::LoopStartHere, key(Key::I));
+        set(Action::LoopEndHere, key(Key::P));
+        set(Action::ActualSize, ctrl(Key::S));
+        set(Action::ZoomIn, key(Key::Plus));
+        set(Action::ZoomOut, key(Key::Minus));
+        set(Action::LoadAll, key(Key::W));
+        set(Action::OpenFiles, key(Key::O));
         // Fit has no default key: its old ones went to the DAI window (Z) and
         // Settings (X). A saved config that still has Fit bound keeps it — and
         // `migrate` never takes a key in use, so the newcomer is left unbound.
-        set(Action::ToggleSettings, Key::X);
-        set(Action::ToggleManager, Key::Q);
-        set(Action::ToggleVis, Key::V);
-        set(Action::ToggleDai, Key::Z);
-        set(Action::ToggleExport, Key::E);
-        set(Action::OpenCompute, Key::C);
-        set(Action::PlayPause, Key::Space);
-        set(Action::ReloadMedia, Key::R);
-        set(Action::HideMedia, Key::T);
-        set(Action::ToggleChrome, Key::A);
-        set(Action::ToggleOverlay, Key::M);
+        set(Action::ToggleSettings, key(Key::X));
+        set(Action::ToggleManager, key(Key::Q));
+        set(Action::ToggleVis, key(Key::V));
+        set(Action::ToggleDai, key(Key::Z));
+        set(Action::ToggleExport, key(Key::E));
+        set(Action::ToggleViewCmd, ctrl(Key::E));
+        set(Action::OpenCompute, key(Key::C));
+        set(Action::PlayPause, key(Key::Space));
+        set(Action::ReloadMedia, key(Key::R));
+        set(Action::ReloadAll, ctrl(Key::R));
+        set(Action::HideMedia, key(Key::T));
+        set(Action::ToggleChrome, key(Key::A));
+        set(Action::ToggleOverlay, key(Key::M));
+        set(Action::ToggleLens, ctrl(Key::T));
         // Media 1..=5 -> the digit row (AZERTY: `'` is the 4 key); 6..8 are left
         // unbound by default (rebindable) — the 6 key is `-`, which is Zoom out.
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Quote, Key::Num5];
         for (i, k) in digits.into_iter().enumerate() {
-            set(Action::SelectMedia(i), k);
+            set(Action::SelectMedia(i), key(k));
         }
-        // A modified default, to show chords work: Ctrl+R reloads every media.
-        // (Inserted after the `set` closure's last use so it doesn't clash on `map`.)
-        map.insert(
-            Action::ReloadAll.id(),
-            Chord {
-                ctrl: true,
-                shift: false,
-                alt: false,
-                input: Trigger::Key(Key::R),
-            }
-            .name(),
-        );
-        map.insert(
-            Action::ToggleViewCmd.id(),
-            Chord {
-                ctrl: true,
-                shift: false,
-                alt: false,
-                input: Trigger::Key(Key::E),
-            }
-            .name(),
-        );
-        // The magnifying glass on the middle mouse button.
-        map.insert(
-            Action::ToggleLens.id(),
-            Chord::plain_input(Trigger::Mouse(egui::PointerButton::Middle)).name(),
-        );
         Self {
             map,
             parsed: Default::default(),
@@ -1063,7 +1044,7 @@ mod tests {
     }
 
     /// The spare mouse buttons bind like keys: stored by name, with
-    /// modifiers, and the magnifying glass is on the middle one by default.
+    /// modifiers.
     #[test]
     fn mouse_buttons_bind_as_shortcuts() {
         let middle = Chord::from_name("MiddleClick").unwrap();
@@ -1074,10 +1055,6 @@ mod tests {
         assert!(!middle.yields_to_text_edit());
         // The buttons that pan and draw stay the view's.
         assert_eq!(Trigger::mouse(egui::PointerButton::Primary), None);
-        assert_eq!(
-            Keybindings::default().chord_for(Action::ToggleLens),
-            Some(middle)
-        );
     }
 
     /// The export settings survive a save/load, a config from before they were

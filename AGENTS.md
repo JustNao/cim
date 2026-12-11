@@ -2009,7 +2009,7 @@ shows the shared position with **both** A and B values, each preceded by its own
 format (`kind_label`, shared with `draw_footer`) — the two media may differ in depth,
 which is exactly what A/B is for.
 
-**Magnifying glass (`canvas/lens.rs`, `Action::ToggleLens`, default middle click).** A
+**Magnifying glass (`canvas/lens.rs`, `Action::ToggleLens`, default Ctrl+T).** A
 toggle: on, a round lens (`LENS_RADIUS` points, thin black rim) replaces the cursor over
 the panes and shows what is under it at `CimApp.lens` × **each pane's own zoom** —
 `LENS_DEFAULT` (x4) on every use; while it is on the wheel changes the factor
@@ -3582,7 +3582,7 @@ is a Key event of its own, which the capture skips — §12). The input may also
 `MiddleClick`, `Mouse4`, `Mouse5` — never the primary/secondary buttons, which pan and
 draw), matched on its press events and captured the same way when rebinding; a mouse
 chord never yields to a text field. Default `Reload focused = R`, `Reload all = Ctrl+R`, `Hide = T`, `Settings = X`; media
-1–5 on the (AZERTY) digit row, the magnifying glass on `MiddleClick`, 6–8 unbound (the 6 key is `-`, Zoom out), Fit unbound.
+1–5 on the (AZERTY) digit row, the magnifying glass on `Ctrl+T`, Actual size on `Ctrl+S`, 6–8 unbound (the 6 key is `-`, Zoom out), Fit unbound.
 The defaults skip `set`'s uniqueness, so `default_bindings_are_unique` guards them.
 The pane header also has a **Reload** button (left of Hide). New default bindings do
 **not** retroactively apply to a saved config (shows `—` until rebound).
