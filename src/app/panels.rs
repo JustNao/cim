@@ -269,7 +269,7 @@ impl CimApp {
                 t!("frame_bar.loop_end_hover", n = here),
             );
             if s_resp.changed() {
-                self.playback.loop_range = Some((s.min(hi), hi));
+                self.set_loop_start(s.min(hi));
             }
             if e_resp.changed() {
                 self.playback.loop_range = Some((lo, e.clamp(lo, last)));
@@ -629,7 +629,7 @@ impl CimApp {
             if let Some(p) = resp.interact_pointer_pos() {
                 let f = frame_at(p);
                 match self.playback.loop_drag {
-                    Some(true) => self.playback.loop_range = Some((f.min(hi), hi)),
+                    Some(true) => self.set_loop_start(f.min(hi)),
                     Some(false) => self.playback.loop_range = Some((lo, f.max(lo).min(len - 1))),
                     None => {
                         self.pending_seek = None;

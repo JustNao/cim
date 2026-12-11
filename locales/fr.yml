@@ -896,7 +896,7 @@ cli.help: |
                                  un fichier DAI par fichier du média, dans l'ordre
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
-          --loop <LO,HI>           Plage de boucle inclusive (à partir de 0)
+          --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
           --name <N=TEXTE>         Nomme le panneau N (à partir de 0) TEXTE ;
                                  à répéter par panneau renommé
           --stats-region <X,Y,L,H> Région de statistiques, en pixels image

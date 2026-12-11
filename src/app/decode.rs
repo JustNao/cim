@@ -509,7 +509,7 @@ impl CimApp {
     fn upcoming(&self, panes: Vec<usize>, depth: usize, skip: usize) -> Vec<(usize, Vec<usize>)> {
         let (tl, at_end) = self.playback_limit();
         let (lo, hi) = self.loop_bounds(tl);
-        let full = self.playback.loop_range.is_none();
+        let full = self.loop_to_end();
         let ff = self.playback.stride() * skip.max(1);
         let walk = super::input::Walk {
             lo,

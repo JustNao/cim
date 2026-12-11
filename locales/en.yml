@@ -863,7 +863,7 @@ cli.help: |
                                  (PREFIX%0Xu SUFFIX,START,END) gives one DAI
                                  file per media file, in order
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
-          --loop <LO,HI>           Inclusive playback loop range (0-based)
+          --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
           --stats-region <X,Y,W,H> Statistics region, in image pixels
           --region-tone <1|0>      Tone computed over the statistics region

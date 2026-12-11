@@ -1759,7 +1759,9 @@ count those only (`land_in`), and Next / Prev (`step_frames`) land through it to
 The frame bar reads, left to right: transport (Play's hover names the wheel scrub), loop
 window (its `[` / `]` are buttons putting that end on the playhead — `loop_here`, also
 `Action::LoopStartHere` / `LoopEndHere`, default `I` / `P`; the other end is kept unless
-the playhead is past it, then it goes to the sequence's end), then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
+the playhead is past it, then it goes to the sequence's end; `[` with no end set leaves it
+open — `loop_range`'s `hi == usize::MAX`, `loop_to_end` — so it follows the last frame as
+it is discovered, `--loop LO,`), then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
 offset (the media's name is in its header, not here). On the right, **`(N Hz)`** — the rate new frames
 actually reach the screen (`Playback.shown`, a `ShownRate` fed by each lock-step commit
 over the last second; a re-render of the same frame doesn't count), against the `fps`

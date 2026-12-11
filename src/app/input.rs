@@ -34,7 +34,7 @@ impl CimApp {
         self.playback.prefetch = None; // a step abandons any in-flight playback step
         let tl = self.transport_len();
         let (lo, hi) = self.loop_bounds(tl);
-        let full = self.playback.loop_range.is_none();
+        let full = self.loop_to_end();
         let known_end = !full || self.transport_at_end();
         let f = self.step_origin();
         if let Some(pass) = self.timeline_pass() {
@@ -276,7 +276,7 @@ impl CimApp {
         // behind on an older frame while the discovered one races ahead.
         let (tl, at_end) = self.playback_limit();
         let (lo, hi) = self.loop_bounds(tl);
-        let full = self.playback.loop_range.is_none();
+        let full = self.loop_to_end();
         if hi <= lo && at_end {
             return;
         }

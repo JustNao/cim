@@ -143,7 +143,9 @@ pub struct ViewState {
     /// The Control media: the shared clip-bounds source, and — when it's a
     /// sequence — the timeline / playback driver (`--control`).
     pub control: Option<usize>,
-    /// Inclusive playback loop range `LO,HI` (`--loop`), 0-based.
+    /// Inclusive playback loop range `LO,HI` (`--loop`), 0-based. `LO,` (no
+    /// end) runs to the sequence's last frame, following it as it grows:
+    /// `HI == usize::MAX`.
     pub loop_range: Option<(usize, usize)>,
     /// Panes renamed by the user (`--name N=TEXT`, repeatable): pane index and
     /// name. Keyed by index rather than a positional list, since a name may hold
@@ -384,7 +386,7 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             *i += 1;
         }
         "--loop" => {
-            view.loop_range = next(*i).and_then(parse_uint_pair);
+            view.loop_range = next(*i).and_then(parse_loop);
             *i += 1;
         }
         "--name" => {
@@ -666,6 +668,15 @@ fn parse_ab(s: &str) -> Option<(usize, usize, f32)> {
 }
 
 /// Parse `LO,HI` into a `usize` pair (used by `--loop`).
+/// Parse `--loop`'s `LO,HI`, or `LO,` for a window open to the sequence's
+/// end (`HI = usize::MAX`).
+fn parse_loop(s: &str) -> Option<(usize, usize)> {
+    match s.split_once(',')? {
+        (a, b) if b.trim().is_empty() => Some((a.trim().parse().ok()?, usize::MAX)),
+        _ => parse_uint_pair(s),
+    }
+}
+
 fn parse_uint_pair(s: &str) -> Option<(usize, usize)> {
     let (a, b) = s.split_once(',')?;
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
@@ -1706,6 +1717,8 @@ mod tests {
             Some([ClipSpec::On(p), ClipSpec::Off]) if (p - 0.02).abs() < 1e-6
         ));
         assert_eq!(view.loop_range, Some((3, 9)));
+        let (_, view) = run("a.tif --loop 3,");
+        assert_eq!(view.loop_range, Some((3, usize::MAX)));
 
         let (_, view) = run(
             "a.tif b.tif c.tif d.tif e.tif --tone colormap,colormap:viridis,lutalpha,boost,raw",

@@ -2538,20 +2538,41 @@ impl CimApp {
         }
     }
 
+    /// The loop window ends on the sequence's last frame — none set, or one
+    /// whose end is left open (`usize::MAX`) — so its `hi` is only the
+    /// frontier until the real end is known, and follows it as it grows.
+    pub(super) fn loop_to_end(&self) -> bool {
+        self.playback
+            .loop_range
+            .is_none_or(|(_, hi)| hi == usize::MAX)
+    }
+
+    /// Start the loop window at `f`, its end left as it was: an open end
+    /// stays open (following the sequence's last frame), and one before `f`
+    /// opens. A window from 0 to the end is no window at all.
+    pub(super) fn set_loop_start(&mut self, f: usize) {
+        let hi = match self.playback.loop_range {
+            Some((_, hi)) if hi >= f => hi,
+            _ => usize::MAX,
+        };
+        self.playback.loop_range = (f > 0 || hi != usize::MAX).then_some((f, hi));
+    }
+
     /// Put one end of the loop window on the transport's playhead (the frame
     /// bar's `[` / `]` buttons and their shortcuts). The other end stays,
     /// unless the playhead is past it — then it goes to that end of the
-    /// sequence. The same range a drag of the bracket to the playhead sets.
+    /// sequence (an open end for `[`, which follows the last frame as it is
+    /// discovered). The same range a drag of the bracket to the playhead sets.
     pub(super) fn loop_here(&mut self, start: bool) {
         let len = self.transport_len();
         let last = len.saturating_sub(1);
         let f = self.transport_frame().min(last);
-        let (lo, hi) = self.loop_bounds(len);
-        self.playback.loop_range = Some(if start {
-            (f, if f > hi { last } else { hi })
-        } else {
-            (if f < lo { 0 } else { lo }, f)
-        });
+        if start {
+            self.set_loop_start(f);
+            return;
+        }
+        let (lo, _) = self.loop_bounds(len);
+        self.playback.loop_range = Some((if f < lo { 0 } else { lo }, f));
     }
 
     /// Keep `control` in range. The Control pane may be **any** media (it is the

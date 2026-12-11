@@ -1499,11 +1499,19 @@ mod tests {
             app.apply_action(a, &ctx);
             app.playback.loop_range
         };
-        assert_eq!(here(&mut app, 8, Action::LoopStartHere), Some((8, 19)));
+        // No end set: `[` leaves it open, following the last frame.
+        assert_eq!(
+            here(&mut app, 8, Action::LoopStartHere),
+            Some((8, usize::MAX))
+        );
+        assert_eq!(app.loop_bounds(30), (8, 29));
         assert_eq!(here(&mut app, 12, Action::LoopEndHere), Some((8, 12)));
         assert_eq!(here(&mut app, 10, Action::LoopStartHere), Some((10, 12)));
         // Past the other end: that end goes to the sequence's.
-        assert_eq!(here(&mut app, 15, Action::LoopStartHere), Some((15, 19)));
+        assert_eq!(
+            here(&mut app, 15, Action::LoopStartHere),
+            Some((15, usize::MAX))
+        );
         assert_eq!(here(&mut app, 3, Action::LoopEndHere), Some((0, 3)));
     }
 

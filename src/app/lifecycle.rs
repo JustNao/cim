@@ -673,11 +673,11 @@ impl CimApp {
             false => 0,
         };
         if let Some((lo, hi)) = self.playback.loop_range.filter(|&(_, hi)| hi >= shift) {
-            parts.push(format!(
-                "--loop {},{}",
-                lo.saturating_sub(shift),
-                hi - shift
-            ));
+            let lo = lo.saturating_sub(shift);
+            parts.push(match hi {
+                usize::MAX => format!("--loop {lo},"), // open: to the end
+                hi => format!("--loop {lo},{}", hi - shift),
+            });
         }
         // The stats region, and whether the tone follows it.
         if let Some(r) = self.stats_region {
