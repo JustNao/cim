@@ -231,8 +231,9 @@ src/
                         camera input.
     preview.rs   Timeline hover preview: which pane/frame, the substituted tone,
                  the cold-frame dwell policy, and the box above the scrubber (§8.1).
-    panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows, live:
-                 see "Live drag-to-reorder", §9), settings, view-command, frame bar.
+    panels/      The toolbar and Debug window (mod.rs), frame_bar.rs (transport,
+                 loop, readout, scrubber), view_cmd.rs, manager.rs (drag the ⠿
+                 handle to reorder rows, live: §9), settings.rs (+ shortcuts).
     profile.rs   The Line-profile plot window.
     stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
@@ -252,8 +253,9 @@ src/
     export_ui.rs Export panel UI + building ExportPlan from live app state;
                  the Command / Import settings round trip (export_command,
                  apply_export_args).
-    headless.rs  Windowless export (`cim … --export OUT`): the app on a bare
-                 egui::Context, driven through the same `CimApp::frame`.
+    headless/    Windowless export (`cim … --export OUT`): the app on a bare
+                 egui::Context, driven through the same `CimApp::frame` (mod.rs);
+                 tests.rs is the headless suite.
     help.rs      The Help window: loads the **external** `help.md` and renders a
                  small Markdown subset (§12).
 ```
