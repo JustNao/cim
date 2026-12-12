@@ -31,15 +31,15 @@ rail.zone_hover: "Glisser (clic gauche) pour tracer la zone. Avec tout outil : g
 rail.line: "Profil de ligne"
 rail.line_hover: "Glisser (clic gauche) pour tracer la ligne. Avec tout outil : Maj + glisser (clic droit)"
 rail.pipette: Pipette
-rail.pipette_hover: "Lire un pixel, ou un carré autour, dans chaque média. Cliquer une image pour l'épingler comme zone, glisser pour le déplacer ; Alt + molette pour sa taille"
+rail.pipette_hover: "Lire un pixel, ou un carré autour, dans chaque média. Cliquer une image pour l'épingler comme zone ; Alt + molette pour sa taille"
 rail.pin: "Garder ouvert"
 rail.pin_hover: "Ne plus masquer les outils"
 rail.transformations: Transformations
 rail.transformations_hover: Transformations du panneau sélectionné
 rail.compute: Calcul
 rail.compute_hover: Ajouter un panneau de calcul
-rail.measure: Mesure
-rail.measure_hover: Tracer une statistique de la zone (ou de l'image entière) au fil du temps
+rail.measure: Sonde
+rail.measure_hover: "Le panneau Sonde : un pixel, la zone ou la ligne, sur cette image ou au fil du temps"
 rail.lens: Loupe
 rail.lens_hover: "Agrandir chaque image sous le curseur (la molette règle le facteur)"
 rail.dai: DAI
@@ -376,10 +376,9 @@ stats.lut_global_hover: LUT calculée sur toute l'image
 stats.lut_local: Locale
 stats.lut_local_hover: LUT calculée sur la région sélectionnée uniquement
 stats.lut_scope_off: "La LUT actuelle utilise toute la plage : une région ne la modifie pas"
-zone.title: Statistiques de la zone
 zone.extent: "%{w} × %{h} px en (%{x}, %{y}) · %{count} px · image %{frame}"
 zone.chip: "μ %{mean} ± %{std}"
-zone.open_hover: Ouvrir les statistiques de la zone et sélectionner ce média
+zone.open_hover: Ouvrir le panneau Sonde sur la zone et sélectionner ce média
 zone.media: Média
 zone.mu: μ
 zone.sigma: σ
@@ -392,10 +391,8 @@ preview.linear: linéaire (opérateurs désactivés)
 plot.whole: Axe entier
 plot.whole_hover: Afficher à nouveau tout l'axe x
 plot.zoom_hint: "Molette sur le graphe : zoomer · glisser droit : zoomer sur une partie · glisser : déplacer"
-profile.title: Profil de ligne
 profile.clear_line: Effacer la ligne
 profile.tip: "%{value} · %{pos} px"
-measure.title: Mesure
 measure.tip: "%{value} · image %{frame}"
 measure.zone: "Zone %{w} × %{h} px en (%{x}, %{y})"
 measure.whole: Image entière
@@ -406,8 +403,20 @@ measure.std: Écart-type
 measure.min: Min
 measure.max: Max
 measure.pixel: "Pixel (%{x}, %{y})"
+measure.line: "Ligne, %{len} px de long"
+probe.title: Sonde
+probe.pixel: Pixel
+probe.zone: Zone
+probe.line: Ligne
+probe.frame: Image
+probe.time: Dans le temps
+probe.no_zone: "Pas de zone : clic droit glissé sur une image, ou glisser avec l'outil Zone"
+probe.no_line: "Pas de ligne : Maj + clic droit glissé sur une image, ou glisser avec l'outil Ligne"
+probe.draw_zone: Tracer une zone pour voir son histogramme
+probe.draw_line: Tracer une ligne pour voir son profil
+probe.line_extent: "(%{x0}, %{y0}) à (%{x1}, %{y1}) · %{len} px"
+pipette.delta: Δ
 # ---- Pipette : la fenêtre Pixel --------------------------------------------
-pipette.title: Pixel
 pipette.follow: Suivre
 pipette.cursor: Curseur
 pipette.pinned: Épinglé
@@ -418,9 +427,6 @@ pipette.value: valeur
 pipette.not_square: "La zone n'est pas carrée : une taille la rend carrée, autour de son centre"
 pipette.empty_cursor: Pointer une image pour lire ses pixels
 pipette.empty_pinned: Cliquer une image pour épingler un pixel
-pipette.plot: Tracer dans le temps
-pipette.plot_hover: "Ouvrir la Mesure sur la sonde (en l'épinglant, si elle suit le curseur)"
-pipette.zone_stats: Statistiques de zone
 pipette.copy_hint: "Ctrl+C copie le centre et la valeur de chaque média, en lignes séparées par des tabulations"
 
 # ---- panneaux de calcul ----------------------------------------------------

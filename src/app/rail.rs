@@ -372,8 +372,8 @@ impl CimApp {
             self.deferred.push(Deferred::CreateCompute);
         }
         let (name, hint) = (t!("rail.measure"), t!("rail.measure_hover"));
-        if rail_button(ui, RailIcon::Measure, self.measure.show, &name, &hint) {
-            self.measure.show = !self.measure.show;
+        if rail_button(ui, RailIcon::Measure, self.probe.show, &name, &hint) {
+            self.probe.show = !self.probe.show;
         }
         let hint = self.hover_for(Action::ToggleLens, &t!("rail.lens_hover"));
         if rail_button(

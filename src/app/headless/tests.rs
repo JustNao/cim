@@ -2,6 +2,7 @@
 //! (playback, statistics, docking, the rail, export fit and parity).
 
 use super::*;
+use crate::app::probe::{ProbeKind, ProbeTab};
 use crate::testutil;
 
 /// Wait for the statistics asked of the stats worker to land, and install
@@ -1896,7 +1897,8 @@ fn measure_follows_a_moving_zone() {
         let from = Instant::now();
         loop {
             app.measure.drain(&mut app.work.measure);
-            let (v, fresh) = app.measure_series(0, Some(zone), len);
+            let (v, fresh) =
+                app.measure_series(0, crate::app::measure::Source::Zone(Some(zone)), len);
             if fresh == len {
                 return v;
             }
@@ -1908,7 +1910,7 @@ fn measure_follows_a_moving_zone() {
     let b = a.translate(Vec2::new(17.0, 9.0));
     let va = settle(&mut app, a);
     // The zone moved (as on every frame of a drag): the old values stay.
-    let (moving, fresh) = app.measure_series(0, Some(b), len);
+    let (moving, fresh) = app.measure_series(0, crate::app::measure::Source::Zone(Some(b)), len);
     assert_eq!(fresh, 0);
     assert_eq!(moving, va, "a move keeps the last values up");
     let vb = settle(&mut app, b);
@@ -2009,7 +2011,7 @@ fn zone_histograms_wait_for_the_panel() {
         assert!(p.zone_hist.is_none(), "a closed panel bins nothing");
     }
 
-    app.zone_panel = true;
+    app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
     screen.pass(&mut app, |_, _| {});
     wait_stats(&mut app);
     let keys: Vec<_> = app
@@ -2029,12 +2031,11 @@ fn zone_histograms_wait_for_the_panel() {
     assert_eq!(app.current, 0);
 
     app.set_stats_region(None);
-    assert!(!app.zone_panel);
     assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
 }
 
-/// A right-drag on the plot of the Measure, Line profile and Zone
-/// statistics windows zooms that plot, and leaves the image under the
+/// A right-drag on the Probe panel's plot — over time, a zone's histogram,
+/// a line's profile — zooms that plot, and leaves the image under the
 /// window alone: no new zone, no new line.
 #[test]
 fn a_right_drag_zooms_each_comparison_plot() {
@@ -2065,7 +2066,7 @@ fn a_right_drag_zooms_each_comparison_plot() {
             r = ctx.memory(|m| m.area_rect(egui::Id::unique(window)))
         });
         let r = r.expect("the window is shown");
-        let at = |t: f32| Pos2::new(r.left() + t * r.width(), r.top() + 110.0);
+        let at = |t: f32| Pos2::new(r.left() + t * r.width(), r.top() + 200.0);
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Secondary,
@@ -2083,15 +2084,14 @@ fn a_right_drag_zooms_each_comparison_plot() {
         }
     };
 
-    app.measure.show = true;
-    right_drag(&mut app, "measure");
-    assert!(app.measure.zoomed(), "Measure");
-    app.measure.show = false;
+    app.open_probe(ProbeKind::Zone, ProbeTab::Time);
+    right_drag(&mut app, "probe");
+    assert!(app.measure.zoomed(), "Over time");
 
-    app.zone_panel = true;
-    right_drag(&mut app, "zone_stats");
-    assert!(app.zone_zoom.zoomed(), "Zone statistics");
-    app.zone_panel = false;
+    app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
+    right_drag(&mut app, "probe");
+    assert!(app.zone_zoom.zoomed(), "a zone's histogram");
+    app.probe.show = false;
     screen.pass(&mut app, |_, _| {});
     assert!(!app.zone_zoom.zoomed(), "closing it forgets the zoom");
 
@@ -2100,8 +2100,9 @@ fn a_right_drag_zooms_each_comparison_plot() {
         b: Pos2::new(60.0, 40.0),
     };
     app.line_profile = Some(line);
-    right_drag(&mut app, "line_profile");
-    assert!(app.line_zoom.zoomed(), "Line profile");
+    app.open_probe(ProbeKind::Line, ProbeTab::Frame);
+    right_drag(&mut app, "probe");
+    assert!(app.line_zoom.zoomed(), "a line's profile");
 
     assert_eq!(app.stats_region, Some(zone));
     let kept = app.line_profile.expect("the line stays");
@@ -2181,7 +2182,7 @@ fn the_picked_tool_takes_the_left_drag() {
     assert_eq!(app.stats_region, Some(zone));
     assert_eq!(on_image(&app, a), ia, "the view didn't move");
 
-    // Clear of the Line profile window that opened.
+    // Clear of the Probe panel that opened.
     let clear = Pos2::new(150.0, 800.0);
     for events in [
         vec![egui::Event::PointerMoved(clear)],
@@ -2199,7 +2200,7 @@ fn the_picked_tool_takes_the_left_drag() {
     );
 
     // A click inside the zone keeps both; Escape then removes them. Low on
-    // the image, clear of the Line profile window.
+    // the image, clear of the Probe panel.
     let (za, zb) = (Pos2::new(700.0, 600.0), Pos2::new(900.0, 780.0));
     app.tool = Tool::Zone;
     drag(&mut app, za, zb);
@@ -2849,4 +2850,52 @@ fn a_probe_holds_its_pixel_on_a_turned_pane() {
             );
         }
     }
+}
+
+/// The Probe panel shows one probe, and its kind follows the tool: the
+/// Pipette opens it on a pixel, the Zone and Line tools switch it, Pan
+/// leaves it.
+#[test]
+fn the_probe_kind_follows_the_tool() {
+    use super::rail::Tool;
+    let dir = testutil::fixture_dir("headless_probe_kind");
+    let pngs = testutil::write_png_run(&dir, 3, 64, 48);
+    let inputs = vec![cli::Input::Sequence {
+        token: dir.display().to_string(),
+        files: pngs,
+    }];
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    assert!(!app.probe.show);
+
+    app.tool = Tool::Pipette;
+    screen.pass(&mut app, |_, _| {});
+    assert!(app.probe.show, "the Pipette's readout is the panel");
+    assert_eq!(app.probe.kind, ProbeKind::Pixel);
+
+    app.tool = Tool::Line;
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probe.kind, ProbeKind::Line);
+    app.tool = Tool::Zone;
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probe.kind, ProbeKind::Zone);
+    app.tool = Tool::Pan;
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probe.kind, ProbeKind::Zone, "Pan draws nothing: kept");
+
+    let mut at = None;
+    screen.pass(&mut app, |_, ctx| {
+        at = ctx.memory(|m| m.area_rect(egui::Id::unique("probe")))
+    });
+    assert!(at.is_some(), "the panel is shown");
+    app.open_probe(ProbeKind::Pixel, ProbeTab::Time);
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probe.tab, ProbeTab::Time);
 }

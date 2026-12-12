@@ -178,19 +178,6 @@ impl PlotZoom {
             *self = Self::default();
         }
     }
-
-    /// The row over a plot: `note` at the left, cut to the room left by the
-    /// **Whole axis** button at the right.
-    pub fn top_row(&mut self, ui: &mut egui::Ui, note: egui::RichText) {
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.whole_button(ui);
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(note).truncate());
-                });
-            });
-        });
-    }
 }
 
 /// The **Whole axis** button, greyed unless `zoomed`; whether it was clicked.

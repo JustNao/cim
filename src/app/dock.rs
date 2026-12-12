@@ -21,7 +21,6 @@ pub(super) enum PanelKind {
     Transform,
     OpParams,
     LutEditor,
-    Profile,
     Export,
     ExportPreview,
     Settings,
@@ -29,10 +28,8 @@ pub(super) enum PanelKind {
     ViewCmd,
     Help,
     Dai,
-    Zone,
-    Measure,
-    /// The Pipette's Pixel window.
-    Pixel,
+    /// The Probe panel: pixel, zone or line, Frame or Over time.
+    Probe,
     Debug,
 }
 
@@ -115,7 +112,6 @@ impl PanelKind {
             PanelKind::Transform => "transform",
             PanelKind::OpParams => "op_params",
             PanelKind::LutEditor => "lut_editor",
-            PanelKind::Profile => "profile",
             PanelKind::Export => "export",
             PanelKind::ExportPreview => "export_preview",
             PanelKind::Settings => "settings",
@@ -123,9 +119,7 @@ impl PanelKind {
             PanelKind::ViewCmd => "view_cmd",
             PanelKind::Help => "help",
             PanelKind::Dai => "dai",
-            PanelKind::Zone => "zone",
-            PanelKind::Measure => "measure",
-            PanelKind::Pixel => "pixel",
+            PanelKind::Probe => "probe",
             PanelKind::Debug => "debug",
         }
     }
@@ -144,7 +138,6 @@ impl CimApp {
             PanelKind::LutEditor => {
                 self.show_transform && tone_pane().is_some() && self.config.lut_editor
             }
-            PanelKind::Profile => self.line_window && self.line_profile.is_some(),
             PanelKind::Export | PanelKind::ExportPreview => {
                 self.export.show && !self.export.selecting
             }
@@ -152,9 +145,7 @@ impl CimApp {
             PanelKind::ViewCmd => self.show_viewcmd,
             PanelKind::Help => self.show_help,
             PanelKind::Dai => self.dai_panel.show,
-            PanelKind::Zone => self.zone_panel,
-            PanelKind::Measure => self.measure.show,
-            PanelKind::Pixel => self.tool == Tool::Pipette,
+            PanelKind::Probe => self.probe.show,
             PanelKind::Debug => self.show_debug,
         }
     }

@@ -17,7 +17,7 @@
 //! table of each media's value; Ctrl+C copies that table as tab-separated
 //! rows.
 
-use super::canvas::{media_table, MediaColumns, MediaRow};
+use super::canvas::{media_table, media_table_hovered, MediaColumns, MediaRow};
 use super::*;
 use crate::histo::fmt_value;
 
@@ -29,9 +29,6 @@ type Reading = (usize, Option<ZoneStats>);
 pub(super) const SLIDER_MAX: u32 = 64;
 /// Wheel travel, in points, per size step (egui's line: one wheel notch).
 const WHEEL_STEP: f32 = 40.0;
-/// The window's first width, and the least it can be narrowed to.
-const PIXEL_W: f32 = 340.0;
-const PIXEL_MIN_W: f32 = 300.0;
 
 /// What the probe reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,7 +106,7 @@ impl CimApp {
     }
 
     /// The pane the window's centre and size refer to: the selected one.
-    fn probe_pane(&self) -> Option<usize> {
+    pub(super) fn probe_pane(&self) -> Option<usize> {
         (!self.panes.is_empty()).then(|| self.current.min(self.panes.len() - 1))
     }
 
@@ -353,7 +350,7 @@ impl CimApp {
     }
 
     /// The probe reads one pixel.
-    fn probe_is_single(&self) -> bool {
+    pub(super) fn probe_is_single(&self) -> bool {
         match self.pipette.follow {
             Follow::Cursor => self.pipette.size == 1,
             Follow::Pinned => self.pinned().is_some_and(|(_, n)| n == Some(1)),
@@ -371,11 +368,10 @@ impl CimApp {
         }
     }
 
-    /// The **Pixel** window: shown while the Pipette is the tool; its cross
-    /// puts the Pan tool back.
-    pub(super) fn draw_pipette(&mut self, ctx: &egui::Context) {
-        let (centre, values) = self.probe_values();
-        let single = self.probe_is_single();
+    /// The Probe panel's rows for a pixel: Follow, the centre (typed values
+    /// pin there) and the size.
+    pub(super) fn pipette_controls(&mut self, ui: &mut egui::Ui) {
+        let centre = self.probe_centre_now();
         let pinned_shape = self.pinned().map(|(_, n)| n);
         let zone_open = self.stats_region.is_some();
         let max_side = self
@@ -385,152 +381,66 @@ impl CimApp {
                 w.max(h).max(1) as i64
             })
             .unwrap_or(SLIDER_MAX as i64);
-
-        let integer = values.iter().filter_map(|(_, z)| *z).all(|z| z.integer);
-        let dash = || "—".to_string();
-        let one_rows: Vec<MediaRow<1>> = values
-            .iter()
-            .map(|&(i, z)| MediaRow {
-                idx: i,
-                name: self.pane_name(i),
-                color: media_color(i),
-                cells: [z.map_or_else(dash, |z| fmt_value(z.mean as f32, z.integer))],
-                selected: i == self.current,
-            })
-            .collect();
-        let zone_rows: Vec<MediaRow> = values
-            .iter()
-            .map(|&(i, z)| MediaRow {
-                idx: i,
-                name: self.pane_name(i),
-                color: media_color(i),
-                cells: match z {
-                    Some(z) => [
-                        fmt_value(z.mean as f32, false),
-                        fmt_value(z.std as f32, false),
-                        fmt_value(z.min, integer),
-                        fmt_value(z.max, integer),
-                    ],
-                    None => std::array::from_fn(|_| dash()),
-                },
-                selected: i == self.current,
-            })
-            .collect();
-
         let mut follow = self.pipette.follow;
         let mut size = self.pipette.size as i64;
         let mut typed: Option<[i64; 2]> = None;
-        let mut open = true;
-        let mut pick = None;
-        let mut plot = false;
-        let mut zone_stats = false;
-        let mut dock = self.dock(ctx, PanelKind::Pixel, t!("pipette.title"));
-        egui::Window::new(t!("pipette.title"))
-            .fade_in(false)
-            .fade_out(false)
-            .id(Id::unique("pipette"))
-            .default_pos(window_pos(ctx, PIXEL_W))
-            .scroll(false)
-            .resizable(true)
-            .default_width(PIXEL_W)
-            .min_width(PIXEL_MIN_W)
-            .show_panel(ctx, &mut open, &mut dock, |ui| {
-                let w = ui.available_width();
-                ui.spacing_mut().item_spacing.y = 8.0;
-                egui::Grid::new("pipette_grid")
-                    .num_columns(2)
-                    .spacing(Vec2::new(10.0, 6.0))
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new(t!("pipette.follow")).color(MUTED));
-                        ui.horizontal(|ui| {
-                            let opts = [
-                                (Follow::Cursor, t!("pipette.cursor").into_owned()),
-                                (Follow::Pinned, t!("pipette.pinned").into_owned()),
-                            ];
-                            segmented(ui, &mut follow, &opts);
-                        });
-                        ui.end_row();
-
-                        ui.label(egui::RichText::new(t!("pipette.centre")).color(MUTED));
-                        ui.horizontal(|ui| {
-                            let [mut x, mut y] = centre.unwrap_or([0, 0]);
-                            ui.add_enabled_ui(centre.is_some(), |ui| {
-                                ui.label("x");
-                                let rx = ui.add(egui::DragValue::new(&mut x).speed(0.25));
-                                ui.label("y");
-                                let ry = ui.add(egui::DragValue::new(&mut y).speed(0.25));
-                                if rx.changed() || ry.changed() {
-                                    typed = Some([x, y]);
-                                }
-                            });
-                        });
-                        ui.end_row();
-
-                        ui.label(egui::RichText::new(t!("pipette.size")).color(MUTED));
-                        ui.horizontal(|ui| {
-                            let mut slide = size.min(SLIDER_MAX as i64);
-                            let r = ui.add(
-                                egui::Slider::new(&mut slide, 1..=SLIDER_MAX as i64)
-                                    .show_value(false),
-                            );
-                            if r.changed() {
-                                size = slide;
-                            }
-                            ui.add(
-                                egui::DragValue::new(&mut size)
-                                    .range(1..=max_side)
-                                    .speed(0.2)
-                                    .suffix(" px"),
-                            )
-                            .on_hover_text(t!("pipette.size_hover"));
-                        });
-                        ui.end_row();
-                    });
-                if follow == Follow::Pinned && zone_open && pinned_shape == Some(None) {
-                    ui.label(
-                        egui::RichText::new(t!("pipette.not_square"))
-                            .size(11.0)
-                            .color(MUTED),
-                    );
-                }
-                if centre.is_none() {
-                    let hint = match follow {
-                        Follow::Cursor => t!("pipette.empty_cursor"),
-                        Follow::Pinned => t!("pipette.empty_pinned"),
-                    };
-                    ui.label(egui::RichText::new(hint).color(MUTED));
-                } else if single {
-                    let cols = MediaColumns {
-                        heads: [t!("pipette.value").into_owned()],
-                        widths: [64.0],
-                        muted_from: 1,
-                    };
-                    pick = media_table(ui, w, &cols, &one_rows);
-                } else {
-                    pick = media_table(ui, w, &MediaColumns::series_stats(), &zone_rows);
-                }
+        egui::Grid::new("pipette_grid")
+            .num_columns(2)
+            .spacing(Vec2::new(10.0, 6.0))
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new(t!("pipette.follow")).color(MUTED));
                 ui.horizontal(|ui| {
-                    plot = ui
-                        .add_enabled(centre.is_some(), egui::Button::new(t!("pipette.plot")))
-                        .on_hover_text(t!("pipette.plot_hover"))
-                        .clicked();
-                    if zone_open && follow == Follow::Pinned && !single {
-                        zone_stats = ui.button(t!("pipette.zone_stats")).clicked();
-                    }
+                    let opts = [
+                        (Follow::Cursor, t!("pipette.cursor").into_owned()),
+                        (Follow::Pinned, t!("pipette.pinned").into_owned()),
+                    ];
+                    segmented(ui, &mut follow, &opts);
                 });
-                ui.label(
-                    egui::RichText::new(t!("pipette.copy_hint"))
-                        .size(11.0)
-                        .color(MUTED),
-                );
-            });
-        self.apply_dock(dock);
+                ui.end_row();
 
-        if let Some(i) = pick {
-            self.focus_media(i);
+                ui.label(egui::RichText::new(t!("pipette.centre")).color(MUTED));
+                ui.horizontal(|ui| {
+                    let [mut x, mut y] = centre.unwrap_or([0, 0]);
+                    ui.add_enabled_ui(centre.is_some(), |ui| {
+                        ui.label("x");
+                        let rx = ui.add(egui::DragValue::new(&mut x).speed(0.25));
+                        ui.label("y");
+                        let ry = ui.add(egui::DragValue::new(&mut y).speed(0.25));
+                        if rx.changed() || ry.changed() {
+                            typed = Some([x, y]);
+                        }
+                    });
+                });
+                ui.end_row();
+
+                ui.label(egui::RichText::new(t!("pipette.size")).color(MUTED));
+                ui.horizontal(|ui| {
+                    let mut slide = size.min(SLIDER_MAX as i64);
+                    let r = ui.add(
+                        egui::Slider::new(&mut slide, 1..=SLIDER_MAX as i64).show_value(false),
+                    );
+                    if r.changed() {
+                        size = slide;
+                    }
+                    ui.add(
+                        egui::DragValue::new(&mut size)
+                            .range(1..=max_side)
+                            .speed(0.2)
+                            .suffix(" px"),
+                    )
+                    .on_hover_text(t!("pipette.size_hover"));
+                });
+                ui.end_row();
+            });
+        if follow == Follow::Pinned && zone_open && pinned_shape == Some(None) {
+            ui.label(
+                egui::RichText::new(t!("pipette.not_square"))
+                    .size(11.0)
+                    .color(MUTED),
+            );
         }
         if follow != self.pipette.follow {
-            // Pinning from the window pins what the cursor probe last read.
+            // Pinning from the panel pins what the cursor probe last read.
             match (follow, self.pipette.last, self.probe_pane()) {
                 (Follow::Pinned, Some(px), Some(idx)) if self.stats_region.is_none() => {
                     self.pin_pixel(idx, px)
@@ -542,20 +452,172 @@ impl CimApp {
         if let (Some(px), Some(idx)) = (typed, self.probe_pane()) {
             self.pin_pixel(idx, px);
         }
-        if plot {
-            if self.pipette.follow == Follow::Cursor {
-                if let (Some(px), Some(idx)) = (centre, self.probe_pane()) {
-                    self.pin_pixel(idx, px);
-                }
-            }
-            self.measure.show = true;
+    }
+
+    /// The probe's centre as the panel shows it: the pin's, or the pixel the
+    /// cursor probe last read.
+    fn probe_centre_now(&self) -> Option<[i64; 2]> {
+        match self.pipette.follow {
+            Follow::Cursor => self.pipette.last,
+            Follow::Pinned => self.pinned().map(|(c, _)| c),
         }
-        if zone_stats {
-            self.zone_panel = true;
+    }
+
+    /// The Probe panel's **Frame** tab on a pixel (or an unpinned square):
+    /// each media's value on one value axis, and the table of values, Δ to the
+    /// selected media (a square: μ / σ / min / max).
+    pub(super) fn pixel_frame_body(&mut self, ui: &mut egui::Ui) {
+        let (centre, values) = self.probe_values();
+        if centre.is_none() {
+            let hint = match self.pipette.follow {
+                Follow::Cursor => t!("pipette.empty_cursor"),
+                Follow::Pinned => t!("pipette.empty_pinned"),
+            };
+            ui.label(egui::RichText::new(hint).color(MUTED));
+            return;
         }
-        if !open {
-            self.tool = Tool::Pan;
+        let single = self.probe_is_single();
+        let integer = values.iter().filter_map(|(_, z)| *z).all(|z| z.integer);
+        let dash = || "—".to_string();
+        let reference = values
+            .iter()
+            .find(|(i, _)| *i == self.current)
+            .or(values.first())
+            .and_then(|(i, z)| z.map(|z| (*i, z.mean)));
+        let w = ui.available_width();
+        ui.spacing_mut().item_spacing.y = 10.0;
+        let hovered = media_table_hovered(ui);
+        let dots: Vec<(usize, f32)> = values
+            .iter()
+            .filter_map(|&(i, z)| z.map(|z| (i, z.mean as f32)))
+            .collect();
+        draw_value_axis(ui, w, &dots, hovered, integer && single);
+        let pick = if single {
+            let rows: Vec<MediaRow<2>> = values
+                .iter()
+                .map(|&(i, z)| MediaRow {
+                    idx: i,
+                    name: self.pane_name(i),
+                    color: media_color(i),
+                    cells: [
+                        z.map_or_else(dash, |z| fmt_value(z.mean as f32, z.integer)),
+                        match (z, reference) {
+                            (Some(z), Some((r, m))) if r != i => {
+                                crate::histo::fmt_delta(z.mean - m, z.integer)
+                            }
+                            _ => dash(),
+                        },
+                    ],
+                    selected: i == self.current,
+                })
+                .collect();
+            let cols = MediaColumns {
+                heads: [
+                    t!("pipette.value").into_owned(),
+                    t!("pipette.delta").into_owned(),
+                ],
+                widths: [64.0, 56.0],
+                muted_from: 1,
+            };
+            media_table(ui, w, &cols, &rows)
+        } else {
+            let rows: Vec<MediaRow> = values
+                .iter()
+                .map(|&(i, z)| MediaRow {
+                    idx: i,
+                    name: self.pane_name(i),
+                    color: media_color(i),
+                    cells: match z {
+                        Some(z) => [
+                            fmt_value(z.mean as f32, false),
+                            fmt_value(z.std as f32, false),
+                            fmt_value(z.min, integer),
+                            fmt_value(z.max, integer),
+                        ],
+                        None => std::array::from_fn(|_| dash()),
+                    },
+                    selected: i == self.current,
+                })
+                .collect();
+            media_table(ui, w, &MediaColumns::series_stats(), &rows)
+        };
+        ui.label(
+            egui::RichText::new(t!("pipette.copy_hint"))
+                .size(11.0)
+                .color(MUTED),
+        );
+        if let Some(i) = pick {
+            self.focus_media(i);
         }
+    }
+}
+
+/// Each media's value as a dot on one horizontal value axis, its number over
+/// it (staggered in three rows so close values stay readable); a hovered
+/// table row's dot drawn larger. `whole` prints the labels whole.
+fn draw_value_axis(
+    ui: &mut egui::Ui,
+    w: f32,
+    dots: &[(usize, f32)],
+    hovered: Option<usize>,
+    whole: bool,
+) {
+    const H: f32 = 86.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, H), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, PLOT_BG);
+    if dots.is_empty() {
+        return;
+    }
+    let (lo, hi) = dots
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &(_, v)| {
+            (a.min(v), b.max(v))
+        });
+    let pad = ((hi - lo) * 0.12).max(if whole { 2.0 } else { 1e-3 });
+    let (lo, hi) = (lo - pad, hi + pad);
+    let inner = rect.shrink2(Vec2::new(14.0, 0.0));
+    let x_of = |v: f32| inner.left() + (v - lo) / (hi - lo) * inner.width();
+    let base = rect.bottom() - 22.0;
+    p.line_segment(
+        [
+            Pos2::new(inner.left(), base),
+            Pos2::new(inner.right(), base),
+        ],
+        Stroke::new(1.0_f32, MUTED),
+    );
+    let font = egui::FontId::monospace(10.0);
+    for (k, &(i, v)) in dots.iter().enumerate() {
+        let x = x_of(v);
+        let col = media_color(i);
+        let on = hovered == Some(i);
+        let top = base - 14.0 - (k % 3) as f32 * 14.0;
+        p.line_segment(
+            [Pos2::new(x, top + 4.0), Pos2::new(x, base)],
+            Stroke::new(if on { 2.0 } else { 1.0 }, col),
+        );
+        p.circle_filled(Pos2::new(x, base), if on { 5.0 } else { 3.5 }, col);
+        p.text(
+            Pos2::new(x, top),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{}", i + 1),
+            font.clone(),
+            col,
+        );
+    }
+    for (v, align) in [(lo, egui::Align2::LEFT_TOP), (hi, egui::Align2::RIGHT_TOP)] {
+        let x = if align == egui::Align2::LEFT_TOP {
+            inner.left()
+        } else {
+            inner.right()
+        };
+        p.text(
+            Pos2::new(x, base + 5.0),
+            align,
+            fmt_value(v, whole),
+            font.clone(),
+            MUTED,
+        );
     }
 }
 

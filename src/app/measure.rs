@@ -1,9 +1,10 @@
-//! The **Measure** window: a metric of each media's statistics zone — or of
-//! its whole frame while there is none — plotted along the shared timeline on
-//! the comparison line plot (`canvas::draw_line_plot`), one line per media in
-//! its colour. A row of buttons under the plot picks the metric (mean, std,
-//! min, max), the comparison table underneath sums each line up, and a click
-//! on the plot seeks the timeline there.
+//! The Probe panel's **Over time** tab: a metric of each media's probe — the
+//! stats zone (or its whole frame while there is none), the Pipette's pixel or
+//! square, or the samples along the line — plotted along the shared timeline
+//! on the comparison line plot (`canvas::draw_line_plot`), one line per media
+//! in its colour. Buttons beside the tabs pick the metric (mean, std, min,
+//! max), the comparison table underneath sums each line up, and a click on
+//! the plot seeks the timeline there.
 //!
 //! Only frames **in memory** are measured, like Compute: a frame that is not
 //! resident breaks the line, and fills in once playback or a scrub brings it
@@ -16,6 +17,7 @@ use super::canvas::{
     draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
     XAxis, XUnit,
 };
+use super::probe::ProbeKind;
 use super::profile::line_cells;
 use super::*;
 use crate::media::{FrameData, Zone};
@@ -55,15 +57,32 @@ impl Metric {
 
 /// A zone of one pixel (the Pipette's pin): its mean, min and max are its
 /// value and its std is 0, so Measure plots the value and offers no metric.
-fn one_pixel(zone: Option<Rect>) -> bool {
+pub(super) fn one_pixel(zone: Option<Rect>) -> bool {
     zone.is_some_and(|r| r.width().round() == 1.0 && r.height().round() == 1.0)
 }
 
-/// One frame to measure: the frame itself and the zone as its pane shows it
-/// on that frame (`zone_at`; `None` = the whole frame).
+/// What one frame is measured over.
+pub(super) enum Over {
+    /// The zone as its pane shows it on that frame (`zone_at`; `None` = the
+    /// whole frame).
+    Zone(Option<Zone>),
+    /// The samples along a line, at this many points.
+    Line(LineProfile, usize),
+}
+
+/// What a pane's series is measured over: the source of the job, kept apart
+/// from it so the plot knows what it shows.
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    /// The view-frame zone (`None` = the whole frame).
+    Zone(Option<Rect>),
+    Line(LineProfile),
+}
+
+/// One frame to measure: the frame itself and what over.
 pub(super) struct MeasureJob {
     frame: Arc<FrameData>,
-    zone: Option<Zone>,
+    over: Over,
     /// The pane's zone key it was asked for, handed back with the result.
     key: ZoneKey,
 }
@@ -84,21 +103,61 @@ const MAX_QUEUED: usize = 256;
 pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
     let [w, h] = job.frame.size;
-    let zone = job.zone.unwrap_or_else(|| {
-        Zone::plain(Rect::from_min_size(
-            Pos2::ZERO,
-            Vec2::new(w as f32, h as f32),
-        ))
-    });
-    let stats = crate::cpu::install(|| job.frame.zone_stats(&zone));
+    let stats = match job.over {
+        Over::Zone(zone) => {
+            let zone = zone.unwrap_or_else(|| {
+                Zone::plain(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(w as f32, h as f32),
+                ))
+            });
+            crate::cpu::install(|| job.frame.zone_stats(&zone))
+        }
+        Over::Line(lp, npts) => {
+            let vals = super::profile::samples_on(&job.frame, lp, npts);
+            stats_of(&vals, !job.frame.is_float())
+        }
+    };
     (src, stats, job.key)
 }
 
-/// A pane's zone as a cache key, `None` for the whole frame: its exact bits
-/// under the pane's own orientation, and whether the DAI angle (which varies
-/// by frame, and so is each frame's own business) is added, and from which
-/// column (a hash of its name, 0 for the default).
-type ZoneKey = Option<([u32; 6], bool, u64)>;
+/// The statistics of a line's finite samples (`None` when it misses the
+/// frame).
+fn stats_of(vals: &[f32], integer: bool) -> Option<ZoneStats> {
+    let finite = vals.iter().filter(|v| v.is_finite());
+    let (mut n, mut sum, mut sumsq) = (0u64, 0.0f64, 0.0f64);
+    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &v in finite {
+        n += 1;
+        sum += v as f64;
+        sumsq += v as f64 * v as f64;
+        min = min.min(v);
+        max = max.max(v);
+    }
+    (n > 0).then(|| {
+        let mean = sum / n as f64;
+        ZoneStats {
+            mean,
+            std: (sumsq / n as f64 - mean * mean).max(0.0).sqrt(),
+            min,
+            max,
+            count: n,
+            integer,
+        }
+    })
+}
+
+/// What a pane's series measures, as a cache key: the whole frame; a zone's
+/// exact bits under the pane's own orientation, whether the DAI angle (which
+/// varies by frame, and so is each frame's own business) is added, and from
+/// which column (a hash of its name, 0 for the default); or a line's ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(super) enum ZoneKey {
+    #[default]
+    Whole,
+    Zone([u32; 6], bool, u64),
+    Line([u32; 4]),
+}
 
 /// What one frame measured, and which decoded frame it was measured on: a
 /// frame decoded again (a reload, a Compute pane's new result) is another
@@ -130,8 +189,6 @@ struct PaneSeries {
 }
 
 pub(super) struct Measure {
-    /// The window is open (the toolbar's **Measure** toggle). Not persisted.
-    pub show: bool,
     metric: Metric,
     /// The plot's x-axis zoom, in timeline frames.
     zoom: super::plot_zoom::PlotZoom,
@@ -141,11 +198,21 @@ pub(super) struct Measure {
 impl Measure {
     pub fn new() -> Self {
         Self {
-            show: false,
             metric: Metric::default(),
             zoom: Default::default(),
             series: HashMap::new(),
         }
+    }
+
+    /// The **Whole axis** button over the plot.
+    pub fn whole_button(&mut self, ui: &mut egui::Ui) {
+        self.zoom.whole_button(ui);
+    }
+
+    /// The metric's buttons.
+    pub fn metric_buttons(&mut self, ui: &mut egui::Ui) {
+        let opts: Vec<(Metric, String)> = Metric::ALL.iter().map(|&m| (m, m.label())).collect();
+        segmented(ui, &mut self.metric, &opts);
     }
 
     /// The plot shows a part of the timeline only.
@@ -195,11 +262,15 @@ impl CimApp {
     pub(super) fn measure_series(
         &mut self,
         idx: usize,
-        zone: Option<Rect>,
+        src: Source,
         len: usize,
     ) -> (Vec<f32>, usize) {
         let id = self.panes[idx].id;
-        let key = zone.map(|r| {
+        let zone = match src {
+            Source::Zone(z) => z,
+            Source::Line(_) => None,
+        };
+        let zone_key = zone.map(|r| {
             let own = Zone::composed(
                 r,
                 self.flip_of(idx),
@@ -213,8 +284,12 @@ impl CimApp {
                 c.hash(&mut h);
                 h.finish() | 1
             });
-            (own.key(), p.dai_rotate, column)
+            ZoneKey::Zone(own.key(), p.dai_rotate, column)
         });
+        let key = match src {
+            Source::Line(lp) => ZoneKey::Line([lp.a.x, lp.a.y, lp.b.x, lp.b.y].map(f32::to_bits)),
+            Source::Zone(_) => zone_key.unwrap_or(ZoneKey::Whole),
+        };
         let metric = if one_pixel(zone) {
             Metric::Mean
         } else {
@@ -299,11 +374,11 @@ impl CimApp {
             if series.asked.len() >= MAX_QUEUED {
                 break;
             }
-            let job = MeasureJob {
-                frame,
-                zone: zone.map(|r| self.zone_at(idx, r, f)),
-                key,
+            let over = match src {
+                Source::Zone(z) => Over::Zone(z.map(|r| self.zone_at(idx, r, f))),
+                Source::Line(lp) => Over::Line(lp, super::profile::line_points(lp)),
             };
+            let job = MeasureJob { frame, over, key };
             if f == shown {
                 self.work.measure.request_urgent((id, f), job);
             } else {
@@ -316,17 +391,77 @@ impl CimApp {
         (out, fresh)
     }
 
-    /// The **Measure** window.
-    pub(super) fn draw_measure(&mut self, ctx: &egui::Context) {
+    /// What the Over time tab measures for probe `kind`, and its heading
+    /// (`None`: nothing to measure yet, with the hint to say so).
+    fn time_source(&mut self, kind: ProbeKind) -> Result<(Source, String), String> {
+        match kind {
+            ProbeKind::Line => match self.line_profile {
+                Some(lp) => Ok((
+                    Source::Line(lp),
+                    t!("measure.line", len = (lp.b - lp.a).length().round() as i64).into_owned(),
+                )),
+                None => Err(t!("probe.draw_line").into_owned()),
+            },
+            ProbeKind::Pixel => {
+                let idx = self.probe_pane().unwrap_or(0);
+                let zone = match self.pipette.follow {
+                    pipette::Follow::Pinned => self.edit_shown(canvas::EditTarget::Stats),
+                    pipette::Follow::Cursor => match (self.pipette.last, self.panes.is_empty()) {
+                        (Some(px), false) => Some(self.probe_rect(idx, px, self.pipette.size)),
+                        _ => None,
+                    },
+                };
+                let Some(reg) = zone else {
+                    return Err(match self.pipette.follow {
+                        pipette::Follow::Cursor => t!("pipette.empty_cursor"),
+                        pipette::Follow::Pinned => t!("pipette.empty_pinned"),
+                    }
+                    .into_owned());
+                };
+                let [x, y] = self.probe_centre(idx, reg);
+                Ok((
+                    Source::Zone(Some(reg)),
+                    t!("measure.pixel", x = x, y = y).into_owned(),
+                ))
+            }
+            ProbeKind::Zone => {
+                let zone = self.edit_shown(canvas::EditTarget::Stats);
+                let head = match zone {
+                    Some(reg) => {
+                        let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
+                        let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
+                        t!(
+                            "measure.zone",
+                            w = w as i64,
+                            h = h as i64,
+                            x = x as i64,
+                            y = y as i64
+                        )
+                    }
+                    None => t!("measure.whole"),
+                };
+                Ok((Source::Zone(zone), head.into_owned()))
+            }
+        }
+    }
+
+    /// The Probe panel's **Over time** tab.
+    pub(super) fn time_body(&mut self, ui: &mut egui::Ui, kind: ProbeKind) {
         self.measure.drain(&mut self.work.measure);
-        let zone = self.edit_shown(canvas::EditTarget::Stats);
+        let (src, head) = match self.time_source(kind) {
+            Ok(s) => s,
+            Err(hint) => {
+                ui.label(egui::RichText::new(hint).color(MUTED));
+                return;
+            }
+        };
         let len = self.timeline_len();
         let panes = self.measured_panes();
         let mut done = 0;
         let series: Vec<(usize, Vec<f32>)> = panes
             .iter()
             .map(|&i| {
-                let (vals, fresh) = self.measure_series(i, zone, len);
+                let (vals, fresh) = self.measure_series(i, src, len);
                 done += fresh;
                 (i, vals)
             })
@@ -334,27 +469,7 @@ impl CimApp {
         // Every frame queued is one the window waits on: say how far it got.
         let total = series.len() * len;
         let pending = self.work.measure.in_flight_where(|_| true);
-
-        let single = one_pixel(zone);
-        let extent = match zone {
-            Some(reg) if single => {
-                let idx = self.current.min(self.panes.len().saturating_sub(1));
-                let [x, y] = self.probe_centre(idx, reg);
-                t!("measure.pixel", x = x, y = y)
-            }
-            Some(reg) => {
-                let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
-                let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
-                t!(
-                    "measure.zone",
-                    w = w as i64,
-                    h = h as i64,
-                    x = x as i64,
-                    y = y as i64
-                )
-            }
-            None => t!("measure.whole"),
-        };
+        let single = matches!(src, Source::Zone(z) if one_pixel(z));
         let status = if pending > 0 {
             t!("measure.measuring", done = done, total = total)
         } else {
@@ -384,88 +499,65 @@ impl CimApp {
         let table_h = media_table_height(table.len());
         let current = self.current;
         let shown = self.shared_frame;
-
-        let mut open = true;
-        let mut pick = None;
-        let mut seek = None;
-        let mut metric = self.measure.metric;
         let mut zoom = self.measure.zoom;
-        let mut dock = self.dock(ctx, PanelKind::Measure, t!("measure.title"));
-        egui::Window::new(t!("measure.title"))
-            .fade_in(false)
-            .fade_out(false)
-            .id(Id::unique("measure"))
-            .default_pos(window_pos(ctx, 560.0))
-            .scroll(false)
-            .resizable(true)
-            .default_width(560.0)
-            .default_height(380.0 + table_h)
-            .min_width(320.0)
-            .show_panel(ctx, &mut open, &mut dock, |ui| {
-                let w = ui.available_width();
-                ui.spacing_mut().item_spacing.y = 10.0;
-                zoom.top_row(
-                    ui,
-                    egui::RichText::new(format!("{extent} · {status}"))
-                        .monospace()
-                        .size(11.0)
-                        .color(MUTED),
-                );
-                // The plot takes the height the metric row and the table leave.
-                let row_h = if single {
-                    0.0
-                } else {
-                    ui.spacing().interact_size.y + 10.0
-                };
-                let below = table_h + row_h + 10.0;
-                let plot_h = (ui.available_height() - below).max(160.0);
-                let refs: Vec<(Color32, &[f32])> = series
-                    .iter()
-                    .map(|(i, v)| (media_color(*i), v.as_slice()))
-                    .collect();
-                let selected = series.iter().position(|(i, _)| *i == current);
-                let hovered = media_table_hovered(ui);
-                let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-                let hover = draw_line_plot(
-                    ui,
-                    Vec2::new(w, plot_h),
-                    &refs,
-                    selected,
-                    focus,
-                    XAxis {
-                        max: len.saturating_sub(1) as f32,
-                        unit: XUnit::Frame,
-                        marker: Some(shown as f32),
-                    },
-                    &mut zoom,
-                );
-                if let Some(x) = hover {
-                    if ui.input(|i| i.pointer.primary_clicked()) {
-                        seek = Some(x.round().max(0.0) as usize);
-                    }
-                }
-                if !single {
-                    ui.horizontal(|ui| {
-                        let opts: Vec<(Metric, String)> =
-                            Metric::ALL.iter().map(|&m| (m, m.label())).collect();
-                        segmented(ui, &mut metric, &opts);
-                    });
-                }
-                pick = media_table(ui, w, &cols, &table);
-            });
-        self.measure.metric = metric;
+
+        let w = ui.available_width();
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{head} · {status}"))
+                    .monospace()
+                    .size(11.0)
+                    .color(MUTED),
+            )
+            .truncate(),
+        );
+        // The plot takes the height the table leaves.
+        let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
+        let refs: Vec<(Color32, &[f32])> = series
+            .iter()
+            .map(|(i, v)| (media_color(*i), v.as_slice()))
+            .collect();
+        let selected = series.iter().position(|(i, _)| *i == current);
+        let hovered = media_table_hovered(ui);
+        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
+        let hover = draw_line_plot(
+            ui,
+            Vec2::new(w, plot_h),
+            &refs,
+            selected,
+            focus,
+            XAxis {
+                max: len.saturating_sub(1) as f32,
+                unit: XUnit::Frame,
+                marker: Some(shown as f32),
+            },
+            &mut zoom,
+        );
+        let seek = hover
+            .filter(|_| ui.input(|i| i.pointer.primary_clicked()))
+            .map(|x| x.round().max(0.0) as usize);
+        let pick = media_table(ui, w, &cols, &table);
         self.measure.zoom = zoom;
-        self.apply_dock(dock);
-        if !open {
-            self.measure.show = false;
-            // Nothing waits on the queued frames any more.
-            self.work.measure.cancel_where(|_| true);
-        }
         if let Some(i) = pick {
             self.focus_media(i);
         }
         if let Some(t) = seek {
             self.seek_to(t);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stats_of;
+
+    /// A line's samples measure like a zone's pixels, its misses left out.
+    #[test]
+    fn a_line_measures_its_finite_samples() {
+        let z = stats_of(&[1.0, f32::NAN, 3.0, 5.0], true).expect("samples");
+        assert_eq!((z.mean, z.min, z.max, z.count), (3.0, 1.0, 5.0, 3));
+        assert!((z.std - (8.0f64 / 3.0).sqrt()).abs() < 1e-9);
+        assert!(stats_of(&[f32::NAN], true).is_none(), "off the frame");
     }
 }

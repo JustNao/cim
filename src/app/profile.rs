@@ -1,6 +1,6 @@
-//! The **Line profile** tab: samples each media's pixel intensities along the
-//! editable amber line (`line_profile`, drawn with shift + right-drag) and plots
-//! them — pixel position on the x axis, native intensity on the y axis — on the
+//! The Probe panel's **Frame** tab on a line: samples each media's pixel
+//! intensities along the editable amber line (`line_profile`, drawn with
+//! shift + right-drag) and plots them — pixel position on the x axis, native intensity on the y axis — on the
 //! shared comparison line plot (`canvas::draw_line_plot`), one line per media in
 //! its colour, with the comparison table (`canvas::media_table`) underneath.
 
@@ -13,47 +13,35 @@ use crate::histo::fmt_value;
 
 impl CimApp {
     /// Sample pane `idx`'s current frame intensity at `npts` evenly spaced points
-    /// along the image-space line `lp`. Points that fall outside this pane's frame
-    /// (pages can differ in size) — or a frame that isn't decoded yet — read as
-    /// `NaN`, so the plotted curve simply breaks there.
+    /// along the image-space line `lp` (see [`samples_on`]); a frame that isn't
+    /// decoded yet reads as all `NaN`.
     fn line_samples(&self, idx: usize, lp: LineProfile, npts: usize) -> Vec<f32> {
         let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return vec![f32::NAN; npts];
-        };
-        let [w, h] = frame.size;
-        (0..npts)
-            .map(|k| {
-                let t = k as f32 / (npts - 1).max(1) as f32;
-                let p = lp.a + (lp.b - lp.a) * t;
-                let (x, y) = (p.x.floor() as i64, p.y.floor() as i64);
-                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
-                    frame.intensity_at(x as usize, y as usize)
-                } else {
-                    f32::NAN
-                }
-            })
-            .collect()
+        match self.panes[idx].media.resident(f) {
+            Some(frame) => samples_on(&frame, lp, npts),
+            None => vec![f32::NAN; npts],
+        }
     }
 
-    /// The **Line profile** window. Appears while a line exists (drawing one with
-    /// shift + right-drag opens it on release, clearing it closes it): every
-    /// shown media's values along it on one line plot (y spanning
-    /// the values, the exact min / max at its ends), and a table of each media's
-    /// μ / σ / min / max along the line — the Zone statistics window's theme.
-    /// A row click selects the media.
-    pub(super) fn draw_profile(&mut self, ctx: &egui::Context) {
-        let Some(lp) = self.line_profile else { return };
+    /// The Probe panel's **Frame** tab on a line: every shown media's values
+    /// along it on one line plot (y spanning the values, the exact min / max
+    /// at its ends), and a table of each media's μ / σ / min / max along the
+    /// line. A row click selects the media.
+    pub(super) fn line_frame_body(&mut self, ui: &mut egui::Ui) {
         // Re-established below only while the pointer is actually over the plot,
-        // so a collapsed window / a cursor that left clears the green marker.
+        // so a cursor that left clears the green marker.
         let prev_hover = self.line_hover;
         self.line_hover = None;
+        let Some(lp) = self.line_profile else {
+            ui.label(egui::RichText::new(t!("probe.draw_line")).color(MUTED));
+            return;
+        };
 
         // Sample every shown media along the line (shared x axis = the line's
         // image-space length in pixels). Colour stays keyed on the pane index,
         // so a media keeps its colour whichever others are hidden.
         let length = (lp.b - lp.a).length();
-        let npts = (length.round() as usize + 1).clamp(2, 4096);
+        let npts = line_points(lp);
         let series: Vec<(usize, Vec<f32>)> = self
             .visible_indices()
             .into_iter()
@@ -78,63 +66,37 @@ impl CimApp {
         let cols = MediaColumns::series_stats();
         let table_h = media_table_height(table.len());
         let current = self.current;
-
-        // The window's cross (like the Media / Transformations panels') clears
-        // the line, which is what closes this window in the first place.
-        let mut open = true;
-        let mut pick = None;
-        let mut clear = false;
-        let mut hover = None;
         let mut zoom = self.line_zoom;
-        let mut dock = self.dock(ctx, PanelKind::Profile, t!("profile.title"));
-        egui::Window::new(t!("profile.title"))
-            .fade_in(false)
-            .fade_out(false)
-            .id(Id::unique("line_profile"))
-            .default_pos(window_pos(ctx, 560.0))
-            .scroll(false)
-            .resizable(true)
-            .default_width(560.0)
-            .default_height(380.0 + table_h)
-            .min_width(320.0)
-            .show_panel(ctx, &mut open, &mut dock, |ui| {
-                let w = ui.available_width();
-                ui.spacing_mut().item_spacing.y = 10.0;
-                zoom.top_row(ui, "".into());
-                // The plot takes the height the table and the button leave.
-                let below = table_h + ui.spacing().interact_size.y + 20.0;
-                let plot_h = (ui.available_height() - below).max(160.0);
-                let refs: Vec<(Color32, &[f32])> = series
-                    .iter()
-                    .map(|(i, v)| (media_color(*i), v.as_slice()))
-                    .collect();
-                // The selected media's line draws over the rest.
-                let selected = series.iter().position(|(i, _)| *i == current);
-                // A hovered table row singles its media's line out.
-                let hovered = media_table_hovered(ui);
-                let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-                hover = draw_line_plot(
-                    ui,
-                    Vec2::new(w, plot_h),
-                    &refs,
-                    selected,
-                    focus,
-                    XAxis {
-                        max: length,
-                        unit: XUnit::Px,
-                        marker: None,
-                    },
-                    &mut zoom,
-                );
-                pick = media_table(ui, w, &cols, &table);
-                clear = ui.button(t!("profile.clear_line")).clicked();
-            });
+
+        let w = ui.available_width();
+        ui.spacing_mut().item_spacing.y = 10.0;
+        // The plot takes the height the table leaves.
+        let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
+        let refs: Vec<(Color32, &[f32])> = series
+            .iter()
+            .map(|(i, v)| (media_color(*i), v.as_slice()))
+            .collect();
+        // The selected media's line draws over the rest.
+        let selected = series.iter().position(|(i, _)| *i == current);
+        // A hovered table row singles its media's line out.
+        let hovered = media_table_hovered(ui);
+        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
+        let hover = draw_line_plot(
+            ui,
+            Vec2::new(w, plot_h),
+            &refs,
+            selected,
+            focus,
+            XAxis {
+                max: length,
+                unit: XUnit::Px,
+                marker: None,
+            },
+            &mut zoom,
+        );
+        let pick = media_table(ui, w, &cols, &table);
         self.line_hover = hover;
         self.line_zoom = zoom;
-        self.apply_dock(dock);
-        if clear || !open {
-            self.line_profile = None;
-        }
         if let Some(i) = pick {
             self.focus_media(i);
         }
@@ -142,9 +104,37 @@ impl CimApp {
         // marker only on the next frame: ask for one (only when it actually moved,
         // so a resting cursor doesn't spin the loop).
         if self.line_hover != prev_hover {
-            ctx.request_repaint();
+            ui.ctx().request_repaint();
         }
     }
+}
+
+/// How many points a line is sampled at: one per pixel of its length.
+pub(super) fn line_points(lp: LineProfile) -> usize {
+    ((lp.b - lp.a).length().round() as usize + 1).clamp(2, 4096)
+}
+
+/// `frame`'s intensity at `npts` evenly spaced points along the image-space
+/// line `lp`. Points that fall outside the frame (pages can differ in size)
+/// read as `NaN`, so a plotted curve simply breaks there.
+pub(super) fn samples_on(
+    frame: &crate::media::FrameData,
+    lp: LineProfile,
+    npts: usize,
+) -> Vec<f32> {
+    let [w, h] = frame.size;
+    (0..npts)
+        .map(|k| {
+            let t = k as f32 / (npts - 1).max(1) as f32;
+            let p = lp.a + (lp.b - lp.a) * t;
+            let (x, y) = (p.x.floor() as i64, p.y.floor() as i64);
+            if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+                frame.intensity_at(x as usize, y as usize)
+            } else {
+                f32::NAN
+            }
+        })
+        .collect()
 }
 
 /// A media's row along the line: μ, σ, min, max of its finite samples

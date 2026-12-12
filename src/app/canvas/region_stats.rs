@@ -1,9 +1,9 @@
 //! The right-drag statistics region ("zone"): selection input, the committed
 //! outline (edited in place like the export crop — `region_edit.rs`: handles,
 //! move, size box and the Global / Local LUT switch), each pane's `μ ± σ` chip
-//! hanging under it, and the one **Zone statistics** window the chips open: the
-//! media's zone histograms overlaid (`hist_lut::draw_zone_plot`) and a
-//! μ / σ / Δμ / Δσ table against a reference media. The zone lives in image
+//! hanging under it, and the Probe panel's **Frame** tab on a zone, which the
+//! chips open: the media's zone histograms overlaid (`hist_lut::draw_zone_plot`)
+//! and a μ / σ / Δμ / Δσ table against a reference media. The zone lives in image
 //! space, so it and its stats replicate across every pane.
 
 use super::hist_lut::{draw_zone_plot, value_labels, PANEL_PLOT_H};
@@ -13,11 +13,6 @@ use super::{
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
 
-/// The Zone statistics window's first content width, the least it can be
-/// narrowed to, and its first height without the table.
-const ZONE_W: f32 = 344.0;
-const ZONE_MIN_W: f32 = 300.0;
-const ZONE_DEFAULT_H: f32 = 240.0;
 /// The chip: `rgba(14,14,14,.82)`, its text.
 const CHIP_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 209);
 const CHIP_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
@@ -283,7 +278,12 @@ impl CimApp {
             CHIP_TEXT,
         );
         if resp.clicked() {
-            self.zone_panel = true;
+            let kind = if crate::app::measure::one_pixel(self.stats_region) {
+                crate::app::probe::ProbeKind::Pixel
+            } else {
+                crate::app::probe::ProbeKind::Zone
+            };
+            self.open_probe(kind, crate::app::probe::ProbeTab::Frame);
             self.pick_zone_media(idx);
         }
     }
@@ -314,20 +314,52 @@ impl CimApp {
         rows
     }
 
-    /// The **Zone statistics** window: the zone's size and place, every media's
-    /// zone histogram overlaid on one axis, and the μ / σ / Δμ / Δσ table.
-    /// Clicking a row selects that media, which is the deltas' reference (the
-    /// reference *is* the selection, so selecting a pane any other way moves
-    /// it too; when the selection has no row, the first row stands in).
-    pub(in crate::app) fn draw_zone_panel(&mut self, ctx: &egui::Context) {
-        if self.stats_region.is_none() {
-            self.zone_panel = false;
-            return;
-        }
+    /// The zone's size, place, pixel count and frame (in the Probe panel).
+    pub(in crate::app) fn zone_extent_row(&mut self, ui: &mut egui::Ui) {
         let Some(reg) = self.edit_shown(EditTarget::Stats) else {
-            self.zone_panel = false;
+            ui.label(egui::RichText::new(t!("probe.no_zone")).color(MUTED));
             return;
         };
+        let reference = self.zone_reference();
+        let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
+        let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
+        let extent = t!(
+            "zone.extent",
+            w = w as i64,
+            h = h as i64,
+            x = x as i64,
+            y = y as i64,
+            count = crate::histo::fmt_count((w.max(0.0) as u64) * (h.max(0.0) as u64)),
+            frame = reference.map_or(self.shared_frame, |i| self.frame_disp(i)) + 1,
+        );
+        ui.label(
+            egui::RichText::new(extent)
+                .monospace()
+                .size(11.0)
+                .color(MUTED),
+        );
+    }
+
+    /// The deltas' reference: the selected media, else the first row's.
+    fn zone_reference(&self) -> Option<usize> {
+        let shown: Vec<usize> = self.visible_indices();
+        shown
+            .iter()
+            .copied()
+            .find(|&i| i == self.current)
+            .or(shown.first().copied())
+    }
+
+    /// The Probe panel's **Frame** tab on a zone: every media's zone histogram
+    /// overlaid on one axis, and the μ / σ / Δμ / Δσ table. Clicking a row
+    /// selects that media, which is the deltas' reference (the reference *is*
+    /// the selection, so selecting a pane any other way moves it too; when the
+    /// selection has no row, the first row stands in).
+    pub(in crate::app) fn zone_frame_body(&mut self, ui: &mut egui::Ui) {
+        if self.edit_shown(EditTarget::Stats).is_none() {
+            ui.label(egui::RichText::new(t!("probe.draw_zone")).color(MUTED));
+            return;
+        }
         let rows = self.zone_rows();
         let reference = rows
             .iter()
@@ -361,18 +393,6 @@ impl CimApp {
                 }
             }
         }
-        let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
-        let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
-        let extent = t!(
-            "zone.extent",
-            w = w as i64,
-            h = h as i64,
-            x = x as i64,
-            y = y as i64,
-            count = crate::histo::fmt_count((w.max(0.0) as u64) * (h.max(0.0) as u64)),
-            frame = reference.map_or(self.shared_frame, |i| self.frame_disp(i)) + 1,
-        );
-
         let table: Vec<MediaRow> = rows
             .iter()
             .map(|r| {
@@ -397,84 +417,45 @@ impl CimApp {
             muted_from: 2,
         };
         let table_h = media_table_height(table.len());
+        let log = self.zone_log;
 
-        let mut open = true;
-        let mut log = self.zone_log;
-        let mut pick = None;
-        // Resizable both ways: the width goes to the names (ellipsized to fit)
-        // and the plot, extra height to the plot.
-        let mut dock = self.dock(ctx, PanelKind::Zone, t!("zone.title"));
-        egui::Window::new(t!("zone.title"))
-            .fade_in(false)
-            .fade_out(false)
-            .id(Id::unique("zone_stats"))
-            .default_pos(window_pos(ctx, ZONE_W))
-            .scroll(false)
-            .resizable(true)
-            .default_width(ZONE_W)
-            .default_height(ZONE_DEFAULT_H + table_h)
-            .min_width(ZONE_MIN_W)
-            .show_panel(ctx, &mut open, &mut dock, |ui| {
-                let w = ui.available_width();
-                // A hovered table row singles its media's line out.
-                let hovered = media_table_hovered(ui);
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.label(
-                    egui::RichText::new(extent)
-                        .monospace()
-                        .size(11.0)
-                        .color(MUTED),
+        let w = ui.available_width();
+        // A hovered table row singles its media's line out.
+        let hovered = media_table_hovered(ui);
+        let refs: Vec<(Color32, &[u64])> = series
+            .iter()
+            .map(|(i, b)| (media_color(*i), b.as_slice()))
+            .collect();
+        // The reference (the selected media) draws over the rest.
+        let selected = series.iter().position(|(i, _)| Some(*i) == reference);
+        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
+        match &axis {
+            Some(axis) => {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                // Labels (13 + 4), then 10 to the table.
+                let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
+                let dax = draw_zone_plot(
+                    ui,
+                    Vec2::new(w, plot_h),
+                    axis,
+                    &refs,
+                    selected,
+                    focus,
+                    log,
+                    integer,
+                    &mut zoom,
                 );
-
-                // ---- Histogram --------------------------------------------
-                let id = ui.make_persistent_id("cim_zone_histogram");
-                let header = util::group_header(ui, id, t!("transform.histogram"), |ui| {
-                    ui.horizontal(|ui| lin_log(ui, &mut log));
-                    zoom.whole_button(ui);
-                });
-                header.body_unindented(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    let refs: Vec<(Color32, &[u64])> = series
-                        .iter()
-                        .map(|(i, b)| (media_color(*i), b.as_slice()))
-                        .collect();
-                    // The reference (the selected media) draws over the rest.
-                    let selected = series.iter().position(|(i, _)| Some(*i) == reference);
-                    let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-                    match &axis {
-                        Some(axis) => {
-                            // Labels (13 + 4), then 10 to the table.
-                            let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
-                            let dax = draw_zone_plot(
-                                ui,
-                                Vec2::new(w, plot_h),
-                                axis,
-                                &refs,
-                                selected,
-                                focus,
-                                log,
-                                integer,
-                                &mut zoom,
-                            );
-                            // Zoomed close, whole labels would repeat.
-                            let whole = integer && (!zoom.zoomed() || dax.max - dax.min >= 16.0);
-                            value_labels(ui, w, dax, 5, |v| fmt_value(v, whole));
-                        }
-                        None => {
-                            ui.label(egui::RichText::new(t!("lut.no_data")).color(MUTED));
-                        }
-                    }
-                });
-
-                // ---- Table ------------------------------------------------
-                pick = media_table(ui, w, &cols, &table);
-            });
-        self.zone_log = log;
-        self.zone_zoom = zoom;
-        self.apply_dock(dock);
-        if !open {
-            self.zone_panel = false;
+                // Zoomed close, whole labels would repeat.
+                let whole = integer && (!zoom.zoomed() || dax.max - dax.min >= 16.0);
+                value_labels(ui, w, dax, 5, |v| fmt_value(v, whole));
+                ui.spacing_mut().item_spacing.y = 10.0;
+            }
+            None => {
+                ui.label(egui::RichText::new(t!("lut.no_data")).color(MUTED));
+            }
         }
+        let pick = media_table(ui, w, &cols, &table);
+        self.zone_zoom = zoom;
         if let Some(i) = pick {
             self.pick_zone_media(i);
         }

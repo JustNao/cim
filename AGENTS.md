@@ -224,9 +224,10 @@ src/
                      to add a tone knob).
       op_params_panel.rs  The operator-parameters panel docked beside it (§7).
       hist_lut.rs    The panel's Histogram section + the docked LUT editor (§9).
-      region_stats.rs   Right-drag stats zone: per-pane chip + Zone statistics window.
-      compare.rs        The media-comparison table + line plot (Zone statistics,
-                        Line profile).
+      region_stats.rs   Right-drag stats zone: per-pane chip + the Probe panel's
+                        Frame tab on a zone (histograms, μ / σ / Δμ / Δσ).
+      compare.rs        The media-comparison table + line plot (the Probe panel's
+                        graphs).
       line_profile.rs   Shift+right-drag profile line overlay.
       compute_ui.rs     In-pane Compute controls (mode + sources form, status line).
       surface_ui.rs     A computed Surface pane: painting (plate, value axis,
@@ -249,12 +250,15 @@ src/
                  held outline, and the grid's slot picker (grid_drag) (§9).
     rail.rs      The tool rail: the icon strip that slides in at the left edge, and
                  the tool a left-drag on an image uses (§18).
-    measure.rs   The Measure window: a zone statistic plotted over the timeline.
-    pipette.rs   The Pipette tool and its Pixel window: a probe round a pixel,
+    probe.rs     The Probe panel: one window for a pixel, the zone or the line,
+                 its Frame / Over time tabs and the media table (§9).
+    measure.rs   The Probe panel's Over time tab: a probe's statistic plotted
+                 over the timeline (zone, pixel, or the samples along the line).
+    pipette.rs   The Pipette tool and its rows in the Probe panel: a probe round a pixel,
                  following the cursor or pinned as the stats zone (§9).
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
-    plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
-                 Zone statistics, the DAI graph's frames): `Gestures` for an anchor
+    plot_zoom.rs The x-axis zoom of the comparison plots (the Probe panel's
+                 three plots, the DAI graph's frames): `Gestures` for an anchor
                  (Follow) and turning the pan off (§9).
     export_ui.rs Export panel UI + building ExportPlan from live app state;
                  the Command / Import settings round trip (export_command,
@@ -2359,10 +2363,9 @@ the UI thread** (`app/stats.rs`: one `KeyedWorker`, `Workers::stats`, keyed by p
 up (decided with the user: a value an update or two late beats a hitch on a large frame). Each
 zone scan folds the frame's typed samples once dispatched (`fold_zone_typed`), through the one
 colour rule `stats::pixel_level` (the sample, or the Rec. 709 luminance). No chip on a mask pane or when the zone is too
-narrow / too low in the pane to fit it. Clicking a chip opens the single **Zone
-statistics** window (`zone_panel`, closed by default, not persisted; its cross or
-clearing the zone closes it) and selects that media. The window
-(`draw_zone_panel`) shows the zone's size/place, its pixel count and frame, a collapsible **Histogram**
+narrow / too low in the pane to fit it. Clicking a chip opens the **Probe** panel on the zone's
+**Frame** tab (`open_probe`; on the Pixel kind for a 1 × 1 zone) and selects that media. That
+tab (`zone_frame_body`, the extent row above the tabs: `zone_extent_row`) shows the zone's size/place, its pixel count and frame, a collapsible **Histogram**
 (`Lin | Log`, `zone_log`) drawn by `hist_lut::draw_zone_plot` — the panel plot's
 background, grid and peak markers, one plain line per media normalised to its own peak,
 every media binned on one shared `histo::ZoneAxis` (the union of their zone extents; one
@@ -2492,10 +2495,9 @@ near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
 same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
 after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom). The
-**Line profile** tab (`app/profile.rs::draw_profile`) is a window that shows **only while a
-line exists** — it opens when a fresh line's drag is **released** (not while it is drawn;
-it stays up while a line is redrawn), clearing it (or its **Clear line** button) closes it
-(`update` keeps `line_window`); it plots each **shown** media's
+Probe panel's **Frame** tab on a line (`app/profile.rs::line_frame_body`) — the panel opens on
+it when a fresh line's drag is **released** (`track_probe`; not while it is drawn), and its
+**Clear line** button sits in the line's extent row — plots each **shown** media's
 pixel **intensity** (only `visible_indices` — a Hidden pane draws no curve and no
 legend entry; colour stays keyed on pane index so a media keeps its colour regardless
 of which others are hidden) (`FrameData::intensity_at` — mono
@@ -2531,7 +2533,12 @@ never rescans the zone. The DAI graph's frame axis is a `PlotZoom` too
 selection sets the width only, `centre_on` keeps a zoomed view on it), a drag that pans
 (`Interacted::panned`) turns Follow off, and no pan while a lane or a filter limit is dragged.
 
-**Measure window** (`app/measure.rs::draw_measure`, tool rail's **Measure**, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
+**Over time tab** (`app/measure.rs::time_body`, the Probe panel's second tab; the rail's
+**Probe** button toggles the panel). It measures the probe of the panel's kind (`time_source`,
+a `measure::Source`): the zone (or the whole frame with none), the Pipette's pixel or square
+(the pin, or a cursor probe's rect at `pipette.last`), or the line — each frame's samples along
+it (`Over::Line`, `profile::samples_on`, folded by `stats_of` into a `ZoneStats`), keyed by its
+ends (`ZoneKey::Line`). The metric's buttons sit beside the tabs (`Measure::metric_buttons`). The same `draw_line_plot` + `media_table`, but along the **shared
 timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
 marker at `shared_frame` in `PLAYHEAD_COL` — the gold every timeline graph marks the current
 frame with, the DAI graph's too — a click on the plot `seek_to`s), y = one statistic of each
@@ -2547,7 +2554,20 @@ live edit: while the zone is dragged every move cancels the pane's queue and ask
 stay up until the new ones land, so the plot follows the drag rather than blanking; `forget_pane_work` forgets it; closing the
 window cancels the queue. Masks and Surfaces are not measured.
 
-**Pipette and the Pixel window** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
+**The Probe panel** (`app/probe.rs`, `PanelKind::Probe`, `probe.show`; replaces the Zone
+statistics, Line profile, Measure and Pixel windows, decided with the user). One probe shows at a
+time (`ProbeKind`: Pixel, Zone, Line), picked by a segmented row; the kind **follows the tool**
+both ways (`track_probe`: picking the Pipette opens the panel on Pixel, the Zone and Line tools
+switch it, Pan leaves it; picking a kind in the panel picks its tool). Under the kind's own rows
+(the Pipette's Follow / centre / size, the zone's extent, the line's ends and Clear line), two
+tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_options`):
+**Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
+square's is the zone histogram), the zone's histograms (Lin / Log), the line's profile — and
+**Over time** (below). The media table keeps one row per media, so many sequences add rows,
+never columns. Closing the panel with the Pipette picked puts Pan back. The line's kymograph
+(the design's Over time view of a line) is not built yet: Over time plots a metric along it.
+
+**Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
 It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even
 side's extra pixel goes after the centre, right and below: `before(n) = (n − 1) / 2`). It adds
 **no statistic of its own** — a pixel's profile over time is Measure on a 1 × 1 zone — and reads
@@ -2557,7 +2577,7 @@ cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the
 `pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
 stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
 Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — with any tool, at
-`cursor_img`) sets `stats_region` to `probe_rect`. So the chips, Zone statistics, Measure and the
+`cursor_img`) sets `stats_region` to `probe_rect`. So the chips, the Probe panel and the
 Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
 frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image
 centre; unturned, rounded to whole pixels so a plain zone touches no neighbour), so on a turned or
@@ -2569,20 +2589,18 @@ inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
 off (`region_handles`): the Pipette moves it by pinning. Nor does the zone's box (its
 Global / Local switch) show while the tool is picked, or on a 1 × 1 zone with any tool
-(`region_edit`): the Pixel window shows the place and size, and a one-pixel Local tone means
-nothing. The **Pixel** window (`draw_pipette`,
-`PanelKind::Pixel`, open exactly while the tool is picked; its cross picks Pan) shows Follow
-(`segmented`), the centre (DragValues), the size, and the media table — one `value` column for a
-1-pixel probe (`MediaColumns<1>`: the table is generic over its column count), μ / σ / min / max
-otherwise — then **Plot over time** (opens Measure, pinning a cursor probe first) and, for a
-pinned probe over 1 px, **Zone statistics**. **Ctrl+C** with the tool (not while a text field
+(`region_edit`): the Probe panel shows the place and size, and a one-pixel Local tone means
+nothing. Its rows in the panel (`pipette_controls`) are Follow (`segmented`), the centre
+(DragValues) and the size; its Frame tab (`pixel_frame_body`) has the value axis and the media
+table — value and Δ to the selected media for a 1-pixel probe (`MediaColumns<2>`: the table is
+generic over its column count), μ / σ / min / max otherwise. **Ctrl+C** with the tool (not while a text field
 has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, then the value, or
 size, mean, std, min, max), integers whole and floats in full. Drawing: the cursor probe is a red
 square (`CURSOR_RED`, the cursor square's) on every pane, on the hovered one only for 1 px; a zone
 smaller than `MARKER_BELOW` on screen gets a **cyan crosshair** round it (`draw_zone_marker`), so
 a pin stays findable zoomed out, with the chip hanging under the crosshair; a 1-pixel zone's chip
-shows its value, not `μ ± σ`. **Measure** on a 1 × 1 zone (`one_pixel`) is headed
-`Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric row.
+shows its value, not `μ ± σ`. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
+`Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric buttons.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The
 **tool rail**'s "Compute" button sets `pending_compute_create`; the deferred

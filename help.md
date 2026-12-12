@@ -11,11 +11,11 @@
 - With Zone or Line chosen, a **left-click** (not a drag) off the zone and the
   line removes them both.
 - The **Pipette** (fourth) reads a pixel, or a square of pixels round it, in
-  every media, and opens the **Pixel** window:
+  every media, and opens the **Probe** panel on it:
   - **Follow: Cursor** reads the pixels under the mouse, live. **Pinned** reads
     the statistics zone: a **left-click** pins the pixel clicked as the zone;
-    a **left-drag** still pans the image. Since it is the zone, the chips, Zone statistics
-    and **Measure** (its value over time: **Plot over time**) all read it.
+    a **left-drag** still pans the image. Since it is the zone, the chips and the
+    Probe panel (its value over time: the **Over time** tab) read it.
   - **Centre** — type a position to pin it there.
   - **Size** — the side of the square, 1 to 64 px on the slider, any size typed
     in the field. **Alt + wheel** over an image changes it a pixel a notch.
@@ -49,9 +49,8 @@
   region_ then pins every pane's tone to it.
 - **Right-click** (or a near-zero right-drag) — clear the statistics region.
 - **Shift + right-drag** — draw the **intensity-profile line**, which opens the
-  Line profile window. Press near an endpoint to drag that end, near the middle
-  to move the whole line, anywhere else to start a new one. Clearing the line
-  closes the window.
+  Probe panel on it. Press near an endpoint to drag that end, near the middle
+  to move the whole line, anywhere else to start a new one.
 
 ## Timeline scrubber (bottom bar)
 
@@ -70,12 +69,23 @@
 - Once edited, the clip row shows **Manual**; its **Reset** returns to the
   automatic curve.
 
-## Graphs (Measure, Line profile, Zone statistics)
+## The Probe panel
+
+- One window for one probe: **Pixel**, **Zone** or **Line** (picking one picks
+  its tool on the rail, and picking a tool shows its kind). The rail's
+  **Probe** button shows or hides it; a zone's chip opens it.
+- **Frame** — this frame: each media's pixel value on one axis, the zone's
+  histograms, or the line's profile. **Over time** — a statistic of the probe
+  (Mean, Std, Min, Max) per frame, along the timeline.
+- The table under the graph has one row per media. Hover a row to pick out its
+  line; click it to select that media (the reference for the Δ columns).
+
+## Graphs (in the Probe panel)
 
 - **Wheel** — zoom the x axis about the cursor. **Drag** — pan.
 - **Right-drag** (or **Shift + drag**) — zoom to the part selected.
 - **Whole axis** (top right of the graph) — show everything again.
-- **Click** the Measure graph — jump to that frame.
+- **Click** the Over time graph — jump to that frame.
 
 ## DAI graph
 

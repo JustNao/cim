@@ -22,6 +22,7 @@ mod measure;
 mod native_window;
 mod overlay;
 mod pipette;
+mod probe;
 mod surface;
 mod toggle;
 pub use lifecycle::Preload;
@@ -1435,13 +1436,11 @@ pub struct CimApp {
     /// no black flash.
     pending_recompute: Option<u64>,
 
-    /// The **Zone statistics** window (one for all panes). Closed by default;
-    /// any pane's zone chip opens it, its cross or clearing the zone closes it.
-    /// Not persisted.
-    zone_panel: bool,
-    /// The **Measure** window and its per-frame measurements (`measure`).
+    /// The **Probe** panel: which probe it shows, on which tab (`probe`).
+    probe: probe::Probe,
+    /// The Over time tab's per-frame measurements (`measure`).
     measure: measure::Measure,
-    /// The Pipette tool's probe and its **Pixel** window (`pipette`).
+    /// The Pipette tool's probe (`pipette`).
     pipette: pipette::Pipette,
     /// Its histogram's y scale (`Lin | Log`), view-only.
     zone_log: bool,
@@ -1476,8 +1475,6 @@ pub struct CimApp {
     /// hovered in the Line-profile plot, echoed back as a green marker on the
     /// line in every pane. `None` whenever the pointer is off the plot.
     line_hover: Option<f32>,
-    /// The Line profile window is up (see `update`: opened on a line's release).
-    line_window: bool,
     /// Its plot's x-axis zoom, back to the whole line with a new line.
     line_zoom: plot_zoom::PlotZoom,
 
@@ -1826,7 +1823,7 @@ impl CimApp {
             help_doc: None,
             rebinding: None,
             pending_recompute: None,
-            zone_panel: false,
+            probe: Default::default(),
             zone_log: false,
             zone_zoom: Default::default(),
             stats_region: None,
@@ -1840,7 +1837,6 @@ impl CimApp {
             tool_start: None,
             rail: Default::default(),
             line_hover: None,
-            line_window: false,
             line_zoom: Default::default(),
             rotation_edit: String::new(),
             op_panel: Default::default(),
@@ -2796,7 +2792,6 @@ impl CimApp {
         self.stats_region = reg;
         self.stats_gen = self.stats_gen.wrapping_add(1);
         if reg.is_none() {
-            self.zone_panel = false;
             // A move / resize in flight has nothing left to commit to.
             self.stats_edit.resize = None;
             self.stats_edit.grab = None;
@@ -3189,17 +3184,10 @@ impl CimApp {
         if self.show_transform {
             self.draw_transform_panel(ctx);
         }
-        // The Line profile window shows only while a line exists: it opens when
-        // a fresh line's drag is released (not while it is being drawn), stays
-        // open while one is redrawn, and clearing the line (or "Clear line")
-        // closes it.
-        let drawing = matches!(self.line_sel.grab, Some(LineGrab::New(_)));
-        self.line_window = self.line_profile.is_some() && (self.line_window || !drawing);
-        if drawing || !self.line_window {
-            self.line_zoom = Default::default();
-        }
-        if self.line_window {
-            self.draw_profile(ctx);
+        // The Probe panel follows the tool, and opens on a fresh line's release.
+        self.track_probe();
+        if self.probe.show {
+            self.draw_probe_panel(ctx);
         }
         if self.export.show {
             self.draw_export(ctx);
@@ -3215,17 +3203,6 @@ impl CimApp {
         }
         if self.dai_panel.show {
             self.draw_dai_panel(ctx);
-        }
-        if self.zone_panel {
-            self.draw_zone_panel(ctx);
-        } else {
-            self.zone_zoom = Default::default();
-        }
-        if self.measure.show {
-            self.draw_measure(ctx);
-        }
-        if self.tool == Tool::Pipette {
-            self.draw_pipette(ctx);
         }
         if self.show_debug {
             self.draw_debug(ctx);

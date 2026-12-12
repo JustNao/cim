@@ -32,15 +32,15 @@ rail.zone_hover: "Left-drag an image to draw the zone. With any tool: right-drag
 rail.line: "Line profile"
 rail.line_hover: "Left-drag an image to draw the line. With any tool: Shift + right-drag"
 rail.pipette: Pipette
-rail.pipette_hover: "Read a pixel, or a square round it, in every media. Click an image to pin it as the zone, drag to slide it; Alt + wheel sizes it"
+rail.pipette_hover: "Read a pixel, or a square round it, in every media. Click an image to pin it as the zone; Alt + wheel sizes it"
 rail.pin: "Keep open"
 rail.pin_hover: "Stop hiding the tools"
 rail.transformations: Transformations
 rail.transformations_hover: Transformations for the selected pane
 rail.compute: Compute
 rail.compute_hover: Add a Compute pane
-rail.measure: Measure
-rail.measure_hover: Plot a statistic of the zone (or the whole frame) over time
+rail.measure: Probe
+rail.measure_hover: "The Probe panel: a pixel, the zone or the line, on this frame or over time"
 rail.lens: Magnifying glass
 rail.lens_hover: "Magnify each image under the cursor (the wheel sets the factor)"
 rail.dai: DAI
@@ -367,10 +367,9 @@ stats.lut_global_hover: LUT computed over the whole image
 stats.lut_local: Local
 stats.lut_local_hover: LUT computed over the selected region only
 stats.lut_scope_off: "The current LUT maps the full range: a region doesn't change it"
-zone.title: Zone statistics
 zone.extent: "%{w} × %{h} px at (%{x}, %{y}) · %{count} px · frame %{frame}"
 zone.chip: "μ %{mean} ± %{std}"
-zone.open_hover: Open the zone statistics and select this media
+zone.open_hover: Open the Probe panel on the zone and select this media
 zone.media: Media
 zone.mu: μ
 zone.sigma: σ
@@ -383,10 +382,8 @@ preview.linear: linear (operators off)
 plot.whole: Whole axis
 plot.whole_hover: Show the whole x axis again
 plot.zoom_hint: "Wheel over the plot: zoom · right-drag: zoom to a part · drag: pan"
-profile.title: Line profile
 profile.clear_line: Clear line
 profile.tip: "%{value} · %{pos} px"
-measure.title: Measure
 measure.tip: "%{value} · frame %{frame}"
 measure.zone: "Zone %{w} × %{h} px at (%{x}, %{y})"
 measure.whole: Whole frame
@@ -397,8 +394,20 @@ measure.std: Std
 measure.min: Min
 measure.max: Max
 measure.pixel: "Pixel (%{x}, %{y})"
+measure.line: "Line, %{len} px along"
+probe.title: Probe
+probe.pixel: Pixel
+probe.zone: Zone
+probe.line: Line
+probe.frame: Frame
+probe.time: Over time
+probe.no_zone: "No zone: right-drag on an image, or drag with the Zone tool"
+probe.no_line: "No line: Shift + right-drag on an image, or drag with the Line tool"
+probe.draw_zone: Draw a zone to see its histogram
+probe.draw_line: Draw a line to see its profile
+probe.line_extent: "(%{x0}, %{y0}) to (%{x1}, %{y1}) · %{len} px"
+pipette.delta: Δ
 # ---- Pipette: the Pixel window ----------------------------------------------
-pipette.title: Pixel
 pipette.follow: Follow
 pipette.cursor: Cursor
 pipette.pinned: Pinned
@@ -409,9 +418,6 @@ pipette.value: value
 pipette.not_square: "The zone isn't square: a size makes it one, round its centre"
 pipette.empty_cursor: Point at an image to read its pixels
 pipette.empty_pinned: Click an image to pin a pixel
-pipette.plot: Plot over time
-pipette.plot_hover: "Open Measure on the probe (pinning it, when it follows the cursor)"
-pipette.zone_stats: Zone statistics
 pipette.copy_hint: "Ctrl+C copies the centre and each media's value as tab-separated rows"
 
 # ---- Compute panes ---------------------------------------------------------
