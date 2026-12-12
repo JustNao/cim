@@ -1168,19 +1168,13 @@ impl CimApp {
         frame: &std::sync::Arc<media::FrameData>,
         key: TexKey,
     ) -> crate::renderer::RenderJob {
-        let cmap = crate::tone::uses_colormap(self.visual(idx).contrast, frame);
         crate::renderer::RenderJob {
             id: self.panes[idx].id,
             tag: 0, // filed by `Workers::render`
             frame: key.frame,
             sig: key.sig,
             data: frame.clone(),
-            tone: crate::imageproc::Display {
-                curve: self.render_curve(idx, frame),
-                palette: cmap.then(|| self.visual(idx).tone.palette),
-                ops: self.ops_of(idx),
-                invert: self.visual(idx).tone.invert,
-            },
+            tone: self.display_of(idx, frame),
             // The whole image; `step` is 1 except for an adaptive pane's capped
             // base (`want_step` — an operator pane then runs on the reduced
             // input, by design).
@@ -1424,12 +1418,12 @@ impl CimApp {
             && step == 1
             && self.gpu.is_some()
             && (!frame.is_float() || self.tone_curve(idx, &frame).is_linear())
-            // The GPU tone map has no Invert pass, nor a bit mask.
+            // The GPU tone map has no Invert pass. Bits need nothing of it: an
+            // integer frame indexes the CPU-built table, which carries them.
             && !self.visual(idx).tone.invert
-            && self.visual(idx).tone.bits_off == 0
         {
             let tone = crate::gpu::Tone {
-                curve: self.tone_curve(idx, &frame),
+                curve: self.render_curve(idx, &frame),
                 palette: cmap.then(|| self.visual(idx).tone.palette),
             };
             let pane_id = self.panes[idx].id;
@@ -1480,7 +1474,7 @@ impl CimApp {
             // the full-resolution band, decimate to ~display resolution so a grid
             // of panes doesn't render/copy/upload far more pixels than the screen
             // can show (each dropped sample is still a true source value).
-            let curve = self.render_curve(idx, &frame);
+            let tone = self.display_of(idx, &frame);
             let debug = crate::debug::enabled();
             let t = debug.then(std::time::Instant::now);
             // Rendered straight into egui's pixel type (see `media::RgbaSink`):
@@ -1493,15 +1487,14 @@ impl CimApp {
             // across cores (`media::render`), and this is the *synchronous* path
             // on the UI thread, so it must draw from the instance's share rather
             // than rayon's machine-sized global pool (`crate::cpu`).
-            let palette = cmap.then(|| self.visual(idx).tone.palette);
             let region = media::Region::whole(frame.size, step);
             let lut = &mut self.panes[idx].tex.lut;
-            crate::cpu::install(|| match palette {
+            crate::cpu::install(|| match tone.palette {
                 // Colormap: false-colour the mono frame through the palette.
-                Some(pal) => frame.render_cmap(curve, region, pal, lut, &mut pixels),
-                None => frame.render_lut(curve, region, lut, &mut pixels),
+                Some(pal) => frame.render_cmap(tone.curve, region, pal, lut, &mut pixels),
+                None => frame.render_lut(tone.curve, region, lut, &mut pixels),
             });
-            if self.visual(idx).tone.invert {
+            if tone.invert {
                 crate::cpu::install(|| media::RgbaSink::invert(&mut pixels));
             }
             if let Some(t) = t {
@@ -1657,6 +1650,25 @@ impl CimApp {
     /// The curve pane `idx` renders `frame` with: [`tone_curve`](Self::tone_curve)
     /// keeping only the bits the pane's Bits section leaves on (an integer
     /// frame; a float one has none to drop).
+    /// The whole tone pane `idx` renders `frame` with — its curve with the
+    /// Bits kept (`render_curve`), its palette under Colormap, its operators
+    /// and its Invert. One definition for every render of a pane: the base
+    /// texture (inline or off-thread), the adaptive regions, a Surface's
+    /// colours; the export snapshots the same pieces into its `ExportPane`.
+    pub(super) fn display_of(
+        &self,
+        idx: usize,
+        frame: &media::FrameData,
+    ) -> crate::imageproc::Display {
+        let v = self.visual(idx);
+        crate::imageproc::Display {
+            curve: self.render_curve(idx, frame),
+            palette: crate::tone::uses_colormap(v.contrast, frame).then_some(v.tone.palette),
+            ops: self.ops_of(idx),
+            invert: v.tone.invert,
+        }
+    }
+
     pub(super) fn render_curve(&self, idx: usize, frame: &media::FrameData) -> Curve {
         self.tone_curve(idx, frame)
             .for_frame(!self.visual(idx).tone.bits_off, frame.is_float())

@@ -742,19 +742,11 @@ impl CimApp {
         ahead: bool,
     ) -> bool {
         let id = self.panes[idx].id;
-        let contrast = self.visual(idx).contrast;
-        let ops = self.ops_of(idx);
-        let cmap = crate::tone::uses_colormap(contrast, frame);
-        let heavy = !cmap && crate::imageproc::ops_active(frame, ops);
-        let curve = self.render_curve(idx, frame);
-        let tone = crate::imageproc::Display {
-            curve,
-            // Carried into the job as well as used inline: a Colormap region big
-            // enough to render off-thread must still come back false-coloured.
-            palette: cmap.then(|| self.visual(idx).tone.palette),
-            ops,
-            invert: self.visual(idx).tone.invert,
-        };
+        // Carried into the job as well as used inline: a Colormap region big
+        // enough to render off-thread must still come back false-coloured.
+        let tone = self.display_of(idx, frame);
+        let curve = tone.curve;
+        let heavy = tone.palette.is_none() && crate::imageproc::ops_active(frame, tone.ops);
         let region = key.region();
 
         if ahead || heavy || region.texels() >= ASYNC_RENDER_PIXELS {

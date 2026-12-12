@@ -371,8 +371,8 @@ impl CimApp {
 
             // Level 2's inputs: the source's tone exactly as its 2D pane draws.
             let src_vis = self.visual(src);
-            let curve = self.render_curve(src, &frame);
-            let negative = src_vis.tone.invert;
+            let shown = self.display_of(src, &frame);
+            let (curve, negative) = (shown.curve, shown.invert);
             let tone = cell_tone(src_vis.contrast, curve, self.ops_of(src), &frame);
             let palette = crate::tone::uses_colormap(src_vis.contrast, &frame)
                 .then_some(src_vis.tone.palette);

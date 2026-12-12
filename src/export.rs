@@ -597,11 +597,7 @@ impl ExportPane {
             }
         };
         // The pane's Bits, as `CimApp::render_curve` keeps them.
-        let curve = if frame.is_float() {
-            curve
-        } else {
-            curve.with_keep(self.keep)
-        };
+        let curve = curve.for_frame(self.keep, frame.is_float());
         // Export always renders at full resolution — the adaptive display's
         // decimated regions never apply here.
         let whole = crate::media::Region::whole(sub.size, 1);

@@ -1182,7 +1182,7 @@ the export (`ExportPane::keep`) and the thumbnails. With any bit off, an automat
 maps the **kept bits' range** — `0` to every kept bit up to the frame's highest set one
 (`tone::Stretch::Bits`, from the memoized extent), over the clip, global statistics and a
 region (`own_window`); a manual curve still applies, and a full-range tone keeps its own
-map. Rides the Visualization sync; part of `tone_sig`; the GPU path doesn't take it.
+map. Rides the Visualization sync; part of `tone_sig`; on the GPU path an integer frame takes it through the CPU-built table (a float has no bits).
 
 (The old separate **Linear + Clip** mode was folded into Linear's clip toggle.)
 
@@ -1266,8 +1266,8 @@ capped base render back on the UI thread every playback frame, where it also los
 because `tone_into` always maps the whole frame at full resolution and tags the
 texture `step: 1`, which a decimated pane's commit could never match.
 
-**The job carries the whole tone (`imageproc::Display`: window, palette, operators), not
-just the window.** It used to carry only `(lo, hi)` and the operator flags, so a Colormap
+**The job carries the whole tone (`imageproc::Display`: window, palette, operators, Invert), not
+just the window** — built for every live render of a pane by one method, `CimApp::display_of`. It used to carry only `(lo, hi)` and the operator flags, so a Colormap
 job would have come back grey — which the live path papered over by keeping *all* Colormap
 renders synchronous. The adaptive region path had no such guard, so a Colormap region past
 `ASYNC_RENDER_PIXELS` rendered in plain grey: a **band** of zooms, wide enough for the
