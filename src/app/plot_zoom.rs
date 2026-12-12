@@ -141,11 +141,7 @@ pub(super) fn paint_band(
     x: std::ops::RangeInclusive<f32>,
     y: std::ops::RangeInclusive<f32>,
 ) {
-    p.rect_filled(
-        Rect::from_x_y_ranges(x, y),
-        0.0,
-        Color32::from_rgba_unmultiplied(120, 160, 240, 40),
-    );
+    p.rect_filled(Rect::from_x_y_ranges(x, y), 0.0, crate::app::SELECT_BAND);
 }
 
 /// `[lo, hi]` kept inside `full` and at least `min_span` wide (or the whole of

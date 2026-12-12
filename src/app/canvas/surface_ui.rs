@@ -25,7 +25,6 @@ const PLATE_FILL: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
 const PLATE_EDGE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const FRONT_EDGE: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
 const AXIS: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
-const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The stats zone's cyan, as its 2D outline.
 const ZONE: Color32 = Color32::from_rgb(0x3f, 0xd0, 0xe0);
 /// Background kept around a Surface's drawing in an export (points).

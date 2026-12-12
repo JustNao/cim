@@ -193,11 +193,9 @@ const PLAYHEAD: Color32 = PLAYHEAD_COL;
 /// The line over the frames the filter keeps out.
 const LINE_OUT: Color32 = Color32::from_gray(106);
 
-/// The tint over the frames that pass the filter, in the graph and the table:
-/// green, so it never reads as the blue band of a zoom being selected
-/// (`plot_zoom`).
+/// The tint over the frames that pass the filter, in the graph and the table.
 fn pass_tint() -> Color32 {
-    Color32::from_rgba_unmultiplied(110, 200, 140, 36)
+    PASS_TINT
 }
 
 /// One graphed column: a number per frame (NaN where it has none) and, for a
@@ -1915,7 +1913,7 @@ struct Graph<'a> {
 }
 
 /// The note that no frame passes the filter: amber, as the other warnings.
-const NONE_PASS: Color32 = Color32::from_rgb(240, 180, 90);
+const NONE_PASS: Color32 = WARN;
 
 /// A limit's text for the value `v` it was dragged to: as many decimals as the
 /// axis tells apart (`step` = one pixel of it), none for a whole-number column.

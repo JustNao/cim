@@ -5,7 +5,7 @@
 //! values along a position axis. The plot theme itself (background, grid,
 //! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
 
-use super::hist_lut::{caption, fade, paint_series_tip, BG, CURSOR, GRID, MUTED, PRESSED_FILL};
+use super::hist_lut::{caption, fade, paint_series_tip, BG, CURSOR, GRID, PRESSED_FILL};
 use crate::app::plot_zoom::PlotZoom;
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;

@@ -18,20 +18,20 @@ use crate::app::*;
 use crate::curve::{LEVEL_MAX, MAX_POINTS};
 use crate::histo::{self, fmt_value, value_to_x, x_to_value, Axis, LevelHist, Preset};
 
-pub(super) const BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
-pub(super) const GRID: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
+pub(super) const BG: Color32 = PLOT_BG;
+pub(super) const GRID: Color32 = PLOT_GRID;
 /// `rgba(214,214,214,.20)`, premultiplied.
 const FILL: Color32 = Color32::from_rgba_premultiplied(43, 43, 43, 51);
 /// `#d6d6d6` at ~85 %, premultiplied.
 const OUTLINE: Color32 = Color32::from_rgba_premultiplied(182, 182, 182, 217);
-const ACCENT: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
-pub(super) const PRESSED_FILL: Color32 = Color32::from_rgb(0x24, 0x36, 0x4f);
-const PRESSED_BORDER: Color32 = Color32::from_rgb(0x2f, 0x5f, 0x9e);
+/// The tone curve, its handles and a selected point (not the app's `ACCENT`).
+const CURVE: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
+pub(super) const PRESSED_FILL: Color32 = TOGGLE_OFF_FILL;
+const PRESSED_BORDER: Color32 = TOGGLE_OFF_BORDER;
 const PEAK: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x29);
 const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 /// `rgba(0,0,0,.5)`.
 const DIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 128);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The hover cursor: white at 35 %.
 /// The histogram's marker for the pixel under the cursor (the line profile's
 /// hover green).
@@ -933,9 +933,9 @@ fn draw_plot(
     // ---- Curve and handles -------------------------------------------------
     if let Some(c) = curve.as_ref() {
         let col = if v.editable {
-            ACCENT
+            CURVE
         } else {
-            ACCENT.gamma_multiply(0.4)
+            CURVE.gamma_multiply(0.4)
         };
         let clamp_x = |x: f32| x.clamp(rect.left(), rect.right());
         let mut line = vec![Pos2::new(rect.left(), y_of(c.level(axis.min)))];
@@ -960,8 +960,8 @@ fn draw_plot(
                 hp.circle(
                     Pos2::new(x_of(p[0]), y_of(p[1])),
                     4.0,
-                    if filled { ACCENT } else { BG },
-                    Stroke::new(1.5_f32, ACCENT),
+                    if filled { CURVE } else { BG },
+                    Stroke::new(1.5_f32, CURVE),
                 );
             }
         }
@@ -1228,10 +1228,6 @@ pub(super) fn paint_series_tip(ui: &egui::Ui, plot: Rect, dot: Pos2, col: Color3
         TIP_TEXT,
     );
 }
-
-const TIP_BG: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
-const TIP_BORDER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
-const TIP_TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
 
 /// The output ramp under the panel's plot: for each x, the grey the curve
 /// maps that value to. Exact, since the curve is piecewise linear: one
@@ -1578,7 +1574,7 @@ fn icon_button(
     let ink = if !enabled {
         Color32::from_gray(90)
     } else if on {
-        ACCENT
+        CURVE
     } else {
         Color32::from_gray(0xcf)
     };

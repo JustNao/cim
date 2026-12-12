@@ -12,8 +12,8 @@ use super::*;
 
 /// Off: the accent, dimmed, and the outline around it. The outline's colour
 /// fills the button under the pointer.
-const OFF_FILL: Color32 = Color32::from_rgb(0x24, 0x36, 0x4f);
-const OFF_BORDER: Color32 = Color32::from_rgb(0x2f, 0x5f, 0x9e);
+const OFF_FILL: Color32 = TOGGLE_OFF_FILL;
+const OFF_BORDER: Color32 = TOGGLE_OFF_BORDER;
 /// The accent under the pointer: a hovered toggle that is on.
 const ON_HOVER_FILL: Color32 = Color32::from_rgb(0x43, 0x77, 0xb5);
 

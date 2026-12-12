@@ -11,7 +11,7 @@ pub(in crate::app) use compare::{
 mod compute_ui;
 mod hist_lut;
 mod lens;
-pub(crate) use hist_lut::{close_button, dock_button, segmented, LutState, MUTED};
+pub(crate) use hist_lut::{close_button, dock_button, segmented, LutState};
 pub(in crate::app) use lens::LENS_DEFAULT;
 mod line_profile;
 mod op_params_panel;

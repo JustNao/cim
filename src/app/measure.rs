@@ -401,7 +401,7 @@ impl CimApp {
                     egui::RichText::new(format!("{extent} · {status}"))
                         .monospace()
                         .size(11.0)
-                        .color(canvas::MUTED),
+                        .color(MUTED),
                 );
                 // The plot takes the height the metric row and the table leave.
                 let below = table_h + ui.spacing().interact_size.y + 20.0;

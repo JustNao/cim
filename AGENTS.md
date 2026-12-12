@@ -236,6 +236,9 @@ src/
     profile.rs   The Line-profile plot window.
     stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
+    theme.rs     The app's colours in one place: chrome (bars, ACCENT, text), the marks
+                 that mean one thing everywhere (media_color, the zone's cyan, the
+                 line's amber, the playhead), WARN, MUTED and the plots' theme (§18).
     reorder.rs   What every live drag-to-reorder shows: one open-slot tint and one
                  held outline, and the grid's slot picker (grid_drag) (§9).
     rail.rs      The tool rail: the icon strip that slides in at the left edge, and
@@ -4028,6 +4031,10 @@ of the prefix, each make the relevant test fail.
 
 Rules every panel, overlay and painted widget follows, so the app reads as one thing.
 
+- **Colours come from `app/theme.rs`.** A new panel, plot or widget takes its colours from
+  there (a warning is `WARN`, a caption `MUTED`, a plot `PLOT_BG` / `PLOT_GRID`, a tooltip
+  `TIP_*`) instead of restating an RGB literal; a colour that means something new gets a
+  named constant there.
 - **Square corners everywhere.** No rounded rectangles: windows, menus, popups and every
   widget state get `Rounding::ZERO` from the global style (`CimApp::new`), and anything
   painted by hand — `Frame`s, `rect` / `rect_filled` / `rect_stroke`, tooltips, badges,

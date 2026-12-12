@@ -44,6 +44,8 @@ mod profile;
 mod rail;
 mod reorder;
 mod roi;
+mod theme;
+use theme::*;
 mod stats;
 mod workers;
 #[cfg(target_os = "linux")]
@@ -93,43 +95,6 @@ const VIEWCMD_SHOW_MAX: usize = 8191;
 /// finish (often finding nothing) in milliseconds, and a note on every open
 /// would only flash.
 const DAI_NOTE_DELAY: f64 = 0.3;
-/// Hairline that separates a floating chrome bar (pane header/footer, global
-/// toolbar / frame bar) from the image it overlays.
-const CHROME_BORDER: Color32 = Color32::from_gray(50);
-
-/// The single background gray shared by **every chrome bar**: the global toolbar
-/// and frame bar (via `visuals.panel_fill`, set in `new`) and each pane's header
-/// (unfocused) and footer. Change this one value to retint all bars at once.
-const BAR_FILL: Color32 = Color32::from_gray(30);
-
-/// The single **accent** ("activated") colour, shared by everything that lights
-/// up to mean active/selected: selectable toolbar buttons (via
-/// `visuals.selection.bg_fill`, set in `new`), the focused pane header, the
-/// Auto-reload toggle when on, the loaded-frame runs in the timeline scrubber,
-/// and the export-crop fill. Change this one value to retint all of them.
-const ACCENT: Color32 = Color32::from_rgb(56, 104, 162);
-
-/// The **hover** fill shared by every button: egui's toolbar / frame-bar /
-/// panel buttons (via `visuals.widgets.hovered`, set in `new`) and the
-/// hand-painted per-pane header buttons (Reload / Auto-reload / Hide / Close).
-/// `ACCENT` is the *activated* fill (a toggle that's on); this is the transient
-/// on-hover one.
-const BUTTON_HOVER_FILL: Color32 = Color32::from_gray(70);
-
-/// The four shared **text** tones, the foreground counterpart to `BAR_FILL` /
-/// `ACCENT`. Wired into `visuals.widgets.*.fg_stroke` and `selection.stroke`
-/// in `new`, so every egui label/button picks them up, and reused by the
-/// hand-painted chrome (pane header/footer titles, per-pane buttons) so all
-/// text shares one set. Change one value to retint that state everywhere.
-///
-/// `TEXT_DEFAULT` — plain readouts and labels (pane titles, footers, A/B tags).
-/// `TEXT_BUTTON` — a button/label at rest. `TEXT_BUTTON_HOVER` — hovered or
-/// pressed. `TEXT_BUTTON_ACTIVE` — a toggle that's on / a selected tab.
-const TEXT_DEFAULT: Color32 = Color32::from_gray(220);
-const TEXT_BUTTON: Color32 = TEXT_DEFAULT;
-const TEXT_BUTTON_HOVER: Color32 = Color32::from_gray(235);
-const TEXT_BUTTON_ACTIVE: Color32 = Color32::from_gray(230);
-
 /// How often to repaint while background work is pending (and we're not
 /// playing): enough to pick up landed results, far below monitor rate so we
 /// don't busy-spin — the dominant idle cost over VNC. ~30 fps.
@@ -231,46 +196,8 @@ const FRONTIER_PROBES: usize = 8;
 /// confirmation (heavy CPU / memory, worst over VNC on a shared machine).
 const SEQ_WARN_LIMIT: usize = 8;
 
-/// Outline / accent colour for the right-drag statistics region (cyan, so it
-/// reads distinct from the amber export-region rectangle).
-const REGION_COL: Color32 = Color32::from_rgb(90, 210, 230);
-
-/// The colour that means "this media" wherever several are compared — the zone
-/// chips, the Zone statistics plot and table, the Line profile — by pane index:
-/// ten distinct colours, repeating from the 11th media on. Never the zone's
-/// cyan (`REGION_COL`) nor the LUT editor's clipping orange.
-const MEDIA_PALETTE: [Color32; 10] = [
-    Color32::from_rgb(0x4e, 0xa1, 0xff), // blue
-    Color32::from_rgb(0xf0, 0xb4, 0x29), // amber
-    Color32::from_rgb(0xe0, 0x70, 0xc0), // magenta
-    Color32::from_rgb(0x7b, 0xd8, 0x8f), // green
-    Color32::from_rgb(0xb4, 0x8c, 0xff), // violet
-    Color32::from_rgb(0xc8, 0xc8, 0xc8), // light grey
-    Color32::from_rgb(0xf2, 0x5f, 0x5c), // red
-    Color32::from_rgb(0xd4, 0xe1, 0x57), // lime
-    Color32::from_rgb(0xc4, 0x9a, 0x6c), // tan
-    Color32::from_rgb(0x5c, 0x6b, 0xd8), // indigo
-];
-
-/// Pane `i`'s media colour (see [`MEDIA_PALETTE`]).
-fn media_color(i: usize) -> Color32 {
-    MEDIA_PALETTE[i % MEDIA_PALETTE.len()]
-}
-
-/// Colour of the editable intensity-profile line (shift + right-drag) and its
-/// endpoint handles — amber, matching the request.
-const LINE_COL: Color32 = Color32::from_rgb(255, 191, 0);
-
 /// Screen-space grab radius (px) for the profile line's endpoints / body.
 const LINE_HANDLE: f32 = 8.0;
-
-/// The current frame's marker on every graph over the timeline (the DAI graph,
-/// Measure): one colour, so "where the playhead is" reads the same in each.
-pub(super) const PLAYHEAD_COL: Color32 = Color32::from_rgb(240, 180, 60);
-
-/// Colour of the marker echoing the Line-profile plot's hovered position back
-/// onto the line itself — green, to read distinctly against the amber line.
-pub(super) const LINE_HOVER_COL: Color32 = Color32::from_rgb(80, 230, 90);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {

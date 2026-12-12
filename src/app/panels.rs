@@ -680,7 +680,7 @@ impl CimApp {
                     // Too long to read (and to type into some shells): say so
                     // rather than fill the window; the button still copies it.
                     ui.colored_label(
-                        Color32::from_rgb(240, 180, 90),
+                        WARN,
                         t!("viewcmd.too_long", len = len, max = VIEWCMD_SHOW_MAX),
                     );
                 } else {
@@ -748,7 +748,7 @@ impl CimApp {
                 Some((_, None)) => pending = true,
                 Some((_, Some(Err(e)))) => {
                     ui.colored_label(
-                        Color32::from_rgb(240, 180, 90),
+                        WARN,
                         t!("viewcmd.offsets_failed", name = self.pane_name(i), err = e),
                     );
                 }
@@ -1685,7 +1685,7 @@ impl CimApp {
                         )
                     } else {
                         (
-                            Color32::from_rgb(240, 180, 90),
+                            WARN,
                             t!("settings.libs_some", libs = found.names()).into_owned(),
                         )
                     };
@@ -1884,11 +1884,8 @@ fn draw_gpu_status(ui: &mut egui::Ui, on: bool) {
     for op in Op::ALL {
         if let Some(why) = gpu_mismatch(op) {
             any = true;
-            ui.colored_label(
-                Color32::from_rgb(240, 180, 90),
-                t!("settings.gpu_refused", op = gpu_name(op)),
-            )
-            .on_hover_text(why);
+            ui.colored_label(WARN, t!("settings.gpu_refused", op = gpu_name(op)))
+                .on_hover_text(why);
         } else if op.gpu_available() {
             any = true;
             if on && gpu_backend(op) == GpuBackend::Cpu {
