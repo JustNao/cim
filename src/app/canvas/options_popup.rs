@@ -582,8 +582,8 @@ impl CimApp {
 impl CimApp {
     /// The Bits section's facts about pane `idx`'s shown frame: its bit depth
     /// (8 or 16) and the bits any of its samples set, or `None` when it has no
-    /// bits to show (a float frame, a mask, nothing resident). The scan is
-    /// cached per frame (`Pane::bits_used`).
+    /// bits to show (a float frame, a mask, nothing resident). The scan runs
+    /// on the stats worker, cached per frame (`Pane::bits_used`).
     fn pane_bits(&mut self, idx: usize) -> Option<(u32, u16)> {
         let frame = self.panes[idx].media.resident(self.frame_disp(idx))?;
         if frame.is_mask() {
@@ -594,14 +594,7 @@ impl CimApp {
             media::Samples::U16(_) => 16,
             media::Samples::F32(_) => return None,
         };
-        let used = match self.panes[idx].bits_used {
-            Some((uid, used)) if uid == frame.uid() => used,
-            _ => {
-                let used = crate::cpu::install(|| frame.bits_used());
-                self.panes[idx].bits_used = Some((frame.uid(), used));
-                used
-            }
-        };
+        let used = self.frame_bits_used(idx, &frame);
         Some((depth, used?))
     }
 }

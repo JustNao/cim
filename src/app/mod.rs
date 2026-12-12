@@ -43,6 +43,7 @@ mod preview;
 mod profile;
 mod rail;
 mod roi;
+mod stats;
 mod workers;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -628,7 +629,7 @@ pub(super) struct Visual {
 /// Cached level histogram of a pane's current frame (Transformations panel
 /// and LUT editor). `data` is `None` when the frame has no finite sample.
 struct HistCache {
-    key: (u64, usize), // (pane id, frame) this was computed for
+    key: u64, // the decoded frame's `uid` this was computed for
     data: Option<std::sync::Arc<crate::histo::LevelHist>>,
     /// The 8-bit output histogram through the last curve asked for (the LUT
     /// editor's), keyed on that curve.
@@ -641,14 +642,14 @@ struct HistCache {
 /// `data` is `None` when the zone covers no finite level of the frame
 /// (outside it, or all NaN): no chip, no row.
 struct RegionStatsCache {
-    key: (usize, media::PixelsKey), // (frame, pixels)
+    key: stats::ZoneKey, // (frame uid, pixels)
     data: Option<ZoneStats>,
 }
 
 /// A pane's zone levels binned on the Zone statistics plot's shared axis —
 /// computed only while that panel is open.
 struct ZoneHistCache {
-    key: (usize, media::PixelsKey, (u32, u32, usize)), // (frame, pixels, axis)
+    key: stats::ZoneHistKey, // (frame uid, pixels, axis)
     bins: Vec<u64>,
 }
 
@@ -1284,6 +1285,9 @@ struct Pane {
     /// frame's `uid`, for the Transformations' Bits section — scanned once per
     /// frame while the section is open.
     bits_used: Option<(u64, Option<u16>)>,
+    /// What each statistic was last asked of the stats worker for (a hash of
+    /// its key), so the same one isn't queued again while it is on its way.
+    stats_asked: HashMap<stats::Kind, u64>,
     /// The histogram's y scale: `Some(true)` log, `Some(false)` linear, `None`
     /// automatic (log when one bin holds most of the samples). View-only — it
     /// changes no pixel, so it neither syncs nor persists.
@@ -2904,31 +2908,6 @@ impl CimApp {
         }
     }
 
-    /// Ensure pane `idx` has current statistics for the zone as shown (the
-    /// live edit during a move / resize, so the chips and the panel follow the
-    /// drag) and its displayed frame, recomputing only when the frame or the
-    /// pixels covered changed.
-    pub(super) fn ensure_region_stats(&mut self, idx: usize) {
-        let Some(reg) = self.edit_shown(canvas::EditTarget::Stats) else {
-            self.panes[idx].stats = None;
-            return;
-        };
-        let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return; // not decoded yet; keep any previous stats until it lands
-        };
-        // The pixels the zone outlines on this pane as it is oriented.
-        let zone = self.zone_at(idx, reg, f);
-        let key = (f, zone.pixels_key(frame.size));
-        if self.panes[idx].stats.as_ref().map(|s| s.key) == Some(key) {
-            return;
-        }
-        // On the budgeted pool: the scan splits across cores for a large zone,
-        // on the UI thread (`crate::cpu`).
-        let data = crate::cpu::install(|| frame.zone_stats(&zone));
-        self.panes[idx].stats = Some(RegionStatsCache { key, data });
-    }
-
     /// The fixed pre-draw pipeline: reconcile live config (UI scale is applied
     /// by the caller), pump the decode / render pools, run input & playback,
     /// discover length, enforce the cache budget, reload watched panes and
@@ -3003,6 +2982,7 @@ impl CimApp {
         self.poll_opening();
         self.pump_decoder();
         self.pump_render(ctx);
+        self.pump_stats();
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
         self.refresh_dai_filter(); // before anything steps the timeline

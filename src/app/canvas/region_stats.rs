@@ -272,30 +272,6 @@ impl CimApp {
         }
     }
 
-    /// Pane `idx`'s zone levels binned on the panel's shared `axis`, cached
-    /// on the pane per `(frame, pixels covered, axis)` — the zone as shown, so
-    /// it follows a live move / resize. Only the open panel calls this, so a
-    /// closed one costs nothing beyond the chips.
-    fn ensure_zone_hist(&mut self, idx: usize, axis: &ZoneAxis) {
-        let Some(reg) = self.edit_shown(EditTarget::Stats) else {
-            return;
-        };
-        let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return; // not decoded yet; keep the last one until it lands
-        };
-        let zone = self.zone_at(idx, reg, f);
-        let pixels = zone.pixels_key(frame.size);
-        let key = (f, pixels, axis.key());
-        if self.panes[idx].zone_hist.as_ref().map(|h| h.key) == Some(key) {
-            return;
-        }
-        self.panes[idx].zone_hist = pixels.0.map(|_| {
-            let bins = crate::cpu::install(|| frame.zone_hist(&zone, axis));
-            ZoneHistCache { key, bins }
-        });
-    }
-
     /// The table's rows: every shown, non-mask media whose frame the zone
     /// covers, in pane order.
     fn zone_rows(&mut self) -> Vec<ZoneRow> {

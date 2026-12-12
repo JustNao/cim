@@ -251,6 +251,18 @@ mod tests {
     use super::*;
     use crate::testutil;
 
+    /// Wait for the statistics asked of the stats worker to land, and install
+    /// them (what the next update's `pump_stats` would do).
+    fn wait_stats(app: &mut CimApp) {
+        let from = Instant::now();
+        while app.work.stats.in_flight_where(|_| true) > 0 {
+            assert!(from.elapsed() < Duration::from_secs(10), "stats stalled");
+            std::thread::sleep(Duration::from_millis(1));
+            app.pump_stats();
+        }
+        app.pump_stats();
+    }
+
     /// The composited still `app`'s export would write, built inside a pass.
     fn still(screen: &Screen, app: &mut CimApp) -> (usize, usize, Vec<u8>) {
         let mut out = None;
@@ -1360,6 +1372,7 @@ mod tests {
         for k in 0..2 {
             app.shared_frame = k;
             app.ensure_pane_histogram(0);
+            wait_stats(&mut app);
             let v = app.visual(0);
             let axis = app.hist_view(0, v.contrast, &v.tone).axis;
             assert_eq!((axis.min, axis.max), extent, "page {k}");
@@ -2237,6 +2250,7 @@ mod tests {
         for _ in 0..3 {
             screen.pass(&mut app, |_, _| {});
         }
+        wait_stats(&mut app);
         for p in &app.panes {
             let z = p.stats.as_ref().and_then(|s| s.data).expect("chip stats");
             assert_eq!(z.count, 26 * 16);
@@ -2245,6 +2259,7 @@ mod tests {
 
         app.zone_panel = true;
         screen.pass(&mut app, |_, _| {});
+        wait_stats(&mut app);
         let keys: Vec<_> = app
             .panes
             .iter()

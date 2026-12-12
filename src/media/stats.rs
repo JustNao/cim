@@ -435,6 +435,17 @@ fn luminance<T: Sample>(p: &[T]) -> f32 {
     0.2126 * p[0].to_f32() + 0.7152 * p[1].to_f32() + 0.0722 * p[2].to_f32()
 }
 
+/// A pixel's level — the one colour rule every per-pixel scalar uses: its
+/// sample when mono, its Rec. 709 [`luminance`] when `colour`.
+#[inline]
+pub(super) fn pixel_level<T: Sample>(p: &[T], colour: bool) -> f32 {
+    if colour {
+        luminance(p)
+    } else {
+        p[0].to_f32()
+    }
+}
+
 fn merge_counts(mut a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
     merge_hist(&mut a, &b);
     a
@@ -514,7 +525,7 @@ impl FrameData {
         use crate::histo::{LevelHist, FLOAT_BINS};
         let (w, ch) = (self.size[0], self.channels);
         let mono = self.color_channels() == 1;
-        let level = |p: &[f32]| if mono { p[0] } else { luminance(p) };
+        let level = |p: &[f32]| pixel_level(p, !mono);
         let (min, max) = fold_pixels(
             v,
             w,
@@ -605,12 +616,12 @@ impl FrameData {
     /// The level of the pixel whose first sample is at `base` (see [`ZoneStats`]).
     #[inline]
     pub(super) fn level_at(&self, base: usize) -> f32 {
-        if self.color_channels() == 1 {
-            self.sample_f(base)
-        } else {
-            0.2126 * self.sample_f(base)
-                + 0.7152 * self.sample_f(base + 1)
-                + 0.0722 * self.sample_f(base + 2)
+        let colour = self.color_channels() != 1;
+        let n = if colour { 3 } else { 1 };
+        match &self.samples {
+            Samples::U8(v) => pixel_level(&v[base..base + n], colour),
+            Samples::U16(v) => pixel_level(&v[base..base + n], colour),
+            Samples::F32(v) => pixel_level(&v[base..base + n], colour),
         }
     }
 
@@ -623,11 +634,30 @@ impl FrameData {
         take: impl Fn(&mut A, f32) + Sync + Send,
         merge: impl Fn(A, A) -> A + Sync + Send,
     ) -> A {
+        // One dispatch on the sample type, then a typed loop: no `match` per
+        // sample (`sample_f`) on the hot path.
+        match &self.samples {
+            Samples::U8(v) => self.fold_zone_typed(v, px, empty, take, merge),
+            Samples::U16(v) => self.fold_zone_typed(v, px, empty, take, merge),
+            Samples::F32(v) => self.fold_zone_typed(v, px, empty, take, merge),
+        }
+    }
+
+    fn fold_zone_typed<T: Sample, A: Send>(
+        &self,
+        v: &[T],
+        px: &Pixels,
+        empty: impl Fn() -> A + Sync + Send,
+        take: impl Fn(&mut A, f32) + Sync + Send,
+        merge: impl Fn(A, A) -> A + Sync + Send,
+    ) -> A {
         let (w, ch) = (self.size[0], self.channels);
+        let colour = self.color_channels() != 1;
         let row = |mut acc: A, y: usize| {
             let (x0, x1) = px.row(y);
-            for x in x0..x1 {
-                let l = self.level_at((y * w + x) * ch);
+            let at = |x: usize| (y * w + x) * ch;
+            for p in v[at(x0)..at(x1)].chunks_exact(ch) {
+                let l = pixel_level(p, colour);
                 if l.is_finite() {
                     take(&mut acc, l);
                 }

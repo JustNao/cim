@@ -234,6 +234,8 @@ src/
     panels.rs    Toolbar, media manager (drag the ⠿ handle to reorder rows, live:
                  see "Live drag-to-reorder", §9), settings, view-command, frame bar.
     profile.rs   The Line-profile plot window.
+    stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
+                 histograms, Bits), computed on the stats worker (§9).
     rail.rs      The tool rail: the icon strip that slides in at the left edge, and
                  the tool a left-drag on an image uses (§18).
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
@@ -746,9 +748,9 @@ runs `f` on the budgeted pool instead; rayon resolves nested parallelism against
 pool the caller is in, so **install at thread boundaries, not at `par_iter` call
 sites** — the wrapper then covers parallel calls added later, which is what stops the
 cap leaking. Current install points: the render worker's per-job body (`renderer.rs`),
-the export composer (`export_ui::run_export`), and the UI thread's four parallel entry
-points (`ensure_pane_histogram`, the synchronous `stage` render, `own_tone_curve`,
-`ensure_region_stats`). The UI thread can't be wrapped wholesale — `install` runs its
+the export composer (`export_ui::run_export`), the stats worker's jobs (`app::stats::run`),
+and the UI thread's two parallel entry points (the synchronous `stage` render,
+`own_tone_curve`). The UI thread can't be wrapped wholesale — `install` runs its
 closure *on a pool thread*, and eframe needs the main thread for GL.
 
 `set_budget` swaps an `Arc<ThreadPool>` behind an `RwLock`; `install` clones the `Arc`
@@ -1173,8 +1175,8 @@ Overlays are drawn over the inverted image, uninverted.
 **Bits** (`ToneOptions::bits_off`, `--bits-off 0x00f0,…`): the first section of the
 Transformations panel, collapsed by default, shown only for an integer (8- or 16-bit),
 non-mask frame. One small toggle per bit, top bit to bit 0 (16 to a row when they fit,
-else 8, `draw_bits`); a bit no sample sets (`FrameData::bits_used`, an OR scan cached per
-frame in `Pane::bits_used`) shows off and disabled. A bit turned off reads as 0: the
+else 8, `draw_bits`); a bit no sample sets (`FrameData::bits_used`, an OR scan run on the stats
+worker and cached per frame in `Pane::bits_used`) shows off and disabled. A bit turned off reads as 0: the
 render's curve carries the kept mask (`Curve::with_keep` — `map_u8` / `map_u16` map
 `v & keep`, so the integer tables, the operator input and the small-output arithmetic all
 take it), applied by `CimApp::render_curve` at every render site (job, inline, region),
@@ -2185,7 +2187,8 @@ into two collapsible groups, each with its own **Sync** toggle:
   `set_sync_geometry`.
 Below the groups, the collapsible **Histogram** section (`canvas/hist_lut.rs`,
 `draw_hist_section`; maths in `crate::histo`) — always there. `ensure_pane_histogram` caches the
-frame's **`LevelHist`** per pane (`HistCache`, keyed `(pane id, frame)`): the samples of a mono
+frame's **`LevelHist`** per pane (`HistCache`, keyed on the decoded frame's `uid`, binned on the
+stats worker — below): the samples of a mono
 frame, the Rec. 709 luminance of a colour one (whose curve still applies to every channel), **one
 bin per value** on an integer frame (u8 / u16 — so pushing it through a curve is exact) and 4096
 bins over the **finite** extent of a float one (NaN / ±∞ excluded from bins, extent and mean; none
@@ -2333,7 +2336,13 @@ luminance on colour, like the Transformations histogram), NaN/±∞ left out —
 pane as `stats` keyed on the frame and the pixels the zone *as shown* covers
 (`edit_shown`: the live edit during a move / resize, so the chips and the panel follow
 the drag, rescanning only when it reaches another pixel) (`ensure_region_stats`; `data: None` = the
-zone covers no finite pixel: no chip). No chip on a mask pane or when the zone is too
+zone covers no finite pixel: no chip). **Every statistic a pane shows of its frame** — this chip,
+the zone histograms below, the Transformations histogram and the Bits scan — is computed **off
+the UI thread** (`app/stats.rs`: one `KeyedWorker`, `Workers::stats`, keyed by pane and
+`stats::Kind`, newest wins), cached under the frame's `uid`; until a new one lands the last stays
+up (decided with the user: a value an update or two late beats a hitch on a large frame). Each
+zone scan folds the frame's typed samples once dispatched (`fold_zone_typed`), through the one
+colour rule `stats::pixel_level` (the sample, or the Rec. 709 luminance). No chip on a mask pane or when the zone is too
 narrow / too low in the pane to fit it. Clicking a chip opens the single **Zone
 statistics** window (`zone_panel`, closed by default, not persisted; its cross or
 clearing the zone closes it) and selects that media. The window

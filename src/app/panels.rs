@@ -1460,28 +1460,6 @@ impl CimApp {
         }
     }
 
-    /// Recompute pane `idx`'s cached histogram when its frame changes. The cache
-    /// lives **on the pane** (not a single shared slot) so several open
-    /// Transformations popups don't thrash one cache — each scan runs once per
-    /// frame, not once per popup per repaint.
-    pub(super) fn ensure_pane_histogram(&mut self, idx: usize) {
-        let f = self.frame_disp(idx);
-        let key = (self.panes[idx].id, f);
-        if self.panes[idx].hist.as_ref().map(|h| h.key) == Some(key) {
-            return;
-        }
-        if let Some(frame) = self.panes[idx].media.resident(f) {
-            // On the budgeted pool: the histogram scan splits across cores for a
-            // large frame, and this runs on the UI thread (`crate::cpu`).
-            let data = crate::cpu::install(|| frame.level_histogram()).map(std::sync::Arc::new);
-            self.panes[idx].hist = Some(HistCache {
-                key,
-                data,
-                output: Default::default(),
-            });
-        }
-    }
-
     pub(super) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         let mut dock = self

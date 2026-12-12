@@ -123,11 +123,9 @@ impl CimApp {
     ) -> HistView {
         let pane_id = self.panes[idx].id;
         let f = self.frame_disp(idx);
-        let hist = self.panes[idx]
-            .hist
-            .as_ref()
-            .filter(|h| h.key == (pane_id, f))
-            .and_then(|h| h.data.clone());
+        // The last histogram landed: this frame's, or until it lands (it is
+        // binned on the stats worker) the frame's before.
+        let hist = self.panes[idx].hist.as_ref().and_then(|h| h.data.clone());
         let frame = self.panes[idx].media.resident(f);
         let mask = self.panes[idx].media.is_mask() || frame.as_ref().is_some_and(|f| f.is_mask());
         let constant = hist.as_ref().is_some_and(|h| h.is_constant());

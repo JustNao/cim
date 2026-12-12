@@ -64,6 +64,13 @@ pub(super) struct Workers {
         super::compute::ComputeDone,
         (u64, super::compute::JobKey),
     >,
+    /// The statistics panes show of their frames (zone chip, zone and frame
+    /// histograms, Bits), by `(pane id, which)`.
+    pub stats: crate::worker::KeyedWorker<
+        super::stats::Job,
+        super::stats::Done,
+        (u64, super::stats::Kind),
+    >,
 }
 
 impl Workers {
@@ -98,6 +105,7 @@ impl Workers {
             thumbs: crate::thumbs::ThumbPool::new(ctx.clone()),
             thumb_cache: crate::thumbs::ThumbCache::default(),
             compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
+            stats: crate::worker::KeyedWorker::new(ctx.clone(), super::stats::run),
         }
     }
 
@@ -134,6 +142,7 @@ impl Workers {
         self.page_offsets.cancel(id);
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
+        self.stats.cancel_where(|&(p, _)| p == id);
     }
 
     /// Forget every render queued, in flight or waiting to upload: their
