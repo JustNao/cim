@@ -309,7 +309,15 @@ pub(super) struct DaiFilter {
     rows: HashMap<u64, (u64, Arc<Rows>)>,
     /// The pane playback follows the filter of, as of the last refresh.
     pane: Option<u64>,
+    /// When each pane's last answer landed: a sequence still being discovered
+    /// grows the span every update, and re-testing every frame each time is
+    /// O(span²) over a discovery — so growth alone asks again at most every
+    /// [`GROW_EVERY`].
+    landed: HashMap<u64, std::time::Instant>,
 }
+
+/// How often a growing span alone re-asks the filter (see `DaiFilter::landed`).
+const GROW_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl DaiFilter {
     pub fn column(&self, pane: u64, name: &str) -> Option<&ColInfo> {
@@ -377,6 +385,7 @@ impl CimApp {
     pub(super) fn refresh_dai_filter(&mut self) {
         for (id, done) in self.work.dai_filter.drain() {
             self.dai_filter.done.insert(id, done);
+            self.dai_filter.landed.insert(id, std::time::Instant::now());
         }
         let plays = self.dai_filter_pane();
         self.dai_filter.pane = plays.map(|i| self.panes[i].id);
@@ -409,7 +418,16 @@ impl CimApp {
                 span: dai.span(&p.media),
                 columns,
             };
+            let grown_only = self.dai_filter.done.get(&id).is_some_and(|d| {
+                d.ask.dai == ask.dai && d.ask.columns == ask.columns && d.ask.span < ask.span
+            });
+            let recent = self
+                .dai_filter
+                .landed
+                .get(&id)
+                .is_some_and(|at| at.elapsed() < GROW_EVERY);
             if self.dai_filter.done.get(&id).is_some_and(|d| d.ask == ask)
+                || (grown_only && recent)
                 || self.work.dai_filter.in_flight(id)
             {
                 continue;
@@ -437,6 +455,7 @@ impl CimApp {
             self.work.dai_filter.request_urgent(id, job);
         }
         self.dai_filter.done.retain(|id, _| asked.contains(id));
+        self.dai_filter.landed.retain(|id, _| asked.contains(id));
         self.dai_filter.rows.retain(|id, _| asked.contains(id));
         // A playback step under way to a frame the filter now keeps out.
         if let (Some(f), Some(pass)) = (self.playback.prefetch, self.timeline_pass()) {

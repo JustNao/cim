@@ -241,12 +241,105 @@ pub(super) fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<Strin
     cats
 }
 
+/// A graphed series' identity. Not its span: a sequence still being
+/// discovered grows it every update, and its series is **extended** with the
+/// new frames ([`Series::extend`]) rather than rebuilt over all of them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SeriesKey {
     pane: u64,
     dai: u64, // `Dai::uid`: a reload, or more of a lookup read, brings a new one
     column: usize,
-    span: usize,
+}
+
+impl Series {
+    /// The series of `column` over frames `0..span`.
+    fn build(dai: &crate::dai::Dai, media: &media::Media, column: usize, span: usize) -> Self {
+        let text = dai.columns[column].ty == ColType::Text;
+        let mut s = Series {
+            values: Vec::new(),
+            int: dai.columns[column].ty == ColType::Int,
+            cats: text.then(Vec::new),
+        };
+        if text {
+            let texts = Self::texts(dai, media, column, 0..span);
+            let cats = categories(texts.iter().flatten().map(String::as_str));
+            if cats.len() > MAX_CATEGORIES {
+                s.values = vec![f64::NAN; span];
+            } else {
+                s.values = Self::indices(&texts, &cats).expect("every text is a category");
+                s.cats = Some(cats);
+            }
+        } else {
+            s.extend(dai, media, column, span);
+        }
+        s
+    }
+
+    /// Each frame's text in `frames`, `None` where it has none.
+    fn texts(
+        dai: &crate::dai::Dai,
+        media: &media::Media,
+        column: usize,
+        frames: std::ops::Range<usize>,
+    ) -> Vec<Option<String>> {
+        frames
+            .map(|f| {
+                dai.value(media, f, column)
+                    .filter(|v| !matches!(v, crate::dai::Value::Empty))
+                    .map(|v| v.display())
+            })
+            .collect()
+    }
+
+    /// Each text's index in `cats`; `None` when one isn't among them.
+    fn indices(texts: &[Option<String>], cats: &[String]) -> Option<Vec<f64>> {
+        let at: HashMap<&str, usize> = cats
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (c.as_str(), k))
+            .collect();
+        texts
+            .iter()
+            .map(|t| match t {
+                Some(t) => at.get(t.as_str()).map(|&k| k as f64),
+                None => Some(f64::NAN),
+            })
+            .collect()
+    }
+
+    /// Grow the series to `span` frames, reading only the new ones. False
+    /// when it can't be extended — a text column meeting a category it hasn't
+    /// got, which moves the others on the axis — and must be built afresh.
+    fn extend(
+        &mut self,
+        dai: &crate::dai::Dai,
+        media: &media::Media,
+        column: usize,
+        span: usize,
+    ) -> bool {
+        let from = self.values.len();
+        if span <= from {
+            self.values.truncate(span);
+            return true;
+        }
+        match &self.cats {
+            None => self.values.extend((from..span).map(|f| {
+                dai.value(media, f, column)
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(f64::NAN)
+            })),
+            // Past MAX_CATEGORIES: never graphed, and more texts won't change that.
+            Some(cats) if cats.is_empty() => self.values.resize(span, f64::NAN),
+            Some(cats) => {
+                let texts = Self::texts(dai, media, column, from..span);
+                match Self::indices(&texts, cats) {
+                    Some(v) => self.values.extend(v),
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
 }
 
 impl CimApp {
@@ -784,59 +877,22 @@ impl CimApp {
                     pane: self.panes[i].id,
                     dai: dai.uid,
                     column: k,
-                    span,
                 })
                 .collect();
-            // Keep the series still graphed, build the new ones.
+            // Keep the series still graphed (grown to the span), build the new ones.
             self.dai_panel.series.retain(|(k, _)| keys.contains(k));
+            let media = &self.panes[i].media;
             for key in &keys {
-                if self.dai_panel.series.iter().all(|(k, _)| k != key) {
-                    let media = &self.panes[i].media;
-                    let series = if dai.columns[key.column].ty == ColType::Text {
-                        // Each frame's text, its category's index the value.
-                        let texts: Vec<Option<String>> = (0..span)
-                            .map(|f| {
-                                dai.value(media, f, key.column)
-                                    .filter(|v| !matches!(v, crate::dai::Value::Empty))
-                                    .map(|v| v.display())
-                            })
-                            .collect();
-                        let cats = categories(texts.iter().flatten().map(String::as_str));
-                        if cats.len() > MAX_CATEGORIES {
-                            Series {
-                                values: vec![f64::NAN; span],
-                                int: false,
-                                cats: Some(Vec::new()),
-                            }
-                        } else {
-                            let values = texts
-                                .iter()
-                                .map(|t| match t {
-                                    Some(t) => cats.iter().position(|c| c == t).unwrap() as f64,
-                                    None => f64::NAN,
-                                })
-                                .collect();
-                            Series {
-                                values,
-                                int: false,
-                                cats: Some(cats),
-                            }
+                match self.dai_panel.series.iter_mut().find(|(k, _)| k == key) {
+                    Some((_, s)) => {
+                        if !s.extend(&dai, media, key.column, span) {
+                            *s = Series::build(&dai, media, key.column, span);
                         }
-                    } else {
-                        let values = (0..span)
-                            .map(|f| {
-                                dai.value(media, f, key.column)
-                                    .and_then(|v| v.as_f64())
-                                    .unwrap_or(f64::NAN)
-                            })
-                            .collect();
-                        Series {
-                            values,
-                            int: dai.columns[key.column].ty == ColType::Int,
-                            cats: None,
-                        }
-                    };
-                    self.dai_panel.series.push((*key, series));
+                    }
+                    None => {
+                        let series = Series::build(&dai, media, key.column, span);
+                        self.dai_panel.series.push((*key, series));
+                    }
                 }
             }
             if lanes.len() < sel.len() {
@@ -2237,6 +2293,35 @@ mod tests {
 
     /// A plain click previews, replacing the last preview and never a
     /// pinned column; Ctrl + click pins and unpins, the preview staying.
+    /// A series grown frame by frame equals the one built over the whole
+    /// span at once; a text column meeting a new category asks to be rebuilt
+    /// (it moves the others on the axis).
+    #[test]
+    fn a_series_extends_as_the_span_grows() {
+        let dir = crate::testutil::fixture_dir("dai_series_grow");
+        let files = crate::testutil::write_png_run(&dir, 6, 2, 2);
+        std::fs::write(
+            dir.join("frame.csv"),
+            "n;txt\n1;a\n2;b\n3,5;a\n4;b\n;a\n6;c\n",
+        )
+        .unwrap();
+        let media = crate::media::load_sequence(&files, "frame".into()).unwrap();
+        let dai = crate::dai::load(&files, true).dai.expect("the csv");
+        let col = |name: &str| dai.columns.iter().position(|c| c.name == name).unwrap();
+        let (n, txt) = (col("n"), col("txt"));
+        let bits = |s: &Series| s.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let mut s = Series::build(&dai, &media, n, 2);
+        for span in 3..=6 {
+            assert!(s.extend(&dai, &media, n, span));
+        }
+        assert_eq!(bits(&s), bits(&Series::build(&dai, &media, n, 6)));
+
+        let mut t = Series::build(&dai, &media, txt, 3);
+        assert!(t.extend(&dai, &media, txt, 5), "no new category");
+        assert_eq!(bits(&t), bits(&Series::build(&dai, &media, txt, 5)));
+        assert!(!t.extend(&dai, &media, txt, 6), "'c' is new");
+    }
+
     #[test]
     fn a_click_previews_and_ctrl_click_pins() {
         let mut p = panel(&[], None);
