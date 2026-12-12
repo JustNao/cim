@@ -113,6 +113,12 @@ struct PaneSeries {
     frames: HashMap<usize, Measured>,
     /// The frames whose measurement (for `zone`) is on its way.
     asked: std::collections::HashSet<usize>,
+    /// Bumped when a measurement lands or the zone changes.
+    rev: u64,
+    /// The last series walked, under the key of everything it read: an
+    /// update that changed none of it (a still view, nothing landing) reuses
+    /// it instead of walking the whole timeline again.
+    memo: Option<(u64, Vec<f32>, usize)>,
 }
 
 pub(super) struct Measure {
@@ -159,6 +165,7 @@ impl Measure {
                     s.asked.remove(&f);
                 }
                 s.frames.insert(f, Measured { src, stats, zone });
+                s.rev += 1;
             }
         }
     }
@@ -206,6 +213,7 @@ impl CimApp {
                 self.measure.worker.cancel_where(|&(p, _)| p == id);
                 s.zone = key;
                 s.asked.clear();
+                s.rev += 1;
             }
             Some(_) => {}
             None => {
@@ -218,10 +226,26 @@ impl CimApp {
                 );
             }
         }
+        let p = &self.panes[idx];
+        let memo_key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (key, metric as u8, len, p.render_gen, p.media.residency()).hash(&mut h);
+            (p.media.frame_count(), p.sync_temporal, p.frame).hash(&mut h);
+            (self.transport_own() && idx == self.transport()).hash(&mut h);
+            self.measure.series[&id].rev.hash(&mut h);
+            h.finish()
+        };
+        if let Some((k, out, fresh)) = &self.measure.series[&id].memo {
+            if *k == memo_key {
+                return (out.clone(), *fresh);
+            }
+        }
         let mut out = Vec::with_capacity(len);
         let mut fresh = 0;
         // Frames to ask for: (distance from the shown frame, frame, the frame).
         let mut wanted = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for t in 0..len {
             let f = self.frame_at_timeline(idx, t);
             let resident = self.panes[idx].media.resident(f);
@@ -241,13 +265,20 @@ impl CimApp {
             if current {
                 fresh += 1;
             } else if let Some(frame) = resident {
-                if !series.asked.contains(&f) {
+                if !series.asked.contains(&f) && seen.insert(f) {
                     wanted.push((f.abs_diff(shown), f, frame));
                 }
             }
         }
+        // Only the nearest the queue has room for: picked, not sorted whole.
+        let room = MAX_QUEUED.saturating_sub(self.measure.series[&id].asked.len());
+        if wanted.len() > room {
+            if room > 0 {
+                wanted.select_nth_unstable_by_key(room - 1, |w| (w.0, w.1));
+            }
+            wanted.truncate(room);
+        }
         wanted.sort_by_key(|w| (w.0, w.1));
-        wanted.dedup_by_key(|w| w.1);
         for (_, f, frame) in wanted {
             let series = &self.measure.series[&id];
             if series.asked.len() >= MAX_QUEUED {
@@ -265,6 +296,8 @@ impl CimApp {
             }
             self.measure.series.get_mut(&id).unwrap().asked.insert(f);
         }
+        let s = self.measure.series.get_mut(&id).unwrap();
+        s.memo = Some((memo_key, out.clone(), fresh));
         (out, fresh)
     }
 

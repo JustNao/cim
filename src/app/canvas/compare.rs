@@ -380,6 +380,46 @@ pub(in crate::app) fn draw_line_plot(
         let stroke = Stroke::new(1.4_f32, fade(col, s, focus));
         // One sample more on each side, for the line to reach the edges.
         let (a, b) = (first.saturating_sub(1), last + 2);
+        if (b - a) as f32 > plot.width() * 1.5 {
+            // More samples than pixels: a min / max bar per pixel column (each
+            // reaching the sample before it, so a steep line has no gaps), one
+            // mesh — not a polyline through every sample, which a long
+            // timeline made tens of thousands of points a paint.
+            let color = fade(col, s, focus);
+            let mut mesh = egui::Mesh::default();
+            let mut bar: Option<(i64, f32, f32)> = None;
+            let mut prev: Option<f32> = None;
+            let flush = |bar: Option<(i64, f32, f32)>, mesh: &mut egui::Mesh| {
+                if let Some((c, mn, mx)) = bar {
+                    let x = plot.left() + c as f32;
+                    let r = Rect::from_min_max(
+                        Pos2::new(x, sy(mx) - 0.7),
+                        Pos2::new(x + 1.0, sy(mn) + 0.7),
+                    );
+                    mesh.add_colored_rect(r, color);
+                }
+            };
+            for (k, &v) in vals.iter().enumerate().take(b).skip(a) {
+                if !v.is_finite() {
+                    flush(bar.take(), &mut mesh);
+                    prev = None;
+                    continue;
+                }
+                let c = (x_of(k, vals.len()) - plot.left()).floor() as i64;
+                bar = match bar {
+                    Some((bc, mn, mx)) if bc == c => Some((c, mn.min(v), mx.max(v))),
+                    other => {
+                        flush(other, &mut mesh);
+                        let p = prev.unwrap_or(v);
+                        Some((c, v.min(p), v.max(p)))
+                    }
+                };
+                prev = Some(v);
+            }
+            flush(bar, &mut mesh);
+            lines.add(mesh);
+            continue;
+        }
         for (k, &v) in vals.iter().enumerate().take(b).skip(a) {
             if v.is_finite() {
                 run.push(Pos2::new(x_of(k, vals.len()), sy(v)));
