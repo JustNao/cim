@@ -44,10 +44,52 @@ pub(in crate::app) use transform::*;
 
 use super::*;
 
-/// The floating areas a pane owns, by the name its `Area` id pairs with the
-/// pane's id: they move with the pane while it is reordered
-/// (`shift_pane_areas`). A new per-pane `Area` belongs here.
-const PANE_AREAS: [&str; 3] = ["compute_ctrl", "fft_hud", "surface_hud"];
+/// The floating areas a pane owns. They move with the pane while it is
+/// reordered (`shift_pane_areas`), so a new per-pane `Area` takes its id from
+/// here ([`PaneArea::id`]) — then it can't be left out of the move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PaneArea {
+    /// A Compute pane's form, or its status line once computed.
+    ComputeCtrl,
+    /// The FFT's view picker.
+    FftHud,
+    /// The Surface's options.
+    SurfaceHud,
+}
+
+impl PaneArea {
+    const ALL: [PaneArea; 3] = [
+        PaneArea::ComputeCtrl,
+        PaneArea::FftHud,
+        PaneArea::SurfaceHud,
+    ];
+
+    /// The `Area` id of this area on the pane `pane_id`.
+    pub(super) fn id(self, pane_id: u64) -> Id {
+        Id::unique((self, pane_id))
+    }
+}
+
+/// A pane's bottom-left HUD `Area` (the Surface's options, the FFT's views),
+/// anchored at `pos` and kept inside `cell`, drawn in the HUD frame.
+pub(super) fn pane_hud<R>(
+    ctx: &egui::Context,
+    area: PaneArea,
+    pane_id: u64,
+    cell: Rect,
+    pos: Pos2,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Area::new(area.id(pane_id))
+        .fade_in(false)
+        .order(egui::Order::Foreground)
+        .movable(false)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(pos)
+        .constrain_to(cell)
+        .show(ctx, |ui| surface_ui::hud_frame().show(ui, add).inner)
+        .inner
+}
 
 impl CimApp {
     pub(super) fn draw_central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -475,8 +517,8 @@ impl CimApp {
         }
         let id = self.panes[idx].id;
         let shift = egui::emath::TSTransform::from_translation(offset);
-        for name in PANE_AREAS {
-            let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique((name, id)));
+        for area in PaneArea::ALL {
+            let layer = egui::LayerId::new(egui::Order::Foreground, area.id(id));
             ctx.transform_layer_shapes(layer, shift);
             if held {
                 ctx.move_to_top(layer);

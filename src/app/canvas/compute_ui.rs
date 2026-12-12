@@ -54,7 +54,7 @@ impl CimApp {
         // computed, the status line moves to the top-left of the cell, just under
         // the header strip, off the result. Constrained to the cell either way so
         // it can't spill into a neighbour.
-        let area = egui::Area::new(Id::unique(("compute_ctrl", pane_id)))
+        let area = egui::Area::new(super::PaneArea::ComputeCtrl.id(pane_id))
             .fade_in(false)
             .order(egui::Order::Foreground)
             .movable(false)
@@ -272,23 +272,22 @@ impl CimApp {
             return;
         }
         let mut view = c.fft;
-        egui::Area::new(Id::unique(("fft_hud", self.panes[idx].id)))
-            .fade_in(false)
-            .order(egui::Order::Foreground)
-            .movable(false)
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(egui::pos2(cell.left() + 10.0, footer_top - 6.0))
-            .constrain_to(cell)
-            .show(ctx, |ui| {
-                super::surface_ui::hud_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for v in crate::fft::FftView::ALL {
-                            ui.selectable_value(&mut view, v, v.label())
-                                .on_hover_text(v.hint());
-                        }
-                    });
+        let pos = egui::pos2(cell.left() + 10.0, footer_top - 6.0);
+        super::pane_hud(
+            ctx,
+            super::PaneArea::FftHud,
+            self.panes[idx].id,
+            cell,
+            pos,
+            |ui| {
+                ui.horizontal(|ui| {
+                    for v in crate::fft::FftView::ALL {
+                        ui.selectable_value(&mut view, v, v.label())
+                            .on_hover_text(v.hint());
+                    }
                 });
-            });
+            },
+        );
         if let Some(c) = self.panes[idx].compute.as_mut() {
             c.fft = view;
         }

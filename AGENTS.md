@@ -1927,7 +1927,7 @@ resize never lags. Items are laid out and interact where they really are: only t
 **painted shapes** move — `shapes_mark` brackets what one paints on its layer and
 `shift_shapes` translates that range of the layer's `PaintList` (`lift` re-adds it last,
 over everything). So a pane keeps its real `cell`, which its renders are sized against,
-however far its picture glides. A pane's own floating areas (`PANE_AREAS`: a Compute
+however far its picture glides. A pane's own floating areas (`canvas::PaneArea` — a new per-pane `Area` takes its id from it: a Compute
 pane's form or status, the FFT and Surface HUDs) move with it (`shift_pane_areas`,
 `transform_layer_shapes` on their layers; the held pane's go on top); their input stays
 put too. The grid's cursor dot and lens are off during the drag,

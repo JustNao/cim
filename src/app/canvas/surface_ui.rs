@@ -673,84 +673,75 @@ fn hud(
     factor: Option<(usize, usize)>,
 ) -> bool {
     let mut grid_changed = false;
-    egui::Area::new(Id::unique(("surface_hud", pane_id)))
-        .fade_in(false)
-        .order(egui::Order::Foreground)
-        .movable(false)
-        .pivot(Align2::LEFT_BOTTOM)
-        .fixed_pos(pos)
-        .constrain_to(cell)
-        .show(ctx, |ui| {
-            hud_frame().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let sep = |ui: &mut egui::Ui| {
-                        ui.add_space(2.0);
-                        ui.separator();
-                        ui.add_space(2.0);
-                    };
-                    if !narrow {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.label("Z");
-                        ui.spacing_mut().slider_width = 90.0;
-                        ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
-                        ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
-                        ui.add_space(4.0);
-                        if ui
-                            .selectable_label(opts.inverted, t!("surface.invert"))
-                            .on_hover_text(t!("surface.invert_hover"))
-                            .clicked()
-                        {
-                            opts.inverted = !opts.inverted;
-                            grid_changed = true;
-                        }
-                        sep(ui);
-                        ui.label(t!("surface.grid"));
-                        // A slider over the powers of two, 1/1 → 1/32: the
-                        // grid shown (Auto's too) until it is moved. Steps
-                        // finer than the frame allows are cut off.
-                        if let Some((f, finest)) = factor {
-                            let at = |f: usize| sf::FACTORS.iter().position(|&x| x == f);
-                            let lo = at(finest).unwrap_or(0);
-                            let hi = sf::FACTORS.len() - 1;
-                            let mut k = at(f).unwrap_or(hi).clamp(lo, hi);
-                            ui.spacing_mut().slider_width = 80.0;
-                            let r = ui
-                                .add_enabled(
-                                    lo < hi,
-                                    egui::Slider::new(&mut k, lo..=hi).show_value(false),
-                                )
-                                .on_hover_text(t!("surface.grid_hover"));
-                            if r.changed() {
-                                opts.grid = GridSel::Fixed(sf::FACTORS[k]);
-                                grid_changed = true;
-                            }
-                            let shown = sf::FACTORS[k];
-                            ui.label(egui::RichText::new(format!("1/{shown}")).monospace());
-                        }
-                        sep(ui);
-                        for v in CellValue::ALL {
-                            let r = ui.selectable_value(&mut opts.cell, v, t!(v.label_key()));
-                            if r.changed() {
-                                grid_changed = true;
-                            }
-                        }
-                        sep(ui);
-                        if ui
-                            .selectable_label(opts.centred, t!("surface.centre"))
-                            .on_hover_text(t!("surface.centre_hover"))
-                            .clicked()
-                        {
-                            opts.centred = !opts.centred;
-                            grid_changed = true;
-                        }
-                        sep(ui);
+    super::pane_hud(ctx, super::PaneArea::SurfaceHud, pane_id, cell, pos, |ui| {
+        ui.horizontal(|ui| {
+            let sep = |ui: &mut egui::Ui| {
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(2.0);
+            };
+            if !narrow {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label("Z");
+                ui.spacing_mut().slider_width = 90.0;
+                ui.add(egui::Slider::new(&mut cam.z, sf::Z_RANGE).show_value(false));
+                ui.label(egui::RichText::new(format!("×{:.2}", cam.z)).monospace());
+                ui.add_space(4.0);
+                if ui
+                    .selectable_label(opts.inverted, t!("surface.invert"))
+                    .on_hover_text(t!("surface.invert_hover"))
+                    .clicked()
+                {
+                    opts.inverted = !opts.inverted;
+                    grid_changed = true;
+                }
+                sep(ui);
+                ui.label(t!("surface.grid"));
+                // A slider over the powers of two, 1/1 → 1/32: the
+                // grid shown (Auto's too) until it is moved. Steps
+                // finer than the frame allows are cut off.
+                if let Some((f, finest)) = factor {
+                    let at = |f: usize| sf::FACTORS.iter().position(|&x| x == f);
+                    let lo = at(finest).unwrap_or(0);
+                    let hi = sf::FACTORS.len() - 1;
+                    let mut k = at(f).unwrap_or(hi).clamp(lo, hi);
+                    ui.spacing_mut().slider_width = 80.0;
+                    let r = ui
+                        .add_enabled(
+                            lo < hi,
+                            egui::Slider::new(&mut k, lo..=hi).show_value(false),
+                        )
+                        .on_hover_text(t!("surface.grid_hover"));
+                    if r.changed() {
+                        opts.grid = GridSel::Fixed(sf::FACTORS[k]);
+                        grid_changed = true;
                     }
-                    if ui.button(t!("surface.reset")).clicked() {
-                        cam.reset();
+                    let shown = sf::FACTORS[k];
+                    ui.label(egui::RichText::new(format!("1/{shown}")).monospace());
+                }
+                sep(ui);
+                for v in CellValue::ALL {
+                    let r = ui.selectable_value(&mut opts.cell, v, t!(v.label_key()));
+                    if r.changed() {
+                        grid_changed = true;
                     }
-                });
-            });
+                }
+                sep(ui);
+                if ui
+                    .selectable_label(opts.centred, t!("surface.centre"))
+                    .on_hover_text(t!("surface.centre_hover"))
+                    .clicked()
+                {
+                    opts.centred = !opts.centred;
+                    grid_changed = true;
+                }
+                sep(ui);
+            }
+            if ui.button(t!("surface.reset")).clicked() {
+                cam.reset();
+            }
         });
+    });
     grid_changed
 }
 
