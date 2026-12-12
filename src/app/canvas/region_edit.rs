@@ -264,7 +264,8 @@ impl CimApp {
     }
 
     /// The `W × H px` box at region `t`'s top-left corner (screen rect `full`
-    /// over pane `idx`), and right of it the **Global / Local** LUT switch.
+    /// over pane `idx`), and right of it the **Global / Local** LUT switch —
+    /// the switch alone on the stats zone, whose size is what was drawn.
     /// Editing a size moves the right / bottom edge, keeping the top-left corner
     /// where it is. The switch is greyed on a full-range tone (operators, Raw),
     /// which a region never restricts.
@@ -322,9 +323,27 @@ impl CimApp {
                 .max_rect(Rect::from_min_size(rect.min, Vec2::new(1000.0, 200.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Min)),
         );
+        // The Global / Local switch.
+        let mut switch = |ui: &mut egui::Ui| {
+            ui.add_enabled_ui(scope_ok, |ui| {
+                for (is_local, label, tip) in [
+                    (false, t!("stats.lut_global"), t!("stats.lut_global_hover")),
+                    (true, t!("stats.lut_local"), t!("stats.lut_local_hover")),
+                ] {
+                    ui.selectable_value(&mut pick, is_local, label)
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text(t!("stats.lut_scope_off"));
+                }
+            });
+        };
         let drawn = egui::Frame::popup(child.style())
             .show(&mut child, |ui| {
                 ui.horizontal(|ui| {
+                    // The stats zone's size is what it was drawn: only the
+                    // export crop's is typed.
+                    if t == EditTarget::Stats {
+                        return switch(ui);
+                    }
                     let hover = t!("export.region_size_hover");
                     // Only an edit is clamped: on a pane whose image is
                     // smaller than the region, clamping the value shown would
@@ -348,16 +367,7 @@ impl CimApp {
                         .changed();
                     ui.label("px");
                     ui.separator();
-                    ui.add_enabled_ui(scope_ok, |ui| {
-                        for (is_local, label, tip) in [
-                            (false, t!("stats.lut_global"), t!("stats.lut_global_hover")),
-                            (true, t!("stats.lut_local"), t!("stats.lut_local_hover")),
-                        ] {
-                            ui.selectable_value(&mut pick, is_local, label)
-                                .on_hover_text(tip)
-                                .on_disabled_hover_text(t!("stats.lut_scope_off"));
-                        }
-                    });
+                    switch(ui);
                 });
             })
             .response

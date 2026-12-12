@@ -2388,14 +2388,15 @@ picked (`tool_click`). A near-zero drag / plain right-click clears the
 zone. Once drawn it is **edited exactly like the export crop** (§10 — the shared
 `canvas/region_edit.rs`, `EditTarget::Stats`, live edit in `stats_edit`, committed through
 `set_stats_region` on release): edge/corner handles resize, a left-drag inside moves, and
-the **W × H px** box carries the **Global / Local** switch on its right (default
+a box at its corner holds the **Global / Local** switch alone — no **W × H px** fields, unlike the
+crop's: the zone's size is what was drawn (decided with the user) — (default
 **Global**), which pins every pane's tone to the region when Local (`region_tone`, §7) —
 greyed on a full-range tone (`ContrastMode::full_range`: the operators and Raw), which a
 region never restricts. The size box is drawn once per pass (`RegionEdit::box_drawn`, reset
 in `draw_central`) — the zone's on the selected pane when it is on screen, so it follows
 the selection; the crop's (and the zone's otherwise) on the first pane drawn. A Compute
 pane still showing its form (`shows_compute_form`: its image is the 64×64 placeholder)
-draws no zone (nor line) and never hosts the box. The box's `DragValue`s cap an **edit**
+draws no zone (nor line) and never hosts the box. The crop's box's `DragValue`s cap an **edit**
 at the hosting pane's image (`clamp_existing_to_range(false)`): clamping the value shown
 reads as an edit, and committed the zone shrunk to a smaller current image — 1×1 px on a
 newly added Compute pane. It is
@@ -2566,7 +2567,7 @@ inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
 **Size:** a slider to `SLIDER_MAX` (64) beside a field that takes any size up to the image;
 **Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
-off (`region_handles`): the Pipette moves it by pinning. Nor does the zone's **size box** (and its
+off (`region_handles`): the Pipette moves it by pinning. Nor does the zone's box (its
 Global / Local switch) show while the tool is picked, or on a 1 × 1 zone with any tool
 (`region_edit`): the Pixel window shows the place and size, and a one-pixel Local tone means
 nothing. The **Pixel** window (`draw_pipette`,
