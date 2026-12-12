@@ -66,6 +66,9 @@ pub(super) struct DaiPanel {
     /// Each graphed column as numbers per frame (NaN where it has none), keyed
     /// by what it was built from — one is rebuilt only when its key changes.
     series: Vec<(SeriesKey, Series)>,
+    /// The column list's ranking (`fuzzy_score`, best first) for a query over
+    /// a `Dai::uid`: scored once per query, not every paint.
+    hits: Option<(HitsKey, Vec<(i32, usize)>)>,
     /// Scroll the table to this row on its next draw.
     scroll_to: Option<usize>,
     /// The column list folded away by the divider's button: the graph or
@@ -207,7 +210,26 @@ struct Series {
     /// [`categories`]), `values` holding each frame's index into them. Empty
     /// when it has more than [`MAX_CATEGORIES`], which aren't graphed.
     cats: Option<Vec<String>>,
+    /// The last y range fitted over frames `(first, last)` — the values there
+    /// never change (a series only grows), so it holds until the view moves.
+    range: std::cell::Cell<Option<(FrameSpan, (f64, f64))>>,
+    /// The envelopes last drawn ([`draw_series`]), by what they were drawn
+    /// over: a still view repaints without rescanning its frames.
+    env: EnvCache,
 }
+
+/// The column list's query and the `Dai::uid` it ranked.
+type HitsKey = (String, u64);
+
+/// Frames `first..=last`.
+type FrameSpan = (usize, usize);
+
+/// A few of a series' envelopes, by `[from, to, lo, hi, plot left, plot
+/// width]` (floats as bits), most recent last.
+type EnvCache = std::cell::RefCell<Vec<([u64; 6], Vec<Option<(f64, f64)>>)>>;
+
+/// How many envelopes a series keeps: a filtered lane draws one per run.
+const ENV_CACHED: usize = 16;
 
 /// The most distinct values a text column may hold to be graphed as
 /// categories; past it the lane says it is in the table only.
@@ -259,6 +281,8 @@ impl Series {
             values: Vec::new(),
             int: dai.columns[column].ty == ColType::Int,
             cats: text.then(Vec::new),
+            range: Default::default(),
+            env: Default::default(),
         };
         if text {
             let texts = Self::texts(dai, media, column, 0..span);
@@ -608,16 +632,22 @@ impl CimApp {
                 field.request_focus();
             }
         }
-        let mut hits: Vec<(i32, usize)> = dai
-            .columns
-            .iter()
-            .enumerate()
-            .filter_map(|(k, c)| {
-                Some((crate::dai::fuzzy_score(&self.dai_panel.query, &c.name)?, k))
-            })
-            .collect();
-        // Best match first; ties keep the file's column order.
-        hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+        let key = (self.dai_panel.query.clone(), dai.uid);
+        let hits = match &self.dai_panel.hits {
+            Some((k, hits)) if *k == key => hits.clone(),
+            _ => {
+                let mut hits: Vec<(i32, usize)> = dai
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, c)| Some((crate::dai::fuzzy_score(&key.0, &c.name)?, k)))
+                    .collect();
+                // Best match first; ties keep the file's column order.
+                hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+                self.dai_panel.hits = Some((key, hits.clone()));
+                hits
+            }
+        };
         self.search_keys(ui, &field, dai, &hits);
         ui.weak(t!("dai.multi_hint"));
         // The count's hover names the DAI file(s) the columns come from.
@@ -632,11 +662,13 @@ impl CimApp {
             total = dai.columns.len()
         ))
         .on_hover_text(files.join("\n"));
+        // Only the rows in view are laid out: a DAI may have thousands of columns.
+        let row_h = ui.spacing().interact_size.y;
         egui::ScrollArea::vertical()
             .id_salt("dai_columns")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (_, k) in hits {
+            .show_rows(ui, row_h, hits.len(), |ui, rows| {
+                for &(_, k) in &hits[rows] {
                     let col = &dai.columns[k];
                     let pinned = self.dai_panel.columns.contains(&col.name);
                     let preview = self.dai_panel.preview.as_ref() == Some(&col.name);
@@ -1195,7 +1227,17 @@ impl CimApp {
                 {
                     Some((_, s)) => match &s.cats {
                         Some(c) => (-0.5, c.len().max(1) as f64 - 0.5),
-                        None => y_range(&s.values[first.min(last)..=last]),
+                        None => {
+                            let at = (first.min(last), last);
+                            match s.range.get().filter(|(k, _)| *k == at) {
+                                Some((_, r)) => r,
+                                None => {
+                                    let r = y_range(&s.values[at.0..=at.1]);
+                                    s.range.set(Some((at, r)));
+                                    r
+                                }
+                            }
+                        }
                     },
                     None => (0.0, 1.0),
                 }
@@ -1329,6 +1371,7 @@ impl CimApp {
                 return;
             };
             let values = &series.values;
+            let env = Some(&series.env);
             let cats = series.cats.as_deref();
             if cats.is_some_and(<[String]>::is_empty) {
                 painter.text(
@@ -1389,6 +1432,7 @@ impl CimApp {
                         &lane_painter,
                         plot,
                         values,
+                        env,
                         from,
                         to,
                         lo,
@@ -2079,6 +2123,7 @@ fn draw_series(
     painter: &egui::Painter,
     plot: Rect,
     values: &[f64],
+    env: Option<&EnvCache>,
     first: usize,
     last: usize,
     lo: f64,
@@ -2100,8 +2145,31 @@ fn draw_series(
         // a segment's ends to the pixel grid, which collapsed the one-point
         // segment of a flat column to nothing at a fractional scale (125 %),
         // leaving holes in a horizontal line.
+        let key = [
+            first as u64,
+            last as u64,
+            lo.to_bits(),
+            hi.to_bits(),
+            plot.left().to_bits() as u64,
+            plot.width().to_bits() as u64,
+        ];
+        let cached = env.and_then(|e| {
+            let e = e.borrow();
+            e.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
+        });
+        let columns = cached.unwrap_or_else(|| {
+            let v = envelope(values, first, spans);
+            if let Some(e) = env {
+                let mut e = e.borrow_mut();
+                if e.len() >= ENV_CACHED {
+                    e.remove(0);
+                }
+                e.push((key, v.clone()));
+            }
+            v
+        });
         let mut mesh = egui::Mesh::default();
-        for (c, range) in envelope(values, first, spans).into_iter().enumerate() {
+        for (c, range) in columns.into_iter().enumerate() {
             if let Some((mn, mx)) = range {
                 let x = plot.left() + c as f32;
                 let rect = Rect::from_min_max(
@@ -2427,7 +2495,19 @@ mod tests {
             let sx = |x: f64| plot.left() + ((x - lo) * px_per) as f32;
             let sy = |y: f64| plot.bottom() - (y - 4.5) as f32 * plot.height();
             let painter = ui.painter().with_clip_rect(plot.expand(1.0));
-            draw_series(&painter, plot, &values, 0, n - 1, lo, hi, LINE, &sx, &sy);
+            draw_series(
+                &painter,
+                plot,
+                &values,
+                None,
+                0,
+                n - 1,
+                lo,
+                hi,
+                LINE,
+                &sx,
+                &sy,
+            );
         });
         out.textures_delta.clear();
         let atlas = ctx.fonts(|f| f.image());
