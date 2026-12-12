@@ -1681,9 +1681,11 @@ pub struct CimApp {
     /// Always maintained (unlike `metrics`, which is `CIM_DEBUG`-only) so playback
     /// prefetch depth can adapt to how slow decoding actually is (`prefetch_depth`).
     decode_ema_secs: f32,
-    /// The same for one render job on a pane's worker (tone map, operators,
-    /// expansion), so `render_ahead` queues as deep as rendering is slow.
-    render_ema_secs: f32,
+    /// The same for one render job on each pane's worker (tone map, operators,
+    /// expansion), by pane id: `render_ahead` queues as deep as the slowest
+    /// pane needs, and renders every step only while all of them together
+    /// leave room (`ahead_stride`).
+    render_ema: HashMap<u64, f32>,
     /// Playback steps committed, and how many of them had to wait for a render
     /// or decode after they were due — the debug window's measure of whether
     /// rendering ahead keeps up.
@@ -1974,7 +1976,7 @@ impl CimApp {
             preview: Preview::default(),
             metrics: crate::debug::Metrics::default(),
             decode_ema_secs: 0.0,
-            render_ema_secs: 0.0,
+            render_ema: HashMap::new(),
             steps_committed: 0,
             steps_waited: 0,
             uploaded_now: 0,
@@ -2106,8 +2108,16 @@ impl CimApp {
 
     /// Drop pane `id`'s worker state and GPU display table (see
     /// [`workers::Workers::forget_pane`]).
+    /// Every pane's render time set to `secs` (the tests' stand-in for
+    /// measured renders).
+    #[cfg(test)]
+    pub(super) fn set_render_ema(&mut self, secs: f32) {
+        self.render_ema = self.panes.iter().map(|p| (p.id, secs)).collect();
+    }
+
     pub(super) fn forget_pane_work(&mut self, id: u64) {
         self.work.forget_pane(id);
+        self.render_ema.remove(&id);
         self.measure.forget_pane(id);
         if let Some(g) = &mut self.gpu {
             g.forget_pane(id);

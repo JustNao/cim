@@ -1547,14 +1547,17 @@ the update it is due:
   stride left the frame a 2-step commit lands on unrendered: that step waited, and a step
   that waited also gives up the time it was owed — 160 fps asked on a ~60 Hz display
   played at ~119, a third of the steps waiting. While rendering every step would take at
-  most `RENDER_EVERY_STEP_LOAD` (0.6) of the pane's worker (`2 × render_ema × fps`), every
-  step is rendered, so any count lands on a ready frame; dearer renders keep the commits'
-  stride (`commit_stride`). The decode prefetch keeps the commits' stride either way —
+  most `RENDER_EVERY_STEP_LOAD` (0.6) of the time — **summed over the shown panes**
+  (`2 × Σ render_ema × fps`: each pane has its own worker, but they share the budgeted rayon
+  pool and the cores) — every step is rendered, so any count lands on a ready frame; dearer renders keep the commits'
+  stride (`commit_stride`). Uploads stay about one per commit even so: the frame a commit
+  needs is uploaded first and fills the one-step upload budget (below). The decode prefetch keeps the commits' stride either way —
   decoding the skipped frames would cost reads, not just a render
   (`cheap_renders_cover_every_step_a_commit_may_take`). `step_ready` also counts a frame
   `stage` would render inline (a plain render of a small output) as ready.
 - **How deep.** `render_ahead_depth` covers a render's latency at the playback rate (two jobs
-  a frame — base and region — measured by `render_ema_secs`, always on like the decode EMA),
+  a frame — base and region — measured per pane by `render_ema`, always on like the decode
+  EMA; the slowest shown pane sets it),
   plus one — and, rendering every step, the steps one commit takes plus one — within
   `RENDER_AHEAD_MIN`..`RENDER_AHEAD_CAP` (2..8); `AHEAD_BYTES` (256 MiB, shared between the
   panes) stops a pane earlier for big frames.

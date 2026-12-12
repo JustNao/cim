@@ -634,10 +634,11 @@ impl CimApp {
             }
             // Always on, like the decode EMA: how deep `render_ahead` queues.
             let s = (d.lut_time + d.ops_time + d.expand_time).as_secs_f32();
-            self.render_ema_secs = if self.render_ema_secs <= 0.0 {
+            let ema = self.render_ema.entry(d.id).or_insert(0.0);
+            *ema = if *ema <= 0.0 {
                 s
             } else {
-                self.render_ema_secs + (s - self.render_ema_secs) / 8.0
+                *ema + (s - *ema) / 8.0
             };
             // A viewport-region render lands in the region cache (it decorates
             // the base, never replacing it); a whole-image render is one of the
@@ -1055,12 +1056,18 @@ impl CimApp {
     /// [`RENDER_AHEAD_MIN`] and [`RENDER_AHEAD_CAP`]. `prefetch_playback`
     /// decodes at least one frame further.
     pub(super) fn render_ahead_depth(&self) -> usize {
-        if !self.playback.playing || self.render_ema_secs <= 0.0 {
+        // The slowest shown pane's latency: each pane renders on its own worker.
+        let ema = self
+            .displayed_indices()
+            .into_iter()
+            .filter_map(|i| self.render_ema.get(&self.panes[i].id))
+            .fold(0.0_f32, |a, &b| a.max(b));
+        if !self.playback.playing || ema <= 0.0 {
             return RENDER_AHEAD_MIN;
         }
         let skip = self.ahead_stride();
         let interval = skip as f32 / self.playback.fps.max(0.1);
-        let mut need = (2.0 * self.render_ema_secs / interval).ceil() as usize + 1;
+        let mut need = (2.0 * ema / interval).ceil() as usize + 1;
         if skip == 1 {
             // Every step rendered: also cover the steps one commit takes, and
             // the one past them `advance_playback` may hold for.
@@ -1079,13 +1086,24 @@ impl CimApp {
     /// dear. But they take a varying number of steps (2, 3, 3, 2… for 2.6 on
     /// average), and a stride rendered at 3 leaves the frame a 2-step commit
     /// lands on unrendered: the step then waited, and gave up the time it was
-    /// owed — 160 fps asked on a 60 Hz display played at ~118. So while a
-    /// pane's renders take at most [`RENDER_EVERY_STEP_LOAD`] of the worker's
+    /// owed — 160 fps asked on a 60 Hz display played at ~118. So while the
+    /// shown panes' renders take at most [`RENDER_EVERY_STEP_LOAD`] of the
     /// time at every step, every step is rendered and any count lands on one.
+    ///
+    /// The load is **summed over the shown panes**: each renders on a worker
+    /// of its own, outside the CPU budget, but the renders share the budgeted
+    /// rayon pool (and the cores), so rendering every step of four panes costs
+    /// four panes' worth — a gate on one pane's average let a grid render at
+    /// several times the rate any commit shows.
     pub(super) fn ahead_stride(&self) -> usize {
         let stride = self.commit_stride();
         // Two jobs a frame at most (base, region).
-        let load = 2.0 * self.render_ema_secs * self.playback.fps;
+        let secs: f32 = self
+            .displayed_indices()
+            .into_iter()
+            .filter_map(|i| self.render_ema.get(&self.panes[i].id))
+            .sum();
+        let load = 2.0 * secs * self.playback.fps;
         if stride > 1 && load <= RENDER_EVERY_STEP_LOAD {
             1
         } else {

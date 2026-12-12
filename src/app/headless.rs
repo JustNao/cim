@@ -1820,7 +1820,7 @@ mod tests {
         let frame = 1024 * 1024 * 4;
         let (mut held_back, mut waited) = (false, 0);
         for k in 0..24 {
-            app.render_ema_secs = 0.5;
+            app.set_render_ema(0.5);
             app.step_bytes = 0;
             if k == 10 {
                 waited = app.steps_waited;
@@ -1849,7 +1849,7 @@ mod tests {
         app.upload_floor = UPLOAD_FLOOR;
         app.visual_mut(0).tone.clip.percent = 2.5;
         for k in 0..14 {
-            app.render_ema_secs = 0.5;
+            app.set_render_ema(0.5);
             screen.pass(&mut app, |_, _| {});
             if k >= 2 {
                 assert!(
@@ -1949,7 +1949,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
                 app.pump_render(&screen.ctx);
             }
-            app.render_ema_secs = 0.0005;
+            app.set_render_ema(0.0005);
         };
         for _ in 0..30 {
             pass(&mut app);
@@ -1957,10 +1957,11 @@ mod tests {
         assert!(app.playback.steps_per_commit > 2.0, "no steps were skipped");
         assert_eq!(app.ahead_stride(), 1, "renders this cheap cover every step");
         let (waited, commits) = (app.steps_waited, app.steps_committed);
-        let mut frames = 0;
+        let (mut frames, mut uploaded) = (0, 0);
         for _ in 0..60 {
             let before = app.shared_frame;
             pass(&mut app);
+            uploaded += app.uploaded_now;
             frames += (app.shared_frame + len - before) % len;
         }
         assert_eq!(app.steps_waited, waited, "a due step waited");
@@ -1968,6 +1969,14 @@ mod tests {
         assert!(
             frames >= 2 * commits as usize,
             "{frames} frames in {commits} commits"
+        );
+        // Every step is rendered, but only about the frames shown are
+        // uploaded: the frame a commit needs is uploaded first and fills the
+        // one-step budget, so the steps the commits skip aren't copied too.
+        let shown = uploaded as f64 / (1024.0 * 1024.0 * 4.0);
+        assert!(
+            shown <= 1.5 * commits as f64,
+            "{shown} frames uploaded for {commits} commits ({frames} steps)"
         );
     }
 
@@ -2015,7 +2024,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
                 app.pump_render(&screen.ctx);
             }
-            app.render_ema_secs = 0.05;
+            app.set_render_ema(0.05);
         };
         for fps in [25.0, 10.0] {
             app.playback.fps = fps;
