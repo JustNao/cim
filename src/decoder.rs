@@ -908,7 +908,7 @@ mod tests {
 
     /// A concatenation of more files than a process may keep open (1024 on
     /// Linux) is discovered and decoded whole, and the readers left idle stay
-    /// within the cap — the least recently used being the ones closed.
+    /// within the cap.
     #[test]
     fn a_long_concatenation_keeps_few_files_open() {
         let dir = crate::testutil::fixture_dir("many_files");
@@ -960,10 +960,9 @@ mod tests {
             assert!(dec.tiff.lock().unwrap().len() <= IDLE_CAP);
             thread::sleep(std::time::Duration::from_millis(1));
         }
-        let idle = dec.tiff.lock().unwrap();
-        assert_eq!(idle.len(), IDLE_CAP);
-        // The most recently used files are the ones kept.
-        assert!(idle.by_file.keys().all(|&(_, f)| f >= n - 4 * IDLE_CAP));
+        // Which ones are kept depends on the order the workers finished in;
+        // that the least recently used go is `idle_readers_close_…`'s to show.
+        assert_eq!(dec.tiff.lock().unwrap().len(), IDLE_CAP);
     }
 
     /// The idle readers are closed least recently used first, and forgetting a
