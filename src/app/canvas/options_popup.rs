@@ -401,43 +401,20 @@ impl CimApp {
                         )
                         .on_hover_text(t!("transform.rotate_hover"));
 
-                        // Manual angle entry: a click selects the whole value so
-                        // it can be typed straight over; committed on Enter /
-                        // focus loss. While the field is focused, keep the buffer
-                        // as-typed; otherwise mirror the live angle.
-                        if self.rotation_edit_pane != Some(pane_id) {
-                            self.rotation_edit = fmt_angle(rotation);
-                        }
-                        let mut out = egui::TextEdit::singleline(&mut self.rotation_edit)
-                            .id(Id::unique(("rot_edit", pane_id)))
+                        // Manual angle entry (`util::commit_field`).
+                        let (_, typed) = util::commit_field(
+                            ui,
+                            &mut self.rotation_edit,
+                            Id::unique(("rot_edit", pane_id)),
+                            || fmt_angle(rotation),
                             // Wide enough for a signed three-digit angle ("-180.5").
-                            .desired_width(44.0)
-                            .show(ui);
-                        if out.response.gained_focus() {
-                            self.rotation_edit_pane = Some(pane_id);
-                            let end = self.rotation_edit.chars().count();
-                            out.state
-                                .cursor
-                                .set_char_range(Some(egui::text::CCursorRange::two(
-                                    egui::text::CCursor::new(0),
-                                    egui::text::CCursor::new(end),
-                                )));
-                            out.state.store(ui.ctx(), out.response.id);
-                        }
-                        // Escape abandons the edit; Enter or a click away commits.
-                        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if out.response.lost_focus() {
-                            if let (false, Ok(v)) = (
-                                escaped,
-                                self.rotation_edit
-                                    .trim()
-                                    .trim_end_matches('°')
-                                    .trim()
-                                    .parse::<f32>(),
-                            ) {
-                                rotation = wrap180(v);
-                            }
-                            self.rotation_edit_pane = None;
+                            |f| f.desired_width(44.0),
+                        );
+                        if let Some(Ok(v)) = typed
+                            .as_deref()
+                            .map(|t| t.trim().trim_end_matches('°').trim().parse::<f32>())
+                        {
+                            rotation = wrap180(v);
                         }
                         ui.label("°");
                         if ui
@@ -446,7 +423,6 @@ impl CimApp {
                             .clicked()
                         {
                             rotation = 0.0;
-                            self.rotation_edit_pane = None;
                         }
                     });
                     // The camera rotation recorded in the media's DAI, added to

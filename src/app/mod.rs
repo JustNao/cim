@@ -1478,7 +1478,6 @@ pub struct CimApp {
     /// the pane id currently being edited (so the buffer isn't overwritten with
     /// the live value mid-typing). Mirrors the frame-bar `frame_edit` pattern.
     rotation_edit: String,
-    rotation_edit_pane: Option<u64>,
 
     /// The operator-parameters panel docked beside the Transformations panel
     /// (the ⚙ next to an operator tone) and its edit state.
@@ -1861,7 +1860,6 @@ impl CimApp {
             line_window: false,
             line_zoom: Default::default(),
             rotation_edit: String::new(),
-            rotation_edit_pane: None,
             op_panel: Default::default(),
             lut: Default::default(),
             op_presets: crate::op_params::UserPresets::load(),

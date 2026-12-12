@@ -471,7 +471,7 @@ len)` grows length by one.
 - Headers show `N+` while more frames may exist.
 - **Seeking past the frontier** (`--frame N` at launch — so exported view commands
   restore instantly — or **typing an index** in the frame bar's readout — a `TextEdit`
-  committing on Enter via `seek_to`): `pending_seek` holds the target; `drive_seek`
+  committing on Enter or a click away via `seek_to`, Escape abandoning it — `util::commit_field`, the rule every typed field follows: zoom, rotation, UI scale too): `pending_seek` holds the target; `drive_seek`
   rides the frontier one page/update until the length passes `N` (or the real end),
   then snaps. **The intervening pages are discovered by a metadata-only probe, not
   decoded:** `drive_seek` calls `probe` (not `request`), which issues a `DecodeReq::Tiff

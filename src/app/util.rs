@@ -38,6 +38,39 @@ pub(super) fn parse_frame(text: &str) -> Option<usize> {
     text.trim().parse().ok()
 }
 
+/// A typed value's field, the one rule every such field follows: while not
+/// focused it shows `shown`; a click selects the whole text so it can be
+/// typed over; **Enter or a click away commits** (the text is handed back),
+/// **Escape abandons** the edit. `style` sets the field's width, alignment
+/// and font. The buffer `buf` lives with the caller (it must outlive the
+/// frame), keyed by `id`.
+pub(super) fn commit_field(
+    ui: &mut egui::Ui,
+    buf: &mut String,
+    id: Id,
+    shown: impl FnOnce() -> String,
+    style: impl FnOnce(egui::TextEdit<'_>) -> egui::TextEdit<'_>,
+) -> (egui::Response, Option<String>) {
+    if !ui.memory(|m| m.has_focus(id)) {
+        *buf = shown();
+    }
+    let mut out = style(egui::TextEdit::singleline(buf).id(id)).show(ui);
+    let resp = out.response.response.clone();
+    if resp.gained_focus() {
+        let end = buf.chars().count();
+        out.state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+        out.state.store(ui.ctx(), resp.id);
+    }
+    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let committed = (resp.lost_focus() && !escaped).then(|| buf.clone());
+    (resp, committed)
+}
+
 pub(super) const GLIDE: f32 = 0.12;
 
 /// The slot item `k` takes when item `from` is moved to slot `to` — the order

@@ -54,38 +54,21 @@ impl CimApp {
             // The zoom as a factor (`x4`, `x1/2`), typeable: a click selects it
             // all so a level can be typed straight over, committed on Enter /
             // focus loss about the view centre. Mirrors the live zoom otherwise.
-            let field = egui::TextEdit::singleline(&mut self.zoom_edit)
-                .id(egui::Id::unique("toolbar_zoom"))
-                .desired_width(48.0)
-                .align(egui::Align2::CENTER_CENTER);
-            let mut out = field.show(ui);
-            let resp = out
-                .response
-                .response
-                .clone()
-                .on_hover_text(t!("toolbar.zoom_hover"));
-            if resp.gained_focus() {
-                let end = self.zoom_edit.chars().count();
-                out.state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        egui::text::CCursor::new(end),
-                    )));
-                out.state.store(ui.ctx(), resp.id);
-            }
-            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            if resp.lost_focus() && !escaped {
-                if let Some(z) = crate::view::parse_zoom(&self.zoom_edit) {
-                    if !self.panes.is_empty() {
-                        let v = self.view_mut(self.current.min(self.panes.len() - 1));
-                        v.zoom = z;
-                        v.needs_fit = false;
-                    }
+            let shown = crate::view::fmt_zoom(self.view_zoom_label());
+            let (resp, typed) = util::commit_field(
+                ui,
+                &mut self.zoom_edit,
+                egui::Id::unique("toolbar_zoom"),
+                || shown,
+                |f| f.desired_width(48.0).align(egui::Align2::CENTER_CENTER),
+            );
+            resp.on_hover_text(t!("toolbar.zoom_hover"));
+            if let Some(z) = typed.as_deref().and_then(crate::view::parse_zoom) {
+                if !self.panes.is_empty() {
+                    let v = self.view_mut(self.current.min(self.panes.len() - 1));
+                    v.zoom = z;
+                    v.needs_fit = false;
                 }
-            }
-            if !resp.has_focus() {
-                self.zoom_edit = crate::view::fmt_zoom(self.view_zoom_label());
             }
             // Playback (Play/speed/Load all) and the scrubber live in the
             // full-width bottom frame bar, shown when the media is a sequence.
@@ -391,25 +374,25 @@ impl CimApp {
                 // Typeable current index: jump straight to any frame. A target
                 // past the discovered end rides the frontier (spinner, no
                 // intermediate frames drawn) via `pending_seek`/`drive_seek`.
-                let field = egui::TextEdit::singleline(&mut self.frame_edit)
-                    .desired_width(52.0)
-                    .align(egui::Align2::RIGHT_CENTER)
-                    .font(egui::TextStyle::Monospace);
-                let resp = ui.add(field);
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    // Commit the typed target on Enter (focus is already lost here,
-                    // so this must be checked before the not-focused sync below).
-                    // Try a fast jump first (instant on a regular layout); it
-                    // falls back to riding the frontier when that isn't possible.
-                    if let Some(target) = util::parse_frame(&self.frame_edit) {
-                        self.do_fast_jump(target);
-                    }
-                    self.frame_edit = util::frame_label(self.step_origin());
-                } else if !resp.has_focus() {
-                    // Keep the buffer showing the live frame while not editing —
-                    // or, while a seek catches up, the frame it is heading to,
-                    // so queued steps count up as they're pressed.
-                    self.frame_edit = util::frame_label(self.step_origin());
+                // The buffer shows the live frame while not editing — or, while a
+                // seek catches up, the frame it is heading to, so queued steps
+                // count up as they're pressed.
+                let shown = util::frame_label(self.step_origin());
+                let (_, typed) = util::commit_field(
+                    ui,
+                    &mut self.frame_edit,
+                    egui::Id::unique("frame_bar_frame"),
+                    || shown,
+                    |f| {
+                        f.desired_width(52.0)
+                            .align(egui::Align2::RIGHT_CENTER)
+                            .font(egui::TextStyle::Monospace)
+                    },
+                );
+                // Try a fast jump first (instant on a regular layout); it falls
+                // back to riding the frontier when that isn't possible.
+                if let Some(target) = typed.as_deref().and_then(util::parse_frame) {
+                    self.do_fast_jump(target);
                 }
                 ui.monospace(t!("frame_bar.frame"));
                 // What actually reaches the screen, next to the fps asked for on
@@ -1512,20 +1495,16 @@ impl CimApp {
                     // Typed, and applied only on Enter / focus loss: rescaling
                     // the whole UI on every keystroke moved the field away
                     // under the cursor mid-edit (Escape keeps the old value).
-                    let id = egui::Id::unique("settings_ui_scale");
-                    if !ui.memory(|m| m.has_focus(id)) {
-                        self.ui_scale_edit = format!("{:.2}", self.config.ui_scale);
-                    }
-                    let out = egui::TextEdit::singleline(&mut self.ui_scale_edit)
-                        .id(id)
-                        .desired_width(48.0)
-                        .show(ui);
-                    let resp = out.response.response;
-                    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    if resp.lost_focus() && !escaped {
-                        if let Some(v) = parse_ui_scale(&self.ui_scale_edit) {
-                            self.config.ui_scale = v;
-                        }
+                    let shown = format!("{:.2}", self.config.ui_scale);
+                    let (_, typed) = util::commit_field(
+                        ui,
+                        &mut self.ui_scale_edit,
+                        egui::Id::unique("settings_ui_scale"),
+                        || shown,
+                        |f| f.desired_width(48.0),
+                    );
+                    if let Some(v) = typed.as_deref().and_then(parse_ui_scale) {
+                        self.config.ui_scale = v;
                     }
                     ui.label("×");
                 });
