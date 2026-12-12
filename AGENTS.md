@@ -442,7 +442,8 @@ len)` grows length by one.
   `FRONTIER_PROBES` per update only divided. That loop latency, *not* decode speed, capped
   playback and "Load all" of an undiscovered sequence. One `Walk` message now tells the probe
   thread to probe page after page up to a target (`decoder::run_walk`, at most `WALK_CHUNK`
-  = 256 a message), following the frontier's own rule — the next page of the file, else
+  = 256 a message, run in `WALK_SLICE` = 30 ms slices with the waiting probes served between,
+  waking the UI once a slice), following the frontier's own rule — the next page of the file, else
   page 0 of a concatenation's next file, on a miss or an unreadable page — and answering each
   page as a probe would (`Exists` / `End` / `Err`), in order, so the UI applies them as they
   land. It starts from `Media::walk_start` (the frontier's `(file, page, frame)`) and

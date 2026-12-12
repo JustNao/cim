@@ -36,7 +36,9 @@
 //! ([`BackgroundDecoder::walk`]): one message tells the probe thread to keep
 //! probing page after page — rolling into a concatenation's next file as
 //! discovery does — up to a target, answering each in order. Discovery then
-//! runs at header-reading speed rather than a few pages per UI update.
+//! runs at header-reading speed rather than a few pages per UI update. A walk
+//! runs in slices of `WALK_SLICE` (30 ms), the thread serving the probes
+//! waiting in between, so another pane's seek never queues behind it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -609,15 +611,27 @@ fn spawn_probe_thread(
         let mut readers: HashMap<(u64, usize), SeqReader> = HashMap::new();
         // Where each pane's last walk stopped: (gen, file, page, frame).
         let mut walked: HashMap<u64, (u64, usize, usize, usize)> = HashMap::new();
-        while let Ok(msg) = rx.recv() {
-            let job = match msg {
-                ProbeMsg::Forget(id) => {
-                    readers.retain(|(k, _), _| *k != id);
-                    walked.remove(&id);
-                    continue;
+        // Walks under way, taken a slice at a time (`WALK_SLICE`), each pane's
+        // newest only: the messages waiting are served between slices, so a
+        // probe for another pane never waits behind a whole walk.
+        let mut walks: std::collections::VecDeque<Walk> = Default::default();
+        loop {
+            let msg = if walks.is_empty() {
+                match rx.recv() {
+                    Ok(m) => Some(m),
+                    Err(_) => break,
                 }
-                ProbeMsg::Walk(w) => {
-                    if !run_walk(
+            } else {
+                match rx.try_recv() {
+                    Ok(m) => Some(m),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            };
+            let job = match msg {
+                None => {
+                    let w = walks.pop_front().expect("a walk under way");
+                    match run_walk(
                         &w,
                         &mut readers,
                         &mut walked,
@@ -626,11 +640,24 @@ fn spawn_probe_thread(
                         &done_tx,
                         &ctx,
                     ) {
-                        break;
+                        Walked::Gone => break,
+                        Walked::Done => {}
+                        Walked::Sliced => walks.push_back(w),
                     }
                     continue;
                 }
-                ProbeMsg::Probe(job) => job,
+                Some(ProbeMsg::Forget(id)) => {
+                    readers.retain(|(k, _), _| *k != id);
+                    walked.remove(&id);
+                    walks.retain(|w| w.id != id);
+                    continue;
+                }
+                Some(ProbeMsg::Walk(w)) => {
+                    walks.retain(|o| o.id != w.id);
+                    walks.push_back(w);
+                    continue;
+                }
+                Some(ProbeMsg::Probe(job)) => job,
             };
             if job.epoch < epoch.load(Ordering::Relaxed) {
                 continue; // cancelled backlog, like the decode workers
@@ -693,11 +720,27 @@ fn probe_reader<'a>(
     Ok(readers.get_mut(&key).expect("just inserted"))
 }
 
-/// Run one header walk on the probe thread: from where the pane's last walk
-/// stopped (same data generation, further on) or else `w.start`, probe page
-/// after page up to `w.to`, answering each as a probe would — rolling to the
-/// next file on a miss or an unreadable page, as the frontier does. Stops early
-/// at a newer epoch. False when the UI is gone.
+/// How long one slice of a walk probes before the probe thread serves what
+/// else is waiting (a header read is one round trip on a network mount, so a
+/// whole [`WALK_CHUNK`] could hold a seek's probe for seconds).
+const WALK_SLICE: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// How a slice of a walk ended.
+enum Walked {
+    /// Reached its target, its last file, or a newer epoch.
+    Done,
+    /// Out of time: more to do, from where `walked` says it stopped.
+    Sliced,
+    /// The UI is gone.
+    Gone,
+}
+
+/// Run one slice of a header walk on the probe thread: from where the pane's
+/// last walk stopped (same data generation, further on) or else `w.start`,
+/// probe page after page up to `w.to`, answering each as a probe would —
+/// rolling to the next file on a miss or an unreadable page, as the frontier
+/// does — for at most [`WALK_SLICE`], waking the UI once at its end. Stops
+/// early at a newer epoch.
 fn run_walk(
     w: &Walk,
     readers: &mut HashMap<(u64, usize), SeqReader>,
@@ -706,14 +749,19 @@ fn run_walk(
     epoch: &AtomicU64,
     done_tx: &mpsc::Sender<Done>,
     ctx: &eframe::egui::Context,
-) -> bool {
+) -> Walked {
     let s = &w.start;
     let (mut file, mut page, mut frame) = match walked.get(&w.id) {
         Some(&(g, f, p, fr)) if g == w.gen && fr > s.frame => (f, p, fr),
         _ => (s.file, s.page, s.frame),
     };
-    let mut alive = true;
+    let mut end = Walked::Done;
+    let began = std::time::Instant::now();
     while frame < w.to && file < s.files.len() && epoch.load(Ordering::Relaxed) <= w.epoch {
+        if began.elapsed() >= WALK_SLICE {
+            end = Walked::Sliced;
+            break;
+        }
         let started = std::time::Instant::now();
         let key = (w.id, file);
         let reader = probe_reader(readers, pages, key, &s.files[file], s.entry);
@@ -744,16 +792,17 @@ fn run_walk(
             at,
         };
         if done_tx.send(done).is_err() {
-            alive = false;
+            end = Walked::Gone;
             break;
         }
-        ctx.request_repaint();
         if found {
             frame += 1;
         }
     }
     walked.insert(w.id, (w.gen, file, page, frame));
-    alive
+    // Once per slice, not per page: the UI drains them all in one update.
+    ctx.request_repaint();
+    end
 }
 
 #[cfg(test)]
