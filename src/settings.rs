@@ -75,6 +75,10 @@ pub enum Action {
     /// Pin the pixel under the cursor as the stats zone (the Pipette's click,
     /// with any tool).
     PinPixel,
+    /// Pick the Pan tool on the rail.
+    ToolPan,
+    /// Show / hide the Probe panel.
+    ToggleProbe,
     SelectMedia(usize),
 }
 
@@ -115,6 +119,8 @@ impl Action {
             Action::ToggleLens => "toggle_lens".into(),
             Action::ToggleViewCmd => "toggle_view_cmd".into(),
             Action::PinPixel => "pin_pixel".into(),
+            Action::ToolPan => "tool_pan".into(),
+            Action::ToggleProbe => "toggle_probe".into(),
             Action::SelectMedia(i) => format!("select_media_{}", i + 1),
         }
     }
@@ -147,7 +153,9 @@ impl Action {
             | Action::ToggleOverlay
             | Action::ToggleLens
             | Action::ToggleViewCmd
-            | Action::PinPixel => ActionGroup::Tools,
+            | Action::PinPixel
+            | Action::ToolPan
+            | Action::ToggleProbe => ActionGroup::Tools,
             Action::NextMedia
             | Action::PrevMedia
             | Action::NextFrame
@@ -205,6 +213,8 @@ impl Action {
             Action::ToggleLens,
             Action::ToggleViewCmd,
             Action::PinPixel,
+            Action::ToolPan,
+            Action::ToggleProbe,
         ];
         v.extend((0..8).map(Action::SelectMedia));
         v
@@ -476,6 +486,9 @@ impl Default for Keybindings {
         set(Action::ToggleLens, ctrl(Key::T));
         // P is taken by the loop's end.
         set(Action::PinPixel, key(Key::K));
+        // H for the hand; J beside K, the pin.
+        set(Action::ToolPan, key(Key::H));
+        set(Action::ToggleProbe, key(Key::J));
         // Media 1..=5 -> the digit row (AZERTY: `'` is the 4 key); 6..8 are left
         // unbound by default (rebindable) — the 6 key is `-`, which is Zoom out.
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Quote, Key::Num5];

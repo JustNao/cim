@@ -2564,7 +2564,7 @@ tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_op
 **Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
 square's is the zone histogram), the zone's histograms (Lin / Log), the line's profile — and
 **Over time** (below). The media table keeps one row per media, so many sequences add rows,
-never columns. Closing the panel with the Pipette picked puts Pan back. A panel that a new line's release
+never columns. Closing the panel with the Pipette picked puts Pan back. `Action::ToggleProbe` (default **J**) shows / hides it like the rail's button; `Action::ToolPan` (default **H**) picks Pan. A panel that a new line's release
 opened **by itself** (`Probe::auto_line`) closes again when that line is removed; opening it
 any other way (`open_probe`, the rail's button: `forget_auto`), or leaving the Line kind,
 drops that. On a line, Over time switches **Plot | Kymograph** (`measure::LineView`): the
@@ -2586,7 +2586,7 @@ the probe one of two ways (`Follow`): **Cursor**, a live readout of the pixels u
 cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the last pixel read,
 `pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
 stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
-Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — with any tool, at
+Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — or **Ctrl + right-click**, caught in `region_input` before a zone can start; with any tool, at
 `cursor_img`) sets `stats_region` to `probe_rect`. So the chips, the Probe panel and the
 Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
 frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image

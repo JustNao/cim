@@ -48,6 +48,8 @@
   panel shows a mini histogram plus mean / std / count. _Compute LUT from
   region_ then pins every pane's tone to it.
 - **Right-click** (or a near-zero right-drag) — clear the statistics region.
+- **Ctrl + right-click** — pin the pixel under the cursor as the pixel probe
+  (as the **K** key does).
 - **Shift + right-drag** — draw the **intensity-profile line**, which opens the
   Probe panel on it. Press near an endpoint to drag that end, near the middle
   to move the whole line, anywhere else to start a new one.

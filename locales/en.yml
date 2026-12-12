@@ -32,7 +32,7 @@ rail.zone_hover: "Left-drag an image to draw the zone. With any tool: right-drag
 rail.line: "Line profile"
 rail.line_hover: "Left-drag an image to draw the line. With any tool: Shift + right-drag"
 rail.pipette: Pipette
-rail.pipette_hover: "Read a pixel, or a square round it, in every media. Click an image to pin it as the zone; Alt + wheel sizes it"
+rail.pipette_hover: "Read a pixel, or a square round it, in every media. Click an image (with any tool: Ctrl + right-click) to pin it as the zone; Alt + wheel sizes it"
 rail.pin: "Keep open"
 rail.pin_hover: "Stop hiding the tools"
 rail.transformations: Transformations
@@ -741,6 +741,8 @@ action.toggle_overlay: Show/hide the selected media's overlay
 action.toggle_lens: Show/hide the magnifying glass
 action.toggle_view_cmd: Toggle the view command window
 action.pin_pixel: Pin the pixel under the cursor
+action.tool_pan: Pan tool
+action.toggle_probe: Show / hide the Probe panel
 action.select_media: Select media %{n}
 
 # ---- transient status line & modals ----------------------------------------

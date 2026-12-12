@@ -129,6 +129,17 @@ impl CimApp {
         {
             return;
         }
+        // Ctrl + right-click pins the pixel under it as the pixel probe (as the
+        // Pin pixel key does), and never starts or clears a zone.
+        if self.region_sel.pane.is_none()
+            && self.tool_start.is_none()
+            && ctx.input(|i| i.modifiers.ctrl)
+        {
+            if hovered && ctx.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+                self.pin_under_cursor();
+            }
+            return;
+        }
         let left = self.tool_start.filter(|_| self.tool == Tool::Zone);
         let (down, pos) = match (self.region_sel.pane, left) {
             // The Zone tool's left-drag, from where it was pressed.

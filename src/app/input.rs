@@ -191,6 +191,11 @@ impl CimApp {
             }
             Action::ToggleLens => self.toggle_lens(),
             Action::PinPixel => self.pin_under_cursor(),
+            Action::ToolPan => self.tool = super::rail::Tool::Pan,
+            Action::ToggleProbe => {
+                self.probe.show = !self.probe.show;
+                self.probe.forget_auto();
+            }
             Action::SelectMedia(i) if i < n => {
                 self.focus_media(i);
                 self.mode = Mode::Single;

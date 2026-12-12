@@ -2805,6 +2805,20 @@ fn the_pipette_pins_a_pixel_as_the_zone() {
     screen.pass_with(&mut app, vec![k], |_, _| {});
     let c = pixel(&app, r);
     assert_eq!(app.stats_region, Some(square(c, 4.0, 1.0)));
+
+    // H picks Pan; J shows and hides the Probe panel.
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    screen.pass_with(&mut app, vec![key(egui::Key::H)], |_, _| {});
+    assert_eq!(app.tool, Tool::Pan);
+    let shown = app.probe.show;
+    screen.pass_with(&mut app, vec![key(egui::Key::J)], |_, _| {});
+    assert_eq!(app.probe.show, !shown);
 }
 
 /// On a turned or mirrored pane a probe's zone holds the pixel it is centred

@@ -31,7 +31,7 @@ rail.zone_hover: "Glisser (clic gauche) pour tracer la zone. Avec tout outil : g
 rail.line: "Profil de ligne"
 rail.line_hover: "Glisser (clic gauche) pour tracer la ligne. Avec tout outil : Maj + glisser (clic droit)"
 rail.pipette: Pipette
-rail.pipette_hover: "Lire un pixel, ou un carré autour, dans chaque média. Cliquer une image pour l'épingler comme zone ; Alt + molette pour sa taille"
+rail.pipette_hover: "Lire un pixel, ou un carré autour, dans chaque média. Cliquer une image (avec tout outil : Ctrl + clic droit) pour l'épingler comme zone ; Alt + molette pour sa taille"
 rail.pin: "Garder ouvert"
 rail.pin_hover: "Ne plus masquer les outils"
 rail.transformations: Transformations
@@ -760,6 +760,8 @@ action.toggle_overlay: Afficher / masquer la superposition du média sélectionn
 action.toggle_lens: Afficher / masquer la loupe
 action.toggle_view_cmd: Afficher / masquer la fenêtre de commande de vue
 action.pin_pixel: Épingler le pixel sous le curseur
+action.tool_pan: Outil Déplacer
+action.toggle_probe: Afficher / masquer le panneau Sonde
 action.select_media: Sélectionner le média %{n}
 
 # ---- notifications & fenêtres modales --------------------------------------

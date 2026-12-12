@@ -346,7 +346,12 @@ impl CimApp {
 
     fn rail_buttons(&mut self, ui: &mut egui::Ui) {
         for (tool, name, hint) in [
-            (Tool::Pan, t!("rail.pan"), t!("rail.pan_hover")),
+            (
+                Tool::Pan,
+                t!("rail.pan"),
+                self.hover_for(Action::ToolPan, &t!("rail.pan_hover"))
+                    .into(),
+            ),
             (Tool::Zone, t!("rail.zone"), t!("rail.zone_hover")),
             (Tool::Line, t!("rail.line"), t!("rail.line_hover")),
             (
@@ -371,7 +376,8 @@ impl CimApp {
         if rail_button(ui, RailIcon::Compute, false, &t!("rail.compute"), &hint) {
             self.deferred.push(Deferred::CreateCompute);
         }
-        let (name, hint) = (t!("rail.measure"), t!("rail.measure_hover"));
+        let name = t!("rail.measure");
+        let hint = self.hover_for(Action::ToggleProbe, &t!("rail.measure_hover"));
         if rail_button(ui, RailIcon::Measure, self.probe.show, &name, &hint) {
             self.probe.show = !self.probe.show;
             self.probe.forget_auto();

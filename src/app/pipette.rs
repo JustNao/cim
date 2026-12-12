@@ -158,6 +158,8 @@ impl CimApp {
         };
         if idx < self.panes.len() && !self.is_surface(idx) {
             self.pin_pixel(idx, [c.x.floor() as i64, c.y.floor() as i64]);
+            // The panel, if up, shows the pin.
+            self.probe.kind = super::probe::ProbeKind::Pixel;
         }
     }
 
