@@ -880,10 +880,21 @@ pub fn load_with(
 }
 
 /// Where media files really are, for a lookup that found nothing where they
-/// are named. Folders are resolved once each; a file costs one `lstat`.
+/// are named — which is the usual case, so it must cost next to nothing on a
+/// network mount. A folder is listed once (its entries' link flags come with
+/// the listing, no `lstat` per file), resolved once, and each link target is
+/// resolved once however often it is asked for.
 #[derive(Default)]
 struct Links {
+    /// Each folder's real path (`None`: it can't be resolved).
     dirs: HashMap<PathBuf, Option<PathBuf>>,
+    /// Each folder's entries that are symbolic links, by name.
+    links_in: HashMap<PathBuf, std::collections::HashSet<std::ffi::OsString>>,
+    /// Each file asked about: where it really is (`None`: where it is named).
+    targets: HashMap<PathBuf, Option<PathBuf>>,
+    /// File-system calls made, for the tests.
+    #[cfg(test)]
+    calls: usize,
 }
 
 impl Links {
@@ -891,19 +902,54 @@ impl Links {
     /// on the way), or `None` when that is where it already is — or it can't
     /// be resolved.
     fn target(&mut self, path: &Path) -> Option<PathBuf> {
-        let real = if std::fs::symlink_metadata(path).ok()?.is_symlink() {
+        if let Some(t) = self.targets.get(path) {
+            return t.clone();
+        }
+        let t = self.resolve(path);
+        self.targets.insert(path.to_path_buf(), t.clone());
+        t
+    }
+
+    fn resolve(&mut self, path: &Path) -> Option<PathBuf> {
+        let dir = dai_dir(path);
+        let name = path.file_name()?;
+        if !self.links_in.contains_key(&dir) {
+            #[cfg(test)]
+            {
+                self.calls += 1;
+            }
+            let links = std::fs::read_dir(&dir)
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
+                        .map(|e| e.file_name())
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.links_in.insert(dir.clone(), links);
+        }
+        let real = if self.links_in[&dir].contains(name) {
+            #[cfg(test)]
+            {
+                self.calls += 1;
+            }
             std::fs::canonicalize(path).ok()?
         } else {
-            let dir = dai_dir(path);
-            let real_dir = self
-                .dirs
-                .entry(dir.clone())
-                .or_insert_with(|| std::fs::canonicalize(&dir).ok())
-                .clone()?;
-            if real_dir == dir {
+            if !self.dirs.contains_key(&dir) {
+                #[cfg(test)]
+                {
+                    self.calls += 1;
+                }
+                self.dirs
+                    .insert(dir.clone(), std::fs::canonicalize(&dir).ok());
+            }
+            let real_dir = self.dirs[&dir].clone()?;
+            // A relative folder is no link: compare it made absolute
+            // (lexically, no file-system call).
+            if real_dir == dir || std::path::absolute(&dir).is_ok_and(|a| a == real_dir) {
                 return None;
             }
-            real_dir.join(path.file_name()?)
+            real_dir.join(name)
         };
         (real != path).then_some(real)
     }
@@ -1777,6 +1823,53 @@ after: 7
         let dai = load(std::slice::from_ref(&link), true).dai.unwrap();
         assert_eq!(dai.tables.len(), 1);
         assert_eq!(dai.tables[0].path, links.join("seq.csv"));
+    }
+
+    /// Resolving a folder of files with no DAI costs a listing and a
+    /// `canonicalize` for the folder, not a call per file — and asking about a
+    /// file again costs nothing.
+    #[cfg(unix)]
+    #[test]
+    fn resolving_links_costs_calls_per_folder_not_per_file() {
+        use std::os::unix::fs::symlink;
+        let root = fixture_dir("dai_link_calls");
+        let (real, links) = (root.join("real"), root.join("links"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&links).unwrap();
+        let files = write_png_run(&real, 20, 2, 2);
+        let mut l = Links::default();
+        for _ in 0..3 {
+            for f in &files {
+                assert_eq!(l.target(f), None);
+            }
+        }
+        assert_eq!(l.calls, 2, "one listing, one canonicalize");
+
+        // A linked folder: each file is found behind it, for the same price.
+        let via = root.join("via");
+        symlink(&real, &via).unwrap();
+        let mut l = Links::default();
+        for f in &files {
+            let named = via.join(f.file_name().unwrap());
+            let t = l.target(&named).unwrap();
+            assert_eq!(t, std::fs::canonicalize(f).unwrap());
+        }
+        assert_eq!(l.calls, 2);
+
+        // A folder of linked files: a call each, once.
+        let mut linked = Vec::new();
+        for f in &files {
+            let at = links.join(f.file_name().unwrap());
+            symlink(f, &at).unwrap();
+            linked.push(at);
+        }
+        let mut l = Links::default();
+        for _ in 0..2 {
+            for f in &linked {
+                assert!(l.target(f).is_some());
+            }
+        }
+        assert_eq!(l.calls, 1 + files.len());
     }
 
     /// A numbered still run: per-image yamls win over a run-wide csv, and with
