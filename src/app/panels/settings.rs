@@ -282,50 +282,28 @@ impl CimApp {
     /// it until dragged away — the export preview's behaviour. Framed with no
     /// margin, a header strip like the preview's.
     fn draw_shortcuts_window(&mut self, ctx: &egui::Context, settings: Rect) {
-        let id = Id::unique("settings_shortcuts");
         // The list sets the width (the longest action name and chord, which
         // depend on the language): the header spans what it took last frame,
         // so the move button sits at the panel's right edge.
-        let width_id = id.with("width");
+        let width_id = super::dock::side_panel_id(PanelKind::Shortcuts).with("width");
         let width = ctx
             .data(|d| d.get_temp::<f32>(width_id))
             .unwrap_or(SHORTCUTS_W)
             .max(SHORTCUTS_W);
-        let body = |this: &mut Self, ui: &mut egui::Ui| {
-            ui.set_width(width);
+        let kind = PanelKind::Shortcuts;
+        self.show_side_panel(ctx, kind, settings, width, |this, ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             this.draw_shortcuts(ui);
             let used = ui.min_rect().width();
             ui.ctx().data_mut(|d| d.insert_temp(width_id, used));
-        };
-        if let Some(cell) = self.panel_placed(ctx, PanelKind::Shortcuts) {
-            show_docked(ctx, PanelKind::Shortcuts, cell, None, |ui| body(self, ui));
-            return;
-        }
-        let outer = ctx
-            .memory(|m| m.area_rect(id))
-            .map_or(width, |r| r.width().max(width));
-        let shown = self
-            .side_area(PanelKind::Shortcuts, id, dock_beside(ctx, settings, outer))
-            .show(ctx, |ui| {
-                egui::Frame::window(ui.style())
-                    .inner_margin(0.0)
-                    .show(ui, |ui| body(self, ui));
-            });
-        self.side_dragged(PanelKind::Shortcuts, &shown.response);
+        });
     }
 
     fn draw_shortcuts(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(6, 4))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(t!("settings.shortcuts"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.dock_toggle_button(ui, PanelKind::Shortcuts);
-                    });
-                })
-            });
+        let title = |_: &Self, ui: &mut egui::Ui| {
+            ui.strong(t!("settings.shortcuts"));
+        };
+        self.side_header(ui, PanelKind::Shortcuts, title, None);
         egui::Frame::NONE
             .inner_margin(egui::Margin {
                 left: 8,

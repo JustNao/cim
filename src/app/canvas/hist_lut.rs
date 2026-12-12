@@ -325,30 +325,10 @@ impl CimApp {
     /// The LUT editor, docked beside `anchor` (the Transformations panel, or
     /// the operator-parameters panel already docked to it), for pane `idx`.
     pub(crate) fn draw_lut_editor_window(&mut self, ctx: &egui::Context, anchor: Rect, idx: usize) {
-        if let Some(cell) = self.panel_placed(ctx, PanelKind::LutEditor) {
-            show_docked(ctx, PanelKind::LutEditor, cell, None, |ui| {
-                ui.set_width(EDITOR_W);
-                self.draw_lut_editor(ui, idx);
-            });
-            return;
-        }
-        let id = Id::unique("lut_editor");
-        // The frame's stroke makes the window a little wider than its content;
-        // dock by the width it really had, so on the left it keeps the gap.
-        let width = ctx
-            .memory(|m| m.area_rect(id))
-            .map_or(EDITOR_W, |r| r.width().max(EDITOR_W));
-        let shown = self
-            .side_area(PanelKind::LutEditor, id, dock_beside(ctx, anchor, width))
-            .show(ctx, |ui| {
-                egui::Frame::window(ui.style())
-                    .inner_margin(0.0)
-                    .show(ui, |ui| {
-                        ui.set_width(EDITOR_W);
-                        self.draw_lut_editor(ui, idx);
-                    });
-            });
-        self.side_dragged(PanelKind::LutEditor, &shown.response);
+        let kind = PanelKind::LutEditor;
+        self.show_side_panel(ctx, kind, anchor, EDITOR_W, |this, ui| {
+            this.draw_lut_editor(ui, idx)
+        });
     }
 
     fn draw_lut_editor(&mut self, ui: &mut egui::Ui, idx: usize) {
@@ -359,19 +339,13 @@ impl CimApp {
         let integer = v.integer();
 
         // ---- Header: title, close --------------------------------------------
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(6, 4))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(t!("lut.title"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if close_button(ui).on_hover_text(t!("lut.close")).clicked() {
-                            self.config.lut_editor = false;
-                        }
-                        self.dock_toggle_button(ui, PanelKind::LutEditor);
-                    });
-                });
-            });
+        let title = |_: &Self, ui: &mut egui::Ui| {
+            ui.strong(t!("lut.title"));
+        };
+        let close = t!("lut.close");
+        if self.side_header(ui, PanelKind::LutEditor, title, Some(&close)) {
+            self.config.lut_editor = false;
+        }
 
         egui::Frame::NONE
             .inner_margin(egui::Margin {

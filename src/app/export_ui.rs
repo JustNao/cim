@@ -1544,31 +1544,11 @@ impl CimApp {
     /// when there's no room on the right), top-aligned with it, and framed with
     /// no margin so the image runs to its edges.
     fn draw_export_preview_window(&mut self, ctx: &egui::Context, panel: Rect) {
-        if let Some(cell) = self.panel_placed(ctx, PanelKind::ExportPreview) {
-            show_docked(ctx, PanelKind::ExportPreview, cell, None, |ui| {
-                ui.set_width(PREVIEW_W);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                self.draw_export_preview(ui);
-            });
-            return;
-        }
-        let id = Id::unique("export_preview");
-        let shown = self
-            .side_area(
-                PanelKind::ExportPreview,
-                id,
-                dock_beside(ctx, panel, PREVIEW_W),
-            )
-            .show(ctx, |ui| {
-                egui::Frame::window(ui.style())
-                    .inner_margin(0.0)
-                    .show(ui, |ui| {
-                        ui.set_width(PREVIEW_W);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        self.draw_export_preview(ui);
-                    });
-            });
-        self.side_dragged(PanelKind::ExportPreview, &shown.response);
+        let kind = PanelKind::ExportPreview;
+        self.show_side_panel(ctx, kind, panel, PREVIEW_W, |this, ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            this.draw_export_preview(ui);
+        });
     }
 
     fn draw_export_preview(&mut self, ui: &mut egui::Ui) {
@@ -1585,29 +1565,25 @@ impl CimApp {
             .find(|(_, id)| Some(*id) == self.export.label_preview)
             .map(|(i, _)| *i)
             .or(rows.first().map(|r| r.0));
-        header.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(t!("export.preview"));
-                if let (Some(cur), true) = (idx, rows.len() > 1) {
-                    ui.add_space(4.0);
-                    egui::ComboBox::from_id_salt("exp_label_preview")
-                        .selected_text(ellipsize(&self.pane_name(cur), 24))
-                        .show_ui(ui, |ui| {
-                            for &(i, _) in &rows {
-                                if ui
-                                    .selectable_label(i == cur, ellipsize(&self.label_text(i), 30))
-                                    .clicked()
-                                {
-                                    idx = Some(i);
-                                }
+        let title = |this: &Self, ui: &mut egui::Ui| {
+            ui.strong(t!("export.preview"));
+            if let (Some(cur), true) = (idx, rows.len() > 1) {
+                ui.add_space(4.0);
+                egui::ComboBox::from_id_salt("exp_label_preview")
+                    .selected_text(ellipsize(&this.pane_name(cur), 24))
+                    .show_ui(ui, |ui| {
+                        for &(i, _) in &rows {
+                            if ui
+                                .selectable_label(i == cur, ellipsize(&this.label_text(i), 30))
+                                .clicked()
+                            {
+                                idx = Some(i);
                             }
-                        });
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.dock_toggle_button(ui, PanelKind::ExportPreview);
-                });
-            })
-        });
+                        }
+                    });
+            }
+        };
+        self.side_header(ui, PanelKind::ExportPreview, title, None);
         let Some(idx) = idx else {
             header.show(ui, |ui| {
                 ui.label(egui::RichText::new(t!("export.labels_no_media")).weak())

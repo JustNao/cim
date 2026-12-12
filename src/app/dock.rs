@@ -382,6 +382,73 @@ impl CimApp {
         }
     }
 
+    /// Side panel `kind` (the LUT editor, the operator parameters, the export
+    /// preview, the keyboard shortcuts), `width` wide, drawn by `body`: in its
+    /// cell when it is in the view, else floating beside its parent (`anchor`)
+    /// in a window frame with no margin — its header (`side_header`) and body
+    /// keep their own. Docked by the width it really had (the frame's stroke
+    /// makes it a little wider than its content), so on the left it keeps the
+    /// gap. Returns its rect while it floats beside its parent.
+    pub(super) fn show_side_panel(
+        &mut self,
+        ctx: &egui::Context,
+        kind: PanelKind,
+        anchor: Rect,
+        width: f32,
+        mut body: impl FnMut(&mut Self, &mut egui::Ui),
+    ) -> Option<Rect> {
+        if let Some(cell) = self.panel_placed(ctx, kind) {
+            show_docked(ctx, kind, cell, None, |ui| {
+                ui.set_width(width);
+                body(self, ui);
+            });
+            return None;
+        }
+        let id = side_panel_id(kind);
+        let outer = ctx
+            .memory(|m| m.area_rect(id))
+            .map_or(width, |r| r.width().max(width));
+        let shown = self
+            .side_area(kind, id, dock_beside(ctx, anchor, outer))
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style())
+                    .inner_margin(0.0)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        body(self, ui);
+                    });
+            });
+        self.side_dragged(kind, &shown.response);
+        self.side_attached(kind).then_some(shown.response.rect)
+    }
+
+    /// A side panel's header strip: `title` at the left (given the app, to
+    /// read), its move button at the right and, with `close` (its hover
+    /// text), a close button beyond. Returns whether that was clicked.
+    pub(super) fn side_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        kind: PanelKind,
+        title: impl FnOnce(&Self, &mut egui::Ui),
+        close: Option<&str>,
+    ) -> bool {
+        let mut closed = false;
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    title(self, ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(hover) = close {
+                            closed = close_button(ui).on_hover_text(hover).clicked();
+                        }
+                        self.dock_toggle_button(ui, kind);
+                    });
+                });
+            });
+        closed
+    }
+
     /// The floating area of side panel `kind` (one docked beside another
     /// panel: the LUT editor, the operator parameters, the export preview, the
     /// keyboard shortcuts): held beside its parent at `beside`. Only while the
@@ -474,6 +541,11 @@ impl CimApp {
             self.config.remember_window(dock.kind.key(), rect);
         }
     }
+}
+
+/// The id of side panel `kind`'s floating area (`CimApp::show_side_panel`).
+pub(super) fn side_panel_id(kind: PanelKind) -> Id {
+    Id::unique(("side_panel", kind))
 }
 
 /// A tool window: floating with the app's close and move buttons in its title

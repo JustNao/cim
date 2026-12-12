@@ -4048,7 +4048,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   `paint_held_outline`; a per-pane floating `Area` takes its id from `canvas::PaneArea` (a HUD:
   `canvas::pane_hud`); a fuzzy list is `dai::fuzzy_rank`; a pane's render tone is
   `CimApp::display_of`; an orientation is `view::Orient`; a statistic of a frame is a job on
-  `Workers::stats` (`app/stats.rs`); a plot's x zoom is `plot_zoom::PlotZoom`; a call to the
+  `Workers::stats` (`app/stats.rs`); a plot's x zoom is `plot_zoom::PlotZoom`; a side panel (one beside another panel) is
+  `CimApp::show_side_panel` with its header from `CimApp::side_header`; a call to the
   system's windows goes in `app/platform/` (a window's place to keep, `Config::remember_window`).
 - **Colours come from `app/theme.rs`.** A new panel, plot or widget takes its colours from
   there (a warning is `WARN`, a caption `MUTED`, a plot `PLOT_BG` / `PLOT_GRID`, a tooltip

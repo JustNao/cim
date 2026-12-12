@@ -2374,7 +2374,7 @@ fn the_shortcuts_dock_beside_settings() {
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
     app.show_settings = true;
-    let keys = egui::Id::unique("settings_shortcuts");
+    let keys = super::super::dock::side_panel_id(PanelKind::Shortcuts);
     let mut rects = Vec::new();
     for _ in 0..30 {
         screen.pass(&mut app, |_, ctx| {
@@ -2469,7 +2469,7 @@ fn the_export_window_fits_its_content() {
     assert!(screen.prepare(&mut app, false));
     app.export.show = true;
     let win = egui::Id::unique(super::export_ui::EXPORT_WINDOW);
-    let preview = egui::Id::unique("export_preview");
+    let preview = super::super::dock::side_panel_id(PanelKind::ExportPreview);
     let settle = |app: &mut CimApp| {
         let mut r = (None, None);
         for _ in 0..6 {
@@ -2628,7 +2628,7 @@ fn a_side_panel_can_be_dragged_away() {
     assert!(screen.prepare(&mut app, false));
     app.show_transform = true;
     app.config.lut_editor = true;
-    let lut = egui::Id::unique("lut_editor");
+    let lut = super::super::dock::side_panel_id(PanelKind::LutEditor);
     let rect = |screen: &Screen, app: &mut CimApp| {
         let mut r = None;
         screen.pass(app, |_, ctx| r = ctx.memory(|m| m.area_rect(lut)));

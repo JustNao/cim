@@ -32,7 +32,7 @@ use toggle::{toggle, Toggle};
 use util::*;
 mod decode;
 mod dock;
-use dock::{show_docked, PanelKind, ShowPanel, Slot};
+use dock::{PanelKind, ShowPanel, Slot};
 mod export_ui;
 pub mod headless;
 mod help;

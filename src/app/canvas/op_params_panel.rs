@@ -302,31 +302,31 @@ impl CimApp {
         let op = self.panel_op(idx)?;
         let schema = crate::imageproc::schema(op)?;
         let width = PANEL_W.max(self.op_panel.list_w);
-        if let Some(cell) = self.panel_placed(ctx, PanelKind::OpParams) {
-            show_docked(ctx, PanelKind::OpParams, cell, None, |ui| {
-                ui.set_width(width);
-                self.draw_op_params(ui, idx, op, &schema);
-            });
-            // In the view: nothing for the LUT editor to dock beside.
-            return None;
-        }
-        let id = Id::unique("op_params_panel");
-        let r = self
-            .side_area(PanelKind::OpParams, id, dock_beside(ctx, panel, width))
-            .show(ctx, |ui| {
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_width(width);
-                    self.draw_op_params(ui, idx, op, &schema);
-                });
-            });
-        self.side_dragged(PanelKind::OpParams, &r.response);
-        // Dragged away, it is no longer beside the panel for the LUT editor
-        // to dock beside.
-        self.side_attached(PanelKind::OpParams)
-            .then_some(r.response.rect)
+        let kind = PanelKind::OpParams;
+        // Dragged away or in the view, it is no longer beside the panel for
+        // the LUT editor to dock beside.
+        self.show_side_panel(ctx, kind, panel, width, |this, ui| {
+            this.draw_op_params(ui, idx, op, &schema)
+        })
     }
 
+    /// The panel: its header strip, then the parameters in the window's
+    /// margin.
     fn draw_op_params(&mut self, ui: &mut egui::Ui, idx: usize, op: Op, schema: &Schema) {
+        let title = |_: &Self, ui: &mut egui::Ui| {
+            ui.strong(t!("op_params.title", op = op.name()));
+        };
+        let close = t!("op_params.close");
+        if self.side_header(ui, PanelKind::OpParams, title, Some(&close)) {
+            self.op_panel.open = None;
+        }
+        let margin = ui.style().spacing.window_margin;
+        egui::Frame::NONE
+            .inner_margin(egui::Margin { top: 0, ..margin })
+            .show(ui, |ui| self.draw_op_params_body(ui, idx, op, schema));
+    }
+
+    fn draw_op_params_body(&mut self, ui: &mut egui::Ui, idx: usize, op: Op, schema: &Schema) {
         let pane_id = self.panes[idx].id;
         let committed = self.op_values(idx, op, schema);
         let sel = self.visual(idx).tone.op_params.get(op);
@@ -346,21 +346,6 @@ impl CimApp {
             .draft
             .as_ref()
             .map_or_else(|| committed.clone(), |d| d.2.clone());
-
-        // ---- Header: title + close ----------------------------------------
-        ui.horizontal(|ui| {
-            ui.strong(t!("op_params.title", op = op.name()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if close_button(ui)
-                    .on_hover_text(t!("op_params.close"))
-                    .clicked()
-                {
-                    self.op_panel.open = None;
-                }
-                self.dock_toggle_button(ui, PanelKind::OpParams);
-            });
-        });
-        ui.separator();
 
         // ---- Preset picker -------------------------------------------------
         let modified = self
