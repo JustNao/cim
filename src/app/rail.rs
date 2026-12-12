@@ -18,6 +18,9 @@ pub(super) enum Tool {
     Zone,
     /// Draw the intensity-profile line (as a Shift + right-drag does).
     Line,
+    /// Read a pixel, or a square round it: a click pins it as the zone
+    /// (`pipette.rs`).
+    Pipette,
 }
 
 impl Tool {
@@ -26,6 +29,7 @@ impl Tool {
             Tool::Pan => RailIcon::Pan,
             Tool::Zone => RailIcon::Zone,
             Tool::Line => RailIcon::Line,
+            Tool::Pipette => RailIcon::Pipette,
         }
     }
 }
@@ -65,6 +69,7 @@ enum RailIcon {
     Pan,
     Zone,
     Line,
+    Pipette,
     Transform,
     Compute,
     Measure,
@@ -103,6 +108,20 @@ impl RailIcon {
             ],
             // Its two end handles are circles (`paint`).
             RailIcon::Line => &[&[(6.0, 14.0), (14.0, 6.0)]],
+            // A crosshair round one pixel, as the pinned probe is drawn.
+            RailIcon::Pipette => &[
+                &[(10.0, 2.5), (10.0, 7.0)],
+                &[(10.0, 13.0), (10.0, 17.5)],
+                &[(2.5, 10.0), (7.0, 10.0)],
+                &[(13.0, 10.0), (17.5, 10.0)],
+                &[
+                    (8.5, 8.5),
+                    (11.5, 8.5),
+                    (11.5, 11.5),
+                    (8.5, 11.5),
+                    (8.5, 8.5),
+                ],
+            ],
             RailIcon::Transform => &[
                 &[(2.5, 6.5), (11.0, 6.5)],
                 &[(15.0, 6.5), (17.5, 6.5)],
@@ -330,6 +349,12 @@ impl CimApp {
             (Tool::Pan, t!("rail.pan"), t!("rail.pan_hover")),
             (Tool::Zone, t!("rail.zone"), t!("rail.zone_hover")),
             (Tool::Line, t!("rail.line"), t!("rail.line_hover")),
+            (
+                Tool::Pipette,
+                t!("rail.pipette"),
+                self.hover_for(Action::PinPixel, &t!("rail.pipette_hover"))
+                    .into(),
+            ),
         ] {
             if rail_button(ui, tool.icon(), self.tool == tool, &name, &hint) {
                 self.tool = tool;
@@ -416,6 +441,7 @@ impl CimApp {
     pub(super) fn tool_drawing(&self) -> bool {
         let left = PointerButton::Primary;
         self.tool_start.is_some()
+            || self.pipette.drag
             || (self.region_sel.pane.is_some() && self.region_sel.button == left)
             || (self.line_sel.grab.is_some() && self.line_sel.button == left)
     }

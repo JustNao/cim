@@ -22,21 +22,21 @@ const ROW_HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
 const TABLE_TEXT: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
 
 /// One media's row of a comparison table.
-pub(in crate::app) struct MediaRow {
+pub(in crate::app) struct MediaRow<const N: usize = 4> {
     pub idx: usize,
     pub name: String,
     pub color: Color32,
-    pub cells: [String; 4],
+    pub cells: [String; N],
     /// Highlighted: the selected media (the Zone statistics reference).
     pub selected: bool,
 }
 
-/// A comparison table's columns: the four number headers, their widths, and
-/// from which one on the numbers are muted (the deltas).
-pub(in crate::app) struct MediaColumns {
-    pub heads: [String; 4],
+/// A comparison table's columns: the number headers (four, unless said),
+/// their widths, and from which one on the numbers are muted (the deltas).
+pub(in crate::app) struct MediaColumns<const N: usize = 4> {
+    pub heads: [String; N],
     /// The least each column takes; a wider value widens it.
-    pub widths: [f32; 4],
+    pub widths: [f32; N],
     pub muted_from: usize,
 }
 
@@ -66,18 +66,18 @@ pub(in crate::app) fn media_table_height(rows: usize) -> f32 {
 /// clickable row per media. Names are ellipsized to the width left once the
 /// numbers are placed, so widening the window shows more of them. Returns the
 /// clicked row's media.
-pub(in crate::app) fn media_table(
+pub(in crate::app) fn media_table<const N: usize>(
     ui: &mut egui::Ui,
     w: f32,
-    cols: &MediaColumns,
-    rows: &[MediaRow],
+    cols: &MediaColumns<N>,
+    rows: &[MediaRow<N>],
 ) -> Option<usize> {
     let mut clicked = None;
     let mut hovered = None;
     // Each number column at least as wide as its widest value or header, so a
     // long value (`3299.0571`) pushes the name over instead of writing over
     // its neighbour.
-    let widths: [f32; 4] = std::array::from_fn(|k| {
+    let widths: [f32; N] = std::array::from_fn(|k| {
         let text_w = |s: &str, font: FontId| {
             ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font, MUTED).size().x)
         };
@@ -140,12 +140,12 @@ pub(in crate::app) fn media_table_hovered(ui: &egui::Ui) -> Option<usize> {
         .flatten()
 }
 
-/// A row `rect`'s columns: swatch, name (what is left), the four numbers.
-fn columns(rect: Rect, widths: &[f32; 4]) -> (Rect, Rect, [Rect; 4]) {
+/// A row `rect`'s columns: swatch, name (what is left), the numbers.
+fn columns<const N: usize>(rect: Rect, widths: &[f32; N]) -> (Rect, Rect, [Rect; N]) {
     let inner = rect.shrink2(Vec2::new(ROW_PAD, 0.0));
     let mut right = inner.right();
-    let mut nums = [Rect::NOTHING; 4];
-    for k in (0..4).rev() {
+    let mut nums = [Rect::NOTHING; N];
+    for k in (0..N).rev() {
         let left = right - widths[k];
         nums[k] = Rect::from_x_y_ranges(left..=right, inner.y_range());
         right = left - COL_GAP;
@@ -155,12 +155,12 @@ fn columns(rect: Rect, widths: &[f32; 4]) -> (Rect, Rect, [Rect; 4]) {
     (swatch, name, nums)
 }
 
-fn table_row(
+fn table_row<const N: usize>(
     ui: &mut egui::Ui,
     w: f32,
-    cols: &MediaColumns,
-    widths: &[f32; 4],
-    row: &MediaRow,
+    cols: &MediaColumns<N>,
+    widths: &[f32; N],
+    row: &MediaRow<N>,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

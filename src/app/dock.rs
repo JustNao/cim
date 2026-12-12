@@ -31,6 +31,8 @@ pub(super) enum PanelKind {
     Dai,
     Zone,
     Measure,
+    /// The Pipette's Pixel window.
+    Pixel,
     Debug,
 }
 
@@ -123,6 +125,7 @@ impl PanelKind {
             PanelKind::Dai => "dai",
             PanelKind::Zone => "zone",
             PanelKind::Measure => "measure",
+            PanelKind::Pixel => "pixel",
             PanelKind::Debug => "debug",
         }
     }
@@ -151,6 +154,7 @@ impl CimApp {
             PanelKind::Dai => self.dai_panel.show,
             PanelKind::Zone => self.zone_panel,
             PanelKind::Measure => self.measure.show,
+            PanelKind::Pixel => self.tool == Tool::Pipette,
             PanelKind::Debug => self.show_debug,
         }
     }

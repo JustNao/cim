@@ -28,7 +28,7 @@ impl CimApp {
 
     /// A plain left click on pane `idx` (`resp`, mapped through `coord_area`)
     /// with the Zone or Line tool picked: off the zone and the line, it clears
-    /// them both.
+    /// them both. With the Pipette it pins the pixel clicked.
     pub(super) fn tool_click(
         &mut self,
         ctx: &egui::Context,
@@ -46,6 +46,10 @@ impl CimApp {
         let Some(p) = ctx.input(|i| i.pointer.interact_pos()) else {
             return;
         };
+        if self.tool == Tool::Pipette {
+            self.pin_at_screen(idx, coord_area, p);
+            return;
+        }
         let v = *self.view_ref(idx);
         let on_zone = self.stats_region.is_some_and(|reg| {
             let a = v.img_to_screen(reg.min.to_vec2(), coord_area);

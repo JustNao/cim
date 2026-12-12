@@ -296,7 +296,9 @@ impl CimApp {
         if self.dai_panel.follow {
             // A zoomed graph keeps its width and centres on the playhead.
             let full = frames_axis(span);
-            self.dai_panel.zoom.centre_on(current as f64, full, MIN_SPAN);
+            self.dai_panel
+                .zoom
+                .centre_on(current as f64, full, MIN_SPAN);
             if self.dai_panel.followed != Some(current) {
                 self.dai_panel.followed = Some(current);
                 self.dai_panel.scroll_to = Some(current);

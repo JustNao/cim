@@ -10,6 +10,19 @@
   chosen, the tab on the left edge is blue and shows its icon.
 - With Zone or Line chosen, a **left-click** (not a drag) off the zone and the
   line removes them both.
+- The **Pipette** (fourth) reads a pixel, or a square of pixels round it, in
+  every media, and opens the **Pixel** window:
+  - **Follow: Cursor** reads the pixels under the mouse, live. **Pinned** reads
+    the statistics zone: a **left-click** pins the pixel clicked as the zone,
+    a **left-drag** slides it. Since it is the zone, the chips, Zone statistics
+    and **Measure** (its value over time: **Plot over time**) all read it.
+  - **Centre** — type a position to pin it there.
+  - **Size** — the side of the square, 1 to 64 px on the slider, any size typed
+    in the field. **Alt + wheel** over an image changes it a pixel a notch.
+  - **Ctrl+C** copies the centre and each media's value as tab-separated rows,
+    for a spreadsheet.
+- **K** (rebindable: _Pin the pixel under the cursor_) pins the pixel under the
+  mouse whichever tool is chosen.
 - The right-drag gestures below work whichever tool is chosen.
 - **Escape** removes the statistics zone and the profile line.
 

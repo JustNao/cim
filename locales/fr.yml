@@ -30,6 +30,8 @@ rail.zone: "Statistiques de zone"
 rail.zone_hover: "Glisser (clic gauche) pour tracer la zone. Avec tout outil : glisser (clic droit)"
 rail.line: "Profil de ligne"
 rail.line_hover: "Glisser (clic gauche) pour tracer la ligne. Avec tout outil : Maj + glisser (clic droit)"
+rail.pipette: Pipette
+rail.pipette_hover: "Lire un pixel, ou un carré autour, dans chaque média. Cliquer une image pour l'épingler comme zone, glisser pour le déplacer ; Alt + molette pour sa taille"
 rail.pin: "Garder ouvert"
 rail.pin_hover: "Ne plus masquer les outils"
 rail.transformations: Transformations
@@ -403,6 +405,23 @@ measure.mean: Moyenne
 measure.std: Écart-type
 measure.min: Min
 measure.max: Max
+measure.pixel: "Pixel (%{x}, %{y})"
+# ---- Pipette : la fenêtre Pixel --------------------------------------------
+pipette.title: Pixel
+pipette.follow: Suivre
+pipette.cursor: Curseur
+pipette.pinned: Épinglé
+pipette.centre: Centre
+pipette.size: Taille
+pipette.size_hover: "Le côté de la sonde en pixels. Le curseur s'arrête à 64 ; saisir ici une taille plus grande. Alt + molette sur une image la change"
+pipette.value: valeur
+pipette.not_square: "La zone n'est pas carrée : une taille la rend carrée, autour de son centre"
+pipette.empty_cursor: Pointer une image pour lire ses pixels
+pipette.empty_pinned: Cliquer une image pour épingler un pixel
+pipette.plot: Tracer dans le temps
+pipette.plot_hover: "Ouvrir la Mesure sur la sonde (en l'épinglant, si elle suit le curseur)"
+pipette.zone_stats: Statistiques de zone
+pipette.copy_hint: "Ctrl+C copie le centre et la valeur de chaque média, en lignes séparées par des tabulations"
 
 # ---- panneaux de calcul ----------------------------------------------------
 compute.new: Nouveau calcul
@@ -731,6 +750,7 @@ action.toggle_chrome: Afficher / masquer toute l'interface (plein écran)
 action.toggle_overlay: Afficher / masquer la superposition du média sélectionné
 action.toggle_lens: Afficher / masquer la loupe
 action.toggle_view_cmd: Afficher / masquer la fenêtre de commande de vue
+action.pin_pixel: Épingler le pixel sous le curseur
 action.select_media: Sélectionner le média %{n}
 
 # ---- notifications & fenêtres modales --------------------------------------

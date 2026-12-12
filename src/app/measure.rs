@@ -53,6 +53,12 @@ impl Metric {
     }
 }
 
+/// A zone of one pixel (the Pipette's pin): its mean, min and max are its
+/// value and its std is 0, so Measure plots the value and offers no metric.
+fn one_pixel(zone: Option<Rect>) -> bool {
+    zone.is_some_and(|r| r.width().round() == 1.0 && r.height().round() == 1.0)
+}
+
 /// One frame to measure: the frame itself and the zone as its pane shows it
 /// on that frame (`zone_at`; `None` = the whole frame).
 pub(super) struct MeasureJob {
@@ -209,7 +215,11 @@ impl CimApp {
             });
             (own.key(), p.dai_rotate, column)
         });
-        let metric = self.measure.metric;
+        let metric = if one_pixel(zone) {
+            Metric::Mean
+        } else {
+            self.measure.metric
+        };
         let shown = self.frame_disp(idx);
         match self.measure.series.get_mut(&id) {
             Some(s) if s.zone != key => {
@@ -325,7 +335,13 @@ impl CimApp {
         let total = series.len() * len;
         let pending = self.work.measure.in_flight_where(|_| true);
 
+        let single = one_pixel(zone);
         let extent = match zone {
+            Some(reg) if single => {
+                let idx = self.current.min(self.panes.len().saturating_sub(1));
+                let [x, y] = self.probe_centre(idx, reg);
+                t!("measure.pixel", x = x, y = y)
+            }
             Some(reg) => {
                 let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
                 let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
@@ -353,7 +369,8 @@ impl CimApp {
                     .resident(self.frame_disp(*i))
                     .is_some_and(|f| !f.is_float());
                 // A std or a mean is fractional whatever the samples are.
-                let integer = integer && matches!(self.measure.metric, Metric::Min | Metric::Max);
+                let integer =
+                    integer && (single || matches!(self.measure.metric, Metric::Min | Metric::Max));
                 MediaRow {
                     idx: *i,
                     name: self.pane_name(*i),
@@ -395,7 +412,12 @@ impl CimApp {
                         .color(MUTED),
                 );
                 // The plot takes the height the metric row and the table leave.
-                let below = table_h + ui.spacing().interact_size.y + 20.0;
+                let row_h = if single {
+                    0.0
+                } else {
+                    ui.spacing().interact_size.y + 10.0
+                };
+                let below = table_h + row_h + 10.0;
                 let plot_h = (ui.available_height() - below).max(160.0);
                 let refs: Vec<(Color32, &[f32])> = series
                     .iter()
@@ -422,11 +444,13 @@ impl CimApp {
                         seek = Some(x.round().max(0.0) as usize);
                     }
                 }
-                ui.horizontal(|ui| {
-                    let opts: Vec<(Metric, String)> =
-                        Metric::ALL.iter().map(|&m| (m, m.label())).collect();
-                    segmented(ui, &mut metric, &opts);
-                });
+                if !single {
+                    ui.horizontal(|ui| {
+                        let opts: Vec<(Metric, String)> =
+                            Metric::ALL.iter().map(|&m| (m, m.label())).collect();
+                        segmented(ui, &mut metric, &opts);
+                    });
+                }
                 pick = media_table(ui, w, &cols, &table);
             });
         self.measure.metric = metric;

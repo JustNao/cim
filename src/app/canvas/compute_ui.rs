@@ -225,7 +225,9 @@ fn divisor_row(ui: &mut egui::Ui, div: &mut media::Divisor) -> bool {
             (true, t!("compute.divide_pow2").into()),
         ];
         let picked = ui.scope(|ui| segmented(ui, &mut pow, &opts));
-        picked.response.on_hover_text(t!("compute.divide_pow2_hover"));
+        picked
+            .response
+            .on_hover_text(t!("compute.divide_pow2_hover"));
         if picked.inner {
             *div = match pow {
                 true => Divisor::Pow2(1),

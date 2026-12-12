@@ -644,6 +644,7 @@ impl CimApp {
         // Replicate the shared cursor here (also on the hovered pane, marking the
         // exact pixel under the cursor).
         self.draw_cursor_dot(&painter, idx, img_area, img_area);
+        self.draw_probe(&painter, idx, img_area, img_area);
         self.draw_pane_error(ui, idx, img_area);
 
         // Interaction: left-drag pans and the wheel zooms — allowed even while
@@ -688,8 +689,11 @@ impl CimApp {
             if scroll != 0.0 {
                 // Ctrl / Shift + wheel scrubs the sequence instead of zooming —
                 // the next/prev-frame stepping, on the transport's timeline (the
-                // focused pane's own when it is temporally unsynced).
-                if self.wheel_scrub(scroll, ctx) {
+                // focused pane's own when it is temporally unsynced). Alt +
+                // wheel sizes the Pipette's probe.
+                if alt && self.tool == Tool::Pipette {
+                    self.probe_wheel(scroll);
+                } else if self.wheel_scrub(scroll, ctx) {
                 } else if self.lens.is_some() {
                     // The lens' magnification, not the view's.
                     self.lens_wheel(scroll, zoom_speed(ctx));
@@ -739,6 +743,7 @@ impl CimApp {
         } else {
             self.tool_drag_start(ctx, &resp)
         };
+        self.pipette_input(ctx, &resp, idx, img_area);
         if self.tool != Tool::Pan && resp.hovered() && !over_chrome && self.lens.is_none() {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }

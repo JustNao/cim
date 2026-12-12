@@ -115,7 +115,7 @@ impl CimApp {
 
     /// Which image pixel is under screen point `s` for pane `idx`, undoing the
     /// pane's flip and rotation. Inverse of [`rot_img_to_screen`].
-    pub(super) fn rot_screen_to_img(&self, idx: usize, s: Pos2, area: Rect) -> Vec2 {
+    pub(in crate::app) fn rot_screen_to_img(&self, idx: usize, s: Pos2, area: Rect) -> Vec2 {
         unrotate_screen_to_img(
             self.view_ref(idx),
             self.disp_size(idx),

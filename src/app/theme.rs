@@ -45,6 +45,8 @@ pub(in crate::app) const TEXT_BUTTON_ACTIVE: Color32 = Color32::from_gray(230);
 /// Outline / accent colour for the right-drag statistics region (cyan, so it
 /// reads distinct from the amber export-region rectangle).
 pub(in crate::app) const REGION_COL: Color32 = Color32::from_rgb(90, 210, 230);
+/// The cursor square's red, which the Pipette's cursor probe shares.
+pub(in crate::app) const CURSOR_RED: Color32 = Color32::from_rgb(235, 40, 40);
 
 /// The colour that means "this media" wherever several are compared — the zone
 /// chips, the Zone statistics plot and table, the Line profile — by pane index:

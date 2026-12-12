@@ -16,6 +16,8 @@ use crate::media::{FrameData, PixelsKey, Zone};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     Zone,
+    /// The Pipette's probe following the cursor (`pipette.rs`).
+    Probe,
     ZoneHist,
     Hist,
     Bits,
@@ -30,6 +32,7 @@ pub(super) type ZoneHistKey = (u64, PixelsKey, (u32, u32, usize));
 
 pub(super) enum Job {
     Zone(Arc<FrameData>, Zone, ZoneKey),
+    Probe(Arc<FrameData>, Zone, ZoneKey),
     ZoneHist(Arc<FrameData>, Zone, ZoneAxis, ZoneHistKey),
     Hist(Arc<FrameData>),
     Bits(Arc<FrameData>),
@@ -37,6 +40,7 @@ pub(super) enum Job {
 
 pub(super) enum Done {
     Zone(ZoneKey, Option<ZoneStats>),
+    Probe(ZoneKey, Option<ZoneStats>),
     ZoneHist(ZoneHistKey, Vec<u64>),
     Hist(u64, Option<Arc<LevelHist>>),
     Bits(u64, Option<u16>),
@@ -47,6 +51,7 @@ pub(super) enum Done {
 pub(super) fn run(job: Job) -> Done {
     crate::cpu::install(|| match job {
         Job::Zone(f, zone, key) => Done::Zone(key, f.zone_stats(&zone)),
+        Job::Probe(f, zone, key) => Done::Probe(key, f.zone_stats(&zone)),
         Job::ZoneHist(f, zone, axis, key) => Done::ZoneHist(key, f.zone_hist(&zone, &axis)),
         Job::Hist(f) => Done::Hist(f.uid(), f.level_histogram().map(Arc::new)),
         Job::Bits(f) => Done::Bits(f.uid(), f.bits_used()),
@@ -62,6 +67,7 @@ impl CimApp {
             };
             match done {
                 Done::Zone(key, data) => p.stats = Some(RegionStatsCache { key, data }),
+                Done::Probe(key, data) => p.probe = Some(RegionStatsCache { key, data }),
                 Done::ZoneHist(key, bins) => p.zone_hist = Some(ZoneHistCache { key, bins }),
                 Done::Hist(key, data) => {
                     p.hist = Some(HistCache {
@@ -77,7 +83,13 @@ impl CimApp {
 
     /// Ask for pane `idx`'s `kind` unless what is asked is already on its way
     /// (`key` hashes what the job depends on).
-    fn ask_stats(&mut self, idx: usize, kind: Kind, key: u64, job: impl FnOnce() -> Job) {
+    pub(super) fn ask_stats(
+        &mut self,
+        idx: usize,
+        kind: Kind,
+        key: u64,
+        job: impl FnOnce() -> Job,
+    ) {
         let id = self.panes[idx].id;
         let asked = self.panes[idx].stats_asked.get(&kind) == Some(&key);
         if asked && self.work.stats.in_flight((id, kind)) {
@@ -169,7 +181,7 @@ impl CimApp {
     }
 }
 
-fn hash_of(v: &impl std::hash::Hash) -> u64 {
+pub(super) fn hash_of(v: &impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);

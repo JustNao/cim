@@ -708,7 +708,7 @@ impl CimApp {
             .iter()
             .map(|&(dx, dy)| self.rot_img_to_screen(idx, c + Vec2::new(dx, dy) * half, coord_area))
             .collect();
-        let red = Color32::from_rgb(235, 40, 40);
+        let red = CURSOR_RED;
         let dark = Color32::from_black_alpha(160);
         if self.config.cursor_square_filled {
             painter.add(egui::Shape::convex_polygon(

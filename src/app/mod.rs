@@ -21,6 +21,7 @@ mod lifecycle;
 mod measure;
 mod native_window;
 mod overlay;
+mod pipette;
 mod surface;
 mod toggle;
 pub use lifecycle::Preload;
@@ -48,9 +49,9 @@ mod theme;
 use theme::*;
 mod widgets;
 use widgets::*;
+mod platform;
 mod stats;
 mod workers;
-mod platform;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1207,6 +1208,9 @@ struct Pane {
     stats: Option<RegionStatsCache>,
     /// Its zone histogram on the Zone statistics plot's axis (panel open only).
     zone_hist: Option<ZoneHistCache>,
+    /// Statistics of the Pipette's probe under the cursor (`pipette.rs`),
+    /// cached like `stats`.
+    probe: Option<RegionStatsCache>,
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
@@ -1437,6 +1441,8 @@ pub struct CimApp {
     zone_panel: bool,
     /// The **Measure** window and its per-frame measurements (`measure`).
     measure: measure::Measure,
+    /// The Pipette tool's probe and its **Pixel** window (`pipette`).
+    pipette: pipette::Pipette,
     /// Its histogram's y scale (`Lin | Log`), view-only.
     zone_log: bool,
     /// Its x-axis zoom, back to the whole axis when it closes or a new zone is
@@ -1877,6 +1883,7 @@ impl CimApp {
             opening: VecDeque::new(),
             work: workers::Workers::new(threads, ctx),
             measure: measure::Measure::new(),
+            pipette: Default::default(),
             cpu_budget_active: cpu_budget,
             jp2_max_mp_active: jp2_max_mp,
             cpp_dir_active,
@@ -2803,6 +2810,14 @@ impl CimApp {
         }
     }
 
+    /// Move the stats region to `reg` without dropping what the panes show of
+    /// it: like a zone being dragged, the chips and tables keep the last
+    /// statistics until the new zone's land (the Pipette's moves and resizes).
+    pub(super) fn move_stats_region(&mut self, reg: Rect) {
+        self.stats_region = Some(reg);
+        self.stats_gen = self.stats_gen.wrapping_add(1);
+    }
+
     /// Turn region-driven tone on/off for every pane at once (the button is a
     /// single control replicated across panes).
     pub(super) fn apply_region_tone(&mut self, on: bool) {
@@ -3208,6 +3223,11 @@ impl CimApp {
         }
         if self.measure.show {
             self.draw_measure(ctx);
+        }
+        if self.tool == Tool::Pipette {
+            self.draw_pipette(ctx);
+        } else {
+            self.pipette.drag = false;
         }
         if self.show_debug {
             self.draw_debug(ctx);

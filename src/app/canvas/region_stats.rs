@@ -23,6 +23,10 @@ const CHIP_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 209);
 const CHIP_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
 /// The chip's offset under the zone's bottom edge.
 const CHIP_GAP: f32 = 3.0;
+/// A zone narrower or lower than this on screen (a pinned pixel zoomed out)
+/// gets a crosshair round it, whose arms reach this far past its gap.
+const MARKER_BELOW: f32 = 9.0;
+const MARKER_ARM: f32 = 8.0;
 
 /// One media's row of the Zone statistics table.
 struct ZoneRow {
@@ -93,11 +97,16 @@ impl CimApp {
             v.img_to_screen(reg.min.to_vec2(), coord_area),
             v.img_to_screen(reg.max.to_vec2(), coord_area),
         );
+        // Too small to see (a pinned pixel, zoomed out): a crosshair marks it,
+        // and the chip hangs under the crosshair instead.
+        let marker = (full.width() < MARKER_BELOW || full.height() < MARKER_BELOW)
+            .then(|| draw_zone_marker(&ui.painter_at(clip_rect), full));
+        let r = marker.unwrap_or(r);
         self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
 
         // The pane's `μ ± σ` chip under the zone (it opens the panel).
         self.ensure_region_stats(idx);
-        self.draw_zone_chip(ui, idx, r, clip_rect);
+        self.draw_zone_chip(ui, idx, r, clip_rect, marker.is_some());
     }
 
     /// Track the right-button drag (or the Zone tool's left one) with simple
@@ -206,18 +215,25 @@ impl CimApp {
     /// cached zone statistics. A click opens the Zone statistics panel and
     /// selects the media. Left out on a mask pane, a pane the zone doesn't
     /// cover, and when the zone is too narrow (or too low in the pane) for it.
-    fn draw_zone_chip(&mut self, ui: &mut egui::Ui, idx: usize, r: Rect, clip: Rect) {
+    /// `marker`: `r` is the crosshair round a zone too small to see, which
+    /// the chip may be wider than.
+    fn draw_zone_chip(&mut self, ui: &mut egui::Ui, idx: usize, r: Rect, clip: Rect, marker: bool) {
         if self.zone_mask(idx) {
             return;
         }
         let Some(z) = self.panes[idx].stats.as_ref().and_then(|s| s.data) else {
             return;
         };
-        let text = t!(
-            "zone.chip",
-            mean = fmt_value(z.mean as f32, z.integer),
-            std = fmt_value(z.std as f32, z.integer),
-        );
+        // One pixel has a value, not a spread.
+        let text = if z.count == 1 {
+            fmt_value(z.mean as f32, z.integer).into()
+        } else {
+            t!(
+                "zone.chip",
+                mean = fmt_value(z.mean as f32, z.integer),
+                std = fmt_value(z.std as f32, z.integer),
+            )
+        };
         let galley =
             ui.painter()
                 .layout_no_wrap(text.into_owned(), FontId::monospace(11.0), CHIP_TEXT);
@@ -225,7 +241,7 @@ impl CimApp {
         let size = Vec2::new(bar.x + gap + galley.size().x, galley.size().y) + 2.0 * pad;
         // A few points below the zone, clear of its outline.
         let chip = Rect::from_min_size(r.left_bottom() + Vec2::new(0.0, CHIP_GAP), size);
-        if chip.width() > r.width() || chip.bottom() > clip.bottom() {
+        if (chip.width() > r.width() && !marker) || chip.bottom() > clip.bottom() {
             return;
         }
         let resp = ui
@@ -485,4 +501,26 @@ fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [Stri
         dm,
         ds,
     ]
+}
+
+/// A crosshair round zone `full` (on screen), its arms off the zone by a gap:
+/// a pinned pixel stays findable however far out the view is zoomed. Returns
+/// the box the arms span, which the chip hangs under.
+fn draw_zone_marker(painter: &egui::Painter, full: Rect) -> Rect {
+    let c = full.center();
+    let gap = full.width().max(full.height()) / 2.0 + 3.0;
+    let reach = gap + MARKER_ARM;
+    let arms = [
+        Vec2::new(0.0, -1.0),
+        Vec2::new(0.0, 1.0),
+        Vec2::new(-1.0, 0.0),
+        Vec2::new(1.0, 0.0),
+    ];
+    let dark = Color32::from_black_alpha(160);
+    for (w, col) in [(3.5_f32, dark), (1.5_f32, REGION_COL)] {
+        for d in arms {
+            painter.line_segment([c + d * gap, c + d * reach], Stroke::new(w, col));
+        }
+    }
+    Rect::from_center_size(c, Vec2::splat(2.0 * reach))
 }

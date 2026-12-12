@@ -2691,3 +2691,153 @@ fn a_side_panel_can_be_dragged_away() {
     settle(&screen, &mut app);
     assert_eq!(rect(&screen, &mut app).min, floating.min);
 }
+
+/// The Pipette pins the pixel clicked as a 1 × 1 stats zone and slides it
+/// with a drag, the view left alone; its size grows round the centre (an even
+/// side's extra pixel after it), by the window's value or the wheel; and the
+/// Pin pixel shortcut pins with any tool.
+#[test]
+fn the_pipette_pins_a_pixel_as_the_zone() {
+    use super::pipette::Follow;
+    use super::rail::Tool;
+    let dir = testutil::fixture_dir("headless_pipette");
+    let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.export.show = false;
+    app.show_chrome = true;
+    screen.pass(&mut app, |_, _| {});
+
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let on_image = |app: &CimApp, p: Pos2| {
+        app.view_ref(0)
+            .screen_to_img(p, app.panes[0].cell)
+            .to_pos2()
+    };
+    let pixel = |app: &CimApp, p: Pos2| {
+        let q = on_image(app, p);
+        Pos2::new(q.x.floor(), q.y.floor())
+    };
+    let square =
+        |c: Pos2, n: f32, before: f32| Rect::from_min_size(c - Vec2::splat(before), Vec2::splat(n));
+
+    // Low and left on the image, clear of the Pixel window.
+    let at = |app: &CimApp, x: f32, y: f32| {
+        app.view_ref(0)
+            .img_to_screen(Vec2::new(x, y), app.panes[0].cell)
+    };
+    app.tool = Tool::Pipette;
+    let p = at(&app, 100.3, 380.6);
+    for events in [
+        vec![egui::Event::PointerMoved(p)],
+        vec![button(p, true)],
+        vec![button(p, false)],
+        vec![],
+    ] {
+        screen.pass_with(&mut app, events, |_, _| {});
+    }
+    let c = pixel(&app, p);
+    assert_eq!(app.stats_region, Some(square(c, 1.0, 0.0)), "a click pins");
+    assert_eq!(app.pipette.follow, Follow::Pinned);
+
+    let q = at(&app, 140.5, 420.5);
+    let held = on_image(&app, p);
+    for events in [
+        vec![button(p, true)],
+        vec![egui::Event::PointerMoved(p + (q - p) * 0.5)],
+        vec![egui::Event::PointerMoved(q)],
+        vec![button(q, false)],
+        vec![],
+    ] {
+        screen.pass_with(&mut app, events, |_, _| {});
+    }
+    let c = pixel(&app, q);
+    assert_eq!(
+        app.stats_region,
+        Some(square(c, 1.0, 0.0)),
+        "a drag slides it"
+    );
+    assert_eq!(on_image(&app, p), held, "the view didn't pan");
+
+    app.resize_probe(4);
+    assert_eq!(app.stats_region, Some(square(c, 4.0, 1.0)));
+    app.probe_wheel(40.0);
+    assert_eq!(app.pipette.size, 5);
+    assert_eq!(app.stats_region, Some(square(c, 5.0, 2.0)));
+    app.probe_wheel(-20.0);
+    assert_eq!(app.pipette.size, 5, "half a notch is no step yet");
+    app.probe_wheel(-20.0);
+    assert_eq!(app.pipette.size, 4);
+
+    // The shortcut, with the Pan tool, at the pixel under the cursor.
+    app.tool = Tool::Pan;
+    let r = at(&app, 200.5, 300.5);
+    screen.pass_with(&mut app, vec![egui::Event::PointerMoved(r)], |_, _| {});
+    let k = egui::Event::Key {
+        key: egui::Key::K,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    screen.pass_with(&mut app, vec![k], |_, _| {});
+    let c = pixel(&app, r);
+    assert_eq!(app.stats_region, Some(square(c, 4.0, 1.0)));
+}
+
+/// On a turned or mirrored pane a probe's zone holds the pixel it is centred
+/// on, and reads back to it.
+#[test]
+fn a_probe_holds_its_pixel_on_a_turned_pane() {
+    let dir = testutil::fixture_dir("headless_pipette_turned");
+    let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let f = app.frame_disp(0);
+    let size = app.disp_size(0);
+    for (deg, flip) in [
+        (0.0, [false; 2]),
+        (30.0, [false; 2]),
+        (-75.0, [true, false]),
+        (0.0, [false, true]),
+    ] {
+        app.set_rotation(0, deg);
+        app.set_flip(0, flip);
+        for px in [[0_i64, 0], [123, 45], [639, 479]] {
+            for n in 1..=6 {
+                let rect = app.probe_rect(0, px, n);
+                assert_eq!(
+                    app.probe_centre(0, rect),
+                    px,
+                    "{deg}° {flip:?} {px:?} n {n}"
+                );
+            }
+            let zone = app.zone_at(0, app.probe_rect(0, px, 1), f);
+            let (x, y) = (px[0] as usize, px[1] as usize);
+            assert_eq!(
+                zone.bounds(size),
+                Some((x, y, x + 1, y + 1)),
+                "{deg}° {flip:?} {px:?}"
+            );
+        }
+    }
+}

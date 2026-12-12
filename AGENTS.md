@@ -250,6 +250,8 @@ src/
     rail.rs      The tool rail: the icon strip that slides in at the left edge, and
                  the tool a left-drag on an image uses (§18).
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
+    pipette.rs   The Pipette tool and its Pixel window: a probe round a pixel,
+                 following the cursor or pinned as the stats zone (§9).
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
     plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
                  Zone statistics, the DAI graph's frames): `Gestures` for an anchor
@@ -2543,6 +2545,41 @@ live edit: while the zone is dragged every move cancels the pane's queue and ask
 (nearest the playhead first, at most `MAX_QUEUED` queued), and the previous zone's values
 stay up until the new ones land, so the plot follows the drag rather than blanking; `forget_pane_work` forgets it; closing the
 window cancels the queue. Masks and Surfaces are not measured.
+
+**Pipette and the Pixel window** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
+It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even
+side's extra pixel goes after the centre, right and below: `before(n) = (n − 1) / 2`). It adds
+**no statistic of its own** — a pixel's profile over time is Measure on a 1 × 1 zone — and reads
+the probe one of two ways (`Follow`): **Cursor**, a live readout of the pixels under the pointer
+(each pane's `zone_stats` of it, off the UI thread on the stats worker as `stats::Kind::Probe`,
+cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the last pixel read,
+`pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
+stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`), a left-drag (sliding
+it: `pipette_input`, which sets `pipette.drag` so the drag doesn't pan, `tool_drawing`), a typed
+centre, or `Action::PinPixel` (default **K** — P is the loop's end — with any tool, at
+`cursor_img`) sets `stats_region` to `probe_rect`. So the chips, Zone statistics, Measure and the
+Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
+frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image
+centre; unturned, rounded to whole pixels so a plain zone touches no neighbour), so on a turned or
+mirrored pane the zone holds that pixel (`media::Zone`'s centre rule); `probe_centre` is its
+inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
+`set_stats_region` keeps the panes' statistics up until the new ones land, as a zone drag does.
+**Size:** a slider to `SLIDER_MAX` (64) beside a field that takes any size up to the image;
+**Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
+accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
+off (`region_handles`): the Pipette moves it by pinning. The **Pixel** window (`draw_pipette`,
+`PanelKind::Pixel`, open exactly while the tool is picked; its cross picks Pan) shows Follow
+(`segmented`), the centre (DragValues), the size, and the media table — one `value` column for a
+1-pixel probe (`MediaColumns<1>`: the table is generic over its column count), μ / σ / min / max
+otherwise — then **Plot over time** (opens Measure, pinning a cursor probe first) and, for a
+pinned probe over 1 px, **Zone statistics**. **Ctrl+C** with the tool (not while a text field
+has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, then the value, or
+size, mean, std, min, max), integers whole and floats in full. Drawing: the cursor probe is a red
+square (`CURSOR_RED`, the cursor square's) on every pane, on the hovered one only for 1 px; a zone
+smaller than `MARKER_BELOW` on screen gets a **cyan crosshair** round it (`draw_zone_marker`), so
+a pin stays findable zoomed out, with the chip hanging under the crosshair; a 1-pixel zone's chip
+shows its value, not `μ ± σ`. **Measure** on a 1 × 1 zone (`one_pixel`) is headed
+`Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric row.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The
 **tool rail**'s "Compute" button sets `pending_compute_create`; the deferred

@@ -6,8 +6,7 @@ type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, u
 
 #[link(name = "user32")]
 extern "system" {
-    fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, w: i32, h: i32, flags: u32)
-        -> i32;
+    fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     #[cfg_attr(target_pointer_width = "32", link_name = "SetWindowLongW")]
     fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
     fn SetForegroundWindow(hwnd: isize) -> i32;

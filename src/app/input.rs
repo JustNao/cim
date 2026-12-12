@@ -190,6 +190,7 @@ impl CimApp {
                 }
             }
             Action::ToggleLens => self.toggle_lens(),
+            Action::PinPixel => self.pin_under_cursor(),
             Action::SelectMedia(i) if i < n => {
                 self.focus_media(i);
                 self.mode = Mode::Single;
@@ -456,6 +457,18 @@ impl CimApp {
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
             self.clear_shapes();
+        }
+
+        // Ctrl+C with the Pipette copies its values (not while a field has
+        // the key: it copies its own selection then).
+        if !typing
+            && self.tool == Tool::Pipette
+            && ctx.input(|i| {
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy))
+                    || (i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::C))
+            })
+        {
+            self.copy_probe(ctx);
         }
 
         // Ctrl+Shift+C copies the reopen command line from anywhere, not just via

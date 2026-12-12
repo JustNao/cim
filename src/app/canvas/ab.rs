@@ -93,6 +93,10 @@ impl CimApp {
             self.tool_start = self
                 .tool_drag_start(ctx, &resp)
                 .filter(|_| !self.ab_handle_grabbed);
+            if let Some(pos) = ptr.filter(|_| !self.ab_handle_grabbed) {
+                let side = if pos.x < split_x { a } else { b };
+                self.pipette_input(ctx, &resp, side, img);
+            }
             if self.tool != Tool::Pan && resp.hovered() && self.lens.is_none() {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
@@ -115,8 +119,11 @@ impl CimApp {
             if resp.hovered() {
                 let scroll = wheel_delta(ctx);
                 if scroll != 0.0 {
-                    // Ctrl / Shift + wheel scrubs, as on the grid/single panes.
-                    if self.wheel_scrub(scroll, ctx) {
+                    // Ctrl / Shift + wheel scrubs, as on the grid/single panes;
+                    // Alt + wheel sizes the Pipette's probe.
+                    if self.tool == Tool::Pipette && ctx.input(|i| i.modifiers.alt) {
+                        self.probe_wheel(scroll);
+                    } else if self.wheel_scrub(scroll, ctx) {
                     } else if self.lens.is_some() {
                         // The lens' magnification, not the view's.
                         self.lens_wheel(scroll, zoom_speed(ctx));
@@ -176,6 +183,7 @@ impl CimApp {
         }
         // Replicate the shared cursor on this side (clipped to it).
         self.draw_cursor_dot(&painter, idx, area, clip);
+        self.draw_probe(&painter, idx, area, clip);
         // Corner label — chrome, hidden in the image-only view.
         if !self.show_chrome {
             return;

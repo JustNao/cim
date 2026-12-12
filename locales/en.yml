@@ -31,6 +31,8 @@ rail.zone: "Zone statistics"
 rail.zone_hover: "Left-drag an image to draw the zone. With any tool: right-drag"
 rail.line: "Line profile"
 rail.line_hover: "Left-drag an image to draw the line. With any tool: Shift + right-drag"
+rail.pipette: Pipette
+rail.pipette_hover: "Read a pixel, or a square round it, in every media. Click an image to pin it as the zone, drag to slide it; Alt + wheel sizes it"
 rail.pin: "Keep open"
 rail.pin_hover: "Stop hiding the tools"
 rail.transformations: Transformations
@@ -394,6 +396,23 @@ measure.mean: Mean
 measure.std: Std
 measure.min: Min
 measure.max: Max
+measure.pixel: "Pixel (%{x}, %{y})"
+# ---- Pipette: the Pixel window ----------------------------------------------
+pipette.title: Pixel
+pipette.follow: Follow
+pipette.cursor: Cursor
+pipette.pinned: Pinned
+pipette.centre: Centre
+pipette.size: Size
+pipette.size_hover: "The probe's side in pixels. The slider stops at 64; type a larger size here. Alt + wheel over an image changes it"
+pipette.value: value
+pipette.not_square: "The zone isn't square: a size makes it one, round its centre"
+pipette.empty_cursor: Point at an image to read its pixels
+pipette.empty_pinned: Click an image to pin a pixel
+pipette.plot: Plot over time
+pipette.plot_hover: "Open Measure on the probe (pinning it, when it follows the cursor)"
+pipette.zone_stats: Zone statistics
+pipette.copy_hint: "Ctrl+C copies the centre and each media's value as tab-separated rows"
 
 # ---- Compute panes ---------------------------------------------------------
 compute.new: New compute
@@ -712,6 +731,7 @@ action.toggle_chrome: Show/hide all UI elements (fullscreen)
 action.toggle_overlay: Show/hide the selected media's overlay
 action.toggle_lens: Show/hide the magnifying glass
 action.toggle_view_cmd: Toggle the view command window
+action.pin_pixel: Pin the pixel under the cursor
 action.select_media: Select media %{n}
 
 # ---- transient status line & modals ----------------------------------------

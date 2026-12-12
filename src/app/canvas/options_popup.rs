@@ -567,9 +567,7 @@ fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
                 let on = in_use && *bits_off & mask == 0;
                 let text = egui::RichText::new(bit.to_string()).font(font.clone());
                 let resp = ui
-                    .add_enabled_ui(in_use, |ui| {
-                        ui.add_sized(size, Toggle::new(on, text))
-                    })
+                    .add_enabled_ui(in_use, |ui| ui.add_sized(size, Toggle::new(on, text)))
                     .inner
                     .on_hover_text(t!("transform.bit_hover", bit = bit))
                     .on_disabled_hover_text(t!("transform.bit_unused", bit = bit));

@@ -121,7 +121,8 @@ impl CimApp {
         // change during a drag, so none is cut short.)
         let free = match t {
             EditTarget::Export => self.tool == Tool::Pan,
-            EditTarget::Stats => self.tool != Tool::Line,
+            // The Pipette moves the zone by pinning it elsewhere.
+            EditTarget::Stats => !matches!(self.tool, Tool::Line | Tool::Pipette),
         };
         if !free {
             return;

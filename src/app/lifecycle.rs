@@ -936,6 +936,7 @@ impl CimApp {
             region_tone: false,
             stats: None,
             zone_hist: None,
+            probe: None,
             hist: None,
             bits_used: None,
             stats_asked: HashMap::new(),
