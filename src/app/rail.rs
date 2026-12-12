@@ -166,23 +166,18 @@ impl RailIcon {
                 &[(5.5, 7.5), (8.0, 10.0), (5.5, 12.5)],
                 &[(10.0, 12.5), (14.0, 12.5)],
             ],
-            RailIcon::Pin => &[
-                &[(7.0, 3.0), (13.0, 3.0)],
-                &[
-                    (8.0, 3.0),
-                    (8.0, 8.0),
-                    (5.5, 11.0),
-                    (14.5, 11.0),
-                    (12.0, 8.0),
-                    (12.0, 3.0),
-                ],
-                &[(10.0, 11.0), (10.0, 17.0)],
-            ],
+            // Painted by `paint_pin`.
+            RailIcon::Pin => &[],
             RailIcon::Open => &[&[(8.0, 6.0), (12.0, 10.0), (8.0, 14.0)]],
         }
     }
 
-    fn paint(self, painter: &egui::Painter, center: Pos2, ink: Color32) {
+    /// The icon at `center`; `on`: its button is (the pin is drawn pushed in).
+    fn paint(self, painter: &egui::Painter, center: Pos2, ink: Color32, on: bool) {
+        if matches!(self, RailIcon::Pin) {
+            // The DAI window's pin, a little lower: its needle makes it tall.
+            return paint_pin(painter, center + Vec2::new(0.0, 1.0), on, ink);
+        }
         let at = |(x, y): (f32, f32)| center + Vec2::new(x - 10.0, y - 10.0);
         let stroke = Stroke::new(1.5_f32, ink);
         for line in self.strokes() {
@@ -211,7 +206,7 @@ fn rail_button(ui: &mut egui::Ui, icon: RailIcon, on: bool, name: &str, hint: &s
         (false, false) => (Color32::TRANSPARENT, TEXT_BUTTON),
     };
     ui.painter().rect_filled(rect, 0.0, fill);
-    icon.paint(ui.painter(), rect.center(), ink);
+    icon.paint(ui.painter(), rect.center(), ink, on);
     let mut tip = egui::Tooltip::for_enabled(&resp).gap(PAD + 4.0);
     tip.popup = tip.popup.align(egui::RectAlign::RIGHT_START);
     tip.show(|ui| {
@@ -323,7 +318,7 @@ impl CimApp {
                     Stroke::new(1.0_f32, CHROME_BORDER),
                     egui::StrokeKind::Inside,
                 );
-                icon.paint(ui.painter(), rect.center(), ink);
+                icon.paint(ui.painter(), rect.center(), ink, false);
                 if resp.clicked() {
                     self.rail.open = true;
                 }

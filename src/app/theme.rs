@@ -95,10 +95,14 @@ pub(in crate::app) const TIP_BG: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 pub(in crate::app) const TIP_BORDER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
 pub(in crate::app) const TIP_TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
 
-/// The dim blue of a toggle that is **off** (`toggle.rs`), which a pressed
-/// painted icon button shares (`widgets::icon_button`).
+/// The dim blue of a toggle that is **off** (`toggle.rs`). Something on — a
+/// toggle, a pressed icon button, a rail button — is `ACCENT`.
 pub(in crate::app) const TOGGLE_OFF_FILL: Color32 = Color32::from_rgb(0x24, 0x36, 0x4f);
 pub(in crate::app) const TOGGLE_OFF_BORDER: Color32 = Color32::from_rgb(0x2f, 0x5f, 0x9e);
+
+/// A selected row of a comparison table: the toggle's dim blue, lighter than
+/// a full `ACCENT` row.
+pub(in crate::app) const ROW_SELECTED_FILL: Color32 = TOGGLE_OFF_FILL;
 
 /// A plot's x range being selected (right-drag, Shift + drag: `plot_zoom`).
 pub(in crate::app) const SELECT_BAND: Color32 =

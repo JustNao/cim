@@ -140,7 +140,7 @@ pub(in crate::app) fn icon_button(
     };
     let hovered = enabled && resp.hovered();
     let (fill, border) = if on {
-        (TOGGLE_OFF_FILL, TOGGLE_OFF_BORDER)
+        (ACCENT, ACCENT)
     } else if hovered {
         (
             Color32::from_rgb(0x3a, 0x3a, 0x3a),
@@ -267,4 +267,39 @@ pub(in crate::app) fn icon_button(
         }
     }
     resp
+}
+
+/// A push pin centred on `c`, 14 px tall: a narrow body over a wide collar
+/// (filled when `solid`), then its needle. The one pin of the app: a DAI
+/// column's and lane's, and the tool rail's.
+pub(in crate::app) fn paint_pin(p: &egui::Painter, c: Pos2, solid: bool, ink: Color32) {
+    let at = |x: f32, y: f32| c + Vec2::new(x - 8.0, y - 8.0);
+    let (body, collar) = (
+        // overlapping the collar, so no seam shows between them
+        vec![at(6.0, 1.5), at(10.0, 1.5), at(9.9, 6.2), at(6.1, 6.2)],
+        vec![
+            at(6.6, 5.7),
+            at(9.4, 5.7),
+            at(12.0, 8.3),
+            at(12.0, 9.5),
+            at(4.0, 9.5),
+            at(4.0, 8.3),
+        ],
+    );
+    if solid {
+        p.add(egui::Shape::convex_polygon(body, ink, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(collar, ink, Stroke::NONE));
+    }
+    let outline = vec![
+        at(6.0, 1.5),
+        at(10.0, 1.5),
+        at(9.4, 5.7),
+        at(12.0, 8.3),
+        at(12.0, 9.5),
+        at(4.0, 9.5),
+        at(4.0, 8.3),
+        at(6.6, 5.7),
+    ];
+    p.add(egui::Shape::closed_line(outline, Stroke::new(1.2_f32, ink)));
+    p.line_segment([at(8.0, 9.5), at(8.0, 14.5)], (1.2, ink));
 }

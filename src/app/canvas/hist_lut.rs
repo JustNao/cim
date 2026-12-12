@@ -26,7 +26,6 @@ const FILL: Color32 = Color32::from_rgba_premultiplied(43, 43, 43, 51);
 const OUTLINE: Color32 = Color32::from_rgba_premultiplied(182, 182, 182, 217);
 /// The tone curve, its handles and a selected point (not the app's `ACCENT`).
 const CURVE: Color32 = Color32::from_rgb(0x4e, 0xa1, 0xff);
-pub(super) const PRESSED_FILL: Color32 = TOGGLE_OFF_FILL;
 const PEAK: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x29);
 const CLIPPED: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 /// `rgba(0,0,0,.5)`.

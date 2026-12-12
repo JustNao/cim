@@ -568,7 +568,7 @@ fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
                 let text = egui::RichText::new(bit.to_string()).font(font.clone());
                 let resp = ui
                     .add_enabled_ui(in_use, |ui| {
-                        ui.add_sized(size, egui::Button::selectable(on, text))
+                        ui.add_sized(size, Toggle::new(on, text))
                     })
                     .inner
                     .on_hover_text(t!("transform.bit_hover", bit = bit))

@@ -5,7 +5,7 @@
 //! values along a position axis. The plot theme itself (background, grid,
 //! hover cursor, tooltip) is the histogram's (`hist_lut.rs`).
 
-use super::hist_lut::{fade, paint_series_tip, BG, CURSOR, GRID, PRESSED_FILL};
+use super::hist_lut::{fade, paint_series_tip, BG, CURSOR, GRID};
 use crate::app::plot_zoom::PlotZoom;
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
@@ -166,7 +166,7 @@ fn table_row(
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     if row.selected {
-        p.rect_filled(rect, 0.0, PRESSED_FILL);
+        p.rect_filled(rect, 0.0, ROW_SELECTED_FILL);
     } else if resp.hovered() {
         p.rect_filled(rect, 0.0, ROW_HOVER);
     }

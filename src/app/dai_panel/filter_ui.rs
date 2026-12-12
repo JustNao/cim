@@ -142,16 +142,16 @@ pub(super) fn draw_cond(
     match info.kind {
         Kind::Range => {
             ui.horizontal(|ui| {
-                for (mode, label) in [
-                    (Mode::Any, t!("dai.filter_any")),
-                    (Mode::Inside, t!("dai.filter_inside")),
-                    (Mode::Outside, t!("dai.filter_outside")),
-                ] {
-                    if ui.selectable_label(cond.mode == mode, label).clicked() {
-                        match mode {
-                            Mode::Outside if cond.mode != mode => cond.set_outside(),
-                            _ => cond.mode = mode,
-                        }
+                let opts = [
+                    (Mode::Any, t!("dai.filter_any").into()),
+                    (Mode::Inside, t!("dai.filter_inside").into()),
+                    (Mode::Outside, t!("dai.filter_outside").into()),
+                ];
+                let mut mode = cond.mode;
+                if segmented(ui, &mut mode, &opts) {
+                    match mode {
+                        Mode::Outside => cond.set_outside(),
+                        _ => cond.mode = mode,
                     }
                 }
             });

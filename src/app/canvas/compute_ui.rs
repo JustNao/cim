@@ -219,21 +219,18 @@ fn divisor_row(ui: &mut egui::Ui, div: &mut media::Divisor) -> bool {
     let before = *div;
     ui.horizontal(|ui| {
         ui.label(t!("compute.divide_by"));
-        let pow = matches!(div, Divisor::Pow2(_));
-        if ui
-            .selectable_label(!pow, t!("compute.divide_constant"))
-            .clicked()
-            && pow
-        {
-            *div = Divisor::Constant(2.0);
-        }
-        if ui
-            .selectable_label(pow, t!("compute.divide_pow2"))
-            .on_hover_text(t!("compute.divide_pow2_hover"))
-            .clicked()
-            && !pow
-        {
-            *div = Divisor::Pow2(1);
+        let mut pow = matches!(div, Divisor::Pow2(_));
+        let opts = [
+            (false, t!("compute.divide_constant").into()),
+            (true, t!("compute.divide_pow2").into()),
+        ];
+        let picked = ui.scope(|ui| segmented(ui, &mut pow, &opts));
+        picked.response.on_hover_text(t!("compute.divide_pow2_hover"));
+        if picked.inner {
+            *div = match pow {
+                true => Divisor::Pow2(1),
+                false => Divisor::Constant(2.0),
+            };
         }
     });
     ui.horizontal(|ui| match div {

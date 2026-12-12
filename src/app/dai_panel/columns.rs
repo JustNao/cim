@@ -233,18 +233,21 @@ impl CimApp {
                 self.dai_panel.columns.clear();
             }
             ui.separator();
-            ui.add_enabled_ui(numeric, |ui| {
-                if ui
-                    .selectable_label(graph, t!("dai.graph"))
-                    .on_disabled_hover_text(t!("dai.graph_needs_numbers"))
-                    .clicked()
-                {
-                    self.dai_panel.table = false;
+            // No graph without a numeric or text column: the table alone.
+            let mut as_graph = graph;
+            let opts = [
+                (true, t!("dai.graph").into()),
+                (false, t!("dai.table").into()),
+            ];
+            let picked = ui.add_enabled_ui(numeric, |ui| segmented(ui, &mut as_graph, &opts));
+            picked
+                .response
+                .on_disabled_hover_text(t!("dai.graph_needs_numbers"));
+            if picked.inner {
+                self.dai_panel.table = !as_graph;
+                if !as_graph {
+                    self.dai_panel.followed = None;
                 }
-            });
-            if ui.selectable_label(!graph, t!("dai.table")).clicked() {
-                self.dai_panel.table = true;
-                self.dai_panel.followed = None;
             }
             ui.separator();
             if toggle(ui, &mut self.dai_panel.follow, t!("dai.follow"))
@@ -537,40 +540,6 @@ pub(super) fn pin_button(ui: &mut egui::Ui, pinned: bool, preview: bool) -> egui
     }
     paint_pin(ui.painter(), rect.center(), pinned, ink);
     resp
-}
-
-/// A push pin centred on `c`, 14 px tall: a narrow body over a wide collar
-/// (filled when `solid`), then its needle.
-pub(super) fn paint_pin(p: &egui::Painter, c: Pos2, solid: bool, ink: Color32) {
-    let at = |x: f32, y: f32| c + Vec2::new(x - 8.0, y - 8.0);
-    let (body, collar) = (
-        // overlapping the collar, so no seam shows between them
-        vec![at(6.0, 1.5), at(10.0, 1.5), at(9.9, 6.2), at(6.1, 6.2)],
-        vec![
-            at(6.6, 5.7),
-            at(9.4, 5.7),
-            at(12.0, 8.3),
-            at(12.0, 9.5),
-            at(4.0, 9.5),
-            at(4.0, 8.3),
-        ],
-    );
-    if solid {
-        p.add(egui::Shape::convex_polygon(body, ink, Stroke::NONE));
-        p.add(egui::Shape::convex_polygon(collar, ink, Stroke::NONE));
-    }
-    let outline = vec![
-        at(6.0, 1.5),
-        at(10.0, 1.5),
-        at(9.4, 5.7),
-        at(12.0, 8.3),
-        at(12.0, 9.5),
-        at(4.0, 9.5),
-        at(4.0, 8.3),
-        at(6.6, 5.7),
-    ];
-    p.add(egui::Shape::closed_line(outline, Stroke::new(1.2_f32, ink)));
-    p.line_segment([at(8.0, 9.5), at(8.0, 14.5)], (1.2, ink));
 }
 
 /// A 1 px dashed outline of `r`.
