@@ -4035,6 +4035,14 @@ of the prefix, each make the relevant test fail.
 
 Rules every panel, overlay and painted widget follows, so the app reads as one thing.
 
+- **Reach for the shared pieces first.** A typed value is `util::commit_field` (select all on
+  click, Enter or a click away commits, Escape abandons); a collapsible group with a clickable
+  title is `util::group_header`; a painted icon button, `segmented`, `lin_log` and `caption` are
+  in `app/widgets.rs`; a live reorder paints with `reorder::paint_open_slot` /
+  `paint_held_outline`; a per-pane floating `Area` takes its id from `canvas::PaneArea` (a HUD:
+  `canvas::pane_hud`); a fuzzy list is `dai::fuzzy_rank`; a pane's render tone is
+  `CimApp::display_of`; an orientation is `view::Orient`; a statistic of a frame is a job on
+  `Workers::stats` (`app/stats.rs`).
 - **Colours come from `app/theme.rs`.** A new panel, plot or widget takes its colours from
   there (a warning is `WARN`, a caption `MUTED`, a plot `PLOT_BG` / `PLOT_GRID`, a tooltip
   `TIP_*`) instead of restating an RGB literal; a colour that means something new gets a
