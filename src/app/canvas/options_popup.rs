@@ -150,43 +150,22 @@ impl CimApp {
                 // toggle lives on the *right of the header row* — visible and usable
                 // while the group is collapsed, without expanding it first.
                 let vis_id = ui.make_persistent_id("cim_transform_visualization");
-                let mut vis_title_clicked = false;
-                let mut vis_header =
-                    egui::collapsing_header::CollapsingState::load_with_default_open(
-                        ui.ctx(),
-                        vis_id,
-                        true,
-                    )
-                    .show_header(ui, |ui| {
-                        // Clicking the group *name* (not just the triangle) toggles it.
+                let vis_header = util::group_header(
+                    ui,
+                    vis_id,
+                    egui::RichText::new(t!("transform.visualization")).strong(),
+                    |ui| {
+                        let mut sync = self.panes[idx].sync_tone;
                         if ui
-                            .add(
-                                egui::Label::new(
-                                    egui::RichText::new(t!("transform.visualization")).strong(),
-                                )
-                                .selectable(false)
-                                .sense(egui::Sense::click()),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
+                            .checkbox(&mut sync, t!("transform.sync"))
+                            .on_hover_text(t!("transform.sync_visu_hover"))
+                            .changed()
                         {
-                            vis_title_clicked = true;
+                            self.set_sync_tone(idx, sync);
+                            vis_sync_changed = true;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let mut sync = self.panes[idx].sync_tone;
-                            if ui
-                                .checkbox(&mut sync, t!("transform.sync"))
-                                .on_hover_text(t!("transform.sync_visu_hover"))
-                                .changed()
-                            {
-                                self.set_sync_tone(idx, sync);
-                                vis_sync_changed = true;
-                            }
-                        });
-                    });
-                if vis_title_clicked {
-                    vis_header.toggle();
-                }
+                    },
+                );
                 vis_header.body(|ui| {
                     egui::Grid::new(("vis_grid", pane_id))
                         .num_columns(2)
@@ -333,43 +312,22 @@ impl CimApp {
 
                 // ---- Geometry group (open by default) ------------------------
                 let geo_id = ui.make_persistent_id("cim_transform_geometry");
-                let mut geo_title_clicked = false;
-                let mut geo_header =
-                    egui::collapsing_header::CollapsingState::load_with_default_open(
-                        ui.ctx(),
-                        geo_id,
-                        true,
-                    )
-                    .show_header(ui, |ui| {
-                        // Clicking the group *name* (not just the triangle) toggles it.
+                let geo_header = util::group_header(
+                    ui,
+                    geo_id,
+                    egui::RichText::new(t!("transform.geometry")).strong(),
+                    |ui| {
+                        let mut gsync = self.panes[idx].sync_geometry;
                         if ui
-                            .add(
-                                egui::Label::new(
-                                    egui::RichText::new(t!("transform.geometry")).strong(),
-                                )
-                                .selectable(false)
-                                .sense(egui::Sense::click()),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
+                            .checkbox(&mut gsync, t!("transform.sync"))
+                            .on_hover_text(t!("transform.sync_geom_hover"))
+                            .changed()
                         {
-                            geo_title_clicked = true;
+                            self.set_sync_geometry(idx, gsync);
+                            geo_sync_changed = true;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let mut gsync = self.panes[idx].sync_geometry;
-                            if ui
-                                .checkbox(&mut gsync, t!("transform.sync"))
-                                .on_hover_text(t!("transform.sync_geom_hover"))
-                                .changed()
-                            {
-                                self.set_sync_geometry(idx, gsync);
-                                geo_sync_changed = true;
-                            }
-                        });
-                    });
-                if geo_title_clicked {
-                    geo_header.toggle();
-                }
+                    },
+                );
                 geo_header.body(|ui| {
                     // Display mirror, applied before the rotation. Toggles
                     // rather than one-shot buttons, so the state is visible.

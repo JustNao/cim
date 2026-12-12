@@ -412,32 +412,10 @@ impl CimApp {
 
                 // ---- Histogram --------------------------------------------
                 let id = ui.make_persistent_id("cim_zone_histogram");
-                let mut title_clicked = false;
-                let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    id,
-                    true,
-                )
-                .show_header(ui, |ui| {
-                    if ui
-                        .add(
-                            egui::Label::new(t!("transform.histogram"))
-                                .selectable(false)
-                                .sense(Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        title_clicked = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.horizontal(|ui| lin_log(ui, &mut log));
-                        zoom.whole_button(ui);
-                    });
+                let header = util::group_header(ui, id, t!("transform.histogram"), |ui| {
+                    ui.horizontal(|ui| lin_log(ui, &mut log));
+                    zoom.whole_button(ui);
                 });
-                if title_clicked {
-                    header.toggle();
-                }
                 header.body_unindented(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     let refs: Vec<(Color32, &[u64])> = series

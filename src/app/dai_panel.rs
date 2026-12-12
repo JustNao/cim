@@ -634,14 +634,8 @@ impl CimApp {
         let hits = match &self.dai_panel.hits {
             Some((k, hits)) if *k == key => hits.clone(),
             _ => {
-                let mut hits: Vec<(i32, usize)> = dai
-                    .columns
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(k, c)| Some((crate::dai::fuzzy_score(&key.0, &c.name)?, k)))
-                    .collect();
-                // Best match first; ties keep the file's column order.
-                hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+                let names = dai.columns.iter().map(|c| c.name.as_str());
+                let hits = crate::dai::fuzzy_rank(&key.0, names);
                 self.dai_panel.hits = Some((key, hits.clone()));
                 hits
             }
@@ -1755,7 +1749,7 @@ impl CimApp {
 
     /// The button beside **with DAI** naming the column pane `idx`'s rotation
     /// is read from; a click opens a small picker under it — a search field
-    /// over the numeric columns (`dai::fuzzy_score`, best first) in a list a
+    /// over the numeric columns (`dai::fuzzy_rank`) in a list a
     /// few rows tall, the default (`proprietary.yaml`'s) first.
     pub(super) fn draw_rotation_column_button(&mut self, ui: &mut egui::Ui, idx: usize) {
         let id = self.panes[idx].id;
@@ -1792,13 +1786,8 @@ impl CimApp {
         let columns = {
             let names = self.dai_rotation_columns(idx);
             let query = self.dai_panel.rot_pick.as_ref().map_or("", |(_, q)| q);
-            let mut hits: Vec<(i32, usize)> = names
-                .iter()
-                .enumerate()
-                .filter_map(|(k, n)| Some((crate::dai::fuzzy_score(query, n)?, k)))
-                .collect();
-            hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
-            hits.into_iter()
+            crate::dai::fuzzy_rank(query, names.iter().map(String::as_str))
+                .into_iter()
                 .map(|(_, k)| names[k].clone())
                 .collect::<Vec<_>>()
         };

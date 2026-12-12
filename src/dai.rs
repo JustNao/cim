@@ -1187,6 +1187,18 @@ fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathB
         .map(|(_, c)| c.clone())
 }
 
+/// `names` that match `query` ([`fuzzy_score`]), best first, as `(score,
+/// index)`; ties keep the names' own order.
+pub fn fuzzy_rank<'a>(query: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<(i32, usize)> {
+    let mut hits: Vec<(i32, usize)> = names
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, n)| Some((fuzzy_score(query, n)?, k)))
+        .collect();
+    hits.sort_by_key(|&(score, k)| (std::cmp::Reverse(score), k));
+    hits
+}
+
 /// Fuzzy match of a typed `query` against a column `name`, case-insensitive:
 /// every query character must appear in order. Higher is better — consecutive
 /// runs, word starts (after `_ . - space` or a lower→upper change) and an early

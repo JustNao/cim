@@ -227,46 +227,27 @@ impl CimApp {
     ) {
         let v = self.hist_view(idx, contrast, tone);
         let mut log = v.log;
-        let (mut reset, mut toggle_editor, mut title_clicked) = (false, false, false);
+        let (mut reset, mut toggle_editor) = (false, false);
         let editor_open = self.config.lut_editor;
         let can_reset = v.editable && tone.curve.is_some();
         let id = ui.make_persistent_id("cim_transform_histogram");
-        let mut header =
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-                .show_header(ui, |ui| {
-                    if ui
-                        .add(
-                            egui::Label::new(
-                                egui::RichText::new(t!("transform.histogram")).strong(),
-                            )
-                            .selectable(false)
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        title_clicked = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, Icon::PopOut, editor_open, true, ICON_BTN)
-                            .on_hover_text(t!("lut.open_hover"))
-                            .clicked()
-                        {
-                            toggle_editor = true;
-                        }
-                        if icon_button(ui, Icon::Reset, false, can_reset, ICON_BTN)
-                            .on_hover_text(t!("lut.reset_hover"))
-                            .clicked()
-                        {
-                            reset = true;
-                        }
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| lin_log(ui, &mut log));
-                    });
-                });
-        if title_clicked {
-            header.toggle();
-        }
+        let title = egui::RichText::new(t!("transform.histogram")).strong();
+        let header = util::group_header(ui, id, title, |ui| {
+            if icon_button(ui, Icon::PopOut, editor_open, true, ICON_BTN)
+                .on_hover_text(t!("lut.open_hover"))
+                .clicked()
+            {
+                toggle_editor = true;
+            }
+            if icon_button(ui, Icon::Reset, false, can_reset, ICON_BTN)
+                .on_hover_text(t!("lut.reset_hover"))
+                .clicked()
+            {
+                reset = true;
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| lin_log(ui, &mut log));
+        });
         if log != v.log {
             self.panes[idx].hist_log = Some(log);
         }
