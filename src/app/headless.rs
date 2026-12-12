@@ -2189,6 +2189,7 @@ mod tests {
         for _ in 0..3 {
             screen.pass(&mut app, |_, _| {});
         }
+        wait_stats(&mut app);
         let frame = app.panes[0].media.resident(0).expect("decoded");
         let c = Pos2::new(32.0, 24.0);
         let (sn, cs) = theta.to_radians().sin_cos();
