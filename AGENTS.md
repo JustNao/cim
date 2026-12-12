@@ -236,6 +236,8 @@ src/
     profile.rs   The Line-profile plot window.
     stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
+    widgets.rs   The app's small shared widgets: painted icon buttons (close, move,
+                 pop-out, reset, trash…), segmented / lin_log, caption (§18).
     theme.rs     The app's colours in one place: chrome (bars, ACCENT, text), the marks
                  that mean one thing everywhere (media_color, the zone's cyan, the
                  line's amber, the playhead), WARN, MUTED and the plots' theme (§18).
@@ -4043,7 +4045,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   the mark (curve handles, plot points, the A/B knob, the peak dot): the rule is about
   boxes, not dots.
 - **One close button, one move button, no collapse.** Every panel that can be closed uses
-  the app's painted cross, framed only while hovered (`canvas::close_button`), and has a
+  the app's painted cross, framed only while hovered (`widgets::close_button`), and has a
   painted **move** button beside it (`canvas::dock_button`) in place of egui's collapse. An
   `egui::Window` gets both through `ShowPanel::show_panel(ctx, &mut open, &mut dock, …)`
   (`app/dock.rs`) **instead of** `.open(&mut open).show(ctx, …)`, with
@@ -4171,5 +4173,5 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   check it — two tests fail on a missing one: `locale_text_has_glyphs` (every character of
   `locales/*.yml` in the proportional face) and `source_literals_have_glyphs` (every
   non-ASCII character in a source string literal, in either face). When the glyph isn't
-  there, reword (`to`, `:`), or **paint the icon** (`canvas::hist_lut::icon_button`,
+  there, reword (`to`, `:`), or **paint the icon** (`widgets::icon_button`,
   `close_button`) rather than adding a font.

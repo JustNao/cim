@@ -13,8 +13,8 @@
 use std::sync::{Arc, Weak};
 
 use super::canvas::{
-    draw_line_plot, media_table, media_table_height, media_table_hovered, segmented, MediaColumns,
-    MediaRow, XAxis, XUnit,
+    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
+    XAxis, XUnit,
 };
 use super::profile::line_cells;
 use super::*;

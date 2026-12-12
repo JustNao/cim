@@ -622,7 +622,7 @@ impl CimApp {
                 field.rect.right_bottom(),
             );
             if ui
-                .put(cross, crate::app::canvas::close_button)
+                .put(cross, close_button)
                 .on_hover_text(t!("dai.clear_search"))
                 .clicked()
             {

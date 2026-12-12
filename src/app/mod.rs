@@ -46,6 +46,8 @@ mod reorder;
 mod roi;
 mod theme;
 use theme::*;
+mod widgets;
+use widgets::*;
 mod stats;
 mod workers;
 #[cfg(target_os = "linux")]

@@ -441,10 +441,7 @@ impl CimApp {
         } else {
             t!("window.dock")
         };
-        if canvas::dock_button(ui, docked)
-            .on_hover_text(hover)
-            .clicked()
-        {
+        if dock_button(ui, docked).on_hover_text(hover).clicked() {
             self.toggle_dock(kind);
         }
     }
@@ -559,13 +556,13 @@ impl ShowPanel for egui::Window<'_> {
                     .max_rect(Rect::from_center_size(at, Vec2::splat(20.0))),
             )
         };
-        if canvas::close_button(&mut button("cim_close", center))
+        if close_button(&mut button("cim_close", center))
             .on_hover_text(t!("window.close"))
             .clicked()
         {
             *open = false;
         }
-        if canvas::dock_button(
+        if dock_button(
             &mut button("cim_dock", center - Vec2::new(22.0, 0.0)),
             false,
         )
@@ -639,13 +636,13 @@ pub(super) fn show_docked<R>(
                         .max_rect(strip.shrink2(Vec2::new(8.0, 0.0)))
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
-                if canvas::close_button(&mut hui)
+                if close_button(&mut hui)
                     .on_hover_text(t!("window.close"))
                     .clicked()
                 {
                     *h.open = false;
                 }
-                if canvas::dock_button(&mut hui, true)
+                if dock_button(&mut hui, true)
                     .on_hover_text(t!("window.undock"))
                     .clicked()
                 {

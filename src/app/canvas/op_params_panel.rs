@@ -351,7 +351,7 @@ impl CimApp {
         ui.horizontal(|ui| {
             ui.strong(t!("op_params.title", op = op.name()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if super::hist_lut::close_button(ui)
+                if close_button(ui)
                     .on_hover_text(t!("op_params.close"))
                     .clicked()
                 {
@@ -409,13 +409,13 @@ impl CimApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if super::hist_lut::close_button(ui)
+                                    if close_button(ui)
                                         .on_hover_text(t!("op_params.delete_hover"))
                                         .clicked()
                                     {
                                         delete = Some(p.id);
                                     }
-                                    if super::hist_lut::edit_button(ui)
+                                    if edit_button(ui)
                                         .on_hover_text(t!("op_params.rename_hover"))
                                         .clicked()
                                     {

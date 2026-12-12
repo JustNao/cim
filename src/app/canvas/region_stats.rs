@@ -6,7 +6,7 @@
 //! μ / σ / Δμ / Δσ table against a reference media. The zone lives in image
 //! space, so it and its stats replicate across every pane.
 
-use super::hist_lut::{draw_zone_plot, lin_log, value_labels, PANEL_PLOT_H};
+use super::hist_lut::{draw_zone_plot, value_labels, PANEL_PLOT_H};
 use super::{
     media_table, media_table_height, media_table_hovered, EditTarget, MediaColumns, MediaRow,
 };
