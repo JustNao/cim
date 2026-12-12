@@ -23,6 +23,7 @@ use super::dai_filter::{number, Cond, Kind, Mode, Pass};
 use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
+use crate::dai::categories;
 use crate::dai::{ColType, Dai};
 use std::sync::Arc;
 
@@ -232,34 +233,6 @@ const ENV_CACHED: usize = 16;
 /// The most distinct values a text column may hold to be graphed as
 /// categories; past it the lane says it is in the table only.
 const MAX_CATEGORIES: usize = 40;
-
-/// Values that mean "nothing" in a categorical column — compared without
-/// surrounding quotes and case — which sit at the bottom of its axis, under
-/// the rest in alphabetical order.
-const NULL_CATEGORIES: [&str; 6] = ["NONE", "0", "FAUX", "FALSE", "AUCUNE", "NON"];
-
-/// Whether `s` is one of [`NULL_CATEGORIES`], quoted (`'NONE'`) or not.
-fn is_null_category(s: &str) -> bool {
-    let t = s.trim();
-    let t = ['\'', '"']
-        .iter()
-        .find_map(|&q| t.strip_prefix(q).and_then(|t| t.strip_suffix(q)))
-        .unwrap_or(t);
-    NULL_CATEGORIES.iter().any(|n| t.eq_ignore_ascii_case(n))
-}
-
-/// A text column's categories in axis order: the distinct values sorted
-/// alphabetically (case aside), the "nothing" ones ([`is_null_category`])
-/// first, at 0.
-pub(super) fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut cats: Vec<String> = values
-        .map(str::to_owned)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    cats.sort_by_key(|c| (!is_null_category(c), c.to_lowercase(), c.clone()));
-    cats
-}
 
 /// A graphed series' identity. Not its span: a sequence still being
 /// discovered grows it every update, and its series is **extended** with the
@@ -2546,22 +2519,6 @@ mod tests {
                     assert_eq!(cols[preview_slot(k, from, to)], *name, "{from}->{to}");
                 }
             }
-        }
-    }
-
-    /// A text column's categories: alphabetical, case aside, with the values
-    /// meaning "nothing" (quoted or not) first, at 0.
-    #[test]
-    fn categories_sort_with_the_nothing_ones_first() {
-        let cats = categories(["b", "A", "'NONE'", "c", "b", "a"].into_iter());
-        assert_eq!(cats, ["'NONE'", "A", "a", "b", "c"]);
-        let cats = categories(["OUI", "NON"].into_iter());
-        assert_eq!(cats, ["NON", "OUI"]);
-        for n in ["'NONE'", "0", "'0'", "Faux", "FALSE", "\"AUCUNE\"", "non"] {
-            assert!(is_null_category(n), "{n}");
-        }
-        for n in ["NONEX", "'NONE", "00", "yes"] {
-            assert!(!is_null_category(n), "{n}");
         }
     }
 

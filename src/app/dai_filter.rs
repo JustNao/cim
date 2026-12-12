@@ -12,8 +12,8 @@
 //! the conditions, the DAI or the sequence's known length changed, and the last
 //! answer stays in use meanwhile.
 
-use super::dai_panel::categories;
 use super::*;
+use crate::dai::categories;
 use crate::dai::{ColType, Dai};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

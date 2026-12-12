@@ -1187,6 +1187,34 @@ fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathB
         .map(|(_, c)| c.clone())
 }
 
+/// Values that mean "nothing" in a categorical column — compared without
+/// surrounding quotes and case — which sit at the bottom of its axis, under
+/// the rest in alphabetical order.
+const NULL_CATEGORIES: [&str; 6] = ["NONE", "0", "FAUX", "FALSE", "AUCUNE", "NON"];
+
+/// Whether `s` is one of [`NULL_CATEGORIES`], quoted (`'NONE'`) or not.
+pub fn is_null_category(s: &str) -> bool {
+    let t = s.trim();
+    let t = ['\'', '"']
+        .iter()
+        .find_map(|&q| t.strip_prefix(q).and_then(|t| t.strip_suffix(q)))
+        .unwrap_or(t);
+    NULL_CATEGORIES.iter().any(|n| t.eq_ignore_ascii_case(n))
+}
+
+/// A text column's categories in axis order: the distinct values sorted
+/// alphabetically (case aside), the "nothing" ones ([`is_null_category`])
+/// first, at 0.
+pub fn categories<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut cats: Vec<String> = values
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    cats.sort_by_key(|c| (!is_null_category(c), c.to_lowercase(), c.clone()));
+    cats
+}
+
 /// `names` that match `query` ([`fuzzy_score`]), best first, as `(score,
 /// index)`; ties keep the names' own order.
 pub fn fuzzy_rank<'a>(query: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<(i32, usize)> {
@@ -2176,6 +2204,22 @@ after: 7
                     .map(|(_, c)| c.clone());
                 assert_eq!(best_match(&path, &listing, seq), brute, "{m} seq={seq}");
             }
+        }
+    }
+
+    /// A text column's categories: alphabetical, case aside, with the values
+    /// meaning "nothing" (quoted or not) first, at 0.
+    #[test]
+    fn categories_sort_with_the_nothing_ones_first() {
+        let cats = categories(["b", "A", "'NONE'", "c", "b", "a"].into_iter());
+        assert_eq!(cats, ["'NONE'", "A", "a", "b", "c"]);
+        let cats = categories(["OUI", "NON"].into_iter());
+        assert_eq!(cats, ["NON", "OUI"]);
+        for n in ["'NONE'", "0", "'0'", "Faux", "FALSE", "\"AUCUNE\"", "non"] {
+            assert!(is_null_category(n), "{n}");
+        }
+        for n in ["NONEX", "'NONE", "00", "yes"] {
+            assert!(!is_null_category(n), "{n}");
         }
     }
 }
