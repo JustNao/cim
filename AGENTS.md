@@ -190,9 +190,9 @@ src/
                  cursor).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
-    dai_panel.rs The DAI window: fuzzy column search, the preview + pinned columns
-                 as graph / table, click a frame to jump there (dai_jump); its
-                 filter side.
+    dai_panel/   The DAI window: state and layout (mod.rs), the column list and the
+                 rotation-column picker (columns.rs), the lanes (graph.rs), the
+                 table and dai_jump (table.rs), the filter side (filter_ui.rs).
     dai_filter.rs The DAI filter: a condition per pinned column, the frames
                  passing them (Pass, computed on a worker), which pane's apply.
     watch.rs     Auto-reload file watching (poll_watches / rebaseline_watch):
