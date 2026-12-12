@@ -303,7 +303,9 @@ fn decode_still_frame(path: &Path) -> Result<FrameData> {
 /// page whose IFD offset is already known (the crate has no public way to seed
 /// its offset cache), so a jump doesn't re-walk the chain.
 struct TimedFile {
-    file: File,
+    /// The reader's one handle, shared with its `FastScan` and every decoder
+    /// it re-bases to (a `try_clone` would cost a descriptor each).
+    file: Arc<File>,
     io_nanos: Arc<AtomicU64>,
     /// `(byte offset, bytes)` overlaid on whatever the file holds there.
     patch: Option<(u64, Vec<u8>)>,
@@ -314,7 +316,7 @@ struct TimedFile {
 impl Read for TimedFile {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let t = std::time::Instant::now();
-        let r = self.file.read(buf);
+        let r = (&*self.file).read(buf);
         self.io_nanos
             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let n = r?;
@@ -334,7 +336,7 @@ impl Read for TimedFile {
 impl Seek for TimedFile {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
         let t = std::time::Instant::now();
-        let r = self.file.seek(pos);
+        let r = (&*self.file).seek(pos);
         self.io_nanos
             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         self.pos = r?;
@@ -377,7 +379,7 @@ struct HeaderLayout {
 }
 
 impl HeaderLayout {
-    fn read(file: &mut File) -> Result<Self> {
+    fn read(mut file: &File) -> Result<Self> {
         let mut h = [0u8; 4];
         file.seek(SeekFrom::Start(0))?;
         file.read_exact(&mut h)?;
@@ -442,8 +444,9 @@ impl HeaderLayout {
 /// lookahead right after a fast jump, don't pay O(N) either.
 pub struct SeqReader {
     dec: Decoder<BufReader<TimedFile>>,
-    /// The handle every `Decoder` reads through a clone of (no reopen per re-base).
-    file: File,
+    /// The one handle every `Decoder` and the `FastScan` read through (no
+    /// reopen per re-base): a reader costs one file descriptor.
+    file: Arc<File>,
     /// The page `dec`'s image 0 is (0 unless re-based).
     base: usize,
     /// How many images, from `base`, `dec` is known to have cached.
@@ -475,10 +478,11 @@ impl SeqReader {
     /// it, and pages before it are out of reach), and `entry.known` is seeded
     /// into `pages` so that page is reached by re-basing, not walking.
     pub fn open_entry(path: &Path, pages: Arc<PageTable>, entry: TiffEntry) -> Result<Self> {
-        let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let file = Arc::new(file);
         let io_nanos = Arc::new(AtomicU64::new(0));
         let header = match entry.origin {
-            Some(_) => Some(HeaderLayout::read(&mut file)?),
+            Some(_) => Some(HeaderLayout::read(&file)?),
             None => None,
         };
         let start = match (entry.origin, header) {
@@ -489,6 +493,8 @@ impl SeqReader {
         if let Some((page, ifd)) = entry.known {
             pages.insert(page, ifd);
         }
+        // Irregular / unsupported layouts simply don't get the fast path.
+        let fast = super::fastscan::FastScan::open_on(path, Arc::clone(&file), entry.origin).ok();
         let mut reader = Self {
             dec,
             file,
@@ -498,23 +504,21 @@ impl SeqReader {
             header,
             start,
             io_nanos,
-            // Irregular / unsupported layouts simply don't get the fast path.
-            fast: super::fastscan::FastScan::open_from(path, entry.origin).ok(),
+            fast,
         };
         reader.record(0);
         Ok(reader)
     }
 
     fn decoder(
-        file: &File,
+        file: &Arc<File>,
         io_nanos: &Arc<AtomicU64>,
         patch: Option<(u64, Vec<u8>)>,
     ) -> Result<Decoder<BufReader<TimedFile>>> {
-        let mut file = file.try_clone()?;
-        // A cloned handle may share the cursor; start from a known position.
-        file.seek(SeekFrom::Start(0))?;
+        // The handle's cursor is shared; start from a known position.
+        (&**file).seek(SeekFrom::Start(0))?;
         Ok(Decoder::new(BufReader::new(TimedFile {
-            file,
+            file: Arc::clone(file),
             io_nanos: Arc::clone(io_nanos),
             patch,
             pos: 0,
@@ -532,7 +536,7 @@ impl SeqReader {
     fn rebase(&mut self, page: usize, ifd: u64) -> Result<()> {
         let header = match self.header {
             Some(h) => h,
-            None => *self.header.insert(HeaderLayout::read(&mut self.file)?),
+            None => *self.header.insert(HeaderLayout::read(&self.file)?),
         };
         self.dec = Self::decoder(&self.file, &self.io_nanos, Some(header.patch(ifd)?))?;
         self.base = page;

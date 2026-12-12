@@ -7,12 +7,14 @@
 //!
 //! Each TIFF file keeps persistent [`SeqReader`]s (keyed by pane id and file)
 //! so seeking to a page reuses cached IFD offsets instead of re-walking the
-//! file every decode — a small **pool** of them ([`TiffPool`]): a worker takes
+//! file every decode — a small **pool** of them ([`IdleReaders`]): a worker takes
 //! an idle one, or opens another when every one is busy, so the pages of one
 //! file decode in parallel on the workers that would otherwise serve other
 //! sequences. No thread is added for it; a file never has more readers than
 //! there are workers, and they share the file's [`PageTable`], so each
-//! reaches a page another one found without walking to it.
+//! reaches a page another one found without walking to it. At most
+//! `IDLE_CAP` readers stay open idle across every file, so a concatenation of
+//! thousands of files can't run the process out of file descriptors.
 //!
 //! A video can't do that — its reader is one streaming ffmpeg child — so its
 //! frames serialise on it **in the order they were queued**, via a ticket per
@@ -118,19 +120,73 @@ pub(crate) enum Reader {
 /// held only for the lookup.
 type Readers = Arc<Mutex<HashMap<(u64, usize), Arc<Slot>>>>;
 
-/// One TIFF file's idle readers: a decode takes one (the most recently used,
-/// whose IFD cache is nearest the pages playback asks for next) and puts it
-/// back when done, or opens another when none is idle.
+/// Every TIFF file's **idle** readers, behind one lock held only for the
+/// hand-off: a decode takes one of its file's (the most recently used, whose
+/// IFD cache is nearest the pages playback asks for next) and puts it back when
+/// done, or opens another when none is idle.
+///
+/// Each reader holds a file descriptor, and a concatenation of thousands of
+/// files would otherwise keep an idle one per file per worker until the pane
+/// closed — past `ulimit -n` (1024 on Linux), where an `open` error reads as the
+/// end of the sequence and discovery stops silently. So at most [`IDLE_CAP`]
+/// stay idle across every pane, the **least recently used** closed first:
+/// playback reuses the files near the playhead, so those are the ones kept.
 #[derive(Default)]
-struct TiffPool {
-    idle: Mutex<Vec<SeqReader>>,
+struct IdleReaders {
+    /// Readers by `(pane id, file index)`, each stamped with its last use.
+    by_file: HashMap<(u64, usize), Vec<(u64, SeqReader)>>,
+    /// The same readers by last use, oldest first.
+    lru: std::collections::BTreeMap<u64, (u64, usize)>,
+    tick: u64,
 }
 
-/// Each TIFF file's [`TiffPool`], keyed by `(pane id, file index)` — a lone
-/// TIFF is file 0, a concatenation has one pool per file. `forget` drops a
-/// pane's pools; a reader in use then goes back to a pool no one can reach,
-/// and closes with it.
-type TiffReaders = Arc<Mutex<HashMap<(u64, usize), Arc<TiffPool>>>>;
+/// Most idle TIFF readers kept open across all panes ([`IdleReaders`]).
+const IDLE_CAP: usize = 48;
+
+impl IdleReaders {
+    /// An idle reader of `key`'s file, the most recently used.
+    fn take(&mut self, key: (u64, usize)) -> Option<SeqReader> {
+        let v = self.by_file.get_mut(&key)?;
+        let (t, r) = v.pop()?;
+        if v.is_empty() {
+            self.by_file.remove(&key);
+        }
+        self.lru.remove(&t);
+        Some(r)
+    }
+
+    /// Put `r` back as `key`'s, closing the least recently used past the cap.
+    fn put(&mut self, key: (u64, usize), r: SeqReader) {
+        self.tick += 1;
+        self.by_file.entry(key).or_default().push((self.tick, r));
+        self.lru.insert(self.tick, key);
+        while self.lru.len() > IDLE_CAP {
+            let Some((t, k)) = self.lru.pop_first() else {
+                break;
+            };
+            if let Some(v) = self.by_file.get_mut(&k) {
+                v.retain(|(u, _)| *u != t);
+                if v.is_empty() {
+                    self.by_file.remove(&k);
+                }
+            }
+        }
+    }
+
+    /// Close every idle reader of pane `id`.
+    fn forget(&mut self, id: u64) {
+        self.by_file.retain(|(k, _), _| *k != id);
+        self.lru.retain(|_, (k, _)| *k != id);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lru.len()
+    }
+}
+
+/// The idle readers, shared by the decode workers.
+type TiffReaders = Arc<Mutex<IdleReaders>>;
 
 /// Each TIFF file's shared IFD offsets, keyed like [`Readers`]: what lets the
 /// decode reader and the probe thread's reader (separate handles) reuse each
@@ -228,7 +284,7 @@ impl Drop for Held<'_> {
 }
 
 /// The ticketed reader a job decodes through — a video's — or `None` for a
-/// TIFF page (its file's [`TiffPool`]) or a standalone file (a numbered still
+/// TIFF page (its file's [`IdleReaders`]) or a standalone file (a numbered still
 /// run's frame).
 fn reader_key(id: u64, req: &DecodeReq) -> Option<(u64, usize)> {
     match req {
@@ -280,7 +336,7 @@ impl BackgroundDecoder {
         let (done_tx, done_rx) = mpsc::channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let readers: Readers = Arc::new(Mutex::new(HashMap::new()));
-        let tiff: TiffReaders = Arc::new(Mutex::new(HashMap::new()));
+        let tiff: TiffReaders = Arc::default();
         let pages: Pages = Arc::new(Mutex::new(HashMap::new()));
         let epoch = Arc::new(AtomicU64::new(0));
         let probe_tx = spawn_probe_thread(
@@ -341,8 +397,7 @@ impl BackgroundDecoder {
                     } => {
                         debug_assert!(!probe, "probes go to the probe thread");
                         let key = (job.id, *file);
-                        let pool = Arc::clone(tiff.lock().unwrap().entry(key).or_default());
-                        let idle = pool.idle.lock().unwrap().pop();
+                        let idle = tiff.lock().unwrap().take(key);
                         let reader = match idle {
                             Some(r) => Ok(r),
                             None => SeqReader::open_entry(path, pages_for(&pages, key), *entry),
@@ -354,11 +409,12 @@ impl BackgroundDecoder {
                                     Some(f) => Decoded::Frame(Arc::new(f)),
                                     None => Decoded::End,
                                 });
-                                io = reader.take_io(); // this decode's file-I/O share
-                                                       // A reader that failed may be mid-chain: drop it
-                                                       // rather than hand it to the next page.
+                                // This decode's file-I/O share.
+                                io = reader.take_io();
+                                // A reader that failed may be mid-chain: drop it
+                                // rather than hand it to the next page.
                                 if res.is_ok() {
-                                    pool.idle.lock().unwrap().push(reader);
+                                    tiff.lock().unwrap().put(key, reader);
                                 }
                                 res
                             }
@@ -526,7 +582,7 @@ impl BackgroundDecoder {
     /// the next decode reopens them. Call when a sequence is reloaded or removed.
     pub fn forget(&self, id: u64) {
         self.readers.lock().unwrap().retain(|(k, _), _| *k != id);
-        self.tiff.lock().unwrap().retain(|(k, _), _| *k != id);
+        self.tiff.lock().unwrap().forget(id);
         self.pages.lock().unwrap().retain(|(k, _), _| *k != id);
         self.walks.lock().unwrap().remove(&id);
         let _ = self.probe_tx.send(ProbeMsg::Forget(id));
@@ -591,12 +647,7 @@ fn spawn_probe_thread(
             };
             let started = std::time::Instant::now();
             let key = (job.id, *file);
-            let reader = match readers.entry(key) {
-                std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    SeqReader::open_entry(path, pages_for(&pages, key), *entry).map(|r| e.insert(r))
-                }
-            };
+            let reader = probe_reader(&mut readers, &pages, key, path, *entry);
             let result = reader.and_then(|r| r.probe(*page)).map(|exists| {
                 if exists {
                     Decoded::Exists
@@ -623,6 +674,25 @@ fn spawn_probe_thread(
     tx
 }
 
+/// The probe thread's reader for `key`'s file, opened on first use. A pane's
+/// probes follow its frontier one file at a time, so opening one closes the
+/// pane's reader of any other file: the thread holds **one** reader (one file
+/// descriptor) per pane, however many files a concatenation spans.
+fn probe_reader<'a>(
+    readers: &'a mut HashMap<(u64, usize), SeqReader>,
+    pages: &Pages,
+    key: (u64, usize),
+    path: &std::path::Path,
+    entry: media::TiffEntry,
+) -> Result<&'a mut SeqReader> {
+    if !readers.contains_key(&key) {
+        readers.retain(|&(id, _), _| id != key.0);
+        let r = SeqReader::open_entry(path, pages_for(pages, key), entry)?;
+        readers.insert(key, r);
+    }
+    Ok(readers.get_mut(&key).expect("just inserted"))
+}
+
 /// Run one header walk on the probe thread: from where the pane's last walk
 /// stopped (same data generation, further on) or else `w.start`, probe page
 /// after page up to `w.to`, answering each as a probe would — rolling to the
@@ -646,13 +716,7 @@ fn run_walk(
     while frame < w.to && file < s.files.len() && epoch.load(Ordering::Relaxed) <= w.epoch {
         let started = std::time::Instant::now();
         let key = (w.id, file);
-        let reader = match readers.entry(key) {
-            std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                SeqReader::open_entry(&s.files[file], pages_for(pages, key), s.entry)
-                    .map(|r| e.insert(r))
-            }
-        };
+        let reader = probe_reader(readers, pages, key, &s.files[file], s.entry);
         let result = reader.and_then(|r| r.probe(page));
         let at = Some((file, page));
         let result = match result {
@@ -775,7 +839,7 @@ mod tests {
             got.extend(dec.drain());
             thread::sleep(std::time::Duration::from_millis(1));
         }
-        let readers = dec.tiff.lock().unwrap()[&(7, 0)].idle.lock().unwrap().len();
+        let readers = dec.tiff.lock().unwrap().by_file[&(7, 0)].len();
         assert!((1..=4).contains(&readers), "{readers} readers");
         let mut walk = SeqReader::open(&tif).unwrap();
         for d in got {
@@ -790,7 +854,88 @@ mod tests {
             assert_eq!(a, b, "page {}", d.frame);
         }
         dec.forget(7);
-        assert!(dec.tiff.lock().unwrap().is_empty());
+        assert_eq!(dec.tiff.lock().unwrap().len(), 0);
+    }
+
+    /// A concatenation of more files than a process may keep open (1024 on
+    /// Linux) is discovered and decoded whole, and the readers left idle stay
+    /// within the cap — the least recently used being the ones closed.
+    #[test]
+    fn a_long_concatenation_keeps_few_files_open() {
+        let dir = crate::testutil::fixture_dir("many_files");
+        let n = 1100;
+        let files: Vec<_> = (0..n).map(|i| dir.join(format!("m_{i:05}.tif"))).collect();
+        for f in &files {
+            crate::testutil::write_multipage_tiff_u16(f, &[[4, 3]]);
+        }
+        let mut m = media::load_sequence(&files, "m".into()).expect("open concat");
+        let dec = BackgroundDecoder::new(4, eframe::egui::Context::default());
+        let from = std::time::Instant::now();
+        while !m.at_end() {
+            assert!(
+                from.elapsed() < std::time::Duration::from_secs(60),
+                "stalled"
+            );
+            if let Some(start) = m.walk_start() {
+                dec.walk(3, 0, None, start, m.frame_count() + WALK_CHUNK);
+            }
+            for d in dec.drain() {
+                match d.result {
+                    Ok(Decoded::Exists) => m.note_frontier_at(d.frame, d.at),
+                    Ok(Decoded::End) => m.frontier_ended_at(d.frame, d.at),
+                    Ok(_) => {}
+                    Err(e) => panic!("frame {}: {e}", d.frame),
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(m.frame_count(), n);
+        for f in 0..n {
+            let req = m.decode_job(f).expect("a TIFF page");
+            dec.request(3, f, req, None, 0, None);
+        }
+        let mut landed = 0;
+        while landed < n {
+            assert!(
+                from.elapsed() < std::time::Duration::from_secs(60),
+                "stalled"
+            );
+            for d in dec.drain() {
+                assert!(
+                    matches!(d.result, Ok(Decoded::Frame(_))),
+                    "frame {}",
+                    d.frame
+                );
+                landed += 1;
+            }
+            assert!(dec.tiff.lock().unwrap().len() <= IDLE_CAP);
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let idle = dec.tiff.lock().unwrap();
+        assert_eq!(idle.len(), IDLE_CAP);
+        // The most recently used files are the ones kept.
+        assert!(idle.by_file.keys().all(|&(_, f)| f >= n - 4 * IDLE_CAP));
+    }
+
+    /// The idle readers are closed least recently used first, and forgetting a
+    /// pane closes all of its own.
+    #[test]
+    fn idle_readers_close_the_least_recently_used() {
+        let dir = crate::testutil::fixture_dir("idle_lru");
+        let tif = dir.join("one.tif");
+        crate::testutil::write_multipage_tiff_u16(&tif, &[[4, 3]]);
+        let open = || SeqReader::open(&tif).unwrap();
+        let mut idle = IdleReaders::default();
+        for f in 0..IDLE_CAP + 5 {
+            idle.put((1, f), open());
+        }
+        assert_eq!(idle.len(), IDLE_CAP);
+        assert!(idle.take((1, 4)).is_none(), "among the oldest, closed");
+        assert!(idle.take((1, 5)).is_some(), "the oldest kept");
+        idle.put((2, 0), open());
+        idle.forget(1);
+        assert_eq!(idle.len(), 1);
+        assert!(idle.take((2, 0)).is_some());
     }
 
     /// A file's jobs use its reader in ticket (= queue) order, however the

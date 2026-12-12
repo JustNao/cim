@@ -123,7 +123,7 @@ impl PageAnchor {
 /// anything is trusted. Built by [`FastScan::open`]; the `Err(reason)` strings
 /// are user-facing (they ride the *Load offsets* hover text).
 pub struct FastScan {
-    file: File,
+    file: Arc<File>,
     /// The file this reads, carried so an anchor records which file it pins.
     path: PathBuf,
     file_len: u64,
@@ -193,7 +193,23 @@ impl FastScan {
     /// `origin` and everything — stride, prediction, counting, walking — is
     /// measured from there. `None` = the file's own first IFD.
     pub fn open_from(path: &Path, origin: Option<u64>) -> Result<FastScan, String> {
-        let mut scan = FastScan::open_header_from(path, origin)?;
+        let file = File::open(path).map_err(|e| format!("can't open the file: {e}"))?;
+        FastScan::measure(FastScan::header_of(path, Arc::new(file), origin)?)
+    }
+
+    /// [`Self::open_from`] reading through `file`, a handle already open on the
+    /// TIFF — a [`SeqReader`](super::SeqReader)'s, so the two share one file
+    /// descriptor (positional reads touch no cursor).
+    pub(super) fn open_on(
+        path: &Path,
+        file: Arc<File>,
+        origin: Option<u64>,
+    ) -> Result<FastScan, String> {
+        FastScan::measure(FastScan::header_of(path, file, origin)?)
+    }
+
+    /// Measure the stride of a scan whose header is read.
+    fn measure(mut scan: FastScan) -> Result<FastScan, String> {
         let ifd0 = scan.ifd0;
         let p0 = scan.read_ifd(ifd0).ok_or("unreadable first page header")?;
 
@@ -239,6 +255,10 @@ impl FastScan {
     /// [`Self::open_from`]).
     fn open_header_from(path: &Path, origin: Option<u64>) -> Result<FastScan, String> {
         let file = File::open(path).map_err(|e| format!("can't open the file: {e}"))?;
+        FastScan::header_of(path, Arc::new(file), origin)
+    }
+
+    fn header_of(path: &Path, file: Arc<File>, origin: Option<u64>) -> Result<FastScan, String> {
         let file_len = file
             .metadata()
             .map_err(|e| format!("can't stat the file: {e}"))?
