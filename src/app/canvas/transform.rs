@@ -89,12 +89,12 @@ impl CimApp {
         } else {
             0.0
         };
-        let o = Orient::compose(
+        media::Zone::composed(
+            rect,
             self.flip_of(idx),
             self.rotation_of(idx).to_radians(),
             dai.to_radians(),
-        );
-        media::Zone::new(rect, o.theta, o.flip)
+        )
     }
 
     /// Screen position of image point `p` for pane `idx`, including the pane's
@@ -126,67 +126,7 @@ impl CimApp {
     }
 }
 
-/// A pane's display orientation: a mirror about the image centre (`flip`:
-/// `[horizontal, vertical]`, i.e. negate x / y), **then** a rotation by
-/// `theta` radians about the same centre. Because the view is a similarity
-/// with a positive scale, both act identically in image space and in screen
-/// space about the image centre's screen position (the pivot).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(in crate::app) struct Orient {
-    pub theta: f32,
-    pub flip: [bool; 2],
-}
-
-impl Orient {
-    /// A plain rotation, no flip.
-    #[cfg(test)]
-    pub fn rot(theta: f32) -> Self {
-        Self {
-            theta,
-            flip: [false; 2],
-        }
-    }
-
-    /// The orientation a pane is drawn with, from its `flip`, the user's angle
-    /// and the DAI camera angle (radians). The DAI angle levels the *raw*
-    /// image, so it belongs before the flip: `R(user)·F·R(dai)`. A mirror
-    /// reverses a rotation's sense (`F·R(a) = R(-a)·F` for one mirrored axis;
-    /// two mirrored axes are a 180° turn, which commutes), so that is
-    /// `R(user ∓ dai)·F` — the flip first, then one rotation.
-    pub fn compose(flip: [bool; 2], user: f32, dai: f32) -> Self {
-        let dai = if flip[0] != flip[1] { -dai } else { dai };
-        Self {
-            theta: user + dai,
-            flip,
-        }
-    }
-
-    pub fn is_identity(self) -> bool {
-        self.theta == 0.0 && self.flip == [false; 2]
-    }
-
-    /// Map `p` (screen space) through this orientation about `pivot`.
-    pub fn apply(self, p: Pos2, pivot: Pos2) -> Pos2 {
-        rotate_around(mirror_around(p, pivot, self.flip), pivot, self.theta)
-    }
-
-    /// Inverse of [`apply`](Self::apply).
-    pub fn invert(self, p: Pos2, pivot: Pos2) -> Pos2 {
-        mirror_around(rotate_around(p, pivot, -self.theta), pivot, self.flip)
-    }
-}
-
-/// Mirror `p` about `pivot`: `flip[0]` negates the x offset, `flip[1]` the y.
-fn mirror_around(p: Pos2, pivot: Pos2, flip: [bool; 2]) -> Pos2 {
-    let mut d = p - pivot;
-    if flip[0] {
-        d.x = -d.x;
-    }
-    if flip[1] {
-        d.y = -d.y;
-    }
-    pivot + d
-}
+pub(in crate::app) use crate::view::Orient;
 
 /// [`CimApp::rot_img_to_screen`] without the app — see
 /// [`unrotate_screen_to_img`], of which this is the inverse.
@@ -221,16 +161,9 @@ pub(in crate::app) fn unrotate_screen_to_img(
     v.screen_to_img(o.invert(s, pivot), area)
 }
 
-/// Rotate screen point `p` about `pivot` by `theta` radians (screen y is down,
-/// so a positive angle turns clockwise on screen).
-pub(super) fn rotate_around(p: Pos2, pivot: Pos2, theta: f32) -> Pos2 {
-    if theta == 0.0 {
-        return p;
-    }
-    let (s, c) = theta.sin_cos();
-    let d = p - pivot;
-    pivot + Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c)
-}
+#[cfg(test)]
+use crate::view::rotate_around;
+
 /// Image-space centre (in pixels) of a frame of the given size.
 pub(super) fn center_vec(size: [usize; 2]) -> Vec2 {
     Vec2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0)

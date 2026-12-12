@@ -194,7 +194,12 @@ impl CimApp {
     ) -> (Vec<f32>, usize) {
         let id = self.panes[idx].id;
         let key = zone.map(|r| {
-            let own = Zone::new(r, self.rotation_of(idx).to_radians(), self.flip_of(idx));
+            let own = Zone::composed(
+                r,
+                self.flip_of(idx),
+                self.rotation_of(idx).to_radians(),
+                0.0,
+            );
             let p = &self.panes[idx];
             let column = super::dai::dai_column(p).map_or(0, |c| {
                 use std::hash::{Hash, Hasher};

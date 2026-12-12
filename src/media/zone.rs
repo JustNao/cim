@@ -6,34 +6,41 @@
 //! scan over a zone (its statistics, histogram, region tone) walks exactly
 //! those, row by row, through [`Zone::bounds`] and [`Zone::span`].
 
-use eframe::egui::{Pos2, Rect, Vec2};
+use eframe::egui::{Pos2, Rect};
+
+use crate::view::Orient;
 
 /// [`Zone::pixels_key`].
 pub type PixelsKey = (Option<(usize, usize, usize, usize)>, Option<[u32; 6]>);
 
 /// A rectangle in a pane's view frame and the orientation the pane shows its
-/// image with — `flip` first, then a turn by `theta` radians, about the image
-/// centre (`canvas::Orient`). Unturned, it is the plain pixel rectangle.
+/// image with, about the image centre ([`Orient`]). Unturned, it is the plain
+/// pixel rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zone {
     pub rect: Rect,
-    pub theta: f32,
-    pub flip: [bool; 2],
+    pub orient: Orient,
 }
 
 impl Zone {
     /// `rect` on an unturned pane: its own pixels.
     pub fn plain(rect: Rect) -> Self {
-        Self::new(rect, 0.0, [false; 2])
+        Self::new(rect, Orient::default())
     }
 
-    pub fn new(rect: Rect, theta: f32, flip: [bool; 2]) -> Self {
-        Self { rect, theta, flip }
+    pub fn new(rect: Rect, orient: Orient) -> Self {
+        Self { rect, orient }
+    }
+
+    /// `rect` on a pane flipped by `flip` and turned by the user's angle and
+    /// the frame's DAI angle (radians) — [`Orient::compose`].
+    pub fn composed(rect: Rect, flip: [bool; 2], user: f32, dai: f32) -> Self {
+        Self::new(rect, Orient::compose(flip, user, dai))
     }
 
     /// Whether the zone is the plain pixel rectangle (no turn, no mirror).
     pub fn is_plain(&self) -> bool {
-        self.theta == 0.0 && self.flip == [false; 2]
+        self.orient.is_identity()
     }
 
     /// Hashable identity (for cache keys and render signatures).
@@ -44,8 +51,8 @@ impl Zone {
             r.min.y.to_bits(),
             r.max.x.to_bits(),
             r.max.y.to_bits(),
-            self.theta.to_bits(),
-            self.flip[0] as u32 | (self.flip[1] as u32) << 1,
+            self.orient.theta.to_bits(),
+            self.orient.flip[0] as u32 | (self.orient.flip[1] as u32) << 1,
         ]
     }
 
@@ -62,23 +69,14 @@ impl Zone {
     pub fn corners(&self, size: [usize; 2]) -> [Pos2; 4] {
         let r = self.rect;
         let c = Pos2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
-        let (s, co) = (-self.theta).sin_cos();
-        let flip = self.flip;
+        let back = self.orient.inverse();
         [
             r.left_top(),
             r.right_top(),
             r.right_bottom(),
             r.left_bottom(),
         ]
-        .map(|p| {
-            let d = p - c;
-            let d = Vec2::new(d.x * co - d.y * s, d.x * s + d.y * co);
-            let d = Vec2::new(
-                if flip[0] { -d.x } else { d.x },
-                if flip[1] { -d.y } else { d.y },
-            );
-            c + d
-        })
+        .map(|p| back.map(p, c))
     }
 
     /// The pixel rectangle `[x0, x1) × [y0, y1)` holding the zone on a `size`
@@ -197,6 +195,7 @@ fn centres(lo: f32, hi: f32, n: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Vec2;
 
     /// Every pixel the zone scans: the bounds' rows, each row's span.
     fn pixels(z: &Zone, size: [usize; 2]) -> Vec<(usize, usize)> {
@@ -228,7 +227,7 @@ mod tests {
                 Rect::from_min_max(Pos2::new(12.0, 8.0), Pos2::new(27.0, 19.0)),
                 Rect::from_min_max(Pos2::new(-10.0, -6.0), Pos2::new(9.0, 12.0)),
             ] {
-                let z = Zone::new(rect, theta, flip);
+                let z = Zone::composed(rect, flip, theta, 0.0);
                 let shown = |x: usize, y: usize| {
                     let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
                     let mut d = p - c;

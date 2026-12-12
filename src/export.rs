@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
+
+use crate::view::{Orient, Unorient};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -366,12 +368,10 @@ fn decode_source(
     }
 }
 
-/// The one angle a pane shows a frame at: the user's `rotation` plus the
-/// frame's `dai` angle, which levels the raw image before the flip, so a single
-/// mirrored axis reverses its sense (the live view's `Orient::compose`).
-fn orientation(rotation: f32, flip: [bool; 2], dai: Option<&f32>) -> f32 {
-    let dai = dai.copied().unwrap_or(0.0);
-    rotation + if flip[0] != flip[1] { -dai } else { dai }
+/// How a pane shows a frame: its flip, the user's `rotation` and the frame's
+/// `dai` angle — [`Orient::compose`], the live view's own.
+fn orientation(rotation: f32, flip: [bool; 2], dai: Option<&f32>) -> Orient {
+    Orient::compose(flip, rotation, dai.copied().unwrap_or(0.0))
 }
 
 /// The Control media, snapshotted so the export can recompute the shared "Share
@@ -408,10 +408,8 @@ impl ControlBounds {
             return self.cur_bounds;
         }
         let frame = self.input.decode(idx)?;
-        let theta = orientation(self.rotation, self.flip, self.dai_rotation.get(idx));
-        let region = self
-            .region
-            .map(|z| crate::media::Zone::new(z.rect, theta, self.flip));
+        let orient = orientation(self.rotation, self.flip, self.dai_rotation.get(idx));
+        let region = self.region.map(|z| crate::media::Zone::new(z.rect, orient));
         let b = frame_bounds(&frame, self.clip, region);
         self.cur_idx = Some(idx);
         self.cur_bounds = Some(b);
@@ -593,7 +591,7 @@ impl ExportPane {
             None => {
                 let region = self
                     .region
-                    .map(|z| crate::media::Zone::new(z.rect, self.orientation(), self.flip));
+                    .map(|z| crate::media::Zone::new(z.rect, self.orientation()));
                 let (lo, hi) = frame_bounds(&frame, self.clip, region);
                 Curve::linear(lo, hi)
             }
@@ -639,11 +637,9 @@ impl ExportPane {
         self.cur_idx = self.raw_idx;
     }
 
-    /// The turn the current source frame is shown at, in radians, after the
-    /// flip: the user's rotation plus the frame's DAI angle. The DAI angle
-    /// levels the raw image, before the flip, so a single mirrored axis
-    /// reverses its sense (see the live view's `Orient::compose`).
-    fn orientation(&self) -> f32 {
+    /// How the current source frame is shown: the flip, the user's rotation
+    /// and the frame's DAI angle ([`Orient::compose`]).
+    fn orientation(&self) -> Orient {
         orientation(
             self.rotation,
             self.flip,
@@ -654,11 +650,9 @@ impl ExportPane {
     /// Borrow the read-only slice of this pane the compositor samples through.
     /// Cheap (a few copies plus two slice borrows), so it can be taken per call.
     fn sampler(&self) -> PaneSampler<'_> {
-        let rotation = self.orientation();
         PaneSampler {
             view: self.view,
-            unrotation: (rotation != 0.0).then(|| (-rotation).sin_cos()),
-            flip: self.flip,
+            back: self.orientation().inverse(),
             cur_display: self.cur_display.as_deref(),
             cur_wide: self.cur_wide.as_deref(),
             cur_origin: self.cur_origin,
@@ -685,11 +679,9 @@ impl ExportPane {
 /// plain-data fields is what lets the pixels split.
 struct PaneSampler<'a> {
     view: ViewTransform,
-    /// `sin_cos` of the inverse display rotation, `None` when unrotated —
-    /// taken once here rather than for every output pixel.
-    unrotation: Option<(f32, f32)>,
-    /// The pane's mirror, undone after the rotation.
-    flip: [bool; 2],
+    /// The pane's orientation undone (its sine and cosine taken once here
+    /// rather than for every output pixel).
+    back: Unorient,
     cur_display: Option<&'a [u8]>,
     cur_wide: Option<&'a [u16]>,
     cur_origin: [usize; 2],
@@ -710,22 +702,12 @@ impl PaneSampler<'_> {
     /// shows by rotating it by `-rotation` about the image centre, then undoing
     /// the flip. Mirrors the live view's `rot_screen_to_img`.
     fn unrotate(&self, ip: Vec2) -> Vec2 {
-        if self.unrotation.is_none() && self.flip == [false; 2] {
+        if self.back.is_identity() {
             return ip;
         }
         let [w, h] = self.cur_size;
-        let center = Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
-        let mut d = ip - center;
-        if let Some((s, c)) = self.unrotation {
-            d = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
-        }
-        if self.flip[0] {
-            d.x = -d.x;
-        }
-        if self.flip[1] {
-            d.y = -d.y;
-        }
-        center + d
+        let center = Pos2::new(w as f32 / 2.0, h as f32 / 2.0);
+        self.back.map(ip.to_pos2(), center).to_vec2()
     }
 
     /// Sample the composited pane colour (base image with the mask overlay, if

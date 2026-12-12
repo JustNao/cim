@@ -2401,12 +2401,15 @@ pane matches the rotated live view (`--rotate` round-trips it through the view c
 **Flip.** Each pane also carries a display mirror `flip: [horizontal, vertical]`, riding the
 Geometry sync exactly like the rotation (`flip_of` / `set_flip`, `shared_flip`; toggles above
 Rotate in the Transformations popup). The orientation a pane is drawn with is
-`canvas::Orient { theta, flip }` (`pane_orient`): mirror about the image centre **first**, then
+`view::Orient { theta, flip }` (`pane_orient`): mirror about the image centre **first**, then
 rotate — so every mapping above (`rot_img_to_screen`, `paint_rotated*`, `roi::view_center`) takes
 an `Orient`, and a mirrored mesh corner simply keeps its UV. The DAI angle levels the *raw* image,
 so it belongs before the flip (`R(user)·F·R(dai)`); `Orient::compose` folds that into one rotation
-by negating the DAI angle when exactly one axis is mirrored (the export's `sampler` does the same).
-`ExportPane.flip` is undone in `unrotate` after the rotation; `--flip -|h|v|hv` round-trips it.
+by negating the DAI angle when exactly one axis is mirrored. It is the **one** orientation type:
+a `media::Zone` holds one (`Zone::corners` maps back through `Orient::inverse`), and the export's
+`PaneSampler::unrotate` and the Share-clip Control build theirs with the same `compose` and undo
+them with the same `Unorient` — so live, zones and export can't disagree by a rounding.
+`--flip -|h|v|hv` round-trips it.
 
 **DAI camera rotation (§9.1).** The angle a pane is *drawn* at is `pane_theta` =
 `rotation_of` (the user's, Geometry-synced) **plus** `dai_rotation` — the camera rotation the
