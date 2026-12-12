@@ -1038,7 +1038,7 @@ impl CimApp {
         if keep_tex {
             self.work.thumb_cache.forget_pane(id);
             // Measured over the old contents (`forget_pane_work` does it otherwise).
-            self.measure.forget_pane(id);
+            self.measure.forget_pane(&mut self.work.measure, id);
         } else {
             self.forget_pane_work(id);
             self.panes[i].tex.clear();

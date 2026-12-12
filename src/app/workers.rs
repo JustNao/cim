@@ -71,6 +71,8 @@ pub(super) struct Workers {
         super::stats::Done,
         (u64, super::stats::Kind),
     >,
+    /// The Measure window's frame statistics, by `(pane id, frame)`.
+    pub measure: super::measure::MeasureWorker,
 }
 
 impl Workers {
@@ -106,6 +108,7 @@ impl Workers {
             thumb_cache: crate::thumbs::ThumbCache::default(),
             compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
             stats: crate::worker::KeyedWorker::new(ctx.clone(), super::stats::run),
+            measure: crate::worker::KeyedWorker::new(ctx.clone(), super::measure::run_measure),
         }
     }
 
@@ -143,6 +146,7 @@ impl Workers {
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
         self.stats.cancel_where(|&(p, _)| p == id);
+        self.measure.cancel_where(|&(p, _)| p == id);
     }
 
     /// Forget every render queued, in flight or waiting to upload: their

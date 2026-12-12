@@ -2144,7 +2144,7 @@ mod tests {
         let settle = |app: &mut CimApp, zone: Rect| {
             let from = Instant::now();
             loop {
-                app.measure.drain();
+                app.measure.drain(&mut app.work.measure);
                 let (v, fresh) = app.measure_series(0, Some(zone), len);
                 if fresh == len {
                     return v;

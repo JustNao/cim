@@ -19,7 +19,6 @@ use super::canvas::{
 use super::profile::line_cells;
 use super::*;
 use crate::media::{FrameData, Zone};
-use crate::worker::KeyedWorker;
 
 /// The statistic plotted over time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,17 +62,20 @@ pub(super) struct MeasureJob {
     key: ZoneKey,
 }
 
-/// What the worker hands back: the frame it measured (see [`Measured`]), the
+/// What the worker (`Workers::measure`) hands back: the frame it measured (see [`Measured`]), the
 /// zone's statistics (`None` when it covers no finite pixel of the frame) and
 /// the zone key they are for.
-type MeasureDone = (Weak<FrameData>, Option<ZoneStats>, ZoneKey);
+/// The thread measuring frames, by `(pane id, frame)`.
+pub(super) type MeasureWorker = crate::worker::KeyedWorker<MeasureJob, MeasureDone, (u64, usize)>;
+
+pub(super) type MeasureDone = (Weak<FrameData>, Option<ZoneStats>, ZoneKey);
 
 /// The most measurements queued per pane at once. A zone being dragged asks
 /// for its whole series again on every move; capping the queue keeps each
 /// move's requeue cheap and lets the frames nearest the playhead land first.
 const MAX_QUEUED: usize = 256;
 
-fn run_measure(job: MeasureJob) -> MeasureDone {
+pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
     let [w, h] = job.frame.size;
     let zone = job.zone.unwrap_or_else(|| {
@@ -128,17 +130,15 @@ pub(super) struct Measure {
     /// The plot's x-axis zoom, in timeline frames.
     zoom: super::plot_zoom::PlotZoom,
     series: HashMap<u64, PaneSeries>,
-    worker: KeyedWorker<MeasureJob, MeasureDone, (u64, usize)>,
 }
 
 impl Measure {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new() -> Self {
         Self {
             show: false,
             metric: Metric::default(),
             zoom: Default::default(),
             series: HashMap::new(),
-            worker: KeyedWorker::new(ctx.clone(), run_measure),
         }
     }
 
@@ -148,18 +148,18 @@ impl Measure {
         self.zoom.zoomed()
     }
 
-    /// Drop pane `id`'s measurements and queued work (closed, or its frames
-    /// changed).
-    pub fn forget_pane(&mut self, id: u64) {
+    /// Drop pane `id`'s measurements and the jobs queued for it on `worker`
+    /// (closed, or its frames changed).
+    pub fn forget_pane(&mut self, worker: &mut MeasureWorker, id: u64) {
         self.series.remove(&id);
-        self.worker.cancel_where(|&(p, _)| p == id);
+        worker.cancel_where(|&(p, _)| p == id);
     }
 
     /// File every landed measurement under its pane, with the zone it was
     /// measured over (an earlier zone's is still worth showing until the
     /// current one's lands).
-    pub(super) fn drain(&mut self) {
-        for ((id, f), (src, stats, zone)) in self.worker.drain() {
+    pub(super) fn drain(&mut self, worker: &mut MeasureWorker) {
+        for ((id, f), (src, stats, zone)) in worker.drain() {
             if let Some(s) = self.series.get_mut(&id) {
                 if zone == s.zone {
                     s.asked.remove(&f);
@@ -215,7 +215,7 @@ impl CimApp {
             Some(s) if s.zone != key => {
                 // What is queued is for a zone gone by: drop it, keep the
                 // values until the new zone's land.
-                self.measure.worker.cancel_where(|&(p, _)| p == id);
+                self.work.measure.cancel_where(|&(p, _)| p == id);
                 s.zone = key;
                 s.asked.clear();
                 s.rev += 1;
@@ -295,9 +295,9 @@ impl CimApp {
                 key,
             };
             if f == shown {
-                self.measure.worker.request_urgent((id, f), job);
+                self.work.measure.request_urgent((id, f), job);
             } else {
-                self.measure.worker.request((id, f), job);
+                self.work.measure.request((id, f), job);
             }
             self.measure.series.get_mut(&id).unwrap().asked.insert(f);
         }
@@ -308,7 +308,7 @@ impl CimApp {
 
     /// The **Measure** window.
     pub(super) fn draw_measure(&mut self, ctx: &egui::Context) {
-        self.measure.drain();
+        self.measure.drain(&mut self.work.measure);
         let zone = self.edit_shown(canvas::EditTarget::Stats);
         let len = self.timeline_len();
         let panes = self.measured_panes();
@@ -323,7 +323,7 @@ impl CimApp {
             .collect();
         // Every frame queued is one the window waits on: say how far it got.
         let total = series.len() * len;
-        let pending = self.measure.worker.in_flight_where(|_| true);
+        let pending = self.work.measure.in_flight_where(|_| true);
 
         let extent = match zone {
             Some(reg) => {
@@ -444,7 +444,7 @@ impl CimApp {
         if !open {
             self.measure.show = false;
             // Nothing waits on the queued frames any more.
-            self.measure.worker.cancel_where(|_| true);
+            self.work.measure.cancel_where(|_| true);
         }
         if let Some(i) = pick {
             self.focus_media(i);
