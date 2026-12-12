@@ -406,6 +406,9 @@ probe.no_line: "No line: Shift + right-drag on an image, or drag with the Line t
 probe.draw_zone: Draw a zone to see its histogram
 probe.draw_line: Draw a line to see its profile
 probe.line_extent: "(%{x0}, %{y0}) to (%{x1}, %{y1}) · %{len} px"
+probe.plot: Plot
+probe.kymograph: Kymograph
+measure.frame_n: "frame %{frame}"
 pipette.delta: Δ
 # ---- Pipette: the Pixel window ----------------------------------------------
 pipette.follow: Follow

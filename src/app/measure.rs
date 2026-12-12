@@ -14,8 +14,8 @@
 use std::sync::{Arc, Weak};
 
 use super::canvas::{
-    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
-    XAxis, XUnit,
+    draw_line_plot, media_table, media_table_height, media_table_hovered, paint_series_tip,
+    MediaColumns, MediaRow, XAxis, XUnit,
 };
 use super::probe::ProbeKind;
 use super::profile::line_cells;
@@ -93,7 +93,13 @@ pub(super) struct MeasureJob {
 /// The thread measuring frames, by `(pane id, frame)`.
 pub(super) type MeasureWorker = crate::worker::KeyedWorker<MeasureJob, MeasureDone, (u64, usize)>;
 
-pub(super) type MeasureDone = (Weak<FrameData>, Option<ZoneStats>, ZoneKey);
+/// A line's samples come back too, for the kymograph.
+pub(super) type MeasureDone = (
+    Weak<FrameData>,
+    Option<ZoneStats>,
+    ZoneKey,
+    Option<Arc<[f32]>>,
+);
 
 /// The most measurements queued per pane at once. A zone being dragged asks
 /// for its whole series again on every move; capping the queue keeps each
@@ -103,6 +109,7 @@ const MAX_QUEUED: usize = 256;
 pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
     let [w, h] = job.frame.size;
+    let mut samples = None;
     let stats = match job.over {
         Over::Zone(zone) => {
             let zone = zone.unwrap_or_else(|| {
@@ -115,10 +122,12 @@ pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
         }
         Over::Line(lp, npts) => {
             let vals = super::profile::samples_on(&job.frame, lp, npts);
-            stats_of(&vals, !job.frame.is_float())
+            let stats = stats_of(&vals, !job.frame.is_float());
+            samples = Some(Arc::from(vals));
+            stats
         }
     };
-    (src, stats, job.key)
+    (src, stats, job.key, samples)
 }
 
 /// The statistics of a line's finite samples (`None` when it misses the
@@ -171,6 +180,8 @@ struct Measured {
     /// shown until the current zone's lands, so a zone being dragged updates
     /// the plot as it goes instead of blanking it.
     zone: ZoneKey,
+    /// A line's samples on that frame (the kymograph's column).
+    samples: Option<Arc<[f32]>>,
 }
 
 /// One pane's measured frames, and the zone it is measuring now.
@@ -188,8 +199,21 @@ struct PaneSeries {
     memo: Option<(u64, Vec<f32>, usize)>,
 }
 
+/// What the Over time tab draws for a line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LineView {
+    /// The metric along the line, per frame.
+    #[default]
+    Plot,
+    /// Every sample along the line, per frame: one band per media.
+    Kymograph,
+}
+
 pub(super) struct Measure {
     metric: Metric,
+    pub line_view: LineView,
+    /// Each pane's kymograph texture, under the key of what it was built from.
+    kymo: HashMap<u64, (u64, egui::TextureHandle)>,
     /// The plot's x-axis zoom, in timeline frames.
     zoom: super::plot_zoom::PlotZoom,
     series: HashMap<u64, PaneSeries>,
@@ -199,6 +223,8 @@ impl Measure {
     pub fn new() -> Self {
         Self {
             metric: Metric::default(),
+            line_view: LineView::default(),
+            kymo: HashMap::new(),
             zoom: Default::default(),
             series: HashMap::new(),
         }
@@ -215,6 +241,15 @@ impl Measure {
         segmented(ui, &mut self.metric, &opts);
     }
 
+    /// The line's Plot / Kymograph switch.
+    pub fn line_view_buttons(&mut self, ui: &mut egui::Ui) {
+        let opts = [
+            (LineView::Plot, t!("probe.plot").into_owned()),
+            (LineView::Kymograph, t!("probe.kymograph").into_owned()),
+        ];
+        segmented(ui, &mut self.line_view, &opts);
+    }
+
     /// The plot shows a part of the timeline only.
     #[cfg(test)]
     pub fn zoomed(&self) -> bool {
@@ -225,6 +260,7 @@ impl Measure {
     /// (closed, or its frames changed).
     pub fn forget_pane(&mut self, worker: &mut MeasureWorker, id: u64) {
         self.series.remove(&id);
+        self.kymo.remove(&id);
         worker.cancel_where(|&(p, _)| p == id);
     }
 
@@ -232,12 +268,20 @@ impl Measure {
     /// measured over (an earlier zone's is still worth showing until the
     /// current one's lands).
     pub(super) fn drain(&mut self, worker: &mut MeasureWorker) {
-        for ((id, f), (src, stats, zone)) in worker.drain() {
+        for ((id, f), (src, stats, zone, samples)) in worker.drain() {
             if let Some(s) = self.series.get_mut(&id) {
                 if zone == s.zone {
                     s.asked.remove(&f);
                 }
-                s.frames.insert(f, Measured { src, stats, zone });
+                s.frames.insert(
+                    f,
+                    Measured {
+                        src,
+                        stats,
+                        zone,
+                        samples,
+                    },
+                );
                 s.rev += 1;
             }
         }
@@ -406,7 +450,7 @@ impl CimApp {
                 let idx = self.probe_pane().unwrap_or(0);
                 let zone = match self.pipette.follow {
                     pipette::Follow::Pinned => self.edit_shown(canvas::EditTarget::Stats),
-                    pipette::Follow::Cursor => match (self.pipette.last, self.panes.is_empty()) {
+                    pipette::Follow::Cursor => match (self.cursor_probe(), self.panes.is_empty()) {
                         (Some(px), false) => Some(self.probe_rect(idx, px, self.pipette.size)),
                         _ => None,
                     },
@@ -514,6 +558,18 @@ impl CimApp {
         );
         // The plot takes the height the table leaves.
         let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
+        if let (Source::Line(lp), LineView::Kymograph) = (src, self.measure.line_view) {
+            let ids: Vec<usize> = series.iter().map(|(i, _)| *i).collect();
+            let seek = self.draw_kymograph(ui, Vec2::new(w, plot_h), &ids, lp, len, shown);
+            let pick = media_table(ui, w, &cols, &table);
+            if let Some(i) = pick {
+                self.focus_media(i);
+            }
+            if let Some(t) = seek {
+                self.seek_to(t);
+            }
+            return;
+        }
         let refs: Vec<(Color32, &[f32])> = series
             .iter()
             .map(|(i, v)| (media_color(*i), v.as_slice()))
@@ -545,6 +601,192 @@ impl CimApp {
         if let Some(t) = seek {
             self.seek_to(t);
         }
+    }
+}
+
+impl CimApp {
+    /// Pane `idx`'s line samples along the timeline: each timeline frame's,
+    /// once measured for the line now drawn (`None` until then).
+    pub(super) fn kymo_columns(&self, idx: usize, len: usize) -> Vec<Option<Arc<[f32]>>> {
+        let Some(series) = self.measure.series.get(&self.panes[idx].id) else {
+            return vec![None; len];
+        };
+        (0..len)
+            .map(|t| {
+                let f = self.frame_at_timeline(idx, t);
+                series
+                    .frames
+                    .get(&f)
+                    .filter(|m| m.zone == series.zone)
+                    .and_then(|m| m.samples.clone())
+            })
+            .collect()
+    }
+
+    /// The **kymograph** of line `lp`: one band per media in `panes`, frames
+    /// across (as on the timeline, the playhead marked at `shown`), the
+    /// position along the line down, each sample's value in grey on one scale
+    /// shared by every media. Hovering reads a sample and marks its place on
+    /// the line in the panes; a click seeks there. Returns the frame clicked.
+    fn draw_kymograph(
+        &mut self,
+        ui: &mut egui::Ui,
+        size: Vec2,
+        panes: &[usize],
+        lp: LineProfile,
+        len: usize,
+        shown: usize,
+    ) -> Option<usize> {
+        const GAP: f32 = 4.0;
+        const STRIP: f32 = 3.0;
+        const AXIS: f32 = 14.0;
+        let length = (lp.b - lp.a).length();
+        let columns: Vec<Vec<Option<Arc<[f32]>>>> =
+            panes.iter().map(|&i| self.kymo_columns(i, len)).collect();
+        // One grey scale for every media, so their bands compare.
+        let (lo, hi) = columns
+            .iter()
+            .flatten()
+            .flatten()
+            .flat_map(|c| c.iter())
+            .filter(|v| v.is_finite())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| {
+                (a.min(v), b.max(v))
+            });
+        let integer = panes.iter().all(|&i| {
+            self.panes[i]
+                .media
+                .resident(self.frame_disp(i))
+                .is_some_and(|f| !f.is_float())
+        });
+
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, PLOT_BG);
+        let n = panes.len().max(1) as f32;
+        let area = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - AXIS));
+        let band_h = ((area.height() - GAP * (n - 1.0)) / n).max(8.0);
+        let x0 = area.left() + STRIP + 2.0;
+        let plot_w = (area.right() - x0).max(1.0);
+        let mut bands = Vec::new();
+        for (k, (&idx, cols)) in panes.iter().zip(&columns).enumerate() {
+            let top = area.top() + k as f32 * (band_h + GAP);
+            let band = Rect::from_min_size(Pos2::new(x0, top), Vec2::new(plot_w, band_h));
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(STRIP, band_h)),
+                0.0,
+                media_color(idx),
+            );
+            if let Some(tex) = self.kymo_texture(ui.ctx(), idx, cols, lo, hi) {
+                painter.image(
+                    tex,
+                    band,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            bands.push((idx, band));
+        }
+        // The playhead, and the frames under the bands.
+        let x_of = |t: f32| x0 + (t + 0.5) / len.max(1) as f32 * plot_w;
+        painter.line_segment(
+            [
+                Pos2::new(x_of(shown as f32), area.top()),
+                Pos2::new(x_of(shown as f32), area.bottom()),
+            ],
+            Stroke::new(1.0_f32, PLAYHEAD_COL),
+        );
+        let font = egui::FontId::monospace(10.0);
+        for (t, align) in [
+            (0, egui::Align2::LEFT_TOP),
+            (len.saturating_sub(1), egui::Align2::RIGHT_TOP),
+        ] {
+            let x = if t == 0 { x0 } else { x0 + plot_w };
+            painter.text(
+                Pos2::new(x, area.bottom() + 2.0),
+                align,
+                format!("{}", t + 1),
+                font.clone(),
+                MUTED,
+            );
+        }
+
+        // Hover: the sample under the pointer, and its place on the line.
+        let mut seek = None;
+        self.line_hover = None;
+        if let Some(p) = resp.hover_pos() {
+            if let Some(&(idx, band)) = bands.iter().find(|(_, b)| b.contains(p)) {
+                let t = (((p.x - x0) / plot_w * len as f32).floor() as usize)
+                    .min(len.saturating_sub(1));
+                let frac = ((p.y - band.top()) / band.height()).clamp(0.0, 1.0);
+                let pos = frac * length;
+                self.line_hover = Some(pos);
+                let k = panes.iter().position(|&i| i == idx).unwrap_or(0);
+                if let Some(col) = &columns[k][t] {
+                    let s = ((frac * (col.len() - 1) as f32).round() as usize).min(col.len() - 1);
+                    let v = col[s];
+                    if v.is_finite() {
+                        let text = format!(
+                            "{} · {} · {:.0} px",
+                            crate::histo::fmt_value(v, integer),
+                            t!("measure.frame_n", frame = t + 1),
+                            pos
+                        );
+                        paint_series_tip(ui, rect, p, media_color(idx), text);
+                    }
+                }
+                if resp.clicked() {
+                    seek = Some(t);
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        seek
+    }
+
+    /// Pane `idx`'s kymograph texture: built again only when a column, the
+    /// grey scale or the timeline changed.
+    fn kymo_texture(
+        &mut self,
+        ctx: &egui::Context,
+        idx: usize,
+        cols: &[Option<Arc<[f32]>>],
+        lo: f32,
+        hi: f32,
+    ) -> Option<egui::TextureId> {
+        let rows = cols.iter().flatten().map(|c| c.len()).max()?;
+        let id = self.panes[idx].id;
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (lo.to_bits(), hi.to_bits(), rows, cols.len()).hash(&mut h);
+            for c in cols {
+                c.as_ref().map(|c| c.as_ptr() as usize).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, tex)) = self.measure.kymo.get(&id) {
+            if *k == key {
+                return Some(tex.id());
+            }
+        }
+        let span = (hi - lo).max(f32::MIN_POSITIVE);
+        let mut img = egui::ColorImage::filled([cols.len(), rows], PLOT_BG);
+        for (x, c) in cols.iter().enumerate() {
+            let Some(c) = c.as_ref().filter(|c| c.len() == rows) else {
+                continue;
+            };
+            for (y, &v) in c.iter().enumerate() {
+                if v.is_finite() {
+                    let g = (((v - lo) / span).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    img[(x, y)] = Color32::from_gray(g);
+                }
+            }
+        }
+        let tex = ctx.load_texture(format!("kymo_{id}"), img, egui::TextureOptions::NEAREST);
+        let out = tex.id();
+        self.measure.kymo.insert(id, (key, tex));
+        Some(out)
     }
 }
 

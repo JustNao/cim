@@ -195,7 +195,7 @@ impl CimApp {
     }
 
     /// The probe following the cursor, when it does: the pixel it reads.
-    fn cursor_probe(&mut self) -> Option<[i64; 2]> {
+    pub(super) fn cursor_probe(&mut self) -> Option<[i64; 2]> {
         if self.tool != Tool::Pipette || self.pipette.follow != Follow::Cursor {
             return None;
         }

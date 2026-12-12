@@ -2564,8 +2564,18 @@ tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_op
 **Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
 square's is the zone histogram), the zone's histograms (Lin / Log), the line's profile — and
 **Over time** (below). The media table keeps one row per media, so many sequences add rows,
-never columns. Closing the panel with the Pipette picked puts Pan back. The line's kymograph
-(the design's Over time view of a line) is not built yet: Over time plots a metric along it.
+never columns. Closing the panel with the Pipette picked puts Pan back. A panel that a new line's release
+opened **by itself** (`Probe::auto_line`) closes again when that line is removed; opening it
+any other way (`open_probe`, the rail's button: `forget_auto`), or leaving the Line kind,
+drops that. On a line, Over time switches **Plot | Kymograph** (`measure::LineView`): the
+kymograph (`draw_kymograph`) is one band per media, frames across as on the timeline (the
+playhead in `PLAYHEAD_COL`), the position along the line down, every sample in grey on one
+scale shared by all media. Its columns are the worker's own samples (`MeasureDone` carries a
+line's `Arc<[f32]>`, kept in `Measured::samples`, read by `kymo_columns`), so it measures
+nothing on the UI thread; each pane's texture (`kymo_texture`) is rebuilt only when a column,
+the scale or the timeline changes. Hovering reads a sample and sets `line_hover`, so its place
+shows on the line in the panes; a click seeks. With the Pipette, the lens also draws the probe's red square round its centre pixel
+(`paint_lens`, mapped through the pane's view frame like the pane's own `draw_probe`).
 
 **Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
 It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even

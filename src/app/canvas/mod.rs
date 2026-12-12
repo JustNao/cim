@@ -11,6 +11,7 @@ pub(in crate::app) use compare::{
 mod compute_ui;
 mod hist_lut;
 mod lens;
+pub(in crate::app) use hist_lut::paint_series_tip;
 pub(crate) use hist_lut::LutState;
 pub(in crate::app) use lens::LENS_DEFAULT;
 mod line_profile;

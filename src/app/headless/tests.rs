@@ -2899,3 +2899,106 @@ fn the_probe_kind_follows_the_tool() {
     screen.pass(&mut app, |_, _| {});
     assert_eq!(app.probe.tab, ProbeTab::Time);
 }
+
+/// A line measured over time keeps each frame's samples: the kymograph's
+/// columns, one sample per pixel of the line, on every frame in memory.
+#[test]
+fn a_line_over_time_keeps_its_samples() {
+    let dir = testutil::fixture_dir("headless_kymograph");
+    let pngs = testutil::write_png_run(&dir, 4, 64, 48);
+    let inputs = vec![cli::Input::Sequence {
+        token: dir.display().to_string(),
+        files: pngs,
+    }];
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.load_all();
+    let len = app.timeline_len();
+    let from = Instant::now();
+    while app.panes[0].media.resident_count() < len {
+        assert!(from.elapsed() < Duration::from_secs(10), "load stalled");
+        screen.pass(&mut app, |_, _| {});
+    }
+    let lp = LineProfile {
+        a: Pos2::new(2.0, 2.0),
+        b: Pos2::new(42.0, 32.0),
+    };
+    let from = Instant::now();
+    loop {
+        app.measure.drain(&mut app.work.measure);
+        let (_, fresh) = app.measure_series(0, crate::app::measure::Source::Line(lp), len);
+        if fresh == len {
+            break;
+        }
+        assert!(from.elapsed() < Duration::from_secs(10), "measure stalled");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let cols = app.kymo_columns(0, len);
+    assert!(cols
+        .iter()
+        .all(|c| c.as_ref().is_some_and(|c| c.len() == 51)));
+}
+
+/// The Probe panel that opened by itself on a new line closes when that
+/// line is removed; one opened by hand stays.
+#[test]
+fn an_auto_opened_probe_goes_with_its_line() {
+    use super::rail::Tool;
+    let dir = testutil::fixture_dir("headless_probe_auto");
+    let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+    let inputs = vec![cli::Input::Sequence {
+        token: dir.display().to_string(),
+        files: pngs,
+    }];
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let draw = |app: &mut CimApp| {
+        let (a, b) = (Pos2::new(700.0, 650.0), Pos2::new(900.0, 700.0));
+        for events in [
+            vec![egui::Event::PointerMoved(a)],
+            vec![button(a, true)],
+            vec![egui::Event::PointerMoved(a + (b - a) * 0.5)],
+            vec![egui::Event::PointerMoved(b)],
+            vec![button(b, false)],
+            vec![],
+        ] {
+            screen.pass_with(app, events, |_, _| {});
+        }
+        assert!(app.line_profile.is_some(), "a line");
+    };
+
+    app.tool = Tool::Line;
+    screen.pass(&mut app, |_, _| {});
+    assert!(!app.probe.show);
+    draw(&mut app);
+    assert!(app.probe.show, "a new line opens the panel");
+    app.line_profile = None;
+    screen.pass(&mut app, |_, _| {});
+    assert!(!app.probe.show, "and its removal closes it");
+
+    app.open_probe(ProbeKind::Line, ProbeTab::Frame);
+    draw(&mut app);
+    app.line_profile = None;
+    screen.pass(&mut app, |_, _| {});
+    assert!(app.probe.show, "opened by hand, it stays");
+}

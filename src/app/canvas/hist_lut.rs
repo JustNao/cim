@@ -1142,7 +1142,13 @@ pub(super) fn fade(col: Color32, s: usize, focus: Option<usize>) -> Color32 {
 /// The hover tooltip of a media-comparison plot: beside `dot` (the hovered
 /// point, on the line of colour `col`), a swatch of that colour and `text`,
 /// kept inside `plot`, on a layer above the window.
-pub(super) fn paint_series_tip(ui: &egui::Ui, plot: Rect, dot: Pos2, col: Color32, text: String) {
+pub(in crate::app) fn paint_series_tip(
+    ui: &egui::Ui,
+    plot: Rect,
+    dot: Pos2,
+    col: Color32,
+    text: String,
+) {
     let galley = ui
         .painter()
         .layout_no_wrap(text, FontId::monospace(11.0), TIP_TEXT);

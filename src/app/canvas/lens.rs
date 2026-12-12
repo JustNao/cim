@@ -153,6 +153,31 @@ impl CimApp {
             painter.add(egui::Shape::mesh(mesh));
         }
 
+        // With the Pipette, the probe's square round the centre pixel, as
+        // the pane draws it: red over a dark halo, magnified.
+        if self.tool == crate::app::rail::Tool::Pipette && !self.is_surface(idx) {
+            let c = self.cursor_img.unwrap_or(c_img);
+            let px = [c.x.floor() as i64, c.y.floor() as i64];
+            let r = self.probe_rect(idx, px, self.pipette.size);
+            let quad: Vec<Pos2> = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+            ]
+            .into_iter()
+            // The rect is in the pane's view frame, already turned.
+            .map(|p| centre + (self.view_ref(idx).img_to_screen(p.to_vec2(), area) - centre) * k)
+            .collect();
+            let clip = painter.with_clip_rect(
+                Rect::from_center_size(centre, Vec2::splat(2.0 * LENS_RADIUS))
+                    .intersect(painter.clip_rect()),
+            );
+            for (w, col) in [(3.0_f32, Color32::from_black_alpha(160)), (1.5, CURSOR_RED)] {
+                clip.add(egui::Shape::closed_line(quad.clone(), Stroke::new(w, col)));
+            }
+        }
+
         // The rim: black on the content, white around it, so it shows on a
         // dark image as on a light one.
         painter.circle_stroke(centre, LENS_RADIUS, Stroke::new(2.0_f32, Color32::BLACK));

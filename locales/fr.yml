@@ -415,6 +415,9 @@ probe.no_line: "Pas de ligne : Maj + clic droit glissé sur une image, ou glisse
 probe.draw_zone: Tracer une zone pour voir son histogramme
 probe.draw_line: Tracer une ligne pour voir son profil
 probe.line_extent: "(%{x0}, %{y0}) à (%{x1}, %{y1}) · %{len} px"
+probe.plot: Courbe
+probe.kymograph: Kymographe
+measure.frame_n: "image %{frame}"
 pipette.delta: Δ
 # ---- Pipette : la fenêtre Pixel --------------------------------------------
 pipette.follow: Suivre

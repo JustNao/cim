@@ -76,7 +76,10 @@
   **Probe** button shows or hides it; a zone's chip opens it.
 - **Frame** — this frame: each media's pixel value on one axis, the zone's
   histograms, or the line's profile. **Over time** — a statistic of the probe
-  (Mean, Std, Min, Max) per frame, along the timeline.
+  (Mean, Std, Min, Max) per frame, along the timeline. On a line, **Kymograph**
+  shows every sample instead: frames across, the position along the line
+  down, one band per media; hover a sample to see its place on the line.
+- Opened by a new line, the panel closes again when the line is removed.
 - The table under the graph has one row per media. Hover a row to pick out its
   line; click it to select that media (the reference for the Δ columns).
 

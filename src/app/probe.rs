@@ -67,6 +67,17 @@ pub(super) struct Probe {
     last_tool: Tool,
     /// A fresh line was being drawn last pass: its release opens the panel.
     drawing_line: bool,
+    /// The panel opened by itself on a new line: removing the line closes it
+    /// again. Opening it any other way, or leaving the line, forgets that.
+    auto_line: bool,
+}
+
+impl Probe {
+    /// The panel was opened (or closed) by hand: a line's removal no longer
+    /// closes it.
+    pub(super) fn forget_auto(&mut self) {
+        self.auto_line = false;
+    }
 }
 
 /// The window's first width, and the least it can be narrowed to.
@@ -76,6 +87,7 @@ const PROBE_MIN_W: f32 = 340.0;
 impl CimApp {
     /// Show the panel on `kind` and `tab`.
     pub(super) fn open_probe(&mut self, kind: ProbeKind, tab: ProbeTab) {
+        self.probe.auto_line = false;
         self.probe.show = true;
         self.probe.kind = kind;
         self.probe.tab = tab;
@@ -92,13 +104,26 @@ impl CimApp {
             }
             if self.tool == Tool::Pipette {
                 self.probe.show = true;
+                self.probe.auto_line = false;
             }
         }
         let drawing = matches!(self.line_sel.grab, Some(LineGrab::New(_)));
-        if self.probe.drawing_line && !drawing && self.line_profile.is_some() {
+        if self.probe.drawing_line && !drawing && self.line_profile.is_some() && !self.probe.show {
             self.open_probe(ProbeKind::Line, self.probe.tab);
+            self.probe.auto_line = true;
+        } else if self.probe.drawing_line && !drawing && self.line_profile.is_some() {
+            // Already open: show the new line, and leave it open after.
+            self.probe.kind = ProbeKind::Line;
         }
         self.probe.drawing_line = drawing;
+        if !self.probe.show || self.probe.kind != ProbeKind::Line {
+            self.probe.auto_line = false;
+        }
+        // The line it opened for is gone: so is the panel.
+        if self.probe.auto_line && !drawing && self.line_profile.is_none() {
+            self.probe.show = false;
+            self.probe.auto_line = false;
+        }
         // A plot zoom is for the probe it was made on.
         if !self.probe.show || self.probe.kind != ProbeKind::Line || drawing {
             self.line_zoom = Default::default();
@@ -206,9 +231,16 @@ impl CimApp {
                 }
             },
             ProbeTab::Time => {
-                self.measure.whole_button(ui);
-                if !(kind == ProbeKind::Pixel && self.probe_is_single()) {
-                    self.measure.metric_buttons(ui);
+                let kymo = kind == ProbeKind::Line
+                    && self.measure.line_view == measure::LineView::Kymograph;
+                if !kymo {
+                    self.measure.whole_button(ui);
+                    if !(kind == ProbeKind::Pixel && self.probe_is_single()) {
+                        self.measure.metric_buttons(ui);
+                    }
+                }
+                if kind == ProbeKind::Line {
+                    self.measure.line_view_buttons(ui);
                 }
             }
         }
