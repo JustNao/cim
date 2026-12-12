@@ -425,7 +425,8 @@ impl CimApp {
         ctx: &egui::Context,
         resp: &egui::Response,
     ) -> Option<Pos2> {
-        if self.tool == Tool::Pan
+        // The Pipette pins with a click and leaves the drag to the pan.
+        if matches!(self.tool, Tool::Pan | Tool::Pipette)
             || self.export.selecting
             || !resp.drag_started_by(PointerButton::Primary)
         {
@@ -441,7 +442,6 @@ impl CimApp {
     pub(super) fn tool_drawing(&self) -> bool {
         let left = PointerButton::Primary;
         self.tool_start.is_some()
-            || self.pipette.drag
             || (self.region_sel.pane.is_some() && self.region_sel.button == left)
             || (self.line_sel.grab.is_some() && self.line_sel.button == left)
     }

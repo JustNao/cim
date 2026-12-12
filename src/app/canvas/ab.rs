@@ -93,10 +93,6 @@ impl CimApp {
             self.tool_start = self
                 .tool_drag_start(ctx, &resp)
                 .filter(|_| !self.ab_handle_grabbed);
-            if let Some(pos) = ptr.filter(|_| !self.ab_handle_grabbed) {
-                let side = if pos.x < split_x { a } else { b };
-                self.pipette_input(ctx, &resp, side, img);
-            }
             if self.tool != Tool::Pan && resp.hovered() && self.lens.is_none() {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             }

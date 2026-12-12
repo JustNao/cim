@@ -2692,8 +2692,8 @@ fn a_side_panel_can_be_dragged_away() {
     assert_eq!(rect(&screen, &mut app).min, floating.min);
 }
 
-/// The Pipette pins the pixel clicked as a 1 × 1 stats zone and slides it
-/// with a drag, the view left alone; its size grows round the centre (an even
+/// The Pipette pins the pixel clicked as a 1 × 1 stats zone, and a drag pans
+/// as with the Pan tool; its size grows round the centre (an even
 /// side's extra pixel after it), by the window's value or the wheel; and the
 /// Pin pixel shortcut pins with any tool.
 #[test]
@@ -2754,6 +2754,7 @@ fn the_pipette_pins_a_pixel_as_the_zone() {
 
     let q = at(&app, 140.5, 420.5);
     let held = on_image(&app, p);
+    let pinned = app.stats_region;
     for events in [
         vec![button(p, true)],
         vec![egui::Event::PointerMoved(p + (q - p) * 0.5)],
@@ -2763,13 +2764,21 @@ fn the_pipette_pins_a_pixel_as_the_zone() {
     ] {
         screen.pass_with(&mut app, events, |_, _| {});
     }
-    let c = pixel(&app, q);
-    assert_eq!(
-        app.stats_region,
-        Some(square(c, 1.0, 0.0)),
-        "a drag slides it"
-    );
-    assert_eq!(on_image(&app, p), held, "the view didn't pan");
+    assert_eq!(app.stats_region, pinned, "a drag leaves the pin");
+    assert_eq!(on_image(&app, q), held, "and pans the view");
+    let c = pixel(&app, p);
+    let q = app
+        .view_ref(0)
+        .img_to_screen(c.to_vec2() + Vec2::splat(0.5), app.panes[0].cell);
+    for events in [
+        vec![egui::Event::PointerMoved(q)],
+        vec![button(q, true)],
+        vec![button(q, false)],
+        vec![],
+    ] {
+        screen.pass_with(&mut app, events, |_, _| {});
+    }
+    assert_eq!(app.stats_region, Some(square(c, 1.0, 0.0)));
 
     app.resize_probe(4);
     assert_eq!(app.stats_region, Some(square(c, 4.0, 1.0)));

@@ -94,6 +94,15 @@ impl CimApp {
         full: Rect,
     ) {
         self.region_handles(ui, t, idx, coord, clip, full);
+        // A pinned pixel, or any zone while the Pipette's window shows its
+        // place and size, needs no size box: and a one-pixel Local tone is
+        // meaningless.
+        let pixel = self
+            .edit_shown(t)
+            .is_some_and(|r| r.width().round() == 1.0 && r.height().round() == 1.0);
+        if t == EditTarget::Stats && (self.tool == Tool::Pipette || pixel) {
+            return;
+        }
         let here = t != EditTarget::Stats
             || idx == self.current
             || !self.displayed_indices().contains(&self.current)

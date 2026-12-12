@@ -51,8 +51,6 @@ pub(super) struct Pipette {
     /// The pixel the cursor probe last read, kept while the pointer is off the
     /// images (on the window, say) so the readout stays up.
     pub last: Option<[i64; 2]>,
-    /// A left-drag with the tool is sliding the pin.
-    pub drag: bool,
     /// Wheel travel not yet turned into a size step.
     wheel: f32,
 }
@@ -63,7 +61,6 @@ impl Default for Pipette {
             follow: Follow::Cursor,
             size: 1,
             last: None,
-            drag: false,
             wheel: 0.0,
         }
     }
@@ -198,36 +195,6 @@ impl CimApp {
         self.pipette.wheel -= steps * WHEEL_STEP;
         let n = self.pipette.size as i64 + steps as i64;
         self.resize_probe(clamp_size(n));
-    }
-
-    /// The Pipette's left-drag on pane `idx`: it slides the pin under the
-    /// pointer. Called from each pane right after `tool_start` is known.
-    pub(super) fn pipette_input(
-        &mut self,
-        ctx: &egui::Context,
-        resp: &egui::Response,
-        idx: usize,
-        coord_area: Rect,
-    ) {
-        if self.tool != Tool::Pipette {
-            self.pipette.drag = false;
-            return;
-        }
-        if self.tool_start.is_some() {
-            self.pipette.drag = true;
-        }
-        if !self.pipette.drag {
-            return;
-        }
-        if !ctx.input(|i| i.pointer.primary_down()) {
-            self.pipette.drag = false;
-            return;
-        }
-        if resp.dragged_by(PointerButton::Primary) {
-            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
-                self.pin_at_screen(idx, coord_area, p);
-            }
-        }
     }
 
     /// The probe following the cursor, when it does: the pixel it reads.

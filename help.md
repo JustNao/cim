@@ -13,8 +13,8 @@
 - The **Pipette** (fourth) reads a pixel, or a square of pixels round it, in
   every media, and opens the **Pixel** window:
   - **Follow: Cursor** reads the pixels under the mouse, live. **Pinned** reads
-    the statistics zone: a **left-click** pins the pixel clicked as the zone,
-    a **left-drag** slides it. Since it is the zone, the chips, Zone statistics
+    the statistics zone: a **left-click** pins the pixel clicked as the zone;
+    a **left-drag** still pans the image. Since it is the zone, the chips, Zone statistics
     and **Measure** (its value over time: **Plot over time**) all read it.
   - **Centre** — type a position to pin it there.
   - **Size** — the side of the square, 1 to 64 px on the slider, any size typed

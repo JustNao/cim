@@ -3226,8 +3226,6 @@ impl CimApp {
         }
         if self.tool == Tool::Pipette {
             self.draw_pipette(ctx);
-        } else {
-            self.pipette.drag = false;
         }
         if self.show_debug {
             self.draw_debug(ctx);

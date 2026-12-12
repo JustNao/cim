@@ -743,7 +743,6 @@ impl CimApp {
         } else {
             self.tool_drag_start(ctx, &resp)
         };
-        self.pipette_input(ctx, &resp, idx, img_area);
         if self.tool != Tool::Pan && resp.hovered() && !over_chrome && self.lens.is_none() {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }

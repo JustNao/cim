@@ -2554,9 +2554,8 @@ the probe one of two ways (`Follow`): **Cursor**, a live readout of the pixels u
 (each pane's `zone_stats` of it, off the UI thread on the stats worker as `stats::Kind::Probe`,
 cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the last pixel read,
 `pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
-stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`), a left-drag (sliding
-it: `pipette_input`, which sets `pipette.drag` so the drag doesn't pan, `tool_drawing`), a typed
-centre, or `Action::PinPixel` (default **K** — P is the loop's end — with any tool, at
+stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
+Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — with any tool, at
 `cursor_img`) sets `stats_region` to `probe_rect`. So the chips, Zone statistics, Measure and the
 Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
 frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image
@@ -2567,7 +2566,10 @@ inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
 **Size:** a slider to `SLIDER_MAX` (64) beside a field that takes any size up to the image;
 **Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
-off (`region_handles`): the Pipette moves it by pinning. The **Pixel** window (`draw_pipette`,
+off (`region_handles`): the Pipette moves it by pinning. Nor does the zone's **size box** (and its
+Global / Local switch) show while the tool is picked, or on a 1 × 1 zone with any tool
+(`region_edit`): the Pixel window shows the place and size, and a one-pixel Local tone means
+nothing. The **Pixel** window (`draw_pipette`,
 `PanelKind::Pixel`, open exactly while the tool is picked; its cross picks Pan) shows Follow
 (`segmented`), the centre (DragValues), the size, and the media table — one `value` column for a
 1-pixel probe (`MediaColumns<1>`: the table is generic over its column count), μ / σ / min / max
