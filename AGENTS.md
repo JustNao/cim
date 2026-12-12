@@ -203,7 +203,10 @@ src/
     overlay.rs   The image-only fullscreen window over the app's while the UI is
                  hidden (`Action::ToggleChrome`): opened hidden, revealed once drawn.
     native_window.rs  A tool window as an OS window of its own (the DAI window's).
-    x11.rs       Linux: that window made transient for the app's (what keeps it above).
+    platform/    What the app asks of the system's windows beyond winit, one face for
+                 all (`root_window`, `find_window`, `set_cloak`, `set_owner`,
+                 `square_frame`, `reveal`): win32.rs (every Win32 call, declared
+                 once), x11.rs (transient-for); nothing elsewhere.
     dock.rs      Panels moved into the view: PanelKind, the cell layout around the
                  panes, the docked drawing, the windows' move/close buttons (§18).
     util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
@@ -249,7 +252,8 @@ src/
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
     plot_zoom.rs The x-axis zoom of the comparison plots (Measure, Line profile,
-                 Zone statistics), with the DAI graph's gestures (§9).
+                 Zone statistics, the DAI graph's frames): `Gestures` for an anchor
+                 (Follow) and turning the pan off (§9).
     export_ui.rs Export panel UI + building ExportPlan from live app state;
                  the Command / Import settings round trip (export_command,
                  apply_export_args).
@@ -1984,7 +1988,7 @@ layout or present fixed. The overlay opens hidden and is revealed only once it h
 drawn at its final place; taking it down uncovers the app's window, which drew a fresh
 frame just before and never moved. Windows: created as an ordinary window over the
 app's client area (so on its monitor; one created fullscreen or undecorated keeps a
-DWM frame line), cloaked (`set_window_cloak`) and turned fullscreen while hidden, then
+DWM frame line), cloaked (`platform::set_cloak`) and turned fullscreen while hidden, then
 uncloaked with a frame drawn there (shown uncloaked, a new window can flash white or
 black). winit activates a window it makes fullscreen, and the taskbar decides whether
 to step aside only on activation — while cloaked it didn't — so `reveal` activates the
@@ -2519,8 +2523,10 @@ and only *clamped when drawn*, so a frame whose axis is shorter doesn't lose it.
 resets with a new line, the zone's with a new zone or on closing the window. Zoomed, the zone
 histogram is binned on `ZoneAxis::fine` (one bin per value of a 16-bit frame) and drawn in
 runs of bins (`ZoneAxis::groups`), so a zoom shows single values and, past the first one,
-never rescans the zone. The DAI graph keeps its own state (lanes, **Follow**) over the same
-`clamp_to`.
+never rescans the zone. The DAI graph's frame axis is a `PlotZoom` too
+(`interact_with`): **Follow** is its `Gestures::anchor` (the wheel zooms about the playhead, a
+selection sets the width only, `centre_on` keeps a zoomed view on it), a drag that pans
+(`Interacted::panned`) turns Follow off, and no pan while a lane or a filter limit is dragged.
 
 **Measure window** (`app/measure.rs::draw_measure`, tool rail's **Measure**, `measure.show`). The same `draw_line_plot` + `media_table`, but along the **shared
 timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
@@ -3656,7 +3662,7 @@ hidden-until-first-frame logic can help, and Linux/Wayland often ignores the bui
 flag anyway. Instead `main.rs` asks for an oversized window (eframe clamps it to the
 monitor) and this command — processed after the first frame is painted — maximizes
 it. On Windows the window is additionally **DWM-cloaked** in `new`
-(`set_window_cloak`) because eframe *shows* the window just **before** the first
+(`platform::set_cloak`) because eframe *shows* the window just **before** the first
 `swap_buffers` presents it — a race the DWM intermittently loses, compositing the
 still-blank window white for a few frames. A cloaked window is fully managed but
 never composited, so nothing can flash; `tick` **uncloaks on the third frame**, once
@@ -4042,7 +4048,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   `paint_held_outline`; a per-pane floating `Area` takes its id from `canvas::PaneArea` (a HUD:
   `canvas::pane_hud`); a fuzzy list is `dai::fuzzy_rank`; a pane's render tone is
   `CimApp::display_of`; an orientation is `view::Orient`; a statistic of a frame is a job on
-  `Workers::stats` (`app/stats.rs`).
+  `Workers::stats` (`app/stats.rs`); a plot's x zoom is `plot_zoom::PlotZoom`; a call to the
+  system's windows goes in `app/platform/` (a window's place to keep, `Config::remember_window`).
 - **Colours come from `app/theme.rs`.** A new panel, plot or widget takes its colours from
   there (a warning is `WARN`, a caption `MUTED`, a plot `PLOT_BG` / `PLOT_GRID`, a tooltip
   `TIP_*`) instead of restating an RGB literal; a colour that means something new gets a
@@ -4090,7 +4097,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   holds the main one to 60 Hz on glow (not on wgpu); on a 144 Hz one, to 144 on both. (A
   deferred viewport has no such cap but can't borrow the app.)
   The app's window **owns** it (`set_owner`: a Win32 owner; on X11 `WM_TRANSIENT_FOR`, set by
-  `app/x11.rs` over its own connection, as winit has no call for it; nothing on Wayland):
+  `app/platform/x11.rs` over its own connection, as winit has no call for it; nothing on Wayland):
   above a maximized app window, not above other applications, no taskbar button (so no
   minimize). Not while the UI-hidden overlay is up: raising an owned window may raise its
   owner too, over the overlay. Opened hidden (Windows: cloaked, uncloaked at `REVEAL_AT` once

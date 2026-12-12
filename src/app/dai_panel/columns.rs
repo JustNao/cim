@@ -279,23 +279,21 @@ impl CimApp {
             );
             let w = text.size().x + 2.0 * ui.spacing().button_padding.x;
             ui.add_space((ui.available_size_before_wrap().x - w).max(0.0));
-            let zoomed = self.dai_panel.x_range.is_some() || !self.dai_panel.y_zoom.is_empty();
+            let zoomed = self.dai_panel.zoom.zoomed() || !self.dai_panel.y_zoom.is_empty();
             if ui
                 .add_enabled(zoomed, egui::Button::new(label))
                 .on_hover_text(t!("dai.reset_hover"))
                 .on_disabled_hover_text(t!("plot.zoom_hint"))
                 .clicked()
             {
-                self.dai_panel.x_range = None;
+                self.dai_panel.zoom = PlotZoom::default();
                 self.dai_panel.y_zoom.clear();
             }
         });
         if self.dai_panel.follow {
             // A zoomed graph keeps its width and centres on the playhead.
-            if let Some((lo, hi)) = self.dai_panel.x_range {
-                let (c, half) = (current as f64, (hi - lo) / 2.0);
-                self.dai_panel.x_range = Some(clamp_range(c - half, c + half, span));
-            }
+            let full = frames_axis(span);
+            self.dai_panel.zoom.centre_on(current as f64, full, MIN_SPAN);
             if self.dai_panel.followed != Some(current) {
                 self.dai_panel.followed = Some(current);
                 self.dai_panel.scroll_to = Some(current);

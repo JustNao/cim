@@ -47,8 +47,7 @@ impl CimApp {
             (((y - rect.top()) / (lane_h + LANE_GAP)).floor().max(0.0) as usize).min(n - 1)
         };
         let all_y = rect.top()..=slot_rect(n - 1).bottom();
-        let full = (-0.5, span as f64 - 0.5);
-        let (mut lo, mut hi) = self.dai_panel.x_range.unwrap_or(full);
+        let full = frames_axis(span);
         let px_per = |lo: f64, hi: f64| (right - left) as f64 / (hi - lo);
         let x_at = |sx: f32, lo: f64, hi: f64| lo + (sx - left) as f64 / px_per(lo, hi);
         // A lane's handle: the whole gutter left of its plot, under its y labels.
@@ -83,22 +82,6 @@ impl CimApp {
         let y_wheel = raw_hover
             .filter(|p| p.x < left && wheel != 0.0 && self.dai_panel.lane_drag.is_none())
             .map(|p| (slot_at(p.y), p.y));
-        if let Some(p) = hover {
-            let d = wheel;
-            if d != 0.0 {
-                // Following, the zoom is about the playhead it stays centred on.
-                let anchor = if self.dai_panel.follow {
-                    current as f64
-                } else {
-                    x_at(p.x, lo, hi)
-                };
-                let f = (-d as f64 * 0.0025).exp();
-                let (a, b) =
-                    clamp_range(anchor - (anchor - lo) * f, anchor + (hi - anchor) * f, span);
-                (lo, hi) = (a, b);
-                self.dai_panel.x_range = Some((lo, hi));
-            }
-        }
         let press = resp.interact_pointer_pos();
         // A limit's line is grabbed where it was last drawn, by where the
         // button went down (the drag starts a few pixels on).
@@ -133,49 +116,28 @@ impl CimApp {
                 let top = (p.y - d.grab).clamp(slot_top(0), slot_top(n - 1));
                 Some((d.from, top, slot_at(top + lane_h / 2.0)))
             });
-        let selecting = resp.dragged_by(PointerButton::Secondary)
-            || (shift && resp.dragged_by(PointerButton::Primary));
-        if (resp.drag_started_by(PointerButton::Secondary)
-            || (shift && resp.drag_started_by(PointerButton::Primary)))
-            && press.is_some()
-        {
-            let p = press.unwrap_or_default();
-            self.dai_panel.select_from = Some(x_at(p.x, lo, hi));
-        } else if resp.dragged_by(PointerButton::Primary)
-            && self.dai_panel.select_from.is_none()
-            && self.dai_panel.lane_drag.is_none()
-            && self.dai_panel.limit_drag.is_none()
-        {
-            let dx = resp.drag_delta().x as f64 / px_per(lo, hi);
-            if dx != 0.0 {
-                self.dai_panel.follow = false; // panning away from the playhead
-                (lo, hi) = clamp_range(lo - dx, hi - dx, span);
-                self.dai_panel.x_range = Some((lo, hi));
-            }
+        // Wheel zoom, drag pan and right / Shift drag select, about the
+        // playhead while following; no pan while a lane or a limit is dragged.
+        let gestures = Gestures {
+            anchor: self.dai_panel.follow.then_some(current as f64),
+            pan: self.dai_panel.lane_drag.is_none() && self.dai_panel.limit_drag.is_none(),
+        };
+        let zone = Rect::from_x_y_ranges(left..=right, rect.y_range());
+        let did = self
+            .dai_panel
+            .zoom
+            .interact_with(ui, &resp, zone, full, MIN_SPAN, gestures);
+        if did.panned {
+            self.dai_panel.follow = false; // panning away from the playhead
         }
+        let (lo, hi) = did.view;
+        let selecting = self.dai_panel.zoom.selecting();
         let pointer_x = press.map(|p| x_at(p.x, lo, hi));
-        if resp.drag_stopped() {
-            if self.dai_panel.lane_drag.take().is_some() {
-                // The lanes glide from where the drag left them into place.
-                self.dai_panel.lane_settle = now + GLIDE as f64;
-                if let Some((from, _, to)) = drag.filter(|&(from, _, to)| to != from) {
-                    out.reorder = Some((from, to));
-                }
-            }
-            if let (Some(a), Some(b)) = (self.dai_panel.select_from.take(), pointer_x) {
-                if ((b - a) * px_per(lo, hi)).abs() as f32 >= MIN_SELECT_PX {
-                    // Following, the selection sets the width; the playhead
-                    // stays the centre.
-                    let (a, b) = match self.dai_panel.follow {
-                        true => {
-                            let (c, half) = (current as f64, (a - b).abs() / 2.0);
-                            (c - half, c + half)
-                        }
-                        false => (a.min(b), a.max(b)),
-                    };
-                    (lo, hi) = clamp_range(a, b, span);
-                    self.dai_panel.x_range = Some((lo, hi));
-                }
+        if resp.drag_stopped() && self.dai_panel.lane_drag.take().is_some() {
+            // The lanes glide from where the drag left them into place.
+            self.dai_panel.lane_settle = now + GLIDE as f64;
+            if let Some((from, _, to)) = drag.filter(|&(from, _, to)| to != from) {
+                out.reorder = Some((from, to));
             }
         }
         if !resp.dragged() && !resp.drag_stopped() {
@@ -183,13 +145,6 @@ impl CimApp {
         }
         // During the drag (not the release frame, where it is the drop).
         let dragging = drag.filter(|_| !resp.drag_stopped());
-        if self
-            .dai_panel
-            .x_range
-            .is_some_and(|r| r == clamp_range(full.0, full.1, span))
-        {
-            self.dai_panel.x_range = None; // zoomed all the way out: the default
-        }
         if let Some(k) = press.filter(|_| resp.clicked()).and_then(pin_at) {
             out.pin = Some(k);
         } else if resp.clicked() && !press.is_some_and(on_grip) {
@@ -564,12 +519,8 @@ impl CimApp {
         if let Some((_, _, to)) = dragging {
             super::reorder::paint_open_slot(&painter, slot_rect(to).shrink(1.0));
         }
-        if let (Some(a), true) = (self.dai_panel.select_from, selecting) {
-            if let Some(b) = pointer_x {
-                let (x0, x1) = (sx(a.min(b)), sx(a.max(b)));
-                paint_band(&painter, x0.max(left)..=x1.min(right), all_y.clone());
-            }
-        }
+        let band = Rect::from_x_y_ranges(left..=right, all_y.clone());
+        self.dai_panel.zoom.paint_band(ui, band, (lo, hi));
         if let Some(k) = lifted {
             draw_lane(k, true);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

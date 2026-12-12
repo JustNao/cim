@@ -20,7 +20,7 @@
 //! it (the whole-sequence graph needs nothing — the playhead is always in it).
 
 use super::dai_filter::{number, Cond, Kind, Mode, Pass};
-use super::plot_zoom::{clamp_to, paint_band, MIN_SELECT_PX};
+use super::plot_zoom::{Gestures, PlotZoom};
 use super::profile::{fmt_tick, nice_ticks};
 use super::*;
 use crate::dai::categories;
@@ -63,10 +63,9 @@ pub(super) struct DaiPanel {
     followed: Option<usize>,
     /// Table instead of graph.
     table: bool,
-    /// The graph's visible frame range; `None` = the whole sequence.
-    x_range: Option<(f64, f64)>,
-    /// Where a range selection (right-drag, or Shift + drag) started, in frames.
-    select_from: Option<f64>,
+    /// The graph's visible frame range, and a range selection being dragged
+    /// (right-drag, or Shift + drag): the comparison plots' own gestures.
+    zoom: PlotZoom,
     /// The pane the range above belongs to; another pane resets it.
     pane: Option<u64>,
     /// Lanes whose y axis the wheel zoomed (over its labels), by column name,
@@ -410,9 +409,8 @@ impl CimApp {
         };
         if self.dai_panel.pane != Some(self.panes[i].id) {
             self.dai_panel.pane = Some(self.panes[i].id);
-            self.dai_panel.x_range = None;
+            self.dai_panel.zoom = PlotZoom::default();
             self.dai_panel.y_zoom.clear();
-            self.dai_panel.select_from = None;
         }
         // The two sides slide under the window's edges as they fold: each is
         // laid out at its full width, against its divider, and clipped to what
@@ -474,8 +472,15 @@ impl CimApp {
 
 /// `[lo, hi]` kept inside the sequence and at least `MIN_SPAN` wide (or the
 /// whole sequence, when that is shorter), shifted rather than squashed at an end.
+/// The graph's frame axis over `span` frames: each frame's half-step on
+/// either side.
+fn frames_axis(span: usize) -> (f64, f64) {
+    (-0.5, span as f64 - 0.5)
+}
+
+#[cfg(test)]
 fn clamp_range(lo: f64, hi: f64, span: usize) -> (f64, f64) {
-    clamp_to(lo, hi, (-0.5, span as f64 - 0.5), MIN_SPAN)
+    super::plot_zoom::clamp_to(lo, hi, frames_axis(span), MIN_SPAN)
 }
 
 /// A side of the window that folds away.

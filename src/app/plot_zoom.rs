@@ -2,13 +2,43 @@
 //! statistics), with the DAI graph's gestures: the wheel zooms about the
 //! cursor, a drag pans, a right-drag (or Shift + drag) zooms to the part
 //! selected, and zooming all the way out — or [`PlotZoom::whole_button`] —
-//! shows the whole axis again. The DAI graph has its own state (its lanes and
-//! **Follow** take part in the gestures) over the same [`clamp_to`].
+//! shows the whole axis again. The DAI graph's frames go through it too, with
+//! its **Follow** as an [`Gestures::anchor`] and its other drags (lanes,
+//! filter limits) turning [`Gestures::pan`] off.
 
 use super::*;
 
 /// Pixels of drag below which a right-drag is a click, not a selection.
 pub(super) const MIN_SELECT_PX: f32 = 4.0;
+
+/// What a plot changes of the gestures [`PlotZoom::interact_with`] applies.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Gestures {
+    /// A point the view stays centred on (the DAI graph's **Follow**: the
+    /// playhead): the wheel zooms about it, and a selection sets the width
+    /// only. `None`: the wheel zooms about the cursor, a selection is the view.
+    pub anchor: Option<f64>,
+    /// A primary drag pans. Off while it drags something else on the plot.
+    pub pan: bool,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self {
+            anchor: None,
+            pan: true,
+        }
+    }
+}
+
+/// What [`PlotZoom::interact_with`] did this pass.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Interacted {
+    /// The range to draw.
+    pub view: (f64, f64),
+    /// A drag panned the view (away from any anchor).
+    pub panned: bool,
+}
 
 /// A plot's visible x range, in the axis' own units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -51,7 +81,22 @@ impl PlotZoom {
         full: (f64, f64),
         min_span: f64,
     ) -> (f64, f64) {
+        let g = Gestures::default();
+        self.interact_with(ui, resp, plot, full, min_span, g).view
+    }
+
+    /// [`Self::interact`], with what the plot changes of the gestures (`g`).
+    pub fn interact_with(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        plot: Rect,
+        full: (f64, f64),
+        min_span: f64,
+        g: Gestures,
+    ) -> Interacted {
         let before = self.range;
+        let mut panned = false;
         let (lo, hi) = self.view(full, min_span);
         let per_px = (hi - lo) / plot.width().max(1.0) as f64;
         let x_at = |x: f32| lo + (x.clamp(plot.left(), plot.right()) - plot.left()) as f64 * per_px;
@@ -62,7 +107,8 @@ impl PlotZoom {
                 s.y + s.x
             });
             if d != 0.0 {
-                let (c, f) = (x_at(p.x), (-d as f64 * 0.0025).exp());
+                let c = g.anchor.unwrap_or_else(|| x_at(p.x));
+                let f = (-d as f64 * 0.0025).exp();
                 self.set(c - (c - lo) * f, c + (hi - c) * f, full, min_span);
                 // The wheel is the plot's: a docked panel doesn't scroll too.
                 ui.ctx().input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
@@ -73,17 +119,25 @@ impl PlotZoom {
             || (shift && resp.drag_started_by(PointerButton::Primary))
         {
             self.select_from = ui.input(|i| i.pointer.press_origin()).map(|p| x_at(p.x));
-        } else if resp.dragged_by(PointerButton::Primary) && self.select_from.is_none() {
+        } else if g.pan && resp.dragged_by(PointerButton::Primary) && self.select_from.is_none() {
             let dx = resp.drag_delta().x as f64 * per_px;
             if dx != 0.0 {
                 self.set(lo - dx, hi - dx, full, min_span);
+                panned = true;
             }
         }
         if resp.drag_stopped() {
             if let (Some(a), Some(p)) = (self.select_from.take(), resp.interact_pointer_pos()) {
                 let b = x_at(p.x);
                 if (b - a).abs() >= MIN_SELECT_PX as f64 * per_px {
-                    self.set(a.min(b), a.max(b), full, min_span);
+                    let (a, b) = match g.anchor {
+                        Some(c) => {
+                            let half = (a - b).abs() / 2.0;
+                            (c - half, c + half)
+                        }
+                        None => (a.min(b), a.max(b)),
+                    };
+                    self.set(a, b, full, min_span);
                 }
             }
         } else if !resp.dragged() {
@@ -93,7 +147,19 @@ impl PlotZoom {
             // What was prepared for the old range (the zone's bins) is redone.
             ui.ctx().request_repaint();
         }
-        self.view(full, min_span)
+        Interacted {
+            view: self.view(full, min_span),
+            panned,
+        }
+    }
+
+    /// Keep the view's width, centred on `c` (a zoomed one: the whole axis
+    /// stays whole).
+    pub fn centre_on(&mut self, c: f64, full: (f64, f64), min_span: f64) {
+        if let Some((lo, hi)) = self.range {
+            let half = (hi - lo) / 2.0;
+            self.set(c - half, c + half, full, min_span);
+        }
     }
 
     /// The band being selected, over the plot drawn on `view`.
@@ -128,7 +194,7 @@ impl PlotZoom {
 }
 
 /// The **Whole axis** button, greyed unless `zoomed`; whether it was clicked.
-fn whole_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
+pub(super) fn whole_button(ui: &mut egui::Ui, zoomed: bool) -> bool {
     ui.add_enabled(zoomed, egui::Button::new(t!("plot.whole")))
         .on_hover_text(t!("plot.whole_hover"))
         .on_disabled_hover_text(t!("plot.zoom_hint"))
@@ -231,6 +297,58 @@ mod tests {
         assert!((lo + (hi - lo) * 0.25 - 25.0).abs() < 1e-6, "{lo}..{hi}");
         pass(&ctx, &mut z, vec![wheel(-2000.0)]);
         assert!(!z.zoomed(), "all the way out is the whole axis");
+    }
+
+    /// Following an anchor, a selection sets the width about it and a drag
+    /// says it panned; with panning off, a drag moves nothing.
+    #[test]
+    fn an_anchor_keeps_the_view_on_it() {
+        let ctx = egui::Context::default();
+        let mut z = PlotZoom::default();
+        let g = Gestures {
+            anchor: Some(50.0),
+            pan: false,
+        };
+        let at = |x: f32| Pos2::new(x, 50.0);
+        let press = |b, x: f32, pressed| egui::Event::PointerButton {
+            pos: at(x),
+            button: b,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let run = |z: &mut PlotZoom, g: Gestures, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(plot()),
+                events,
+                ..Default::default()
+            };
+            let mut did = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                let resp = ui.interact(plot(), Id::unique("plot"), Sense::click_and_drag());
+                did = Some(z.interact_with(ui, &resp, plot(), (0.0, 100.0), 4.0, g));
+            });
+            out.textures_delta.clear();
+            did.unwrap()
+        };
+        let s = PointerButton::Secondary;
+        run(&mut z, g, vec![egui::Event::PointerMoved(at(20.0))]);
+        run(&mut z, g, vec![press(s, 20.0, true)]);
+        run(&mut z, g, vec![egui::Event::PointerMoved(at(60.0))]);
+        run(&mut z, g, vec![press(s, 60.0, false)]);
+        assert_eq!(z.range, Some((40.0, 60.0)), "20 wide, about the anchor");
+        let p = PointerButton::Primary;
+        run(&mut z, g, vec![press(p, 100.0, true)]);
+        run(&mut z, g, vec![egui::Event::PointerMoved(at(160.0))]);
+        run(&mut z, g, vec![press(p, 160.0, false)]);
+        assert_eq!(z.range, Some((40.0, 60.0)), "no pan while it is off");
+        let g = Gestures { pan: true, ..g };
+        run(&mut z, g, vec![press(p, 100.0, true)]);
+        let moved = run(&mut z, g, vec![egui::Event::PointerMoved(at(140.0))]);
+        assert!(moved.panned && z.range.unwrap().0 < 40.0);
+        run(&mut z, g, vec![press(p, 140.0, false)]);
+        z.centre_on(80.0, (0.0, 100.0), 4.0);
+        let (lo, hi) = z.range.unwrap();
+        assert!((lo - 70.0).abs() < 1e-9 && (hi - 90.0).abs() < 1e-9);
     }
 
     /// An axis that shrinks, then grows back, finds the zoom where it was.
