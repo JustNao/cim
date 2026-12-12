@@ -885,12 +885,12 @@ impl CimApp {
             for key in &keys {
                 match self.dai_panel.series.iter_mut().find(|(k, _)| k == key) {
                     Some((_, s)) => {
-                        if !s.extend(&dai, media, key.column, span) {
-                            *s = Series::build(&dai, media, key.column, span);
+                        if !s.extend(dai, media, key.column, span) {
+                            *s = Series::build(dai, media, key.column, span);
                         }
                     }
                     None => {
-                        let series = Series::build(&dai, media, key.column, span);
+                        let series = Series::build(dai, media, key.column, span);
                         self.dai_panel.series.push((*key, series));
                     }
                 }
