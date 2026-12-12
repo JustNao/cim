@@ -1405,10 +1405,7 @@ impl CimApp {
                         ui.max_rect().x_range(),
                         slot_top(to)..=slot_bottom(to),
                     );
-                    ui.painter()
-                        .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
-                    ui.painter()
-                        .rect_stroke(slot, 0.0, (1.0, ACCENT), egui::StrokeKind::Inside);
+                    reorder::paint_open_slot(ui.painter(), slot);
                 }
                 if let Some((row, offset)) = lifted {
                     // The held row, outlined, over everything.
@@ -1424,12 +1421,7 @@ impl CimApp {
                     ui.painter().rect_filled(band, 0.0, Color32::from_gray(27));
                     let behind = shapes_mark(ui);
                     shift_shapes(ctx, layer, row.start, row.end, offset, true);
-                    ui.painter().rect_stroke(
-                        band.translate(offset),
-                        0.0,
-                        (1.5, ACCENT),
-                        egui::StrokeKind::Inside,
-                    );
+                    reorder::paint_held_outline(ui.painter(), band.translate(offset));
                     // The backing plate goes with the row, under it.
                     shift_shapes(ctx, layer, mark, behind, offset, false);
                 }

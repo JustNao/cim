@@ -236,6 +236,8 @@ src/
     profile.rs   The Line-profile plot window.
     stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
+    reorder.rs   What every live drag-to-reorder shows: one open-slot tint and one
+                 held outline, and the grid's slot picker (grid_drag) (§9).
     rail.rs      The tool rail: the icon strip that slides in at the left edge, and
                  the tool a left-drag on an image uses (§18).
     measure.rs   The Measure window: a zone statistic plotted over the timeline.
@@ -1907,8 +1909,9 @@ flicker, all fixed together:
 `slot_a`/`slot_b` at `ab_split` (draggable divider), pan/zoom acting on the side
 under the cursor.
 
-**Live drag-to-reorder** (the pane grid, the Media manager rows, the DAI lanes; pieces in
-`util.rs`). While an item is held everything is drawn as if it were already dropped:
+**Live drag-to-reorder** (the pane grid, the panels docked in the view, the Media manager rows,
+the DAI lanes; the motion in `util.rs`, the look and the grid's slot picker in `reorder.rs` — use
+`reorder::paint_open_slot` / `paint_held_outline` for a new one, so all of them look alike). While an item is held everything is drawn as if it were already dropped:
 the others glide (`GLIDE`, 0.12 s, `glide_to` = egui's `animate_value_with_time`
 keyed by the pane id or column name, so the glide carries across the reorder) to the
 slots the drop would give them (`preview_slot`, tested to equal `remove`+`insert` and

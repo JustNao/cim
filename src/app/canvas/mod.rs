@@ -423,12 +423,7 @@ impl CimApp {
         }
         if let Some((start, end, offset, cell)) = lifted {
             shift_shapes(ctx, layer, start, end, offset, true);
-            ui.painter().rect_stroke(
-                cell.translate(offset).shrink(1.0),
-                0.0,
-                (2.0, ACCENT),
-                egui::StrokeKind::Inside,
-            );
+            reorder::paint_held_outline(ui.painter(), cell.translate(offset).shrink(1.0));
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         }
     }
@@ -499,19 +494,8 @@ impl CimApp {
     ) -> Option<(usize, Pos2, usize)> {
         let src = self.drag_src?;
         let from = cells.iter().position(|&(i, _)| i == src)?;
-        let p = ctx.pointer_latest_pos()?;
-        let size = cells[from].1.size();
-        let bounds = cells.iter().fold(Rect::NOTHING, |r, &(_, c)| r.union(c));
-        let hi = (bounds.max - size).max(bounds.min);
-        let at = (p - self.drag_grab).clamp(bounds.min, hi);
-        let mid = at + size / 2.0;
-        let to = (0..cells.len()).min_by(|&a, &b| {
-            cells[a]
-                .1
-                .center()
-                .distance_sq(mid)
-                .total_cmp(&cells[b].1.center().distance_sq(mid))
-        })?;
+        let rects: Vec<Rect> = cells.iter().map(|&(_, r)| r).collect();
+        let (at, to) = reorder::grid_drag(&rects, from, ctx.pointer_latest_pos()?, self.drag_grab)?;
         Some((from, at, to))
     }
 
@@ -818,14 +802,7 @@ impl CimApp {
 /// The slot a held item would land in: left open, tinted and outlined.
 fn paint_open_slot(ui: &egui::Ui, slot: Rect, bg: Color32) {
     ui.painter().rect_filled(slot, 0.0, bg);
-    ui.painter()
-        .rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.15));
-    ui.painter().rect_stroke(
-        slot.shrink(1.0),
-        0.0,
-        (2.0, ACCENT),
-        egui::StrokeKind::Inside,
-    );
+    reorder::paint_open_slot(ui.painter(), slot);
 }
 
 /// [`paint_open_slot`] under what was painted from shape `start` on: the

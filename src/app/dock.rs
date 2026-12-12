@@ -321,19 +321,8 @@ impl CimApp {
     ) -> Option<(usize, Pos2, usize)> {
         let (kind, grab) = self.panel_drag?;
         let from = slots.iter().position(|(s, _)| *s == Slot::Panel(kind))?;
-        let p = ctx.pointer_latest_pos()?;
-        let size = slots[from].1.size();
-        let bounds = slots.iter().fold(Rect::NOTHING, |r, &(_, c)| r.union(c));
-        let hi = (bounds.max - size).max(bounds.min);
-        let at = (p - grab).clamp(bounds.min, hi);
-        let mid = at + size / 2.0;
-        let to = (0..slots.len()).min_by(|&a, &b| {
-            slots[a]
-                .1
-                .center()
-                .distance_sq(mid)
-                .total_cmp(&slots[b].1.center().distance_sq(mid))
-        })?;
+        let rects: Vec<Rect> = slots.iter().map(|&(_, r)| r).collect();
+        let (at, to) = reorder::grid_drag(&rects, from, ctx.pointer_latest_pos()?, grab)?;
         Some((from, at, to))
     }
 
@@ -681,12 +670,7 @@ pub(super) fn show_docked<R>(
             }
             // No border of its own in the view; held, outlined like a held pane.
             if placed.held {
-                ui.painter().rect_stroke(
-                    cell,
-                    0.0,
-                    Stroke::new(2.0_f32, ACCENT),
-                    egui::StrokeKind::Inside,
-                );
+                reorder::paint_held_outline(ui.painter(), cell);
             }
             let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
             bui.set_clip_rect(body);

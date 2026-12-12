@@ -1531,7 +1531,7 @@ impl CimApp {
                 TEXT_DEFAULT,
             );
             if lifted {
-                painter.rect_stroke(lane, 0.0, (1.5, ACCENT), egui::StrokeKind::Inside);
+                super::reorder::paint_held_outline(&painter, lane);
             }
         };
 
@@ -1542,9 +1542,7 @@ impl CimApp {
             draw_lane(k, false);
         }
         if let Some((_, _, to)) = dragging {
-            let slot = slot_rect(to).shrink(1.0);
-            painter.rect_filled(slot, 0.0, ACCENT.gamma_multiply(0.12));
-            painter.rect_stroke(slot, 0.0, (1.0, ACCENT), egui::StrokeKind::Inside);
+            super::reorder::paint_open_slot(&painter, slot_rect(to).shrink(1.0));
         }
         if let (Some(a), true) = (self.dai_panel.select_from, selecting) {
             if let Some(b) = pointer_x {

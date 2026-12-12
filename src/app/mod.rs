@@ -42,6 +42,7 @@ mod plot_zoom;
 mod preview;
 mod profile;
 mod rail;
+mod reorder;
 mod roi;
 mod stats;
 mod workers;
