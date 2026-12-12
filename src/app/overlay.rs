@@ -132,14 +132,14 @@ impl CimApp {
             }
             Overlay::Opening(n) => {
                 if n == FULLSCREEN_AT {
-                    self.overlay_hwnd = find_window(TITLE);
+                    self.overlay_hwnd = platform::find_window(TITLE);
                     if let Some(hwnd) = self.overlay_hwnd {
-                        set_cloak(hwnd, true);
+                        platform::set_cloak(hwnd, true);
                     }
                 }
                 if n == SHOW_AT {
                     if let Some(hwnd) = self.overlay_hwnd.take() {
-                        reveal(hwnd, self.root_hwnd);
+                        platform::reveal(hwnd, self.root_hwnd);
                     }
                     ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
                 }
@@ -206,100 +206,6 @@ impl CimApp {
         });
     }
 }
-
-/// This thread's native window titled `title`, to cloak (the overlay's; a
-/// `native_window`'s).
-#[cfg(windows)]
-pub(super) fn find_window(title: &str) -> Option<isize> {
-    extern "system" {
-        fn GetCurrentThreadId() -> u32;
-        fn EnumThreadWindows(
-            thread: u32,
-            callback: unsafe extern "system" fn(isize, isize) -> i32,
-            param: isize,
-        ) -> i32;
-        fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
-    }
-    struct Search<'a> {
-        title: &'a str,
-        found: isize,
-    }
-    unsafe extern "system" fn each(hwnd: isize, param: isize) -> i32 {
-        let search = unsafe { &mut *(param as *mut Search) };
-        let mut buf = [0u16; 64];
-        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        if String::from_utf16_lossy(&buf[..n.max(0) as usize]) == search.title {
-            search.found = hwnd;
-            return 0; // found: stop
-        }
-        1
-    }
-    let mut search = Search { title, found: 0 };
-    unsafe {
-        EnumThreadWindows(
-            GetCurrentThreadId(),
-            each,
-            &mut search as *mut Search as isize,
-        );
-    }
-    (search.found != 0).then_some(search.found)
-}
-
-#[cfg(not(windows))]
-pub(super) fn find_window(_: &str) -> Option<isize> {
-    None
-}
-
-#[cfg(windows)]
-pub(super) fn set_cloak(hwnd: isize, cloak: bool) {
-    set_window_cloak(hwnd, cloak);
-}
-
-#[cfg(not(windows))]
-pub(super) fn set_cloak(_: isize, _: bool) {}
-
-/// Uncloak the overlay, and have it activated anew now that it is seen.
-///
-/// winit activates a window it makes fullscreen (so it comes over the
-/// taskbar), and the taskbar decides whether to step aside for a window only
-/// when it is activated — so it decided while the overlay was still cloaked,
-/// and stays on top of it. Activating `root` and then the overlay again makes
-/// it decide now. The overlay is topmost meanwhile, so `root` stays under it
-/// (else activating it would bring it to the front for a moment), and back
-/// among ordinary windows after, so switching to another app still covers it.
-#[cfg(windows)]
-fn reveal(overlay: isize, root: Option<isize>) {
-    extern "system" {
-        fn SetForegroundWindow(hwnd: isize) -> i32;
-        fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            w: i32,
-            h: i32,
-            flags: u32,
-        ) -> i32;
-    }
-    const HWND_TOPMOST: isize = -1;
-    const HWND_NOTOPMOST: isize = -2;
-    const SWP_NOSIZE: u32 = 0x1;
-    const SWP_NOMOVE: u32 = 0x2;
-    const SWP_NOACTIVATE: u32 = 0x10;
-    let keep = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
-    set_window_cloak(overlay, false);
-    if let Some(root) = root {
-        unsafe {
-            SetWindowPos(overlay, HWND_TOPMOST, 0, 0, 0, 0, keep);
-            SetForegroundWindow(root);
-            SetForegroundWindow(overlay);
-            SetWindowPos(overlay, HWND_NOTOPMOST, 0, 0, 0, 0, keep);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn reveal(_: isize, _: Option<isize>) {}
 
 #[cfg(test)]
 mod tests {

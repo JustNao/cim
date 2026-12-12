@@ -50,8 +50,7 @@ mod widgets;
 use widgets::*;
 mod stats;
 mod workers;
-#[cfg(target_os = "linux")]
-mod x11;
+mod platform;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1665,7 +1664,7 @@ pub struct CimApp {
     gpu_probe: Option<Option<String>>,
     /// Windows: the main window's Win32 handle while it is still DWM-cloaked
     /// against the startup white flash; `tick` uncloaks and clears it once the
-    /// first maximized frame has been presented (see `set_window_cloak`).
+    /// first maximized frame has been presented (see `platform::set_cloak`).
     #[cfg(windows)]
     cloaked_hwnd: Option<isize>,
     /// A windowless export run (`headless`): no config autosave, and the
@@ -1688,47 +1687,23 @@ impl CimApp {
         // (shown, resized, maximized) but never composited to the screen, so
         // no show/present race can flash anything. `tick` uncloaks it once the
         // first maximized frame has actually been swapped.
+        let root = platform::root_window(cc);
         #[cfg(windows)]
-        let cloaked_hwnd = {
-            // The root winit window eframe created (0.34+ hands it over), read
-            // through winit's own raw-window-handle re-export.
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            let raw = cc
-                .winit_window()
-                .and_then(|w| w.window_handle().ok())
-                .map(|h| h.as_raw());
-            match raw {
-                Some(RawWindowHandle::Win32(h)) => {
-                    let hwnd = h.hwnd.get();
-                    set_window_cloak(hwnd, true);
-                    Some(hwnd)
-                }
-                // No handle (unexpected): skip cloaking — worst case a white
-                // flash, never a stuck-invisible window.
-                _ => None,
-            }
-        };
+        if let Some(hwnd) = root {
+            platform::set_cloak(hwnd, true);
+        }
         let mut app = Self::with_context(&cc.egui_ctx, config, preload, view);
         // Present exactly when `main` resolved this run to GPU mode and
         // eframe actually gave us the wgpu renderer.
         app.gpu = GpuState::new(cc);
+        // Its Win32 handle or X11 window id (none on Wayland), for
+        // `native_window` and the overlay. No handle on Windows (unexpected)
+        // means no cloak: worst case a white flash, never a stuck-invisible
+        // window.
+        app.root_hwnd = root;
         #[cfg(windows)]
         {
-            app.cloaked_hwnd = cloaked_hwnd;
-            app.root_hwnd = cloaked_hwnd;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            // Its X11 window id (none on Wayland), for `native_window`.
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            app.root_hwnd = cc
-                .winit_window()
-                .and_then(|w| w.window_handle().ok())
-                .and_then(|h| match h.as_raw() {
-                    RawWindowHandle::Xlib(h) => Some(h.window as isize),
-                    RawWindowHandle::Xcb(h) => Some(h.window.get() as isize),
-                    _ => None,
-                });
+            app.cloaked_hwnd = root;
         }
         app
     }
@@ -2867,7 +2842,7 @@ impl CimApp {
         if self.clock < 3 {
             ctx.request_repaint();
         } else if let Some(hwnd) = self.cloaked_hwnd.take() {
-            set_window_cloak(hwnd, false);
+            platform::set_cloak(hwnd, false);
         }
 
         // Resize both shared pools if the CPU budget changed. In-flight rayon
@@ -3351,36 +3326,6 @@ fn wrap180(mut d: f32) -> f32 {
         d += 360.0;
     }
     d
-}
-
-/// Set or clear the DWM "cloak" attribute on a Win32 window: a cloaked window
-/// is fully managed (it can be shown, resized and maximized) but is never
-/// composited to the screen. Cloaked in `CimApp::new` and uncloaked in `tick`
-/// once a real frame has been presented, this hides the startup race where the
-/// window becomes visible before its first GL swap and the DWM shows it white.
-#[cfg(windows)]
-pub(super) fn set_window_cloak(hwnd: isize, cloak: bool) {
-    #[link(name = "dwmapi")]
-    extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: isize,
-            attr: u32,
-            value: *const std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
-    const DWMWA_CLOAK: u32 = 13;
-    let value: i32 = cloak as i32; // Win32 BOOL
-                                   // Failure (very old DWM) just leaves the window uncloaked: the flash may
-                                   // show, but the app is never stuck invisible.
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAK,
-            (&value as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-    }
 }
 
 /// The fonts the UI draws with: egui's defaults plus a small embedded font (a

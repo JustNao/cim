@@ -12,13 +12,12 @@
 //! repainting together — and, on glow, of each present waiting for its own
 //! monitor: on a 60 Hz monitor it holds the app's window to 60 Hz.
 //!
-//! It is **owned** by the app's window (Windows; X11's *transient for*, `x11`),
+//! It is **owned** by the app's window (Windows; X11's *transient for*; `platform`),
 //! which keeps it above that window (a maximized one would cover it at the
 //! first click) but not above other applications, and off the taskbar. On
 //! Wayland, which winit gives no way to ask it, it is a plain window.
 
 use super::*;
-use crate::settings::WindowPlace;
 use overlay::Overlay;
 
 /// The passes after it was created (hidden) at which it is shown — cloaked on
@@ -183,19 +182,19 @@ impl CimApp {
         w.age = (age + 1).min(REVEAL_AT + 1);
         if age == 1 {
             // Still titled `key`, which no other window is.
-            w.hwnd = root.and_then(|_| find_window(key));
+            w.hwnd = root.and_then(|_| platform::find_window(key));
             if let Some(hwnd) = w.hwnd {
-                overlay::set_cloak(hwnd, true);
-                square_frame(hwnd);
+                platform::set_cloak(hwnd, true);
+                platform::square_frame(hwnd);
             }
         }
         if let Some(hwnd) = w.hwnd {
             if own != w.owned {
                 w.owned = own;
-                set_owner(hwnd, root.filter(|_| own));
+                platform::set_owner(hwnd, root.filter(|_| own));
             }
             if age == REVEAL_AT {
-                overlay::set_cloak(hwnd, false);
+                platform::set_cloak(hwnd, false);
             }
         }
         if age < REVEAL_AT {
@@ -226,10 +225,8 @@ impl CimApp {
             });
             if let Some((outer, inner)) = place.filter(|_| age > REVEAL_AT) {
                 win(self).place = Some((outer.min, inner.size()));
-                let keep = WindowPlace::of(Rect::from_min_size(outer.min, inner.size()));
-                if self.config.windows.get(&saved_key) != Some(&keep) {
-                    self.config.windows.insert(saved_key.clone(), keep);
-                }
+                let keep = Rect::from_min_size(outer.min, inner.size());
+                self.config.remember_window(&saved_key, keep);
             }
             self.handle_input(&ctx);
             // Under the window, should it round to a pixel less.
@@ -243,127 +240,6 @@ impl CimApp {
         open
     }
 }
-
-/// Make `owner` own window `hwnd` (`None`: nobody), and put it just above.
-#[cfg(windows)]
-fn set_owner(hwnd: isize, owner: Option<isize>) {
-    #[link(name = "user32")]
-    extern "system" {
-        #[cfg_attr(target_pointer_width = "32", link_name = "SetWindowLongW")]
-        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
-        fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            w: i32,
-            h: i32,
-            flags: u32,
-        ) -> i32;
-    }
-    const GWLP_HWNDPARENT: i32 = -8; // the owner, for a top-level window
-    const HWND_TOP: isize = 0;
-    const KEEP: u32 = 0x1 | 0x2 | 0x10; // NOSIZE | NOMOVE | NOACTIVATE
-    unsafe {
-        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.unwrap_or(0));
-        if owner.is_some() {
-            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, KEEP);
-        }
-    }
-}
-
-/// No rounded corners and no shadow, which Windows gives even a borderless
-/// window: the app's own windows have neither. The shadow comes with the pixel
-/// row egui has winit leave to Windows at the top (`with_undecorated_shadow`,
-/// not its caller's choice), so the window answers `WM_NCCALCSIZE` itself: all
-/// of it is content.
-#[cfg(windows)]
-fn square_frame(hwnd: isize) {
-    type Proc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
-    #[link(name = "dwmapi")]
-    extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: isize,
-            attr: u32,
-            value: *const std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
-    #[link(name = "comctl32")]
-    extern "system" {
-        fn SetWindowSubclass(hwnd: isize, proc: Proc, id: usize, data: usize) -> i32;
-        fn RemoveWindowSubclass(hwnd: isize, proc: Proc, id: usize) -> i32;
-        fn DefSubclassProc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-    }
-    #[link(name = "user32")]
-    extern "system" {
-        fn IsZoomed(hwnd: isize) -> i32;
-        fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            w: i32,
-            h: i32,
-            flags: u32,
-        ) -> i32;
-    }
-    unsafe extern "system" fn frameless(
-        hwnd: isize,
-        msg: u32,
-        w: usize,
-        l: isize,
-        id: usize,
-        _: usize,
-    ) -> isize {
-        const WM_NCCALCSIZE: u32 = 0x83;
-        const WM_NCDESTROY: u32 = 0x82;
-        unsafe {
-            // Maximized, winit keeps it inside the monitor's work area.
-            if msg == WM_NCCALCSIZE && w != 0 && IsZoomed(hwnd) == 0 {
-                return 0;
-            }
-            if msg == WM_NCDESTROY {
-                RemoveWindowSubclass(hwnd, frameless, id);
-            }
-            DefSubclassProc(hwnd, msg, w, l)
-        }
-    }
-    const CORNER_PREFERENCE: u32 = 33; // Windows 11; unknown before, and needless
-    const DONT_ROUND: i32 = 1;
-    // NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED: ask again.
-    const RECALC: u32 = 0x1 | 0x2 | 0x4 | 0x10 | 0x20;
-    unsafe {
-        let value = (&DONT_ROUND as *const i32).cast();
-        DwmSetWindowAttribute(hwnd, CORNER_PREFERENCE, value, 4);
-        SetWindowSubclass(hwnd, frameless, 1, 0);
-        SetWindowPos(hwnd, 0, 0, 0, 0, 0, RECALC);
-    }
-}
-
-#[cfg(not(windows))]
-fn square_frame(_: isize) {}
-
-#[cfg(windows)]
-use overlay::find_window;
-
-#[cfg(target_os = "linux")]
-fn find_window(title: &str) -> Option<isize> {
-    x11::find_window(title).map(|w| w as isize)
-}
-
-#[cfg(target_os = "linux")]
-fn set_owner(window: isize, owner: Option<isize>) {
-    x11::set_owner(window as u32, owner.map(|w| w as u32));
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn find_window(_: &str) -> Option<isize> {
-    None
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn set_owner(_: isize, _: Option<isize>) {}
 
 #[cfg(test)]
 mod tests {

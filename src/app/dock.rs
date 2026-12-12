@@ -471,10 +471,7 @@ impl CimApp {
             self.toggle_dock(dock.kind);
         }
         if let Some(rect) = dock.shown {
-            let place = crate::settings::WindowPlace::of(rect);
-            if self.config.windows.get(dock.kind.key()) != Some(&place) {
-                self.config.windows.insert(dock.kind.key().into(), place);
-            }
+            self.config.remember_window(dock.kind.key(), rect);
         }
     }
 }

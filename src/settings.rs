@@ -983,6 +983,16 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 impl Config {
+    /// Keep `rect` as where window `key` is, for the next time it opens (in
+    /// this run or a later one). Only a change is written: the settings are
+    /// saved when they change.
+    pub fn remember_window(&mut self, key: &str, rect: egui::Rect) {
+        let place = WindowPlace::of(rect);
+        if self.windows.get(key) != Some(&place) {
+            self.windows.insert(key.to_owned(), place);
+        }
+    }
+
     fn path() -> Option<PathBuf> {
         let dir = config_dir()?;
         // On Linux the XDG config dir is `~/.config/cim`, so the file lands at
