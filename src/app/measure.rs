@@ -363,16 +363,7 @@ impl CimApp {
                 }
             })
             .collect();
-        let cols = MediaColumns {
-            heads: [
-                t!("zone.mu").into_owned(),
-                t!("zone.sigma").into_owned(),
-                t!("stats.min").into_owned(),
-                t!("stats.max").into_owned(),
-            ],
-            widths: [46.0, 42.0, 46.0, 46.0],
-            muted_from: 4,
-        };
+        let cols = MediaColumns::series_stats();
         let table_h = media_table_height(table.len());
         let current = self.current;
         let shown = self.shared_frame;

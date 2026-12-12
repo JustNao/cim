@@ -40,6 +40,22 @@ pub(in crate::app) struct MediaColumns {
     pub muted_from: usize,
 }
 
+impl MediaColumns {
+    /// μ / σ / min / max of a series — the Line profile's and Measure's table.
+    pub(in crate::app) fn series_stats() -> Self {
+        Self {
+            heads: [
+                t!("zone.mu").into_owned(),
+                t!("zone.sigma").into_owned(),
+                t!("stats.min").into_owned(),
+                t!("stats.max").into_owned(),
+            ],
+            widths: [46.0, 42.0, 46.0, 46.0],
+            muted_from: 4,
+        }
+    }
+}
+
 /// The height [`media_table`] takes for `rows` rows.
 pub(in crate::app) fn media_table_height(rows: usize) -> f32 {
     HEAD_H + rows as f32 * (ROW_H + ROW_GAP)
