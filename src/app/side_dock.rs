@@ -30,6 +30,8 @@ const MIN_REST: f32 = 200.0;
 const SEAM: f32 = 6.0;
 /// A side's thickness until the user drags its seam: left, right, top, bottom.
 pub(super) const DEFAULT_SIDE_SIZE: [f32; 4] = [320.0, 320.0, 220.0, 220.0];
+/// The line between a left or right dock and the panes: a slight gray.
+const SIDE_LINE: Color32 = Color32::from_gray(58);
 /// How far the pointer moves, button held, before a docked window lifts.
 const LIFT_AFTER: f32 = 6.0;
 /// A window lifted out of a side, when it has never floated (no saved size).
@@ -645,6 +647,16 @@ impl CimApp {
             // On a layer of its own over the docks (whose background drags
             // the window out) and the panes; the floating windows can still
             // come over it.
+            // A left or right dock is set off from the panes by a thin line
+            // on its inner edge, between the toolbar and the frame bar.
+            let line = match s {
+                Side::Left => Some(rest.min.x - 1.0),
+                Side::Right => Some(rest.max.x),
+                Side::Top | Side::Bottom => None,
+            };
+            let (top, bot) = self.chrome_insets(rest);
+            let line = line
+                .map(|x| Rect::from_x_y_ranges(x..=x + 1.0, rest.min.y + top..=rest.max.y - bot));
             let r = egui::Area::new(Id::unique(("side_seam", s)))
                 .fade_in(false)
                 .order(egui::Order::Middle)
@@ -652,6 +664,9 @@ impl CimApp {
                 .fixed_pos(seam.min)
                 .show(ctx, |ui| {
                     let (rect, r) = ui.allocate_exact_size(seam.size(), Sense::drag());
+                    if let Some(line) = line {
+                        ui.painter().rect_filled(line, 0.0, SIDE_LINE);
+                    }
                     if r.hovered() || r.dragged() {
                         ui.painter().rect_filled(rect.shrink(1.5), 0.0, ACCENT);
                     }

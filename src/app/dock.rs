@@ -800,11 +800,21 @@ pub(super) fn show_docked<R>(
             }
             let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
             bui.set_clip_rect(body);
-            egui::ScrollArea::both()
+            // Scrolls only a way it overflows by more than a rounding: a pixel
+            // or two over would show a bar with nothing to scroll.
+            let fits = id.with("overflows");
+            let over: [bool; 2] = ctx.data(|d| d.get_temp(fits)).unwrap_or([true; 2]);
+            let shown = egui::ScrollArea::new(over)
                 .id_salt(id.with("scroll"))
                 .auto_shrink([false, false])
-                .show(&mut bui, |ui| centered(ui, id.with("size"), add))
-                .inner
+                .show(&mut bui, |ui| centered(ui, id.with("size"), add));
+            let spill = shown.content_size - body.size();
+            let now = [spill.x > 2.0, spill.y > 2.0];
+            if now != over {
+                ctx.data_mut(|d| d.insert_temp(fits, now));
+                ctx.request_repaint();
+            }
+            shown.inner
         })
 }
 
