@@ -81,3 +81,13 @@ pub(in crate::app) fn reveal(window: isize, root: Option<isize>) {
     #[cfg(not(windows))]
     let _ = (window, root);
 }
+
+/// Whether a Ctrl key is down now, asked of the system (Windows), whichever of
+/// the app's windows has the keyboard: a window that does not see the key's
+/// events still reads it. Elsewhere `false`: the windows' own modifiers say.
+pub(in crate::app) fn ctrl_held() -> bool {
+    #[cfg(windows)]
+    return win32::ctrl_held();
+    #[cfg(not(windows))]
+    false
+}

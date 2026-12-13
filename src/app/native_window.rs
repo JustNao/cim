@@ -5,7 +5,9 @@
 //! It looks like the app's other windows: no native title bar, but the same
 //! `egui::Window`, with its header and buttons, filling the OS window
 //! (`fill_window`). Dragging it by its header, or by an edge, is handed
-//! over to the system's own move and resize (`drive_grab`).
+//! over to the system's own move and resize (`drive_grab`) — except a move
+//! begun with Ctrl held, which the app makes itself so the window can dock on
+//! a side of the app's view (`side_dock`).
 //!
 //! It is an *immediate* egui viewport: its content draws inside the app's own
 //! update, with the whole app at hand, at the price of the two windows always
@@ -45,6 +47,26 @@ pub(super) struct NativeWindow {
     owned: bool,
     /// Grabbed by its header or an edge, and not handed over yet.
     grab: Option<Grab>,
+    /// Dragged by its header with Ctrl held: moved by the app itself (not the
+    /// system), so it can dock on a side of the app's view (`side_dock`).
+    /// The pointer's offset from the window's outer corner.
+    own_move: Option<Vec2>,
+    /// Where it was before that move, while it may have docked: it reopens
+    /// there when it leaves the side (not where it was dropped to dock).
+    before_own: Option<(Pos2, Vec2)>,
+    /// That move this pass, for the app's window: the pointer in it, the
+    /// button, Ctrl, and the window's size (`CimApp::own_side_drag`).
+    pub moved: Option<(Pos2, bool, bool, Vec2)>,
+}
+
+/// A drag of the window the app moves itself (`NativeWindow::own_move`), as
+/// it stands this pass: the pointer on the screen (points), and the button
+/// and Ctrl.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OwnMove {
+    pub screen: Pos2,
+    pub down: bool,
+    pub ctrl: bool,
 }
 
 /// What a press on the window's frame is to do.
@@ -100,8 +122,12 @@ fn edge_at(rect: Rect, p: Pos2, side: f32, corner: f32) -> Option<egui::ResizeDi
 impl NativeWindow {
     /// Hand a drag of the window (`window`: the response of the one filling it)
     /// over to the system.
-    fn drive_grab(&mut self, ctx: &egui::Context, window: &egui::Response) {
-        let (pressed, down, origin, far, focused) = ctx.input(|i| {
+    ///
+    /// Except a move begun with Ctrl held: that one the app does itself,
+    /// following the pointer (the button held, the system keeps sending it
+    /// here wherever it goes), and returns as it stands.
+    fn drive_grab(&mut self, ctx: &egui::Context, window: &egui::Response) -> Option<OwnMove> {
+        let (pressed, down, origin, far, focused, latest, ctrl, v) = ctx.input(|i| {
             let p = &i.pointer;
             let far = p.is_decidedly_dragging();
             (
@@ -110,11 +136,25 @@ impl NativeWindow {
                 p.press_origin(),
                 far,
                 i.focused,
+                p.latest_pos(),
+                i.modifiers.ctrl,
+                i.viewport().clone(),
             )
         });
+        let ctrl = ctrl || platform::ctrl_held();
+        let screen = latest.zip(v.inner_rect).map(|(p, r)| p + r.min.to_vec2());
+        if let Some(grab) = self.own_move {
+            if !down {
+                self.own_move = None;
+            } else if let Some(s) = screen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(s - grab));
+                ctx.request_repaint();
+            }
+            return screen.map(|screen| OwnMove { screen, down, ctrl });
+        }
         if !down {
             self.grab = None;
-            return;
+            return None;
         }
         if pressed {
             let i = ctx.global_style().interaction.clone();
@@ -126,12 +166,19 @@ impl NativeWindow {
         // A mere click on the header stays one (it ends a text edit).
         let moved = || header(ctx, window).is_some_and(|h| h.dragged());
         if self.grab.is_none() && far && moved() {
+            // With Ctrl: moved by the app, to dock it.
+            let offset = origin
+                .zip(v.inner_rect.zip(v.outer_rect))
+                .map(|(o, (inner, outer))| o.to_vec2() + (inner.min - outer.min));
+            if let (true, Some(offset), Some(screen)) = (ctrl, offset, screen) {
+                self.own_move = Some(offset);
+                self.before_own = self.place;
+                return Some(OwnMove { screen, down, ctrl });
+            }
             self.grab = Some(Grab::Move);
         }
         // Only once the press gave it the focus: X11 would keep the pointer.
-        let Some(grab) = self.grab.filter(|_| focused) else {
-            return;
-        };
+        let grab = self.grab.filter(|_| focused)?;
         self.grab = None;
         ctx.send_viewport_cmd(match grab {
             Grab::Move => egui::ViewportCommand::StartDrag,
@@ -140,6 +187,7 @@ impl NativeWindow {
         // The system takes the button's release (X11): don't wait for it.
         ctx.stop_dragging();
         ctx.input_mut(|i| i.pointer = Default::default());
+        None
     }
 }
 
@@ -170,12 +218,16 @@ impl CimApp {
         let w = win(self);
         if w.age == 0 || clock.wrapping_sub(w.drawn) > 1 {
             let app_at = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min));
-            w.opened = match w.place.or(saved) {
+            // Back from a side of the view: where it was before it docked.
+            w.opened = match w.before_own.take().or(w.place).or(saved) {
                 Some((at, size)) => (Some(at), size),
                 // Wayland tells no window's position: the compositor places it.
                 None => (app_at.map(|p| p + offset), size),
             };
             (w.age, w.hwnd, w.owned) = (0, None, false);
+        } else if w.own_move.is_none() {
+            // Still its own window after a Ctrl move: it did not dock.
+            w.before_own = None;
         }
         w.drawn = clock;
         let age = w.age;
@@ -214,6 +266,9 @@ impl CimApp {
         if let Some(at) = at {
             builder = builder.with_position(at);
         }
+        // The app's own window on the screen: where a move the app makes
+        // itself is in its view.
+        let root_at = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min));
         let mut open = true;
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(key), builder, |ui, _| {
             let ctx = ui.ctx().clone();
@@ -233,7 +288,11 @@ impl CimApp {
             let fill = ui.visuals().window_fill;
             ui.painter().rect_filled(ctx.content_rect(), 0.0, fill);
             if let Some(shown) = add(self, &ctx, &mut open) {
-                win(self).drive_grab(&ctx, &shown);
+                let own = win(self).drive_grab(&ctx, &shown);
+                let size = ctx.content_rect().size();
+                win(self).moved = own
+                    .zip(root_at)
+                    .map(|(m, root)| (m.screen - root.to_vec2(), m.down, m.ctrl, size));
             }
             open &= !close;
         });

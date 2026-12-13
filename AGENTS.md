@@ -4236,8 +4236,15 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   before docking) and close buttons; a drag on its background lifts it out under the pointer
   (`lift_side`, taking `show_docked`'s drag start before `drive_panel_drag` does), to another
   side with Ctrl or floating where dropped. The tool rail sits at the panes' left edge. Per
-  session, not persisted. Not for the DAI window while it is an OS window of its own (its move is
-  the system's). Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+  session, not persisted. The DAI window, an OS window of its own, docks too: a header drag begun
+  with Ctrl held is not handed to the system (`drive_grab`) but moved by the app
+  (`ViewportCommand::OuterPosition` under the pointer, which the held button keeps sending to that
+  window; Ctrl also read from the system, `platform::ctrl_held`, as the keyboard may be the app
+  window's), and reported (`NativeWindow::moved`, in the app window's points) to
+  `own_side_drag`: the `SideDrag` then reads the pointer, button and Ctrl from it (`ext`), the app
+  window seeing none of them. Docked, it is the in-app panel; it reopens as an OS window where it
+  was before that move (`before_own`). Ctrl pressed only after a plain move began does nothing:
+  the system has the move. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it

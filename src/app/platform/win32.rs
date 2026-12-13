@@ -17,6 +17,7 @@ extern "system" {
         param: isize,
     ) -> i32;
     fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
 }
 
 #[link(name = "kernel32")]
@@ -151,6 +152,13 @@ pub(super) fn square_frame(hwnd: isize) {
 /// it decide now. The window is topmost meanwhile, so `root` stays under it
 /// (else activating it would bring it to the front for a moment), and back
 /// among ordinary windows after, so switching to another app still covers it.
+/// Whether a Ctrl key is down now, whichever window has the keyboard.
+pub(super) fn ctrl_held() -> bool {
+    const VK_CONTROL: i32 = 0x11;
+    // The high bit: down at this moment.
+    unsafe { GetAsyncKeyState(VK_CONTROL) < 0 }
+}
+
 pub(super) fn reveal(hwnd: isize, root: Option<isize>) {
     set_cloak(hwnd, false);
     if let Some(root) = root {

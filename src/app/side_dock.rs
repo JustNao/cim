@@ -72,6 +72,21 @@ pub(super) struct SideDrag {
     /// Where a drop would dock it: the side, and its place among the side's
     /// windows.
     pub target: Option<(Side, usize)>,
+    /// An OS window of its own the app moves (`native_window`): the pointer
+    /// (in the app's window), the button and Ctrl as that window last saw
+    /// them, for the app's window sees none of them.
+    pub ext: Option<(Pos2, bool, bool)>,
+}
+
+impl SideDrag {
+    /// The size the window has while held: a side it opens takes it.
+    fn held_size(&self) -> Vec2 {
+        if self.from_view || !self.from.is_finite() {
+            self.size
+        } else {
+            self.from.size()
+        }
+    }
 }
 
 /// The docks `docks` (the open docked windows, each with its side, in order
@@ -218,7 +233,7 @@ impl CimApp {
         if let Some(d) = self.side_drag {
             if let Some((s, _)) = d.target {
                 let empty = !self.side_open().iter().any(|x| x.1 == s && x.0 != d.kind);
-                let held = if d.from_view { d.size } else { d.from.size() };
+                let held = d.held_size();
                 let along = if s.upright() { held.x } else { held.y };
                 if empty && along.is_finite() && along > 0.0 {
                     size[s.index()] = along.max(MIN_SIDE);
@@ -314,6 +329,7 @@ impl CimApp {
             ctrl,
             // Held with Ctrl, it keeps its place until moved elsewhere.
             target: ctrl.then_some((side, at)),
+            ext: None,
         });
     }
 
@@ -329,7 +345,38 @@ impl CimApp {
                 from,
                 ctrl: false,
                 target: None,
+                ext: None,
             });
+        }
+    }
+
+    /// An OS window of its own (`kind`, `size`) that the app moves itself,
+    /// as its pass saw it: the pointer `at` (in the app's window), the button
+    /// and Ctrl. Held over the view, it may dock like a floating window.
+    pub(super) fn own_side_drag(
+        &mut self,
+        kind: PanelKind,
+        at: Pos2,
+        down: bool,
+        ctrl: bool,
+        size: Vec2,
+    ) {
+        match &mut self.side_drag {
+            Some(d) if d.kind == kind => d.ext = Some((at, down, ctrl)),
+            Some(_) => {}
+            None if down => {
+                self.side_drag = Some(SideDrag {
+                    kind,
+                    from_view: false,
+                    grab: Vec2::ZERO,
+                    size,
+                    from: Rect::NOTHING,
+                    ctrl,
+                    target: None,
+                    ext: Some((at, down, ctrl)),
+                });
+            }
+            None => {}
         }
     }
 
@@ -347,6 +394,11 @@ impl CimApp {
                 i.time,
             )
         });
+        // An OS window of its own: what it saw.
+        let (pos, ctrl, down) = match d.ext {
+            Some((at, down, ctrl)) => (Some(at), ctrl, down),
+            None => (pos, ctrl, down),
+        };
         let mut base = self.side_open();
         base.retain(|x| x.0 != d.kind);
         if let Some(p) = pos {
@@ -371,7 +423,7 @@ impl CimApp {
                 let open: Vec<PanelKind> = self.side_open().iter().map(|x| x.0).collect();
                 // A side it opens takes its width (or height) as it floated.
                 if !base.iter().any(|x| x.1 == t.0) {
-                    let size = if d.from_view { d.size } else { d.from.size() };
+                    let size = d.held_size();
                     let along = if t.0.upright() { size.x } else { size.y };
                     if along.is_finite() && along > 0.0 {
                         self.side_size[t.0.index()] = along.max(MIN_SIDE);

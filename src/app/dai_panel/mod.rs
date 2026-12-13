@@ -394,6 +394,10 @@ impl CimApp {
                 },
             );
         }
+        // Moved with Ctrl: it may dock on a side of the view.
+        if let Some((at, down, ctrl, size)) = self.dai_panel.window.moved.take() {
+            self.own_side_drag(PanelKind::Dai, at, down, ctrl, size);
+        }
         self.apply_dock(dock);
         // Its own shortcut, pressed in its OS window, closed it meanwhile
         // (`handle_input` runs there): that must stand.

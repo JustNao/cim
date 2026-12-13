@@ -130,6 +130,8 @@
   side, full length. Dropped on a side that already holds windows, it shares
   it: before or after them, by the half you drop it on.
 - Drag the seam between a side and the panes to make the side wider.
+- The DAI window docks the same way, but hold Ctrl **before** you start
+  dragging it (once moving without Ctrl, it is moved by the system).
 - A docked window's header drags it out again: to another side with Ctrl, or
   floating where you let go. Its move button floats it back where it was.
 
