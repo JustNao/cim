@@ -83,6 +83,19 @@ pub(in crate::app) fn close_button(ui: &mut egui::Ui) -> egui::Response {
     icon_button(ui, Icon::Close, false, true, ICON_SMALL)
 }
 
+/// A text field's clear cross: never framed, its ink lightening while
+/// hovered.
+pub(in crate::app) fn clear_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(ICON_SMALL, Sense::click());
+    let ink = Color32::from_gray(if resp.hovered() { 0xf0 } else { 0x8a });
+    let s = Stroke::new(1.3_f32, ink);
+    let (c, d) = (rect.center(), 4.0);
+    let p = ui.painter();
+    p.line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], s);
+    p.line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], s);
+    resp
+}
+
 /// A painted pen (rename), framed only while hovered like [`close_button`].
 pub(in crate::app) fn edit_button(ui: &mut egui::Ui) -> egui::Response {
     icon_button(ui, Icon::Edit, false, true, ICON_SMALL)

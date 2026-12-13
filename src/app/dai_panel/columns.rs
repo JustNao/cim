@@ -30,7 +30,7 @@ impl CimApp {
                 field.rect.right_bottom(),
             );
             if ui
-                .put(cross, close_button)
+                .put(cross, clear_button)
                 .on_hover_text(t!("dai.clear_search"))
                 .clicked()
             {
