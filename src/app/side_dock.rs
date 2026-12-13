@@ -48,6 +48,9 @@ pub(super) enum Side {
 
 impl Side {
     pub(super) const ALL: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+    /// The sides a window may dock on: not the left, which the vertical
+    /// panels (the tool rail, the windows opening beside it) keep.
+    pub(super) const DOCKABLE: [Side; 3] = [Side::Right, Side::Top, Side::Bottom];
 
     fn index(self) -> usize {
         self as usize
@@ -208,7 +211,7 @@ pub(super) fn side_target(
         p.y - rest.min.y,
         rest.max.y - p.y,
     ];
-    Side::ALL
+    Side::DOCKABLE
         .into_iter()
         .filter(|s| !base.iter().any(|x| x.1 == *s))
         .filter(|s| {
@@ -316,7 +319,8 @@ impl CimApp {
         let places = self.config.docks.clone();
         let known = |k: &str| PanelKind::from_key(k);
         for (k, s) in &places.sides {
-            if let (Some(k), Some(s)) = (known(k), Side::from_key(s)) {
+            let s = Side::from_key(s).filter(|s| Side::DOCKABLE.contains(s));
+            if let (Some(k), Some(s)) = (known(k), s) {
                 if !self.sided.iter().any(|x| x.0 == k) {
                     self.sided.push((k, s));
                 }
@@ -607,7 +611,7 @@ impl CimApp {
             base.retain(|x| x.0 != d.kind);
             if d.ctrl {
                 let (_, rest) = side_layout(self.full_area, &base, self.side_size);
-                for s in Side::ALL {
+                for s in Side::DOCKABLE {
                     if base.iter().any(|x| x.1 == s) || d.target.is_some_and(|t| t.0 == s) {
                         continue;
                     }
@@ -825,6 +829,8 @@ mod tests {
             Some((Side::Top, 0))
         );
         assert_eq!(side_target(full(), &none, s, at(640.0, 400.0), None), None);
+        // Never the left: the vertical panels keep it.
+        assert_eq!(side_target(full(), &none, s, at(30.0, 400.0), None), None);
         // Once shown there, it stays while the pointer is over the opened slot.
         assert_eq!(
             side_target(full(), &none, s, at(1000.0, 300.0), Some((Side::Right, 0))),

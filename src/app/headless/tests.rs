@@ -3086,11 +3086,17 @@ fn docked_windows_come_back_where_they_were() {
     app.headless = true;
     assert_eq!(
         app.sided,
-        [(PanelKind::Dai, Side::Right), (PanelKind::Probe, Side::Right)]
+        [
+            (PanelKind::Dai, Side::Right),
+            (PanelKind::Probe, Side::Right)
+        ]
     );
     assert_eq!(app.docked, [(PanelKind::Help, 2)]);
     assert_eq!(app.side_size[1], 410.0);
-    assert!(app.side_size[2] >= 160.0, "a side keeps its least thickness");
+    assert!(
+        app.side_size[2] >= 160.0,
+        "a side keeps its least thickness"
+    );
     let before = app.config.docks.sides.len();
     screen.pass(&mut app, |_, _| {});
     assert_eq!(app.config.docks.sides.len(), before - 2);

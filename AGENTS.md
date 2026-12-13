@@ -4239,7 +4239,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   starts that drag on the press, only notes it, `side_press`, and lifts once the pointer has moved
   `LIFT_AFTER` with Ctrl down — without Ctrl, clicks and drags are the content's, as the user
   asked; `Placed::ctrl_lift` shows the grab cursor only with Ctrl), to another side, or floating
-  where dropped without Ctrl. The tool rail sits at the panes' left edge. Where each window is
+  where dropped without Ctrl. Never on the left (`Side::DOCKABLE`): the vertical panels (rail,
+  windows opening beside it) keep it; a saved left dock is dropped on load. The tool rail sits at the panes' left edge. Where each window is
   docked (sides, their order and thickness, and the grid cells) is kept across runs:
   `Config::docks` (`DockPlaces`, by panel and side keys), written by `keep_docks` each pass
   (not while a window is held) and read back by `restore_docks` at startup; which windows are
