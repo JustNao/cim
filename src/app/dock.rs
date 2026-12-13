@@ -67,6 +67,8 @@ pub(super) struct Placed {
     pub held: bool,
     /// The panes' backdrop (Settings > Background), which the cell is filled with.
     pub bg: Color32,
+    /// Docked on a side: only a drag with Ctrl held moves it (`side_dock`).
+    pub ctrl_lift: bool,
 }
 
 /// The temp-memory key `show_docked` leaves a drag start under, for
@@ -316,6 +318,7 @@ impl CimApp {
                 ),
                 held,
                 bg: self.pane_bg(),
+                ctrl_lift: false,
             })
         }
     }
@@ -745,7 +748,9 @@ pub(super) fn show_docked<R>(
                     ctx.data_mut(|d| d.insert_temp(drag_start_id(), start));
                 }
             }
-            if placed.held || grab.dragged() {
+            // On a side, only Ctrl makes it movable.
+            let movable = !placed.ctrl_lift || ctx.input(|i| i.modifiers.ctrl);
+            if placed.held || (grab.dragged() && movable) {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             }
             let painter = ui.painter();
@@ -782,6 +787,7 @@ pub(super) fn show_docked<R>(
                 });
                 body.min.y = strip.max.y;
                 if !placed.held
+                    && movable
                     && grab.hovered()
                     && ctx.pointer_hover_pos().is_some_and(|p| strip.contains(p))
                 {

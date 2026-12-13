@@ -4233,9 +4233,12 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   takes that window's floating width (or height) (`side_sizes`), then its seam (an `Area` on the
   middle order, over the docks) resizes it (`side_size`, per session). A docked window draws
   through `show_docked`, so its header has the move (back to a window, `refloat`: where it floated
-  before docking) and close buttons; a drag on its background lifts it out under the pointer
-  (`lift_side`, taking `show_docked`'s drag start before `drive_panel_drag` does), to another
-  side with Ctrl or floating where dropped. The tool rail sits at the panes' left edge. Per
+  before docking) and close buttons; a drag on its background **with Ctrl held** lifts it out under the pointer
+  (`lift_side`: it takes `show_docked`'s drag start before `drive_panel_drag` does, but as egui
+  starts that drag on the press, only notes it, `side_press`, and lifts once the pointer has moved
+  `LIFT_AFTER` with Ctrl down — without Ctrl, clicks and drags are the content's, as the user
+  asked; `Placed::ctrl_lift` shows the grab cursor only with Ctrl), to another side, or floating
+  where dropped without Ctrl. The tool rail sits at the panes' left edge. Per
   session, not persisted. The DAI window, an OS window of its own, docks too: a header drag begun
   with Ctrl held is not handed to the system (`drive_grab`) but moved by the app
   (`ViewportCommand::OuterPosition` under the pointer, which the held button keeps sending to that

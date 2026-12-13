@@ -12,8 +12,9 @@
 //! between them. Each side's thickness is `CimApp::side_size`, changed by
 //! dragging the seam between it and the panes. A docked window's header has
 //! the move button (back to a window, where it was before it docked) and
-//! the close one; dragging it by its background lifts it out under the
-//! pointer, to another side with Ctrl held, or floating where it is dropped.
+//! the close one; dragging it by its background with Ctrl held lifts it out
+//! under the pointer, to another side, or floating where it is dropped
+//! without Ctrl. Without Ctrl, a drag on it is its content's.
 //! Per session, like the panels in the view's cells (`dock`).
 
 use super::*;
@@ -29,6 +30,8 @@ const MIN_REST: f32 = 200.0;
 const SEAM: f32 = 6.0;
 /// A side's thickness until the user drags its seam: left, right, top, bottom.
 pub(super) const DEFAULT_SIDE_SIZE: [f32; 4] = [320.0, 320.0, 220.0, 220.0];
+/// How far the pointer moves, button held, before a docked window lifts.
+const LIFT_AFTER: f32 = 6.0;
 /// A window lifted out of a side, when it has never floated (no saved size).
 const LIFTED_SIZE: Vec2 = Vec2::new(360.0, 280.0);
 
@@ -292,14 +295,38 @@ impl CimApp {
 
     /// A drag `show_docked` started on a docked window: lift it out under
     /// the pointer, at the size it floats at.
+    ///
+    /// Only with Ctrl held: without it, a press or drag on a docked window
+    /// is the window's own. egui starts the drag on the press itself (the
+    /// background senses nothing but drags), so the press is only noted
+    /// (`side_press`): the window lifts once the pointer has moved
+    /// `LIFT_AFTER` with the button and Ctrl held.
     fn lift_side(&mut self, ctx: &egui::Context) {
-        let Some((kind, grab)) = dock::peek_drag_start(ctx) else {
+        if let Some((kind, grab)) = dock::peek_drag_start(ctx) {
+            if self.is_sided(kind) && self.side_drag.is_none() {
+                dock::take_drag_start(ctx);
+                self.side_press = Some((kind, grab));
+            }
+        }
+        let Some((kind, grab)) = self.side_press else {
             return;
         };
-        if !self.is_sided(kind) || self.side_drag.is_some() {
+        let (down, moved, ctrl) = ctx.input(|i| {
+            let p = &i.pointer;
+            let moved = p
+                .press_origin()
+                .zip(p.latest_pos())
+                .map_or(0.0, |(a, b)| a.distance(b));
+            (p.primary_down(), moved, i.modifiers.ctrl)
+        });
+        if !down || !self.is_sided(kind) || self.side_drag.is_some() {
+            self.side_press = None;
             return;
         }
-        dock::take_drag_start(ctx);
+        if moved < LIFT_AFTER || !ctrl {
+            return;
+        }
+        self.side_press = None;
         let (rects, _) = side_layout(self.full_area, &self.side_docks(), self.side_size);
         let Some(&(_, side, rect)) = rects.iter().find(|r| r.0 == kind) else {
             return;
@@ -319,16 +346,15 @@ impl CimApp {
             .filter(|d| d.1 == side)
             .position(|d| d.0 == kind)
             .unwrap_or(0);
-        let ctrl = ctx.input(|i| i.modifiers.ctrl);
         self.side_drag = Some(SideDrag {
             kind,
             from_view: true,
             grab,
             size,
             from: Rect::NOTHING,
-            ctrl,
-            // Held with Ctrl, it keeps its place until moved elsewhere.
-            target: ctrl.then_some((side, at)),
+            ctrl: true,
+            // It keeps its place until moved elsewhere.
+            target: Some((side, at)),
             ext: None,
         });
     }
@@ -483,6 +509,7 @@ impl CimApp {
                     origin: r.min,
                     held: true,
                     bg,
+                    ctrl_lift: true,
                 });
             }
             let &(_, _, cell) = rects.iter().find(|r| r.0 == kind)?;
@@ -497,6 +524,7 @@ impl CimApp {
                 ),
                 held: false,
                 bg,
+                ctrl_lift: true,
             })
         }
     }

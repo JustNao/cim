@@ -1428,6 +1428,9 @@ pub struct CimApp {
     side_size: [f32; 4],
     /// A window held over the view, which Ctrl docks on a side.
     side_drag: Option<SideDrag>,
+    /// A press on a docked window's background, which lifts it once the
+    /// pointer moves (`side_dock::lift_side`): the window and the grab.
+    side_press: Option<(PanelKind, Vec2)>,
     /// Windows out of a side, to put back where they floated before.
     refloat: HashSet<PanelKind>,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
@@ -1835,6 +1838,7 @@ impl CimApp {
             sided: Vec::new(),
             side_size: side_dock::DEFAULT_SIDE_SIZE,
             side_drag: None,
+            side_press: None,
             refloat: HashSet::new(),
             dai_panel: Default::default(),
             dai_filter: Default::default(),

@@ -132,8 +132,10 @@
 - Drag the seam between a side and the panes to make the side wider.
 - The DAI window docks the same way, but hold Ctrl **before** you start
   dragging it (once moving without Ctrl, it is moved by the system).
-- A docked window's header drags it out again: to another side with Ctrl, or
-  floating where you let go. Its move button floats it back where it was.
+- A docked window moves only with **Ctrl** held: drag it out to another side,
+  or let go of Ctrl before releasing to leave it floating there. Without Ctrl,
+  clicks and drags on it are the window's own. Its move button floats it back
+  where it was.
 
 ## Other things worth knowing
 
