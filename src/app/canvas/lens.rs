@@ -154,7 +154,7 @@ impl CimApp {
         }
 
         // With the Pipette, the probe's square round the centre pixel, as
-        // the pane draws it: red over a dark halo, magnified.
+        // the pane draws it: orange over a dark halo, magnified.
         if self.tool == crate::app::rail::Tool::Pipette && !self.is_surface(idx) {
             let c = self.cursor_img.unwrap_or(c_img);
             let px = [c.x.floor() as i64, c.y.floor() as i64];
@@ -173,7 +173,7 @@ impl CimApp {
                 Rect::from_center_size(centre, Vec2::splat(2.0 * LENS_RADIUS))
                     .intersect(painter.clip_rect()),
             );
-            for (w, col) in [(3.0_f32, Color32::from_black_alpha(160)), (1.5, CURSOR_RED)] {
+            for (w, col) in [(3.0_f32, Color32::from_black_alpha(160)), (1.5, PROBE_COL)] {
                 clip.add(egui::Shape::closed_line(quad.clone(), Stroke::new(w, col)));
             }
         }

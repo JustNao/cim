@@ -70,6 +70,8 @@ pub(super) struct Probe {
     /// The panel opened by itself on a new line: removing the line closes it
     /// again. Opening it any other way, or leaving the line, forgets that.
     auto_line: bool,
+    /// Its OS window (`native_window`), where real windows exist.
+    window: native_window::NativeWindow,
 }
 
 impl Probe {
@@ -134,22 +136,53 @@ impl CimApp {
     }
 
     /// The **Probe** window.
+    ///
+    /// Like the DAI window, in an OS window of its own (movable off the
+    /// app's window, to another monitor) unless it is docked in the view or
+    /// real windows don't exist.
     pub(super) fn draw_probe_panel(&mut self, ctx: &egui::Context) {
         let mut open = true;
-        let mut dock = self.dock(ctx, PanelKind::Probe, t!("probe.title"));
-        egui::Window::new(t!("probe.title"))
+        let title = t!("probe.title").into_owned();
+        let mut dock = self.dock(ctx, PanelKind::Probe, title.clone());
+        let pos = window_pos(ctx, PROBE_W);
+        let window = egui::Window::new(title.clone())
             .fade_in(false)
             .fade_out(false)
             .id(Id::unique("probe"))
-            .default_pos(window_pos(ctx, PROBE_W))
             .scroll(false)
-            .resizable(true)
-            .default_width(PROBE_W)
-            .default_height(460.0)
-            .min_width(PROBE_MIN_W)
-            .show_panel(ctx, &mut open, &mut dock, |ui| self.probe_body(ui));
+            .resizable(true);
+        if ctx.embed_viewports() || self.is_docked(PanelKind::Probe) {
+            window
+                .default_pos(pos)
+                .default_width(PROBE_W)
+                .default_height(460.0)
+                .min_width(PROBE_MIN_W)
+                .show_panel(ctx, &mut open, &mut dock, |ui| self.probe_body(ui));
+        } else {
+            let mut window = Some(window);
+            open = self.show_native_window(
+                ctx,
+                |app| &mut app.probe.window,
+                "cim probe",
+                &title,
+                (pos.to_vec2(), Vec2::new(PROBE_W, 460.0)),
+                |app, ctx, open| {
+                    let window = native_window::fill_window(ctx, window.take()?);
+                    let shown = window.show_panel(ctx, open, &mut dock, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        app.probe_body(ui)
+                    })?;
+                    Some(shown.response)
+                },
+            );
+        }
+        // Moved with Ctrl: it may dock on a side of the view.
+        if let Some((at, down, ctrl, size)) = self.probe.window.moved.take() {
+            self.own_side_drag(PanelKind::Probe, at, down, ctrl, size);
+        }
         self.apply_dock(dock);
-        if !open {
+        // Its own shortcut, pressed in its OS window, may have closed it.
+        if !open || !self.probe.show {
             self.probe.show = false;
             // The Pipette's readout lives here: closing it puts Pan back.
             if self.tool == Tool::Pipette {

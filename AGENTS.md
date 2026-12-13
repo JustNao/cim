@@ -202,7 +202,7 @@ src/
     input.rs     apply_action (keybindings), advance_playback, handle_input.
     overlay.rs   The image-only fullscreen window over the app's while the UI is
                  hidden (`Action::ToggleChrome`): opened hidden, revealed once drawn.
-    native_window.rs  A tool window as an OS window of its own (the DAI window's).
+    native_window.rs  A tool window as an OS window of its own (the DAI and Probe windows').
     platform/    What the app asks of the system's windows beyond winit, one face for
                  all (`root_window`, `find_window`, `set_cloak`, `set_owner`,
                  `square_frame`, `reveal`): win32.rs (every Win32 call, declared
@@ -246,7 +246,7 @@ src/
     widgets.rs   The app's small shared widgets: painted icon buttons (close, move,
                  pop-out, reset, trash…), segmented / lin_log, caption (§18).
     theme.rs     The app's colours in one place: chrome (bars, ACCENT, text), the marks
-                 that mean one thing everywhere (media_color, the zone's cyan, the
+                 that mean one thing everywhere (media_color, the probes' orange, the
                  line's amber, the playhead), WARN, MUTED and the plots' theme (§18).
     reorder.rs   What every live drag-to-reorder shows: one open-slot tint and one
                  held outline, and the grid's slot picker (grid_drag) (§9).
@@ -2351,7 +2351,7 @@ stored in **image space** (`stats_region`) so the region and each pane's own sta
 sides) runs the selection (`region_input`, secondary-button edge detection), draws the
 rubber band, else the outline plus the pane's **chip** hanging a few points under the
 zone's bottom-left corner (clear of its outline): the media's colour (`media_color`, a fixed 10-colour palette by pane
-index, repeating from the 11th — colour in this UI always means *which media*, never the zone cyan nor the clip
+index, repeating from the 11th — colour in this UI always means *which media*, never the probes' orange nor the clip
 orange; the Line profile uses it too) and `μ mean ± std`. Those come from
 `FrameData::zone_stats` — one pass over the zone's **levels** (the sample, or the Rec. 709
 luminance on colour, like the Transformations histogram), NaN/±∞ left out — cached per
@@ -2584,7 +2584,7 @@ scale shared by all media. Its columns are the worker's own samples (`MeasureDon
 line's `Arc<[f32]>`, kept in `Measured::samples`, read by `kymo_columns`), so it measures
 nothing on the UI thread; each pane's texture (`kymo_texture`) is rebuilt only when a column,
 the scale or the timeline changes. Hovering reads a sample and sets `line_hover`, so its place
-shows on the line in the panes; a click seeks. With the Pipette, the lens also draws the probe's red square round its centre pixel
+shows on the line in the panes; a click seeks. With the Pipette, the lens also draws the probe's orange square round its centre pixel
 (`paint_lens`, mapped through the pane's view frame like the pane's own `draw_probe`).
 
 **Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
@@ -2617,7 +2617,7 @@ generic over its column count), μ / σ / min / max otherwise. **Ctrl+C** with t
 has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, then the value, or
 size, mean, std, min, max), integers whole and floats in full. Drawing: the cursor probe is a red
 square (`CURSOR_RED`, the cursor square's) on every pane, on the hovered one only for 1 px; a zone
-smaller than `MARKER_BELOW` on screen gets a **cyan crosshair** round it (`draw_zone_marker`), so
+smaller than `MARKER_BELOW` on screen gets a **orange crosshair** round it (`draw_zone_marker`), so
 a pin stays findable zoomed out, with the chip hanging under the crosshair; a 1-pixel zone's chip
 shows its value, not `μ ± σ`. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
 `Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric buttons.
@@ -2817,7 +2817,7 @@ over as `docs/design/surface-3d/` (not in the tree).
   hide the surface above it) — its two front edges over it; the value axis at
   the far corner over the height range (ticks by quarters, no labels); `x · 2 560 px`
   / `y · 1 706 px` monospace labels on the front edges; the stats zone **draped** over
-  the surface in its cyan (`surface::drape`) — over the pixels it covers on the
+  the surface in its orange (`surface::drape`) — over the pixels it covers on the
   *source* pane (`zone_quad`: the zone is viewer-aligned, so on a turned source its
   corners go back through `pane_orient`, per frame in the export), clipped to the
   footprint as a polygon; the **orbit indicator** (top-right,
@@ -4162,7 +4162,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   window (a detached operator panel no longer widens the LUT editor's anchor). Moving it
   into the view and back out re-attaches it, and so does its parent floating again (moved
   out of the view: `PanelKind::side_panels`). Per session.
-- **The DAI window is an OS window** (`app/native_window.rs`, `show_native_window`), so it
+- **The DAI and Probe windows are OS windows** (`app/native_window.rs`, `show_native_window`;
+  each keeps a `NativeWindow` and forwards its Ctrl move, `moved`, to `own_side_drag`), so it
   drags onto another monitor; no button, it opens that way. It **looks like every other
   window**: borderless, filled by the same `egui::Window` + `show_panel` (`fill_window`; the
   content must take all the room, `set_min_size`, or egui shrinks the window to it). A drag
@@ -4238,8 +4239,11 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   starts that drag on the press, only notes it, `side_press`, and lifts once the pointer has moved
   `LIFT_AFTER` with Ctrl down — without Ctrl, clicks and drags are the content's, as the user
   asked; `Placed::ctrl_lift` shows the grab cursor only with Ctrl), to another side, or floating
-  where dropped without Ctrl. The tool rail sits at the panes' left edge. Per
-  session, not persisted. The DAI window, an OS window of its own, docks too: a header drag begun
+  where dropped without Ctrl. The tool rail sits at the panes' left edge. Where each window is
+  docked (sides, their order and thickness, and the grid cells) is kept across runs:
+  `Config::docks` (`DockPlaces`, by panel and side keys), written by `keep_docks` each pass
+  (not while a window is held) and read back by `restore_docks` at startup; which windows are
+  open is not kept. The DAI and Probe windows, OS windows of their own, dock too: a header drag begun
   with Ctrl held is not handed to the system (`drive_grab`) but moved by the app
   (`ViewportCommand::OuterPosition` under the pointer, which the held button keeps sending to that
   window; Ctrl also read from the system, `platform::ctrl_held`, as the keyboard may be the app

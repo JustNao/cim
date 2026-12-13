@@ -246,8 +246,8 @@ impl CimApp {
         });
     }
 
-    /// The cursor probe's outline on pane `idx`: a red square like the cursor
-    /// square, as wide as the probe. Not on another pane for a 1-pixel probe,
+    /// The cursor probe's outline on pane `idx`: an orange square (the
+    /// probes' colour) where the cursor square is, as wide as the probe. Not on another pane for a 1-pixel probe,
     /// whose cursor square already marks it.
     pub(super) fn draw_probe(
         &self,
@@ -280,7 +280,7 @@ impl CimApp {
         painter.rect_stroke(
             r,
             0.0,
-            Stroke::new(1.5_f32, CURSOR_RED),
+            Stroke::new(1.5_f32, PROBE_COL),
             egui::StrokeKind::Middle,
         );
     }

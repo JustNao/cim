@@ -1929,6 +1929,7 @@ impl CimApp {
             cloaked_hwnd: None,
             headless: false,
         };
+        app.restore_docks();
         // The view applies once the panes exist (`commit_open`).
         app.pending_view = Some(view);
         app.startup_open = preload.inputs > 0;

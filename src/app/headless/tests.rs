@@ -3057,3 +3057,42 @@ fn an_auto_opened_probe_goes_with_its_line() {
     screen.pass(&mut app, |_, _| {});
     assert!(app.probe.show, "opened by hand, it stays");
 }
+
+/// Where windows were docked comes back with the config: sides in order, the
+/// sides' thickness and the grid cells; a key this build doesn't know is
+/// skipped. A pass writes the same places back.
+#[test]
+fn docked_windows_come_back_where_they_were() {
+    use super::dock::PanelKind;
+    use super::side_dock::Side;
+    let mut config = Config::default();
+    config.docks = crate::settings::DockPlaces {
+        sides: vec![
+            ("dai".into(), "right".into()),
+            ("probe".into(), "right".into()),
+            ("gone".into(), "left".into()),
+            ("settings".into(), "nowhere".into()),
+        ],
+        side_size: Some([300.0, 410.0, 10.0, 220.0]),
+        cells: vec![("help".into(), 2)],
+    };
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        config,
+        Preload::start(Vec::new()),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert_eq!(
+        app.sided,
+        [(PanelKind::Dai, Side::Right), (PanelKind::Probe, Side::Right)]
+    );
+    assert_eq!(app.docked, [(PanelKind::Help, 2)]);
+    assert_eq!(app.side_size[1], 410.0);
+    assert!(app.side_size[2] >= 160.0, "a side keeps its least thickness");
+    let before = app.config.docks.sides.len();
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.config.docks.sides.len(), before - 2);
+    assert_eq!(app.config.docks.cells, [("help".to_owned(), 2)]);
+}

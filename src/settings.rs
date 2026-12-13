@@ -851,7 +851,25 @@ pub struct Config {
     /// reopened there, across runs.
     #[serde(default)]
     pub windows: BTreeMap<String, WindowPlace>,
+    /// Where the tool windows are docked — on a side of the view, or among
+    /// the panes — kept across runs: each opens there again.
+    #[serde(default)]
+    pub docks: DockPlaces,
     pub keybindings: Keybindings,
+}
+
+/// Where the tool windows are docked (`Config::docks`), by panel key. A key
+/// or side this build doesn't know is skipped on load.
+#[derive(Clone, PartialEq, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct DockPlaces {
+    /// Docked on a side of the view (`left`, `right`, `top`, `bottom`), in
+    /// order along it.
+    pub sides: Vec<(String, String)>,
+    /// Each side's thickness (left, right, top, bottom), when it was set.
+    pub side_size: Option<[f32; 4]>,
+    /// Docked among the panes, with the place it takes among them.
+    pub cells: Vec<(String, usize)>,
 }
 
 /// The export panel's settings that persist (§10): each format's own (MP4's
@@ -988,6 +1006,7 @@ impl Default for Config {
             rail_pinned: true,
             step: default_step(),
             windows: BTreeMap::new(),
+            docks: DockPlaces::default(),
             keybindings: Keybindings::default(),
         }
     }

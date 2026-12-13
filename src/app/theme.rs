@@ -42,16 +42,18 @@ pub(in crate::app) const TEXT_BUTTON: Color32 = TEXT_DEFAULT;
 pub(in crate::app) const TEXT_BUTTON_HOVER: Color32 = Color32::from_gray(235);
 pub(in crate::app) const TEXT_BUTTON_ACTIVE: Color32 = Color32::from_gray(230);
 
-/// Outline / accent colour for the right-drag statistics region (cyan, so it
-/// reads distinct from the amber export-region rectangle).
-pub(in crate::app) const REGION_COL: Color32 = Color32::from_rgb(90, 210, 230);
-/// The cursor square's red, which the Pipette's cursor probe shares.
+/// Every probe drawn on the image — the Pipette's pixel square, the zone and
+/// its pins, the profile line — in one orange, so a probe reads as one.
+pub(in crate::app) const PROBE_COL: Color32 = Color32::from_rgb(255, 191, 0);
+/// Outline / accent colour for the statistics zone: the probes' orange.
+pub(in crate::app) const REGION_COL: Color32 = PROBE_COL;
+/// The cursor square's red.
 pub(in crate::app) const CURSOR_RED: Color32 = Color32::from_rgb(235, 40, 40);
 
 /// The colour that means "this media" wherever several are compared — the zone
 /// chips, the Zone statistics plot and table, the Line profile — by pane index:
-/// ten distinct colours, repeating from the 11th media on. Never the zone's
-/// cyan (`REGION_COL`) nor the LUT editor's clipping orange.
+/// ten distinct colours, repeating from the 11th media on. Never the LUT
+/// editor's clipping orange.
 pub(in crate::app) const MEDIA_PALETTE: [Color32; 10] = [
     Color32::from_rgb(0x4e, 0xa1, 0xff), // blue
     Color32::from_rgb(0xf0, 0xb4, 0x29), // amber
@@ -72,7 +74,7 @@ pub(in crate::app) fn media_color(i: usize) -> Color32 {
 
 /// Colour of the editable intensity-profile line (shift + right-drag) and its
 /// endpoint handles — amber, matching the request.
-pub(in crate::app) const LINE_COL: Color32 = Color32::from_rgb(255, 191, 0);
+pub(in crate::app) const LINE_COL: Color32 = PROBE_COL;
 
 /// The current frame's marker on every graph over the timeline (the DAI graph,
 /// Measure): one colour, so "where the playhead is" reads the same in each.

@@ -53,6 +53,20 @@ impl Side {
         self as usize
     }
 
+    /// Its name in the saved config (`Config::docks`). Never changed.
+    fn key(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Right => "right",
+            Side::Top => "top",
+            Side::Bottom => "bottom",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
     /// Left and right stack their windows top to bottom; top and bottom, side
     /// by side.
     fn upright(self) -> bool {
@@ -268,6 +282,56 @@ impl CimApp {
             .collect()
     }
 
+    /// Where the windows are docked, as the config keeps it across runs.
+    fn dock_places(&self) -> crate::settings::DockPlaces {
+        crate::settings::DockPlaces {
+            sides: self
+                .sided
+                .iter()
+                .map(|(k, s)| (k.key().to_owned(), s.key().to_owned()))
+                .collect(),
+            side_size: Some(self.side_size),
+            cells: self
+                .docked
+                .iter()
+                .map(|&(k, at)| (k.key().to_owned(), at))
+                .collect(),
+        }
+    }
+
+    /// Write where the windows are docked into the config, when it changed
+    /// (saved with it). Not while a window is held: only where it lands.
+    fn keep_docks(&mut self) {
+        if self.side_drag.is_some() || self.panel_drag.is_some() {
+            return;
+        }
+        let places = self.dock_places();
+        if self.config.docks != places {
+            self.config.docks = places;
+        }
+    }
+
+    /// Dock the windows where the config says they were (at startup).
+    pub(super) fn restore_docks(&mut self) {
+        let places = self.config.docks.clone();
+        let known = |k: &str| PanelKind::from_key(k);
+        for (k, s) in &places.sides {
+            if let (Some(k), Some(s)) = (known(k), Side::from_key(s)) {
+                if !self.sided.iter().any(|x| x.0 == k) {
+                    self.sided.push((k, s));
+                }
+            }
+        }
+        for (k, at) in &places.cells {
+            if let Some(k) = known(k).filter(|&k| !self.is_docked(k)) {
+                self.docked.push((k, *at));
+            }
+        }
+        if let Some(size) = places.side_size {
+            self.side_size = size.map(|s| s.max(MIN_SIDE));
+        }
+    }
+
     /// Whether `kind` is docked on a side (open or not).
     pub(super) fn is_sided(&self, kind: PanelKind) -> bool {
         self.sided.iter().any(|d| d.0 == kind)
@@ -289,6 +353,7 @@ impl CimApp {
     /// and applies its drop.
     pub(super) fn lay_out_sides(&mut self, ctx: &egui::Context, full: Rect) {
         self.full_area = full;
+        self.keep_docks();
         self.lift_side(ctx);
         self.drive_side_drag(ctx);
         let (_, rest) = side_layout(full, &self.side_docks(), self.side_sizes());
@@ -607,6 +672,21 @@ impl CimApp {
             painter.galley(r.min + Vec2::new(10.0, 4.0), galley, TEXT_DEFAULT);
             return;
         }
+        // A left or right dock is set off from the panes by a thin line on
+        // the panes' edge, between the toolbar and the frame bar: on the
+        // panes' layer, so every window comes over it.
+        let docks = self.side_open();
+        let (_, rest) = side_layout(self.full_area, &docks, self.side_size);
+        let (top, bot) = self.chrome_insets(rest);
+        for (_, side) in docks {
+            let x = match side {
+                Side::Left => rest.min.x,
+                Side::Right => rest.max.x - 1.0,
+                Side::Top | Side::Bottom => continue,
+            };
+            let line = Rect::from_x_y_ranges(x..=x + 1.0, rest.min.y + top..=rest.max.y - bot);
+            painter.rect_filled(line, 0.0, SIDE_LINE);
+        }
         self.side_seams(ctx);
     }
 
@@ -647,16 +727,6 @@ impl CimApp {
             // On a layer of its own over the docks (whose background drags
             // the window out) and the panes; the floating windows can still
             // come over it.
-            // A left or right dock is set off from the panes by a thin line
-            // on its inner edge, between the toolbar and the frame bar.
-            let line = match s {
-                Side::Left => Some(rest.min.x - 1.0),
-                Side::Right => Some(rest.max.x),
-                Side::Top | Side::Bottom => None,
-            };
-            let (top, bot) = self.chrome_insets(rest);
-            let line = line
-                .map(|x| Rect::from_x_y_ranges(x..=x + 1.0, rest.min.y + top..=rest.max.y - bot));
             let r = egui::Area::new(Id::unique(("side_seam", s)))
                 .fade_in(false)
                 .order(egui::Order::Middle)
@@ -664,9 +734,6 @@ impl CimApp {
                 .fixed_pos(seam.min)
                 .show(ctx, |ui| {
                     let (rect, r) = ui.allocate_exact_size(seam.size(), Sense::drag());
-                    if let Some(line) = line {
-                        ui.painter().rect_filled(line, 0.0, SIDE_LINE);
-                    }
                     if r.hovered() || r.dragged() {
                         ui.painter().rect_filled(rect.shrink(1.5), 0.0, ACCENT);
                     }

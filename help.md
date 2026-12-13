@@ -130,12 +130,15 @@
   side, full length. Dropped on a side that already holds windows, it shares
   it: before or after them, by the half you drop it on.
 - Drag the seam between a side and the panes to make the side wider.
-- The DAI window docks the same way, but hold Ctrl **before** you start
-  dragging it (once moving without Ctrl, it is moved by the system).
+- The DAI and Probe windows, which can leave cim's window, dock the same way,
+  but hold Ctrl **before** you start dragging them (once moving without Ctrl,
+  they are moved by the system).
 - A docked window moves only with **Ctrl** held: drag it out to another side,
   or let go of Ctrl before releasing to leave it floating there. Without Ctrl,
   clicks and drags on it are the window's own. Its move button floats it back
   where it was.
+- Where windows are docked is remembered: after a restart, a window opens
+  docked where you left it.
 
 ## Other things worth knowing
 

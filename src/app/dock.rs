@@ -34,6 +34,27 @@ pub(super) enum PanelKind {
 }
 
 impl PanelKind {
+    pub(super) const ALL: [PanelKind; 13] = [
+        PanelKind::Manager,
+        PanelKind::Transform,
+        PanelKind::OpParams,
+        PanelKind::LutEditor,
+        PanelKind::Export,
+        PanelKind::ExportPreview,
+        PanelKind::Settings,
+        PanelKind::Shortcuts,
+        PanelKind::ViewCmd,
+        PanelKind::Help,
+        PanelKind::Dai,
+        PanelKind::Probe,
+        PanelKind::Debug,
+    ];
+
+    /// The panel whose `key` is `key`.
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+
     /// The side panels that open beside this panel.
     pub(super) fn side_panels(self) -> &'static [PanelKind] {
         match self {
