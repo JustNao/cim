@@ -50,7 +50,7 @@
   drag-handle grip — render instead of tofu).
 - **Translations** (`locales/en.yml`, `locales/fr.yml`) are baked in by the
   `rust_i18n::i18n!` macro in `main.rs` — nothing to ship beside the executable (§12).
-- **`help.md` is *not* embedded** — the toolbar's **Help** window reads it from disk
+- **`help.md` (and `help.fr.md`, used in French) is *not* embedded** — the toolbar's **Help** window reads it from disk
   (beside the executable, else the working dir) so it can be edited or replaced per
   deployment without a rebuild; CI ships it next to the binaries (§12).
 - **`.exe` icon (`build.rs`):** on Windows the same `assets/icon.png` is re-encoded
@@ -3686,7 +3686,7 @@ per locale, `_version: 1` then `area.key: text`), baked into the binary by
   English one — a longer French word would otherwise clip.
 
 **Help window** (`app/help.rs`, toolbar **Help** button, no keybinding). Renders an
-**external `help.md`** — looked for beside the executable first (how a release is laid
+**external `help.md`** (in the UI's language: `help.<lang>.md`, so `help.fr.md` in French, falling back to `help.md`; re-read when the language changes; keep both files in step) — looked for beside the executable first (how a release is laid
 out, mirroring `LIBS`), then in the working directory; read on the **first open** (so an
 unused button costs no I/O) and re-read by the window's **Reload** button, cached in
 `CimApp.help_doc` as `Result<String, String>` (the error names every path tried). Only a

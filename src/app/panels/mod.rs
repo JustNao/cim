@@ -105,8 +105,8 @@ impl CimApp {
                 self.show_help = !self.show_help;
                 // Read the document on the first open, so a Help button that's
                 // never pressed costs no file I/O.
-                if self.show_help && self.help_doc.is_none() {
-                    self.help_doc = Some(super::help::load());
+                if self.show_help {
+                    self.load_help(false);
                 }
             }
             // Pipeline profiler — only offered when launched with CIM_DEBUG=1.

@@ -18,11 +18,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cim-windows-x86_64
-          # help.md rides along: the Help window reads it from beside the
-          # executable, so a release without it has no help to show.
+          # help.md and help.fr.md ride along: the Help window reads them from
+          # beside the executable, so a release without them has no help.
           path: |
             target/release/cim.exe
             help.md
+            help.fr.md
           if-no-files-found: error
 
   linux-glibc228:
@@ -44,4 +45,5 @@ jobs:
           path: |
             target/linux/release/cim
             help.md
+            help.fr.md
           if-no-files-found: error

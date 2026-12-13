@@ -612,7 +612,7 @@ debug.steps_waited: "Pas de lecture ayant attendu une image : %{waited} sur %{st
 debug.ahead: "Images rendues d'avance (jusqu'à %{depth}) : %{panes}"
 help.title: Aide
 help.reload: Recharger
-help.reload_hover: Relire help.md depuis le disque
+help.reload_hover: Relire l'aide depuis le disque
 help.source: depuis %{file}
 help.not_loaded: Non chargé.
 help.not_found: "Impossible de lire %{file}. Chemins essayés :\n%{paths}"

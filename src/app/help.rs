@@ -1,5 +1,6 @@
-//! The Help window: renders an **external** `help.md` so the documentation can
-//! be edited (or replaced per deployment) without rebuilding cim.
+//! The Help window: renders an **external** `help.md` (`help.fr.md` in French,
+//! `help.md` when a language has none) so the documentation can be edited (or
+//! replaced per deployment) without rebuilding cim.
 //!
 //! The file is looked for next to the executable first, then in the working
 //! directory. It is read on the first open and re-read by the window's Reload
@@ -19,40 +20,81 @@ use eframe::egui::text::{LayoutJob, TextFormat};
 /// Name of the document, resolved relative to the executable / working dir.
 const HELP_FILE: &str = "help.md";
 
-/// Where to look for `help.md`, in order: beside the cim executable (how a
+/// The document for UI language `lang`: `help.<lang>.md` (`help.fr.md`), the
+/// English one being plain `help.md`.
+fn help_file(lang: &str) -> String {
+    if lang == "en" {
+        HELP_FILE.to_owned()
+    } else {
+        format!("help.{lang}.md")
+    }
+}
+
+/// Where to look for `name`, in order: beside the cim executable (how a
 /// release is laid out, mirroring the `LIBS` folder), then the working
 /// directory (how a `cargo run` from the repo finds the checked-in one).
-fn candidates() -> Vec<PathBuf> {
+fn candidates(name: &str) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| {
         let p = e.parent()?;
         Some(p.to_path_buf())
     }) {
-        v.push(dir.join(HELP_FILE));
+        v.push(dir.join(name));
     }
-    v.push(PathBuf::from(HELP_FILE));
+    v.push(PathBuf::from(name));
     v
 }
 
-/// Read the help document, or an error naming every path that was tried (so a
-/// missing file tells the user exactly where to put it).
-pub(super) fn load() -> Result<String, String> {
-    let paths = candidates();
-    for p in &paths {
-        if let Ok(s) = std::fs::read_to_string(p) {
-            return Ok(s);
+/// The help document in the UI's language (`lang`), falling back to the
+/// English `help.md` when there is none in it; or an error naming every path
+/// tried (so a missing file tells the user exactly where to put it).
+pub(super) fn load(lang: &str) -> HelpDoc {
+    let own = help_file(lang);
+    let mut names = vec![own.clone()];
+    if own != HELP_FILE {
+        names.push(HELP_FILE.to_owned());
+    }
+    let paths: Vec<PathBuf> = names.iter().flat_map(|n| candidates(n)).collect();
+    let text = paths.iter().find_map(|p| {
+        let s = std::fs::read_to_string(p).ok()?;
+        Some((p.file_name()?.to_string_lossy().into_owned(), s))
+    });
+    let text = text.ok_or_else(|| {
+        let tried = paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        t!("help.not_found", file = own, paths = tried).into_owned()
+    });
+    HelpDoc {
+        lang: lang.to_owned(),
+        text,
+    }
+}
+
+/// The help document as read: for which UI language, and the file's name and
+/// text (or why it couldn't be read).
+pub(super) struct HelpDoc {
+    pub lang: String,
+    pub text: Result<(String, String), String>,
+}
+
+impl CimApp {
+    /// Read the help document if it isn't yet, or was read for another
+    /// language than the UI's now.
+    pub(super) fn load_help(&mut self, again: bool) {
+        let lang = rust_i18n::locale().to_string();
+        if again || self.help_doc.as_ref().is_none_or(|d| d.lang != lang) {
+            self.help_doc = Some(load(&lang));
         }
     }
-    let tried = paths
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Err(t!("help.not_found", file = HELP_FILE, paths = tried).into_owned())
 }
 
 impl CimApp {
     pub(super) fn draw_help(&mut self, ctx: &egui::Context) {
+        // The language may have changed since it was read.
+        self.load_help(false);
         let mut open = self.show_help;
         let mut dock = self.dock(ctx, PanelKind::Help, t!("help.title"));
         egui::Window::new(t!("help.title"))
@@ -69,13 +111,15 @@ impl CimApp {
                         .on_hover_text(t!("help.reload_hover"))
                         .clicked()
                     {
-                        self.help_doc = Some(load());
+                        self.load_help(true);
                     }
-                    ui.label(
-                        egui::RichText::new(t!("help.source", file = HELP_FILE))
-                            .weak()
-                            .small(),
-                    );
+                    if let Some(Ok((file, _))) = self.help_doc.as_ref().map(|d| &d.text) {
+                        ui.label(
+                            egui::RichText::new(t!("help.source", file = file))
+                                .weak()
+                                .small(),
+                        );
+                    }
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
@@ -83,8 +127,8 @@ impl CimApp {
                     .show(ui, |ui| {
                         // A document: its commands are worth copying.
                         ui.style_mut().interaction.selectable_labels = true;
-                        match self.help_doc.as_ref() {
-                            Some(Ok(md)) => draw_markdown(ui, md),
+                        match self.help_doc.as_ref().map(|d| &d.text) {
+                            Some(Ok((_, md))) => draw_markdown(ui, md),
                             Some(Err(e)) => {
                                 ui.colored_label(Color32::from_rgb(230, 120, 120), e);
                             }
@@ -309,6 +353,8 @@ mod tests {
                 assert_eq!(table_row("| a | b c |").unwrap(), ["a", "b c"]);
                 assert_eq!(table_row("|---|---|").unwrap(), ["---", "---"]);
                 assert!(table_row("- a | b").is_none());
+                assert_eq!(help_file("en"), "help.md");
+                assert_eq!(help_file("fr"), "help.fr.md");
             });
         })
         .textures_delta

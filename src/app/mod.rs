@@ -1436,10 +1436,10 @@ pub struct CimApp {
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
     dai_filter: dai_filter::DaiFilter,
-    /// The loaded help document (`Ok` text, or the error explaining where it was
-    /// looked for), read on first open and re-read by the window's Reload button
-    /// — so editing `help.md` doesn't need a restart.
-    help_doc: Option<Result<String, String>>,
+    /// The loaded help document, in the UI's language (`help::load`): read on
+    /// first open, again when the language changes, and by the window's Reload
+    /// button — so editing `help.md` doesn't need a restart.
+    help_doc: Option<help::HelpDoc>,
     rebinding: Option<Action>,
     /// A Compute pane's in-pane **Compute** / **Refresh** button was clicked.
     /// Deferred so the recompute runs at the *top* of the next update, before

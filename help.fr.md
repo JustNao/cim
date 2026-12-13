@@ -1,0 +1,109 @@
+# cim — aide-mémoire
+
+Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier**. Survoler un bouton affiche sa touche.
+
+## Clavier
+
+| Touche | Action |
+|---|---|
+| Tab / G / U / B | Changer de vue / Grille / Unique / A-B |
+| ← → | Média précédent / suivant |
+| 1 2 3 ' 5 | Choisir le média 1–5 |
+| D / F | Image précédente / suivante |
+| Ctrl+D / Ctrl+F | Reculer / avancer du **Pas** |
+| I / P | Début / fin de boucle à cette image |
+| Espace | Lire / pause |
+| + / − / Ctrl+S | Zoom avant / arrière / 100 % |
+| O / W | Ouvrir des fichiers / charger toutes les images |
+| R / Ctrl+R | Recharger le média sélectionné / tous les médias |
+| T | Masquer le média sélectionné |
+| C | Ajouter un panneau de calcul |
+| A | Masquer toute l'interface (plein écran) |
+| M | Afficher / masquer la superposition du média |
+| Ctrl+T | Loupe |
+| H | Outil Déplacer |
+| K | Épingler le pixel sous le curseur |
+| J / Z / Q / V / E / X | Fenêtre Sonde / DAI / Médias / Transformations / Export / Réglages |
+| Ctrl+E | Fenêtre Commande |
+| Ctrl+Maj+C | Copier la commande de vue (rouvre cette vue) |
+| Ctrl+C | Avec la Pipette : copier la valeur de chaque média (tabulations) |
+| Échap | Effacer la zone et la ligne |
+
+## Souris sur un panneau
+
+| Geste | Action |
+|---|---|
+| Molette / Maj+molette | Zoom autour du curseur / plus rapide |
+| Ctrl+molette / Ctrl+Maj+molette | Image par image / par **Pas** |
+| Alt+molette | Taille du carré de la Pipette ±1 px |
+| Glisser (gauche) | L'action de l'outil : déplacer, tracer la zone ou la ligne |
+| Clic gauche | Activer le panneau (cible des touches et des fenêtres) |
+| Ctrl+glisser | Déplacer le panneau dans une autre case de la grille |
+| Alt+glisser | Tourner le panneau |
+| Glisser / clic droit | Tracer / effacer la zone de statistiques |
+| Maj+glisser droit | Tracer la ligne de profil (près d'un bout : le déplacer ; du milieu : déplacer la ligne) |
+| Ctrl+clic droit | Épingler le pixel (comme K) |
+| Double-clic sur le nom du panneau | Le renommer |
+
+- Avec l'outil Zone ou Ligne, un clic hors d'elles les efface toutes deux.
+- Sans **Garder ouvert** (épingle en bas), la barre d'outils se cache sur le bord gauche.
+- Sur un panneau **Surface** : glisser tourne, Maj+glisser déplace, double-clic hors de la surface réinitialise.
+
+## Fenêtres
+
+| Geste | Action |
+|---|---|
+| Bouton de placement (en-tête) | Placer la fenêtre dans une case de la grille / la remettre en fenêtre |
+| **Ctrl**+glisser le titre | L'ancrer au bord droit, haut ou bas ; la vue montre le résultat |
+| Lâcher sur un côté occupé | Le partager (avant / après, selon la moitié visée) |
+| Glisser la jointure | Élargir le côté |
+| **Ctrl**+glisser une fenêtre ancrée | La détacher : vers un autre côté, ou lâcher sans Ctrl pour la laisser flotter |
+
+- Sans Ctrl, une fenêtre ancrée ne bouge pas : clics et glissés sont les siens.
+- Le bord gauche n'ancre jamais (côté de la barre d'outils).
+- **DAI** et **Sonde** sont des fenêtres du système (elles vont sur un autre écran). Pour les ancrer, tenir Ctrl *avant* de commencer à glisser.
+- L'ancrage des fenêtres est gardé d'un lancement à l'autre.
+
+## Graphes (Sonde, DAI)
+
+| Geste | Action |
+|---|---|
+| Molette | Zoom de l'axe x autour du curseur |
+| Molette sur les valeurs d'une courbe DAI | Zoom des valeurs de cette courbe |
+| Glisser | Déplacer |
+| Glisser droit / Maj+glisser | Zoom sur la sélection |
+| Clic | Aller à cette image |
+| Glisser une poignée ⠿ | Réordonner les courbes (DAI) / lignes (Médias) |
+| Glisser une ligne pointillée | Déplacer une limite du filtre DAI |
+| Axe entier / Réinitialiser le graphe | Tout revoir |
+
+## Fenêtre Sonde
+
+- **Pixel / Zone / Ligne** suivent l'outil choisi, et inversement. **Image** : les valeurs de cette image ; **Dans le temps** : une statistique par image (sur une ligne, **Kymographe** : chaque échantillon).
+- Pipette **Curseur** lit sous la souris ; **Épinglé** lit un pixel cliqué (il devient la zone).
+- Ouverte par une nouvelle ligne, elle se ferme quand la ligne disparaît.
+- Tableau : survoler une ligne fait ressortir sa courbe, la cliquer en fait la référence des Δ.
+
+## Fenêtre DAI
+
+- Clic sur une colonne : aperçu. **Ctrl+clic** ou double-clic : l'épingler (colonne du tableau et courbe).
+- **Filtre** (bord droit) : une condition par colonne épinglée ; Lire / Suiv. / Préc. ne s'arrêtent que sur les images qui passent. Le bouton **Filtre** de la barre des images le coupe sans le perdre.
+- Les colonnes de texte sont tracées en catégories ; les valeurs « vides » (`NONE`, `0`, `FALSE`…) en bas.
+
+## Barre des images
+
+| Geste | Action |
+|---|---|
+| Cliquer / glisser la piste | Aller à une image |
+| Glisser `[` ou `]` | Régler la boucle (la lecture et l'export la suivent) |
+
+## Courbe de tons (Transformations)
+
+| Geste | Action |
+|---|---|
+| Clic sur le graphe | Ajouter un point (maintenir pour le glisser) |
+| Glisser un point | Le déplacer (les extrémités seulement en largeur) |
+| Clic droit sur un point | Le supprimer |
+
+- Modifiée, la ligne d'écrêtage affiche **Manuel** ; **Réinit.** rend la courbe automatique.
+- Les réglages s'enregistrent d'eux-mêmes peu après un changement.
