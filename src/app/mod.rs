@@ -35,6 +35,8 @@ use util::*;
 mod decode;
 mod dock;
 use dock::{PanelKind, ShowPanel, Slot};
+mod side_dock;
+use side_dock::{Side, SideDrag};
 mod export_ui;
 pub mod headless;
 mod help;
@@ -1419,6 +1421,15 @@ pub struct CimApp {
     /// The side panels dragged away from the panel they dock beside
     /// (`dock::side_area`): they float where the user left them.
     side_free: HashSet<PanelKind>,
+    /// The windows docked on a side of the view, beside the panes, in order
+    /// along their sides (`side_dock`).
+    sided: Vec<(PanelKind, Side)>,
+    /// Each side's thickness: left, right, top, bottom (`side_dock`).
+    side_size: [f32; 4],
+    /// A window held over the view, which Ctrl docks on a side.
+    side_drag: Option<SideDrag>,
+    /// Windows out of a side, to put back where they floated before.
+    refloat: HashSet<PanelKind>,
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
     dai_filter: dai_filter::DaiFilter,
@@ -1546,7 +1557,10 @@ pub struct CimApp {
     /// cells share an *exact* boundary — a fractional edge otherwise anti-aliases
     /// into a faint seam that reads as a gap beneath a pane's footer.
     ppp: f32,
+    /// The panes' area: the view's, less the windows docked on its sides.
     last_area: Rect,
+    /// The view's whole area, under the bars and the docks.
+    full_area: Rect,
     /// The hovered pane's cursor position in **image space**, recomputed each
     /// frame in `draw_central`. Replicated across every pane (a red dot + the
     /// per-pane pixel value) so the same source pixel can be read everywhere.
@@ -1818,6 +1832,10 @@ impl CimApp {
             docked: Vec::new(),
             panel_drag: None,
             side_free: HashSet::new(),
+            sided: Vec::new(),
+            side_size: side_dock::DEFAULT_SIDE_SIZE,
+            side_drag: None,
+            refloat: HashSet::new(),
             dai_panel: Default::default(),
             dai_filter: Default::default(),
             help_doc: None,
@@ -1861,6 +1879,7 @@ impl CimApp {
             framebar_h: 0.0,
             ppp: 1.0,
             last_area: Rect::NOTHING,
+            full_area: Rect::NOTHING,
             cursor_img: None,
             cursor_pane: None,
             lens: None,
@@ -2564,7 +2583,7 @@ impl CimApp {
         if !self.show_chrome {
             return (0.0, 0.0);
         }
-        let a = self.last_area;
+        let a = self.full_area;
         let top = if cell.min.y <= a.min.y + 0.5 {
             self.toolbar_h
         } else {

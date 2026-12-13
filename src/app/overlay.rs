@@ -59,7 +59,7 @@ impl CimApp {
     /// Pin the panes' layout to the screen rect the image area has now, in a
     /// window whose client rect is `inner` (`chrome_fullscreen`).
     pub(super) fn pin_layout(&mut self, inner: Rect) {
-        self.chrome_fullscreen = Some(self.last_area.translate(inner.min.to_vec2()));
+        self.chrome_fullscreen = Some(self.full_area.translate(inner.min.to_vec2()));
     }
 
     /// Put the overlay up when the UI was just hidden, take it down when it

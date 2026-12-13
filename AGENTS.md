@@ -209,6 +209,8 @@ src/
                  once), x11.rs (transient-for); nothing elsewhere.
     dock.rs      Panels moved into the view: PanelKind, the cell layout around the
                  panes, the docked drawing, the windows' move/close buttons (§18).
+    side_dock.rs Windows docked on a side of the view, beside the panes: Ctrl-drag,
+                 the sides' layout and drop target (pure, tested), seams (§18).
     util.rs      Small helpers (remap_move / the live drag-to-reorder pieces:
                  preview_slot, glide_to, shapes_mark + shift_shapes / wheel
                  input / ellipsize).
@@ -4213,6 +4215,29 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   docked set is per session, not persisted. Known gap: a Grid export's `--canvas` replay
   has no panels, so its cells (and the content they show) differ from the view's while
   panels are docked.
+- **Windows docked on the sides (`app/side_dock.rs`).** A floating window dragged by its
+  title with **Ctrl** held can dock on a side of the view, outside the panes' grid
+  (`CimApp::sided`: each window and its side, in order along it). `show_panel` sees the drag
+  (egui's `__title_click` / `move` widgets of the window's area) and `apply_dock` starts a
+  `SideDrag`; `lay_out_sides`, first in `draw_central`, follows it and on release docks it, and
+  splits the view: `full_area` is the whole view, `last_area` what the docks leave the panes,
+  so everything sized from `last_area` (grid, single view, cells of the panels in the view,
+  export) works unchanged. `chrome_insets` measures against `full_area`, so a dock under the
+  toolbar or frame bar keeps its content clear of them and the panes under a top dock don't.
+  While held, the view is laid out as if dropped (`side_docks`): the panes snap to what's left,
+  the slot opens tinted (`paint_open_slot`) under the window — which stays floating, egui moving
+  it — the free edges light up with Ctrl, and a line says what a release does. Near a free edge
+  (`BAND`, from the panes' edge; the whole slot once shown there) docks on it; over a side with
+  windows, before or after them by where along it (`side_target`). Left and right run the whole
+  height, top and bottom between them; a side's windows divide it equally; a side a window opens
+  takes that window's floating width (or height) (`side_sizes`), then its seam (an `Area` on the
+  middle order, over the docks) resizes it (`side_size`, per session). A docked window draws
+  through `show_docked`, so its header has the move (back to a window, `refloat`: where it floated
+  before docking) and close buttons; a drag on its background lifts it out under the pointer
+  (`lift_side`, taking `show_docked`'s drag start before `drive_panel_drag` does), to another
+  side with Ctrl or floating where dropped. The tool rail sits at the panes' left edge. Per
+  session, not persisted. Not for the DAI window while it is an OS window of its own (its move is
+  the system's). Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it

@@ -249,7 +249,9 @@ impl CimApp {
     /// after the bars, whose heights keep it between the pane headers and
     /// footers.
     pub(super) fn draw_rail(&mut self, ctx: &egui::Context) {
-        let screen = ctx.content_rect();
+        let mut screen = ctx.content_rect();
+        // Beside a window docked on the left, at the panes' left edge.
+        screen.min.x += (self.last_area.min.x - self.full_area.min.x).max(0.0);
         let top = screen.top() + self.toolbar_h + HEADER_H;
         let bottom = screen.bottom() - self.framebar_h - FOOTER_H;
         let height = self.rail.height;

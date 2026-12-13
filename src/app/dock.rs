@@ -76,6 +76,16 @@ fn drag_start_id() -> Id {
     Id::unique("panel_drag_start")
 }
 
+/// The drag `show_docked` started last frame, if any, left for its taker.
+pub(super) fn peek_drag_start(ctx: &egui::Context) -> Option<(PanelKind, Vec2)> {
+    ctx.data(|d| d.get_temp::<(PanelKind, Vec2)>(drag_start_id()))
+}
+
+/// Take that drag start: no one else sees it.
+pub(super) fn take_drag_start(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<(PanelKind, Vec2)>(drag_start_id()));
+}
+
 /// A floating window's place, read before it is drawn (`CimApp::dock`) and
 /// written back after (`CimApp::apply_dock`) — the window's content borrows the
 /// app in between.
@@ -94,6 +104,12 @@ pub(super) struct Dock {
     sized: bool,
     /// Where it is now, floating in the app's window: saved by `apply_dock`.
     shown: Option<Rect>,
+    /// Floating again after it was docked on a side: put back at `saved`.
+    refloat: bool,
+    /// Held over the view with Ctrl, to dock on a side: outlined.
+    outline: bool,
+    /// Being dragged by egui (floating in the app's window).
+    dragging: bool,
 }
 
 impl Dock {
@@ -106,7 +122,7 @@ impl Dock {
 
 impl PanelKind {
     /// Its key in `Config::windows`. Never changed: it is in the saved config.
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             PanelKind::Manager => "manager",
             PanelKind::Transform => "transform",
@@ -275,8 +291,12 @@ impl CimApp {
         let drag = self.panel_drag_preview(ctx, &slots);
         let now = ctx.input(|i| i.time);
         let settling = now < self.drag_settle;
+        let sided = self.side_place(ctx);
         let ctx = ctx.clone();
         move |kind| {
+            if let Some(p) = sided(kind) {
+                return Some(p);
+            }
             let k = slots.iter().position(|(s, _)| *s == Slot::Panel(kind))?;
             let cell = slots[k].1;
             let held = drag.is_some_and(|(from, ..)| from == k);
@@ -361,7 +381,13 @@ impl CimApp {
     /// Move panel `kind` into the view (after everything else), or out of it
     /// back to its window.
     pub(super) fn toggle_dock(&mut self, kind: PanelKind) {
-        if let Some(i) = self.docked.iter().position(|&(k, _)| k == kind) {
+        if self.is_sided(kind) {
+            self.unside(kind);
+            self.side_free.remove(&kind);
+            for side in kind.side_panels() {
+                self.side_free.remove(side);
+            }
+        } else if let Some(i) = self.docked.iter().position(|&(k, _)| k == kind) {
             self.docked.remove(i);
             // Out of the view, a side panel goes back beside its parent; and a
             // parent floating again takes its side panels back beside it.
@@ -491,7 +517,7 @@ impl CimApp {
 
     /// Whether panel `kind` is in the view (open or not).
     pub(super) fn is_docked(&self, kind: PanelKind) -> bool {
-        self.docked.iter().any(|&(k, _)| k == kind)
+        self.docked.iter().any(|&(k, _)| k == kind) || self.is_sided(kind)
     }
 
     /// A side panel's move button, for its own header (laid out right to
@@ -523,6 +549,11 @@ impl CimApp {
             saved: self.config.windows.get(kind.key()).map(|r| r.rect()),
             sized: true,
             shown: None,
+            refloat: self.refloat.contains(&kind),
+            outline: self
+                .side_drag
+                .is_some_and(|d| d.kind == kind && !d.from_view && d.ctrl),
+            dragging: false,
         }
     }
 
@@ -531,6 +562,20 @@ impl CimApp {
     pub(super) fn apply_dock(&mut self, dock: Dock) {
         if dock.toggle {
             self.toggle_dock(dock.kind);
+        }
+        if dock.shown.is_some() {
+            self.refloat.remove(&dock.kind);
+        }
+        // Dragged: Ctrl may dock it on a side of the view (`side_dock`).
+        if dock.dragging {
+            let from = self
+                .config
+                .windows
+                .get(dock.kind.key())
+                .map(|r| r.rect())
+                .or(dock.shown)
+                .unwrap_or(Rect::NOTHING);
+            self.start_side_drag(dock.kind, from);
         }
         if let Some(rect) = dock.shown {
             self.config.remember_window(dock.kind.key(), rect);
@@ -587,12 +632,26 @@ impl ShowPanel for egui::Window<'_> {
             if dock.sized {
                 window = window.default_size(r.size());
             }
+            // Out of a side: back where it floated before (egui would keep
+            // it where it was dropped to dock).
+            if dock.refloat {
+                window = window.current_pos(r.min);
+            }
         }
         // No collapse: the move button replaces it.
         let shown = window.collapsible(false).show(ctx, add)?;
         let win = &shown.response;
         if root {
             dock.shown = Some(win.rect);
+            // Moved by its title bar (egui's own widget there), or by its
+            // body where egui allows that.
+            let area = win.layer_id.id;
+            dock.dragging = (ctx.is_being_dragged(area.with("__title_click"))
+                || ctx.is_being_dragged(area.with("move")))
+                && ctx.input(|i| i.pointer.primary_down());
+            if dock.outline {
+                reorder::paint_held_outline(&ctx.layer_painter(win.layer_id), win.rect);
+            }
         }
         // egui's title bar: one row inside the window margin, as tall as the
         // (Heading) title or an interactive widget; its close button sits at

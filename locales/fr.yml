@@ -330,6 +330,10 @@ op_params.remove_row: Retirer cette ligne
 transform.reset: Réinit.
 transform.histogram: Histogramme
 window.close: Fermer
+window.dock_hint: Maintenir Ctrl pour ancrer à côté des vues
+window.dock_edge: Aller vers un bord de la vue pour ancrer
+window.dock_release: Relâcher pour ancrer de ce côté
+window.dock_share: Relâcher pour partager ce côté
 window.dock: Placer dans la vue
 window.undock: Remettre en fenêtre
 lut.title: Éditeur de LUT

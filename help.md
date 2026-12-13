@@ -122,6 +122,17 @@
 
 ---
 
+## Windows beside the panes
+
+- Drag a window by its title with **Ctrl** held: the free edges of the view
+  light up. Near one, the view shows what a drop there gives — the panes make
+  room and the window's place opens — and releasing with Ctrl docks it on that
+  side, full length. Dropped on a side that already holds windows, it shares
+  it: before or after them, by the half you drop it on.
+- Drag the seam between a side and the panes to make the side wider.
+- A docked window's header drags it out again: to another side with Ctrl, or
+  floating where you let go. Its move button floats it back where it was.
+
 ## Other things worth knowing
 
 - **Ctrl+Shift+C** copies the _View command_ — a `cim …` line that reopens the

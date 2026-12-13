@@ -106,7 +106,8 @@ impl CimApp {
             area = pinned.translate(-origin.unwrap_or_default());
             self.bleed = Some((area, window));
         }
-        self.last_area = area;
+        // The windows docked on the sides take theirs; the panes get the rest.
+        self.lay_out_sides(ctx, area);
         // A panel in the view picked up or dropped: lay this frame out with it.
         self.drive_panel_drag(ctx);
         // With panels in the view, a Single or A/B view (or a grid's hint)
@@ -139,7 +140,7 @@ impl CimApp {
         // where their cells are.
         let hover = ctx
             .input(|i| i.pointer.hover_pos())
-            .filter(|_| panel_drag.is_none());
+            .filter(|_| panel_drag.is_none() && !self.side_drag.is_some_and(|d| d.from_view));
         // Place the views waiting for it (first draw at x1, or a Fit) now that
         // every displayed pane's cell is known.
         let shown: Vec<(usize, Rect, bool)> = match self.mode {
@@ -239,6 +240,10 @@ impl CimApp {
                 self.glide_main(ui, ctx, &slots, panel_drag, start, &sides);
             }
         }
+
+        // A window held to dock on a side: the edges, its slot, the hint;
+        // else the seams that resize the sides.
+        self.draw_side_docks(ui, ctx);
 
         self.region_overlay(ui, ctx, area);
 
