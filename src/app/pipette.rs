@@ -120,6 +120,23 @@ impl CimApp {
         Some((self.probe_centre(idx, reg), square))
     }
 
+    /// Whether `rect` is the probe's own square on pane `idx` — the pinned
+    /// zone while it is a square, or the cursor probe's — which a scan takes
+    /// as whole image pixels (`media::Zone::block`) rather than the ones
+    /// under a rectangle square to the screen.
+    pub(in crate::app) fn is_probe_zone(&self, idx: usize, rect: Rect) -> bool {
+        match self.pipette.follow {
+            Follow::Pinned => {
+                self.pinned().is_some_and(|(_, n)| n.is_some())
+                    && self.edit_shown(canvas::EditTarget::Stats) == Some(rect)
+            }
+            Follow::Cursor => self
+                .pipette
+                .last
+                .is_some_and(|px| self.probe_rect(idx, px, self.pipette.size) == rect),
+        }
+    }
+
     /// Pin the probe round image pixel `px` of pane `idx`: it becomes the
     /// stats zone. Moving a pin keeps the zone's statistics up until the new
     /// ones land, as a zone drag does.

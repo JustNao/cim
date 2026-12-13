@@ -22,6 +22,9 @@ const CHIP_GAP: f32 = 3.0;
 /// gets a crosshair round it, whose arms reach this far past its gap.
 const MARKER_BELOW: f32 = 9.0;
 const MARKER_ARM: f32 = 8.0;
+/// Below this zoom (screen points per image pixel) a turned zone's staircase
+/// blurs into its rectangle, which is drawn instead.
+const MIN_STEP_ZOOM: f32 = 2.0;
 
 /// One media's row of the Zone statistics table.
 struct ZoneRow {
@@ -80,12 +83,7 @@ impl CimApp {
         if !r.is_positive() {
             return;
         }
-        ui.painter_at(clip_rect).rect_stroke(
-            r,
-            0.0,
-            Stroke::new(1.5_f32, REGION_COL),
-            egui::StrokeKind::Middle,
-        );
+        self.draw_zone_pixels(ui, idx, reg, r, coord_area, clip_rect);
 
         // Resize / move handles, and the size box + Global / Local switch.
         let full = Rect::from_two_pos(
@@ -102,6 +100,50 @@ impl CimApp {
         // The pane's `μ ± σ` chip under the zone (it opens the panel).
         self.ensure_region_stats(idx);
         self.draw_zone_chip(ui, idx, r, clip_rect, marker.is_some());
+    }
+
+    /// The zone's outline on pane `idx`: the edges of the very pixels its
+    /// statistics read (`media::Zone::outline`) — a rectangle on an unturned
+    /// pane, a staircase turned with the image on a turned one (the probe's
+    /// square, whole pixels, a turned square). The rectangle drawn (`r`, square
+    /// to the screen) stays as a faint guide where it differs, its handles on
+    /// it; zoomed out until the steps blur, it alone is drawn.
+    fn draw_zone_pixels(
+        &self,
+        ui: &egui::Ui,
+        idx: usize,
+        reg: Rect,
+        r: Rect,
+        coord_area: Rect,
+        clip_rect: Rect,
+    ) {
+        let painter = ui.painter_at(clip_rect);
+        let stroke = Stroke::new(1.5_f32, REGION_COL);
+        let size = self.disp_size(idx);
+        let zone = self.zone_at(idx, reg, self.frame_disp(idx));
+        let steps_blur = self.view_ref(idx).zoom < MIN_STEP_ZOOM;
+        if self.is_surface(idx) || (!zone.is_plain() && steps_blur) {
+            painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+            return;
+        }
+        let ring: Vec<Pos2> = zone
+            .outline(size)
+            .into_iter()
+            .map(|p| self.rot_img_to_screen(idx, p.to_vec2(), coord_area))
+            .collect();
+        if ring.is_empty() {
+            painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+            return;
+        }
+        if !zone.orient.is_identity() {
+            painter.rect_stroke(
+                r,
+                0.0,
+                Stroke::new(1.0_f32, REGION_COL.gamma_multiply(0.35)),
+                egui::StrokeKind::Middle,
+            );
+        }
+        painter.add(egui::Shape::closed_line(ring, stroke));
     }
 
     /// Track the right-button drag (or the Zone tool's left one) with simple

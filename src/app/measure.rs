@@ -315,12 +315,13 @@ impl CimApp {
             Source::Line(_) => None,
         };
         let zone_key = zone.map(|r| {
-            let own = Zone::composed(
+            let mut own = Zone::composed(
                 r,
                 self.flip_of(idx),
                 self.rotation_of(idx).to_radians(),
                 0.0,
             );
+            own.block = self.is_probe_zone(idx, r);
             let p = &self.panes[idx];
             let column = super::dai::dai_column(p).map_or(0, |c| {
                 use std::hash::{Hash, Hasher};

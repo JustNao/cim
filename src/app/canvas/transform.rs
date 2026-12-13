@@ -82,19 +82,26 @@ impl CimApp {
     /// The stats zone or export crop `rect` — drawn in the pane's unrotated
     /// view frame, square to the screen — as pane `idx` shows it on its frame
     /// `frame`: under the pane's flip, rotation and that frame's DAI angle, so
-    /// a scan over it reads the pixels the outline covers.
+    /// a scan over it reads the pixels the outline covers. The probe's own
+    /// square (the pinned pixel, the cursor probe) is instead its `n` × `n`
+    /// image pixels ([`media::Zone::block`]).
     pub(in crate::app) fn zone_at(&self, idx: usize, rect: Rect, frame: usize) -> media::Zone {
         let dai = if self.panes[idx].dai_rotate && !self.is_surface(idx) {
             self.dai_rotation_at(idx, frame)
         } else {
             0.0
         };
-        media::Zone::composed(
-            rect,
+        let orient = Orient::compose(
             self.flip_of(idx),
             self.rotation_of(idx).to_radians(),
             dai.to_radians(),
-        )
+        );
+        // A probe's square holds whole image pixels, turned with the image.
+        if self.is_probe_zone(idx, rect) {
+            media::Zone::block(rect, orient)
+        } else {
+            media::Zone::new(rect, orient)
+        }
     }
 
     /// Screen position of image point `p` for pane `idx`, including the pane's

@@ -20,6 +20,9 @@ pub type PixelsKey = (Option<(usize, usize, usize, usize)>, Option<[u32; 6]>);
 pub struct Zone {
     pub rect: Rect,
     pub orient: Orient,
+    /// A probe's square ([`Zone::block`]): whole image pixels, not the ones
+    /// whose centre falls under the rectangle.
+    pub block: bool,
 }
 
 impl Zone {
@@ -29,7 +32,22 @@ impl Zone {
     }
 
     pub fn new(rect: Rect, orient: Orient) -> Self {
-        Self { rect, orient }
+        Self {
+            rect,
+            orient,
+            block: false,
+        }
+    }
+
+    /// A probe's `n` × `m` square (the pinned pixel, the cursor probe): the
+    /// image pixels of that size round the one the pane shows at the
+    /// rectangle's centre pixel — square to the *image*, so on a turned pane
+    /// it holds exactly `n` × `m` pixels and its outline sits on their edges.
+    pub fn block(rect: Rect, orient: Orient) -> Self {
+        Self {
+            block: true,
+            ..Self::new(rect, orient)
+        }
     }
 
     /// `rect` on a pane flipped by `flip` and turned by the user's angle and
@@ -38,9 +56,10 @@ impl Zone {
         Self::new(rect, Orient::compose(flip, user, dai))
     }
 
-    /// Whether the zone is the plain pixel rectangle (no turn, no mirror).
+    /// Whether the zone is a plain pixel rectangle (no turn, no mirror, or a
+    /// probe's block).
     pub fn is_plain(&self) -> bool {
-        self.orient.is_identity()
+        self.block || self.orient.is_identity()
     }
 
     /// Hashable identity (for cache keys and render signatures).
@@ -52,7 +71,9 @@ impl Zone {
             r.max.x.to_bits(),
             r.max.y.to_bits(),
             self.orient.theta.to_bits(),
-            self.orient.flip[0] as u32 | (self.orient.flip[1] as u32) << 1,
+            self.orient.flip[0] as u32
+                | (self.orient.flip[1] as u32) << 1
+                | (self.block as u32) << 2,
         ]
     }
 
@@ -84,6 +105,13 @@ impl Zone {
     /// rectangle touches (as ever); turned, the pixels whose centre is inside.
     pub fn bounds(&self, size: [usize; 2]) -> Option<(usize, usize, usize, usize)> {
         let (w, h) = (size[0], size[1]);
+        if self.block {
+            let [x0, y0, x1, y1] = self.block_pixels(size);
+            let clamp = |v: i64, n: usize| v.clamp(0, n as i64) as usize;
+            let (x0, x1) = (clamp(x0, w), clamp(x1, w));
+            let (y0, y1) = (clamp(y0, h), clamp(y1, h));
+            return (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1));
+        }
         if self.is_plain() {
             let reg = self.rect;
             let x0 = (reg.min.x.floor().max(0.0) as usize).min(w);
@@ -99,6 +127,63 @@ impl Zone {
         let (x0, x1) = centres(min_x, max_x, w);
         let (y0, y1) = centres(min_y, max_y, h);
         (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+    }
+
+    /// A block's pixels `[x0, x1) × [y0, y1)`, unclipped: its centre pixel is
+    /// the one under the rectangle's (an even side's extra pixel after it,
+    /// as the probe places it), taken back through the orientation.
+    fn block_pixels(&self, size: [usize; 2]) -> [i64; 4] {
+        let r = self.rect;
+        let n = [r.width(), r.height()].map(|l| l.round().max(1.0) as i64);
+        let before = n.map(|n| (n - 1) / 2);
+        let c = Pos2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
+        let mid = r.min + eframe::egui::vec2(before[0] as f32 + 0.5, before[1] as f32 + 0.5);
+        let p = self.orient.inverse().map(mid, c);
+        let (x, y) = (p.x.floor() as i64 - before[0], p.y.floor() as i64 - before[1]);
+        [x, y, x + n[0], y + n[1]]
+    }
+
+    /// The outline of the pixels the zone holds on a `size` frame, in image
+    /// coordinates along pixel edges, in order round it (corners only): a
+    /// rectangle when plain, a staircase when turned. Empty when it holds none.
+    pub fn outline(&self, size: [usize; 2]) -> Vec<Pos2> {
+        let Some((x0, y0, x1, y1)) = self.bounds(size) else {
+            return Vec::new();
+        };
+        let p = |x: usize, y: usize| Pos2::new(x as f32, y as f32);
+        if self.is_plain() {
+            return vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
+        }
+        // Convex, so the held rows are one run of rows, each one run of
+        // pixels: down the left ends, back up the right ones.
+        let rows: Vec<(f32, f32, f32)> = (y0..y1)
+            .filter_map(|y| {
+                let (a, b) = self.span(size, y, x0, x1);
+                (b > a).then_some((y as f32, a as f32, b as f32))
+            })
+            .collect();
+        let mut ring: Vec<Pos2> = Vec::with_capacity(rows.len() * 4);
+        for &(y, a, _) in &rows {
+            ring.push(Pos2::new(a, y));
+            ring.push(Pos2::new(a, y + 1.0));
+        }
+        for &(y, _, b) in rows.iter().rev() {
+            ring.push(Pos2::new(b, y + 1.0));
+            ring.push(Pos2::new(b, y));
+        }
+        // Corners only: drop repeats and the points mid-way along an edge.
+        ring.dedup();
+        let n = ring.len();
+        if n < 4 {
+            return ring;
+        }
+        (0..n)
+            .filter(|&i| {
+                let (u, v, w) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+                !((u.x == v.x && v.x == w.x) || (u.y == v.y && v.y == w.y))
+            })
+            .map(|i| ring[i])
+            .collect()
     }
 
     /// The pixels of row `y` inside the zone, as `[a, b)` within the bounds'
@@ -270,5 +355,56 @@ mod tests {
             .bounds([10, 10]),
             None
         );
+    }
+
+    /// A turned zone's outline runs along pixel edges round exactly the
+    /// pixels it holds: a point just inside each held pixel's centre is in
+    /// the ring, and the ring's area is their count.
+    #[test]
+    fn a_turned_zone_outlines_its_pixels() {
+        let size = [40, 30];
+        for theta in [0.3_f32, 0.785, -1.2] {
+            let rect = Rect::from_min_max(Pos2::new(12.0, 8.0), Pos2::new(27.0, 19.0));
+            let z = Zone::composed(rect, [false, false], theta, 0.0);
+            let ring = z.outline(size);
+            assert!(ring.iter().all(|p| p.x.fract() == 0.0 && p.y.fract() == 0.0));
+            // Shoelace: the ring encloses one unit per held pixel.
+            let n = ring.len();
+            let area: f32 = (0..n)
+                .map(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % n]);
+                    a.x * b.y - b.x * a.y
+                })
+                .sum::<f32>()
+                .abs()
+                / 2.0;
+            assert_eq!(area as usize, pixels(&z, size).len(), "theta {theta}");
+            // Corners only: every turn is a right angle.
+            for i in 0..n {
+                let (u, v, w) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+                assert!((v - u).dot(w - v) == 0.0, "theta {theta} corner {i}");
+            }
+        }
+    }
+
+    /// A probe's block is its `n` × `n` image pixels round the one shown at
+    /// the rectangle's centre pixel, whatever the turn; clipped at the edge.
+    #[test]
+    fn a_block_is_whole_pixels() {
+        let size = [40, 30];
+        let c = Pos2::new(20.0, 15.0);
+        for theta in [0.0_f32, 0.5, 0.785, 2.0] {
+            let o = Orient::compose([false, false], theta, 0.0);
+            let shown = o.apply(Pos2::new(10.5, 7.5), c);
+            let rect = Rect::from_min_size(shown - Vec2::splat(1.5), Vec2::splat(3.0));
+            let z = Zone::block(rect, o);
+            assert_eq!(z.bounds(size), Some((9, 6, 12, 9)), "theta {theta}");
+            assert_eq!(pixels(&z, size).len(), 9);
+            assert_eq!(z.outline(size).len(), 4);
+        }
+        let o = Orient::compose([false, false], 0.4, 0.0);
+        let shown = o.apply(Pos2::new(0.5, 0.5), c);
+        let rect = Rect::from_min_size(shown - Vec2::splat(1.5), Vec2::splat(3.0));
+        assert_eq!(Zone::block(rect, o).bounds(size), Some((0, 0, 2, 2)));
     }
 }

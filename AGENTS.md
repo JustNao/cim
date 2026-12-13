@@ -2484,7 +2484,15 @@ statistics table and histogram, Measure (each frame with its own DAI angle) and 
 Local region tone (`tone_region`, oriented for `stage_target`; folded into `tone_sig`;
 re-oriented per exported frame by `ExportPane::orientation`) all measure what is outlined
 on screen. Cache keys take `Zone::pixels_key`: the pixel rectangle when plain, the exact
-zone when turned.
+zone when turned. **The zone is drawn as those pixels** (`draw_zone_pixels`, `Zone::outline`):
+the outline runs along their edges, turned with the image — a rectangle unturned, a staircase
+turned — with the rectangle actually dragged left as a faint guide (its handles sit on it);
+zoomed out below `MIN_STEP_ZOOM` (2 screen px per image px) the steps would blur, so a turned
+zone draws its rectangle alone. **A probe's square is whole image pixels** (`Zone::block`):
+the pinned zone while square and the cursor probe's (`is_probe_zone`, which `zone_at` asks)
+hold the `n` × `n` image pixels round the one shown at the square's centre pixel, square to
+the *image* — so a pin on a turned pane reads exactly its pixels, and its outline is a turned
+square on their edges (a hand-drawn square while pinned counts as the pin).
 
 **Intensity-profile line (shift + right-drag).** Holding **Shift** while right-dragging
 draws an editable **line** (`line_profile`, an image-space `{a, b}` like `stats_region`,

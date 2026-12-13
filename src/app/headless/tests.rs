@@ -2866,6 +2866,47 @@ fn a_probe_holds_its_pixel_on_a_turned_pane() {
     }
 }
 
+/// A pinned `n` × `n` probe holds exactly the `n` × `n` image pixels round
+/// its pixel, however the pane is turned — and its outline is their edges.
+#[test]
+fn a_pinned_probe_holds_whole_pixels_on_a_turned_pane() {
+    let dir = testutil::fixture_dir("headless_pin_block");
+    let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let f = app.frame_disp(0);
+    let size = app.disp_size(0);
+    for deg in [0.0, 30.0, 45.0, -75.0] {
+        app.set_rotation(0, deg);
+        for n in [1_u32, 2, 3, 5] {
+            app.pipette.size = n;
+            app.pin_pixel(0, [100, 60]);
+            let reg = app.stats_region.expect("pinned");
+            let zone = app.zone_at(0, reg, f);
+            assert!(zone.block, "{deg}° n {n}");
+            let b = (n as usize - 1) / 2;
+            let (x0, y0) = (100 - b, 60 - b);
+            let want = (x0, y0, x0 + n as usize, y0 + n as usize);
+            assert_eq!(zone.bounds(size), Some(want), "{deg}° n {n}");
+            let ring = zone.outline(size);
+            assert_eq!(ring.len(), 4, "{deg}° n {n}");
+            assert!(ring.contains(&Pos2::new(x0 as f32, y0 as f32)));
+        }
+    }
+    // A zone drawn by hand stays the pixels under its rectangle.
+    app.set_rotation(0, 45.0);
+    let drawn = Rect::from_min_size(Pos2::new(200.0, 150.0), Vec2::new(40.0, 25.0));
+    app.set_stats_region(Some(drawn));
+    assert!(!app.zone_at(0, drawn, f).block);
+}
+
 /// The Probe panel shows one probe, and its kind follows the tool: the
 /// Pipette opens it on a pixel, the Zone and Line tools switch it, Pan
 /// leaves it.
