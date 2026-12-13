@@ -7,7 +7,8 @@
 //!
 //! Only a small, deliberate subset of Markdown is rendered (see
 //! [`draw_markdown`]): `#`/`##`/`###` headings, `-`/`*` bullets (one nesting
-//! level), fenced code blocks, `---` rules, and the inline `**bold**`,
+//! level), fenced code blocks, `---` rules, `| a | b |` tables (the first
+//! row a header, the `|---|` row under it skipped), and the inline `**bold**`,
 //! `*italic*` and `` `code` `` spans. Anything else is shown as plain text
 //! rather than silently dropped.
 
@@ -103,8 +104,26 @@ fn draw_markdown(ui: &mut egui::Ui, md: &str) {
     let body = ui.text_style_height(&egui::TextStyle::Body);
     let mut in_code = false;
     let mut code = String::new();
+    let mut table: Vec<Vec<String>> = Vec::new();
+    let mut tables = 0;
     for line in md.lines() {
         let trimmed = line.trim_end();
+        // A table's rows gather until a line that isn't one.
+        if !in_code {
+            if let Some(row) = table_row(trimmed) {
+                if !row
+                    .iter()
+                    .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':')))
+                {
+                    table.push(row);
+                }
+                continue;
+            }
+            if !table.is_empty() {
+                draw_table(ui, &std::mem::take(&mut table), tables, body);
+                tables += 1;
+            }
+        }
         if trimmed.trim_start().starts_with("```") {
             if in_code {
                 code_block(ui, &code);
@@ -148,6 +167,36 @@ fn draw_markdown(ui: &mut egui::Ui, md: &str) {
     if in_code && !code.is_empty() {
         code_block(ui, &code);
     }
+    if !table.is_empty() {
+        draw_table(ui, &table, tables, body);
+    }
+}
+
+/// A `| a | b |` line's cells, trimmed (`None` for any other line).
+fn table_row(line: &str) -> Option<Vec<String>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(|c| c.trim().to_owned()).collect())
+}
+
+/// A table: its first row a header, in bold; the rows striped.
+fn draw_table(ui: &mut egui::Ui, rows: &[Vec<String>], n: usize, body: f32) {
+    egui::Grid::new(("help_table", n))
+        .striped(true)
+        .spacing([16.0, 4.0])
+        .show(ui, |ui| {
+            for (i, row) in rows.iter().enumerate() {
+                for cell in row {
+                    let text = if i == 0 {
+                        format!("**{cell}**")
+                    } else {
+                        cell.clone()
+                    };
+                    ui.label(inline(ui, &text, body));
+                }
+                ui.end_row();
+            }
+        });
+    ui.add_space(body * 0.4);
 }
 
 fn heading(ui: &mut egui::Ui, text: &str, size: f32, space_above: f32) {
@@ -257,6 +306,9 @@ mod tests {
                 assert_eq!(job.text, "a b c d e");
                 let job = inline(ui, "unterminated **bold", 14.0);
                 assert_eq!(job.text, "unterminated **bold");
+                assert_eq!(table_row("| a | b c |").unwrap(), ["a", "b c"]);
+                assert_eq!(table_row("|---|---|").unwrap(), ["---", "---"]);
+                assert!(table_row("- a | b").is_none());
             });
         })
         .textures_delta

@@ -3065,8 +3065,7 @@ fn an_auto_opened_probe_goes_with_its_line() {
 fn docked_windows_come_back_where_they_were() {
     use super::dock::PanelKind;
     use super::side_dock::Side;
-    let mut config = Config::default();
-    config.docks = crate::settings::DockPlaces {
+    let docks = crate::settings::DockPlaces {
         sides: vec![
             ("dai".into(), "right".into()),
             ("probe".into(), "right".into()),
@@ -3075,6 +3074,10 @@ fn docked_windows_come_back_where_they_were() {
         ],
         side_size: Some([300.0, 410.0, 10.0, 220.0]),
         cells: vec![("help".into(), 2)],
+    };
+    let config = Config {
+        docks,
+        ..Default::default()
     };
     let screen = Screen::new(DEFAULT_CANVAS, 1.0);
     let mut app = CimApp::with_context(

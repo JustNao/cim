@@ -3691,11 +3691,11 @@ out, mirroring `LIBS`), then in the working directory; read on the **first open*
 unused button costs no I/O) and re-read by the window's **Reload** button, cached in
 `CimApp.help_doc` as `Result<String, String>` (the error names every path tried). Only a
 deliberate Markdown subset is rendered — `#`/`##`/`###`, `-`/`*` bullets (one nesting
-level), fenced code, `---`, and inline `**bold**` / `*italic*` / `` `code` `` — each line's
+level), fenced code, `---`, `| a | b |` tables (header row bold, the `|---|` row skipped, striped `egui::Grid`), and inline `**bold**` / `*italic*` / `` `code` `` — each line's
 inline spans laid out as **one `LayoutJob`** so mixed styles wrap as a paragraph; anything
-else shows as plain text rather than being dropped. It documents what Settings can't: the
-**mouse/modifier** commands (§9), since the keyboard shortcuts are already listed and
-rebindable there.
+else shows as plain text rather than being dropped. It is a compact quick reference: the
+default keys and the mouse/modifier commands in tables, then only the behaviour that isn't
+obvious (docking, the separate DAI / Probe windows, the probe kinds); keep it that terse.
 New `bool`/scalar fields take a `#[serde(default = …)]` so an older saved config still
 loads.
 
