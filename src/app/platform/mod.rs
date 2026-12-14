@@ -82,6 +82,21 @@ pub(in crate::app) fn reveal(window: isize, root: Option<isize>) {
     let _ = (window, root);
 }
 
+/// The pointer on the screen, in physical pixels, asked of the system (X11),
+/// for a window the app moves under it. Elsewhere `None`: the pointer's place
+/// in the window plus the window's place do.
+pub(in crate::app) fn pointer_on_screen() -> Option<eframe::egui::Pos2> {
+    // Under Wayland winit isn't on X11 (an XWayland server would answer for
+    // its own windows only).
+    #[cfg(target_os = "linux")]
+    return (std::env::var_os("WAYLAND_DISPLAY").is_none())
+        .then(x11::pointer)
+        .flatten()
+        .map(|(x, y)| eframe::egui::pos2(x as f32, y as f32));
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// Whether a Ctrl key is down now, asked of the system (Windows), whichever of
 /// the app's windows has the keyboard: a window that does not see the key's
 /// events still reads it. Elsewhere `false`: the windows' own modifiers say.

@@ -144,6 +144,11 @@ impl NativeWindow {
         let ctrl = ctrl || platform::ctrl_held();
         let screen = latest.zip(v.inner_rect).map(|(p, r)| p + r.min.to_vec2());
         if let Some(grab) = self.own_move {
+            // The system's pointer where it can say (X11): see `x11::pointer`.
+            let ppp = ctx.pixels_per_point();
+            let screen = platform::pointer_on_screen()
+                .map(|p| (p.to_vec2() / ppp).to_pos2())
+                .or(screen);
             if !down {
                 self.own_move = None;
             } else if let Some(s) = screen {

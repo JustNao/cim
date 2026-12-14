@@ -91,3 +91,32 @@ pub(super) fn set_owner(window: u32, owner: Option<u32>) {
     // A window closed meanwhile: nothing left to do.
     let _ = set();
 }
+
+/// The pointer on the screen, in pixels, asked of the server.
+///
+/// For a window the app moves under the pointer (`native_window`): there the
+/// pointer's place in the window plus the window's place don't add up, since
+/// winit reads the window's place from the server at once while the pointer's
+/// comes from events sent before the last move, so the sum ran ahead of the
+/// pointer in the direction it went, and the window with it. Over one
+/// connection kept for the drag's many requests.
+pub(super) fn pointer() -> Option<(i32, i32)> {
+    use std::sync::Mutex;
+    use x11rb::rust_connection::RustConnection;
+    static CONN: Mutex<Option<(RustConnection, Window)>> = Mutex::new(None);
+    let mut conn = CONN.lock().ok()?;
+    if conn.is_none() {
+        let (c, screen) = x11rb::connect(None).ok()?;
+        let root = c.setup().roots.get(screen)?.root;
+        *conn = Some((c, root));
+    }
+    let (c, root) = conn.as_ref()?;
+    match c.query_pointer(*root).ok().and_then(|r| r.reply().ok()) {
+        Some(r) => Some((r.root_x.into(), r.root_y.into())),
+        None => {
+            // A broken connection: opened anew next time.
+            *conn = None;
+            None
+        }
+    }
+}
