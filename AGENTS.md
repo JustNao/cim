@@ -4238,11 +4238,12 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   egui's own move of it ends when it hides: from then on, with Ctrl released, the app draws it
   under the pointer where it was grabbed (`SideDrag::hidden`, `Dock::pin`), and a release with
   no slot floats it there. The view is laid out as if dropped (`side_docks`): the slot opens
-  tinted (`paint_open_slot`) and the free edges light up. **The layout eases** (`ease_rect`,
+  in a light, faded accent blue outlined in the accent (`DOCK_SLOT_FILL` / `DOCK_SLOT_BORDER`);
+  the free edges are not drawn. **The layout eases** (`ease_rect`,
   cubic ease-out over `DOCK_EASE` = 0.15 s): the panes' area (`last_area`), the docked windows
   and the slot, so the panes make room smoothly; it snaps while the view itself is resized or a
   seam is dragged (`dock_snap`, `seam_held`). Near a free edge
-  (`band`: a quarter of the view's width for the right side, of its height for top and bottom,
+  (`band`: a sixth of the view's width for the right side, of its height for top and bottom,
   from the panes' edge; the whole slot once shown there) docks on it; over a side with
   windows, before or after them by where along it (`side_target`). Left and right run the whole
   height, top and bottom between them; a side's windows divide it by their weights

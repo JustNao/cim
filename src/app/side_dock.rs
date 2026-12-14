@@ -25,13 +25,14 @@ use super::*;
 use dock::{PanelKind, Placed};
 
 /// How near a free edge of the panes' area the pointer docks on side `side`:
-/// a quarter of the view `full`, across that side (its width for left and
-/// right, its height for top and bottom).
+/// a sixth of the view `full`, across that side (its width for left and
+/// right, its height for top and bottom). Not drawn: only the slot a drop
+/// would give is.
 pub(super) fn band(full: Rect, side: Side) -> f32 {
     if side.upright() {
-        full.width() / 4.0
+        full.width() / 6.0
     } else {
-        full.height() / 4.0
+        full.height() / 6.0
     }
 }
 /// The thinnest a side is shown.
@@ -808,53 +809,15 @@ impl CimApp {
         }
     }
 
-    /// What a window held over the view shows on it, over the panes: with
-    /// Ctrl, the free edges it can dock on, lit, and the slot a drop would
-    /// give it, open; and a line saying what a release does. Then the seams
+    /// What a window held over the view shows on it, over the panes: the
+    /// slot a drop would give it, in a light, faded accent blue, and in
+    /// docking mode its title under the cursor. Then the seams
     /// between the docks and the panes, which drag to resize the sides.
     pub(super) fn draw_side_docks(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let painter = ui.painter().clone();
         if let Some(d) = self.side_drag {
             let mut base = self.side_open();
             base.retain(|x| x.0 != d.kind);
-            if d.ctrl {
-                let (_, rest) =
-                    side_layout(self.full_area, &base, self.side_size, &self.side_weight);
-                for s in Side::DOCKABLE {
-                    if base.iter().any(|x| x.1 == s) || d.target.is_some_and(|t| t.0 == s) {
-                        continue;
-                    }
-                    let w = band(self.full_area, s);
-                    let (band, edge) = match s {
-                        Side::Left => {
-                            let b = Rect::from_min_size(rest.min, Vec2::new(w, rest.height()));
-                            (b, Rect::from_min_size(b.min, Vec2::new(3.0, b.height())))
-                        }
-                        Side::Right => {
-                            let b =
-                                Rect::from_min_max(Pos2::new(rest.max.x - w, rest.min.y), rest.max);
-                            (
-                                b,
-                                Rect::from_min_max(Pos2::new(b.max.x - 3.0, b.min.y), b.max),
-                            )
-                        }
-                        Side::Top => {
-                            let b = Rect::from_min_size(rest.min, Vec2::new(rest.width(), w));
-                            (b, Rect::from_min_size(b.min, Vec2::new(b.width(), 3.0)))
-                        }
-                        Side::Bottom => {
-                            let b =
-                                Rect::from_min_max(Pos2::new(rest.min.x, rest.max.y - w), rest.max);
-                            (
-                                b,
-                                Rect::from_min_max(Pos2::new(b.min.x, b.max.y - 3.0), b.max),
-                            )
-                        }
-                    };
-                    painter.rect_filled(band, 0.0, ACCENT.gamma_multiply(0.12));
-                    painter.rect_filled(edge, 0.0, ACCENT);
-                }
-            }
             if d.target.is_some() {
                 let (rects, _) = side_layout(
                     self.full_area,
@@ -866,7 +829,13 @@ impl CimApp {
                     // Eased from side to side, as the panes make room.
                     let slot = ease_rect(ctx, slot_ease_id(), slot, DOCK_EASE);
                     painter.rect_filled(slot, 0.0, self.pane_bg());
-                    reorder::paint_open_slot(&painter, slot);
+                    painter.rect_filled(slot, 0.0, DOCK_SLOT_FILL);
+                    painter.rect_stroke(
+                        slot,
+                        0.0,
+                        (1.5, DOCK_SLOT_BORDER),
+                        egui::StrokeKind::Inside,
+                    );
                 }
             } else {
                 forget_ease(ctx, slot_ease_id());
@@ -1167,19 +1136,23 @@ mod tests {
             side_target(full(), &none, s, &w, at(640.0, 400.0), None),
             None
         );
-        // The band is a quarter of the view across the side: 320 of 1280
-        // for the right, 200 of 800 for the bottom.
+        // The band is a sixth of the view across the side: 213 of 1280
+        // for the right, 133 of 800 for the bottom.
         assert_eq!(
-            side_target(full(), &none, s, &w, at(970.0, 400.0), None),
+            side_target(full(), &none, s, &w, at(1080.0, 400.0), None),
             Some((Side::Right, 0))
         );
         assert_eq!(
-            side_target(full(), &none, s, &w, at(950.0, 400.0), None),
+            side_target(full(), &none, s, &w, at(1060.0, 400.0), None),
             None
         );
         assert_eq!(
-            side_target(full(), &none, s, &w, at(640.0, 610.0), None),
+            side_target(full(), &none, s, &w, at(640.0, 670.0), None),
             Some((Side::Bottom, 0))
+        );
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(640.0, 660.0), None),
+            None
         );
         // Never the left: the vertical panels keep it.
         assert_eq!(

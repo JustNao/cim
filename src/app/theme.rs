@@ -21,6 +21,12 @@ pub(in crate::app) const BAR_FILL: Color32 = Color32::from_gray(30);
 /// and the export-crop fill. Change this one value to retint all of them.
 pub(in crate::app) const ACCENT: Color32 = Color32::from_rgb(56, 104, 162);
 
+/// Where a window held to dock would land (`side_dock`): the accent blue,
+/// lightened and faded over the view (120, 165, 220 at a quarter,
+/// premultiplied), outlined in the accent itself.
+pub(in crate::app) const DOCK_SLOT_FILL: Color32 = Color32::from_rgba_premultiplied(30, 41, 55, 64);
+pub(in crate::app) const DOCK_SLOT_BORDER: Color32 = ACCENT;
+
 /// The **hover** fill shared by every button: egui's toolbar / frame-bar /
 /// panel buttons (via `visuals.widgets.hovered`, set in `new`) and the
 /// hand-painted per-pane header buttons (Reload / Auto-reload / Hide / Close).
