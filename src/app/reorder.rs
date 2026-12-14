@@ -20,12 +20,6 @@ pub(super) fn paint_open_slot(painter: &egui::Painter, slot: Rect) {
     painter.rect_stroke(slot, 0.0, (SLOT_STROKE, ACCENT), egui::StrokeKind::Inside);
 }
 
-/// The tint alone of that slot: a window held to dock on a side shows no
-/// border (`side_dock`).
-pub(super) fn paint_slot_tint(painter: &egui::Painter, slot: Rect) {
-    painter.rect_filled(slot, 0.0, ACCENT.gamma_multiply(SLOT_TINT));
-}
-
 /// The outline of the item held, drawn over its picture.
 pub(super) fn paint_held_outline(painter: &egui::Painter, rect: Rect) {
     painter.rect_stroke(rect, 0.0, (HELD_STROKE, ACCENT), egui::StrokeKind::Inside);
