@@ -28,6 +28,13 @@ use overlay::Overlay;
 const VISIBLE_AT: u8 = 2;
 const REVEAL_AT: u8 = 5;
 
+/// The least inner size of a tool window of its own (not as the docking
+/// label, `NativeWindow::label`).
+const LEAST: Vec2 = Vec2::new(480.0, 240.0);
+
+/// How many passes a window out of docking mode asks for its size back.
+const RESTORE_TRIES: u8 = 30;
+
 /// One native tool window's state.
 #[derive(Default)]
 pub(super) struct NativeWindow {
@@ -64,6 +71,9 @@ pub(super) struct NativeWindow {
     label: bool,
     label_size: Vec2,
     restore: Option<Vec2>,
+    /// Passes left to ask for `restore` again, out of docking mode, until
+    /// the window has it back.
+    restoring: u8,
 }
 
 /// A drag of the window the app moves itself (`NativeWindow::own_move`), as
@@ -252,6 +262,7 @@ impl CimApp {
                 None => (app_at.map(|p| p + offset), size),
             };
             (w.age, w.hwnd, w.owned) = (0, None, false);
+            (w.label, w.restore, w.restoring) = (false, None, 0);
         } else if w.own_move.is_none() {
             // Still its own window after a move: it did not dock.
             w.before_own = None;
@@ -280,16 +291,12 @@ impl CimApp {
             ctx.request_repaint();
         }
         let (at, size) = w.opened;
-        // As the docking label: its size, and no larger least size.
-        let (size, least) = if w.label {
-            (w.label_size, w.label_size)
-        } else {
-            (size, Vec2::new(480.0, 240.0))
-        };
+        // Unchanged while it is the docking label: that size is asked for by
+        // commands (below), in an order the builder's diff doesn't keep.
         let mut builder = egui::ViewportBuilder::default()
             .with_title(if age == 0 { key } else { title })
             .with_inner_size(size)
-            .with_min_inner_size(least)
+            .with_min_inner_size(LEAST)
             .with_decorations(false)
             // An owned window has no taskbar button to come back from.
             .with_minimize_button(false)
@@ -316,17 +323,38 @@ impl CimApp {
             let ctrl = ctx.input(|i| i.modifiers.ctrl) || platform::ctrl_held();
             let label = win(self).own_move.is_some() && ctrl;
             let w = win(self);
+            let now = ctx.content_rect().size();
             if label && !w.label {
                 w.label_size = side_dock::dock_label_size(&ctx, title);
-                w.restore = Some(ctx.content_rect().size());
+                // Back in docking mode while it was still growing back: the
+                // size it had before, not the one on the way.
+                w.restore = Some(w.restore.unwrap_or(now));
             } else if !label && w.label {
-                // Back to its size, through what the builder asks for.
-                if let Some(size) = w.restore.take() {
-                    w.opened.1 = size;
+                w.restoring = RESTORE_TRIES;
+            }
+            // Back to its size, then its least size — asked again (a few
+            // passes at most) until the window has it.
+            if let Some(size) = w.restore.filter(|_| !label) {
+                if (now - size).abs().max_elem() <= 0.5 || w.restoring == 0 {
+                    w.restore = None;
+                } else {
+                    w.restoring -= 1;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(LEAST));
+                    ctx.request_repaint();
                 }
             }
+            // The label's size, asked again until the window has it: its
+            // least size lowered first, or a window manager that takes the
+            // size before it keeps the window at the old least (480 x 240),
+            // and one may drop a resize asked for mid-move.
+            if label && (now - w.label_size).abs().max_elem() > 0.5 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(w.label_size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(w.label_size));
+            }
             w.label = label;
-            let not_label = !label;
+            // Not its place while it is the label, or growing back from it.
+            let not_label = !label && w.restore.is_none();
             if let Some((outer, inner)) = place.filter(|_| age > REVEAL_AT && not_label) {
                 win(self).place = Some((outer.min, inner.size()));
                 let keep = Rect::from_min_size(outer.min, inner.size());
@@ -334,10 +362,15 @@ impl CimApp {
             }
             self.handle_input(&ctx);
             let own = if label {
-                // The label alone, centred under the cursor.
-                let rect = ctx.content_rect();
+                // The label alone, centred under the cursor: by its own size,
+                // so it is in place before the window has shrunk to it.
+                let size = win(self).label_size;
+                let content = ctx.content_rect();
+                ui.painter()
+                    .rect_filled(content, 0.0, ui.visuals().window_fill);
+                let rect = Rect::from_min_size(content.min, size);
                 side_dock::paint_dock_label(ui.painter(), rect, title);
-                let at = Vec2::new(rect.width() / 2.0, -side_dock::LABEL_BELOW);
+                let at = Vec2::new(size.x / 2.0, -side_dock::LABEL_BELOW);
                 ctx.request_repaint();
                 win(self).drive_grab(&ctx, None, Some(at))
             } else {

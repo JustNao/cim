@@ -4271,10 +4271,13 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   `own_side_drag`: the `SideDrag` then reads the pointer, button and Ctrl from it (`ext`), the app
   window seeing none of them. Docked, it is the in-app panel; it reopens as an OS window where it
   was before that move (`before_own`). In docking mode it can't be hidden — the drag's pointer
-  events come to it — so it **becomes the label**: shrunk to it through its viewport builder
-  (`NativeWindow::label`, `label_size`; its least size too), painted with the title alone and held
-  centred under the cursor (`drive_grab`'s `label` grab); out of docking mode it takes back its
-  size (`restore`) under the pointer as grabbed. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+  events come to it — so it **becomes the label**: shrunk to it by commands, its least size
+  lowered *before* its size and both asked again each pass until the window has them
+  (`NativeWindow::label`, `label_size` — through the builder's diff the order wasn't kept, and a
+  window manager taking the size first held it at the old least, 480 x 240, around a small label),
+  painted with the title alone at its own size and held centred under the cursor by that size
+  (`drive_grab`'s `label` grab); out of docking mode it takes back its size (`restore`, asked again
+  for up to `RESTORE_TRIES` passes) under the pointer as grabbed, and records no place meanwhile. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it
