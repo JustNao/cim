@@ -322,10 +322,6 @@ op_params.remove_row: Remove this row
 transform.reset: Reset
 transform.histogram: Histogram
 window.close: Close
-window.dock_hint: Hold Ctrl to dock beside the panes
-window.dock_edge: Move to an edge of the view to dock
-window.dock_release: Release to dock on this side
-window.dock_share: Release to share this side
 window.dock: Move into the view
 window.undock: Move back to a window
 lut.title: LUT editor

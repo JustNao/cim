@@ -57,6 +57,13 @@ pub(super) struct NativeWindow {
     /// That move this pass, for the app's window: the pointer in it, the
     /// button, Ctrl, and the window's size (`CimApp::own_side_drag`).
     pub moved: Option<(Pos2, bool, bool, Vec2)>,
+    /// In docking mode (that move with Ctrl held): the window shrunk to its
+    /// title, under the cursor (`side_dock::paint_dock_label`) — it can't
+    /// be hidden, as the drag's pointer events come to it. The label's size,
+    /// and the window's inner size to go back to.
+    label: bool,
+    label_size: Vec2,
+    restore: Option<Vec2>,
 }
 
 /// A drag of the window the app moves itself (`NativeWindow::own_move`), as
@@ -121,11 +128,18 @@ fn edge_at(rect: Rect, p: Pos2, side: f32, corner: f32) -> Option<egui::ResizeDi
 
 impl NativeWindow {
     /// Drive a drag of the window (`window`: the response of the one filling
-    /// it). A resize by an edge is handed over to the system; a move by the
-    /// header the app does itself, following the pointer (the button held,
-    /// the system keeps sending it here wherever it goes), and returns as it
-    /// stands — so Ctrl, pressed at any point of it, docks the window.
-    fn drive_grab(&mut self, ctx: &egui::Context, window: &egui::Response) -> Option<OwnMove> {
+    /// it, none while it is the docking label). A resize by an edge is handed
+    /// over to the system; a move by the header the app does itself,
+    /// following the pointer (the button held, the system keeps sending it
+    /// here wherever it goes), and returns as it stands — so Ctrl, pressed at
+    /// any point of it, docks the window. As the docking label it is held
+    /// by `label` (the pointer less its top-left) instead.
+    fn drive_grab(
+        &mut self,
+        ctx: &egui::Context,
+        window: Option<&egui::Response>,
+        label: Option<Vec2>,
+    ) -> Option<OwnMove> {
         let (pressed, down, origin, far, focused, latest, ctrl, v) = ctx.input(|i| {
             let p = &i.pointer;
             let far = p.is_decidedly_dragging();
@@ -150,12 +164,19 @@ impl NativeWindow {
                 .or(screen);
             if !down {
                 self.own_move = None;
+                // Dropped as the label: back under the pointer as grabbed
+                // (and to its size, `show_native_window`).
+                if let Some(s) = screen.filter(|_| label.is_some()) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(s - grab));
+                }
             } else if let Some(s) = screen {
+                let grab = label.unwrap_or(grab);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(s - grab));
                 ctx.request_repaint();
             }
             return screen.map(|screen| OwnMove { screen, down, ctrl });
         }
+        let window = window?;
         if !down {
             self.grab = None;
             return None;
@@ -259,10 +280,16 @@ impl CimApp {
             ctx.request_repaint();
         }
         let (at, size) = w.opened;
+        // As the docking label: its size, and no larger least size.
+        let (size, least) = if w.label {
+            (w.label_size, w.label_size)
+        } else {
+            (size, Vec2::new(480.0, 240.0))
+        };
         let mut builder = egui::ViewportBuilder::default()
             .with_title(if age == 0 { key } else { title })
             .with_inner_size(size)
-            .with_min_inner_size([480.0, 240.0])
+            .with_min_inner_size(least)
             .with_decorations(false)
             // An owned window has no taskbar button to come back from.
             .with_minimize_button(false)
@@ -284,22 +311,47 @@ impl CimApp {
                 let place = v.outer_rect.zip(v.inner_rect).filter(|_| moved);
                 (v.close_requested(), place)
             });
-            if let Some((outer, inner)) = place.filter(|_| age > REVEAL_AT) {
+            // Docking mode: being moved by the app, with Ctrl held (read by
+            // the move, `drive_grab`, the pass before).
+            let ctrl = ctx.input(|i| i.modifiers.ctrl) || platform::ctrl_held();
+            let label = win(self).own_move.is_some() && ctrl;
+            let w = win(self);
+            if label && !w.label {
+                w.label_size = side_dock::dock_label_size(&ctx, title);
+                w.restore = Some(ctx.content_rect().size());
+            } else if !label && w.label {
+                // Back to its size, through what the builder asks for.
+                if let Some(size) = w.restore.take() {
+                    w.opened.1 = size;
+                }
+            }
+            w.label = label;
+            let not_label = !label;
+            if let Some((outer, inner)) = place.filter(|_| age > REVEAL_AT && not_label) {
                 win(self).place = Some((outer.min, inner.size()));
                 let keep = Rect::from_min_size(outer.min, inner.size());
                 self.config.remember_window(&saved_key, keep);
             }
             self.handle_input(&ctx);
-            // Under the window, should it round to a pixel less.
-            let fill = ui.visuals().window_fill;
-            ui.painter().rect_filled(ctx.content_rect(), 0.0, fill);
-            if let Some(shown) = add(self, &ctx, &mut open) {
-                let own = win(self).drive_grab(&ctx, &shown);
-                let size = ctx.content_rect().size();
-                win(self).moved = own
-                    .zip(root_at)
-                    .map(|(m, root)| (m.screen - root.to_vec2(), m.down, m.ctrl, size));
-            }
+            let own = if label {
+                // The label alone, centred under the cursor.
+                let rect = ctx.content_rect();
+                side_dock::paint_dock_label(ui.painter(), rect, title);
+                let at = Vec2::new(rect.width() / 2.0, -side_dock::LABEL_BELOW);
+                ctx.request_repaint();
+                win(self).drive_grab(&ctx, None, Some(at))
+            } else {
+                // Under the window, should it round to a pixel less.
+                let fill = ui.visuals().window_fill;
+                ui.painter().rect_filled(ctx.content_rect(), 0.0, fill);
+                add(self, &ctx, &mut open)
+                    .and_then(|shown| win(self).drive_grab(&ctx, Some(&shown), None))
+            };
+            let w = win(self);
+            let size = w.restore.unwrap_or(ctx.content_rect().size());
+            w.moved = own
+                .zip(root_at)
+                .map(|(m, root)| (m.screen - root.to_vec2(), m.down, m.ctrl, size));
             open &= !close;
         });
         open

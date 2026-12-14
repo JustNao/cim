@@ -95,6 +95,8 @@ struct Screen {
     /// on from `t0` otherwise): playback then doesn't depend on how fast the
     /// machine runs the test.
     clock: std::cell::Cell<Option<f64>>,
+    /// The modifier keys held, when a test holds some.
+    mods: std::cell::Cell<egui::Modifiers>,
 }
 
 impl Screen {
@@ -109,6 +111,7 @@ impl Screen {
             native_ppp: ppp / ui_scale.clamp(0.5, 3.0),
             inner: Default::default(),
             clock: Default::default(),
+            mods: Default::default(),
         }
     }
 
@@ -126,6 +129,8 @@ impl Screen {
         events: Vec<egui::Event>,
         then: impl FnOnce(&mut CimApp, &egui::Context),
     ) {
+        let mut events = events;
+        events.insert(0, egui::Event::ModifiersChanged(self.mods.get()));
         let mut raw = egui::RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(

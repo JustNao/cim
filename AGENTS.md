@@ -4231,9 +4231,17 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   so everything sized from `last_area` (grid, single view, cells of the panels in the view,
   export) works unchanged. `chrome_insets` measures against `full_area`, so a dock under the
   toolbar or frame bar keeps its content clear of them and the panes under a top dock don't.
-  While held, the view is laid out as if dropped (`side_docks`): the panes snap to what's left,
-  the slot opens tinted (`paint_open_slot`) under the window — which stays floating, egui moving
-  it — the free edges light up with Ctrl, and a line says what a release does. Near a free edge
+  While held with Ctrl — **docking mode**, as VS Code docks its panels — the window is hidden
+  (`Dock::hide`, `panel_hidden`; its side panels with it) and its title follows the cursor,
+  centred a little under it (`paint_dock_label` on the tooltip layer, `panel_titles`; cut off by
+  the screen's edge, never pushed inside it), so a window can't be stopped by the screen's border.
+  egui's own move of it ends when it hides: from then on, with Ctrl released, the app draws it
+  under the pointer where it was grabbed (`SideDrag::hidden`, `Dock::pin`), and a release with
+  no slot floats it there. The view is laid out as if dropped (`side_docks`): the slot opens
+  tinted (`paint_open_slot`) and the free edges light up. **The layout eases** (`ease_rect`,
+  cubic ease-out over `DOCK_EASE` = 0.15 s): the panes' area (`last_area`), the docked windows
+  and the slot, so the panes make room smoothly; it snaps while the view itself is resized or a
+  seam is dragged (`dock_snap`, `seam_held`). Near a free edge
   (`band`: a quarter of the view's width for the right side, of its height for top and bottom,
   from the panes' edge; the whole slot once shown there) docks on it; over a side with
   windows, before or after them by where along it (`side_target`). Left and right run the whole
@@ -4248,8 +4256,8 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   (`lift_side`: it takes `show_docked`'s drag start before `drive_panel_drag` does, but as egui
   starts that drag on the press, only notes it, `side_press`, and lifts once the pointer has moved
   `LIFT_AFTER` with Ctrl down — without Ctrl, clicks and drags are the content's, as the user
-  asked; `Placed::ctrl_lift` shows the grab cursor only with Ctrl), to another side, or floating
-  where dropped without Ctrl. Never on the left (`Side::DOCKABLE`): the vertical panels (rail,
+  asked; `Placed::ctrl_lift` shows the grab cursor only with Ctrl), in docking mode at once, to
+  another side, or floating where dropped (Ctrl released, it shows as a window under the pointer). Never on the left (`Side::DOCKABLE`): the vertical panels (rail,
   windows opening beside it) keep it; a saved left dock is dropped on load. The tool rail sits at the panes' left edge. Where each window is
   docked (sides, their order, thickness and weights, and the grid cells) is kept across runs:
   `Config::docks` (`DockPlaces`, by panel and side keys), written by `keep_docks` each pass
@@ -4262,7 +4270,11 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   the system, `platform::ctrl_held`, as the keyboard may be the app window's), and reported (`NativeWindow::moved`, in the app window's points) to
   `own_side_drag`: the `SideDrag` then reads the pointer, button and Ctrl from it (`ext`), the app
   window seeing none of them. Docked, it is the in-app panel; it reopens as an OS window where it
-  was before that move (`before_own`). Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+  was before that move (`before_own`). In docking mode it can't be hidden — the drag's pointer
+  events come to it — so it **becomes the label**: shrunk to it through its viewport builder
+  (`NativeWindow::label`, `label_size`; its least size too), painted with the title alone and held
+  centred under the cursor (`drive_grab`'s `label` grab); out of docking mode it takes back its
+  size (`restore`) under the pointer as grabbed. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it

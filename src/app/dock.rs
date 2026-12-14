@@ -129,10 +129,16 @@ pub(super) struct Dock {
     shown: Option<Rect>,
     /// Floating again after it was docked on a side: put back at `saved`.
     refloat: bool,
-    /// Held over the view with Ctrl, to dock on a side: outlined.
-    outline: bool,
-    /// Being dragged by egui (floating in the app's window).
+    /// Held in docking mode (Ctrl): not drawn, its title following the
+    /// cursor instead (`side_dock`).
+    hide: bool,
+    /// Placed under the pointer by the app, which moves it once docking
+    /// mode has hidden it (egui's own move of it ended then).
+    pin: Option<Pos2>,
+    /// Being dragged by egui (floating in the app's window), and the
+    /// pointer less its top-left meanwhile.
     dragging: bool,
+    grab: Vec2,
 }
 
 impl Dock {
@@ -449,6 +455,11 @@ impl CimApp {
             });
             return None;
         }
+        // Beside a window hidden in docking mode: hidden with it.
+        if self.side_attached(kind) && self.side_parent(kind).is_some_and(|p| self.panel_hidden(p))
+        {
+            return None;
+        }
         let id = side_panel_id(kind);
         let outer = ctx
             .memory(|m| m.area_rect(id))
@@ -539,6 +550,14 @@ impl CimApp {
         !self.side_free.contains(&kind) || !self.side_may_float(kind)
     }
 
+    /// Whether window `kind` is held in docking mode (with Ctrl): hidden, its
+    /// title following the cursor instead. Not an OS window of its own,
+    /// which turns into that label itself (`native_window`).
+    pub(super) fn panel_hidden(&self, kind: PanelKind) -> bool {
+        self.side_drag
+            .is_some_and(|d| d.kind == kind && d.ctrl && d.ext.is_none())
+    }
+
     /// Whether panel `kind` is in the view (open or not).
     pub(super) fn is_docked(&self, kind: PanelKind) -> bool {
         self.docked.iter().any(|&(k, _)| k == kind) || self.is_sided(kind)
@@ -574,10 +593,13 @@ impl CimApp {
             sized: true,
             shown: None,
             refloat: self.refloat.contains(&kind),
-            outline: self
+            hide: self.panel_hidden(kind),
+            pin: self
                 .side_drag
-                .is_some_and(|d| d.kind == kind && !d.from_view && d.ctrl),
+                .filter(|d| d.kind == kind && d.ext.is_none() && d.hidden && !d.ctrl)
+                .and_then(|d| Some(ctx.pointer_latest_pos()? - d.grab)),
             dragging: false,
+            grab: Vec2::ZERO,
         }
     }
 
@@ -590,6 +612,13 @@ impl CimApp {
         if dock.shown.is_some() {
             self.refloat.remove(&dock.kind);
         }
+        if !self
+            .panel_titles
+            .get(&dock.kind)
+            .is_some_and(|t| *t == dock.title)
+        {
+            self.panel_titles.insert(dock.kind, dock.title.clone());
+        }
         // Dragged: Ctrl may dock it on a side of the view (`side_dock`).
         if dock.dragging {
             let from = self
@@ -599,7 +628,8 @@ impl CimApp {
                 .map(|r| r.rect())
                 .or(dock.shown)
                 .unwrap_or(Rect::NOTHING);
-            self.start_side_drag(dock.kind, from);
+            let size = dock.shown.map_or(Vec2::ZERO, |r| r.size());
+            self.start_side_drag(dock.kind, from, dock.grab, size);
         }
         if let Some(rect) = dock.shown {
             self.config.remember_window(dock.kind.key(), rect);
@@ -634,7 +664,7 @@ impl ShowPanel for egui::Window<'_> {
         dock: &mut Dock,
         add: impl FnOnce(&mut egui::Ui) -> R,
     ) -> Option<egui::InnerResponse<Option<R>>> {
-        if !*open {
+        if !*open || dock.hide {
             return None;
         }
         if let Some(cell) = dock.cell {
@@ -662,6 +692,11 @@ impl ShowPanel for egui::Window<'_> {
                 window = window.current_pos(r.min);
             }
         }
+        // Back from docking mode: under the pointer where it was grabbed,
+        // moved by the app until the button is released.
+        if let Some(at) = dock.pin.filter(|_| root) {
+            window = window.current_pos(at).movable(false);
+        }
         // No collapse: the move button replaces it.
         let shown = window.collapsible(false).show(ctx, add)?;
         let win = &shown.response;
@@ -673,8 +708,13 @@ impl ShowPanel for egui::Window<'_> {
             dock.dragging = (ctx.is_being_dragged(area.with("__title_click"))
                 || ctx.is_being_dragged(area.with("move")))
                 && ctx.input(|i| i.pointer.primary_down());
-            if dock.outline {
-                reorder::paint_held_outline(&ctx.layer_painter(win.layer_id), win.rect);
+            // From the area's corner, which `current_pos` places (the
+            // response's rect sits a little inside it).
+            if let Some(p) = ctx.pointer_latest_pos().filter(|_| dock.dragging) {
+                let at = ctx
+                    .memory(|m| m.area_rect(area))
+                    .map_or(win.rect.min, |r| r.min);
+                dock.grab = p - at;
             }
         }
         // egui's title bar: one row inside the window margin, as tall as the

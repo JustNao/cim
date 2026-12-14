@@ -3196,3 +3196,110 @@ fn the_view_command_replays_the_docks() {
     assert_eq!(replay.side_size[1], 512.0);
     assert_eq!(replay.side_weight.get(&PanelKind::Probe), Some(&1.5));
 }
+
+/// Docking like VS Code: a window dragged with Ctrl is hidden while the view
+/// shows where it would dock; Ctrl released mid-drag brings it back under the
+/// pointer as it was grabbed; a release with Ctrl docks it, and the panes
+/// ease out of its way rather than jump.
+#[test]
+fn a_window_held_with_ctrl_hides_and_docks() {
+    use super::dock::PanelKind;
+    use super::side_dock::Side;
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(Vec::new()),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    let mut t = 100.0;
+    screen.clock.set(Some(t));
+    let tick = |t: &mut f64, dt: f64| {
+        *t += dt;
+        screen.clock.set(Some(*t));
+    };
+    app.show_settings = true;
+    let win = egui::Id::unique(super::panels::SETTINGS_WINDOW);
+    let mut rect = None;
+    for _ in 0..4 {
+        tick(&mut t, 1.0 / 60.0);
+        screen.pass(&mut app, |_, ctx| rect = ctx.memory(|m| m.area_rect(win)));
+    }
+    let settings = rect.expect("the Settings window");
+    let full = app.last_area;
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let grab = Pos2::new(settings.left() + 30.0, settings.top() + 10.0);
+    let move_to = |app: &mut CimApp, t: &mut f64, p: Pos2| {
+        tick(t, 1.0 / 60.0);
+        screen.pass_with(app, vec![egui::Event::PointerMoved(p)], |_, _| {});
+    };
+    tick(&mut t, 1.0 / 60.0);
+    screen.pass_with(
+        &mut app,
+        vec![egui::Event::PointerMoved(grab), button(grab, true)],
+        |_, _| {},
+    );
+    for k in 1..=4 {
+        move_to(&mut app, &mut t, grab + Vec2::new(10.0 * k as f32, 0.0));
+    }
+    assert!(app.side_drag.is_some(), "the drag is followed");
+    assert!(!app.panel_hidden(PanelKind::Settings));
+
+    // Ctrl, near the right edge: hidden, the right side targeted.
+    screen.mods.set(egui::Modifiers::CTRL);
+    let edge = Pos2::new(1500.0, 450.0);
+    move_to(&mut app, &mut t, edge);
+    move_to(&mut app, &mut t, edge);
+    assert!(app.panel_hidden(PanelKind::Settings));
+    assert_eq!(app.side_drag.and_then(|d| d.target), Some((Side::Right, 0)));
+
+    // Ctrl released: back under the pointer, as grabbed.
+    screen.mods.set(egui::Modifiers::NONE);
+    // High enough that the screen's edge doesn't push it back.
+    let free = Pos2::new(700.0, 200.0);
+    for _ in 0..3 {
+        move_to(&mut app, &mut t, free);
+    }
+    assert!(!app.panel_hidden(PanelKind::Settings));
+    let mut shown = None;
+    screen.pass(&mut app, |_, ctx| shown = ctx.memory(|m| m.area_rect(win)));
+    let shown = shown.expect("shown again");
+    let grabbed = grab - settings.min;
+    assert!(
+        (shown.min - (free - grabbed)).length() < 2.0,
+        "{shown:?} under {free:?} grabbed at {grabbed:?}"
+    );
+
+    // Ctrl again, and released on the right: docked; the panes ease.
+    screen.mods.set(egui::Modifiers::CTRL);
+    move_to(&mut app, &mut t, edge);
+    move_to(&mut app, &mut t, edge);
+    tick(&mut t, 1.0 / 60.0);
+    screen.pass_with(&mut app, vec![button(edge, false)], |_, _| {});
+    screen.mods.set(egui::Modifiers::NONE);
+    assert!(app.sided.contains(&(PanelKind::Settings, Side::Right)));
+    tick(&mut t, 0.03);
+    screen.pass(&mut app, |_, _| {});
+    let easing = app.last_area.width();
+    for _ in 0..30 {
+        tick(&mut t, 1.0 / 60.0);
+        screen.pass(&mut app, |_, _| {});
+    }
+    let docked = app.last_area.width();
+    assert!(
+        docked < full.width() - 100.0,
+        "{docked} of {}",
+        full.width()
+    );
+    assert!(
+        easing > docked + 1.0 && easing <= full.width(),
+        "eases: {easing} between {} and {docked}",
+        full.width()
+    );
+}

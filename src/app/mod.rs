@@ -1428,6 +1428,14 @@ pub struct CimApp {
     side_size: [f32; 4],
     /// Each docked window's share of its side's length (`side_dock::Weights`).
     side_weight: side_dock::Weights,
+    /// The view's whole area last frame, and whether the docks' layout
+    /// snaps this frame instead of easing (`side_dock::lay_out_sides`).
+    dock_full: Rect,
+    dock_snap: bool,
+    /// A seam between docks is being dragged (`side_dock::side_seams`).
+    seam_held: bool,
+    /// Each window's title as last shown, for the docking label.
+    panel_titles: HashMap<PanelKind, String>,
     /// A window held over the view, which Ctrl docks on a side.
     side_drag: Option<SideDrag>,
     /// A press on a docked window's background, which lifts it once the
@@ -1840,6 +1848,10 @@ impl CimApp {
             sided: Vec::new(),
             side_size: side_dock::DEFAULT_SIDE_SIZE,
             side_weight: Default::default(),
+            dock_full: Rect::NOTHING,
+            dock_snap: true,
+            seam_held: false,
+            panel_titles: HashMap::new(),
             side_drag: None,
             side_press: None,
             refloat: HashSet::new(),

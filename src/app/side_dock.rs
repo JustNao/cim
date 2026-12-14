@@ -1,8 +1,10 @@
 //! Windows docked on a side of the view, beside the panes. A floating window
-//! dragged with **Ctrl** held shows, over the view, where it would dock: near a
-//! free edge of the panes' area (`band`), the view lays itself out as if it
-//! were dropped there — the panes give up that side, and the slot it would
-//! take stays open and tinted — and releasing with Ctrl docks it. A side holds
+//! dragged with **Ctrl** held is in docking mode, as VS Code docks its
+//! panels: hidden, its title following the cursor (`paint_dock_label`), and
+//! the view shows where it would dock: near a free edge of the panes' area
+//! (`band`), the view lays itself out as if it were dropped there — the
+//! panes give up that side, easing into place, and the slot it would take
+//! stays open and tinted — and releasing with Ctrl docks it. A side holds
 //! any number of windows, dividing its length by their weights
 //! (`CimApp::side_weight`), changed by dragging the seam between two of them;
 //! one dropped on a side that has some goes before or after them by where
@@ -15,7 +17,7 @@
 //! dragging the seam between it and the panes. A docked window's header has
 //! the move button (back to a window, where it was before it docked) and
 //! the close one; dragging it by its background with Ctrl held lifts it out
-//! under the pointer, to another side, or floating where it is dropped
+//! in docking mode, to another side, or floating where it is dropped
 //! without Ctrl. Without Ctrl, a drag on it is its content's.
 //! Per session, like the panels in the view's cells (`dock`).
 
@@ -44,6 +46,10 @@ const SEAM: f32 = 6.0;
 pub(super) const DEFAULT_SIDE_SIZE: [f32; 4] = [320.0, 320.0, 220.0, 220.0];
 /// The line between a left or right dock and the panes: a slight gray.
 const SIDE_LINE: Color32 = Color32::from_gray(58);
+/// How long the docks' layout eases into a new place (`ease_rect`).
+const DOCK_EASE: f32 = 0.15;
+/// How far under the cursor the docking label's top sits.
+pub(super) const LABEL_BELOW: f32 = 18.0;
 /// How far the pointer moves, button held, before a docked window lifts.
 const LIFT_AFTER: f32 = 6.0;
 /// A window lifted out of a side, when it has never floated (no saved size).
@@ -93,16 +99,20 @@ impl Side {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SideDrag {
     pub kind: PanelKind,
-    /// Lifted out of a side, so drawn by the app under the pointer; else a
-    /// floating window, which egui moves itself.
+    /// Lifted out of a side; else a floating window.
     pub from_view: bool,
-    /// From the view: the pointer less its picture's top-left, and its size.
+    /// The pointer less the window's top-left, and its size: where the
+    /// window goes back under the pointer when docking mode ends.
     pub grab: Vec2,
     pub size: Vec2,
     /// A floating window: where it was before the drag, to float back to.
     pub from: Rect,
-    /// Ctrl is held.
+    /// Ctrl is held: docking mode, the window hidden and its title shown
+    /// under the cursor (`paint_dock_label`).
     pub ctrl: bool,
+    /// Docking mode hid it during this drag: from then on the app places
+    /// it under the pointer (egui's own move of it ended when it hid).
+    pub hidden: bool,
     /// Where a drop would dock it: the side, and its place among the side's
     /// windows.
     pub target: Option<(Side, usize)>,
@@ -536,7 +546,22 @@ impl CimApp {
             self.side_sizes(),
             &self.side_weights(),
         );
-        self.last_area = rest;
+        // Eased into place when the docks change; snapped when the view
+        // itself changes size, or a seam is dragged (it follows the pointer).
+        self.dock_snap = full != self.dock_full || self.seam_held;
+        self.dock_full = full;
+        let time = self.dock_ease_secs();
+        self.last_area = ease_rect(ctx, Id::unique("panes_area"), rest, time);
+    }
+
+    /// How long the docks' layout eases into a new place this frame: none
+    /// while it must follow the view's size or a seam exactly.
+    fn dock_ease_secs(&self) -> f32 {
+        if self.dock_snap {
+            0.0
+        } else {
+            DOCK_EASE
+        }
     }
 
     /// A drag `show_docked` started on a docked window: lift it out under
@@ -604,6 +629,7 @@ impl CimApp {
             size,
             from: Rect::NOTHING,
             ctrl: true,
+            hidden: true,
             // It keeps its place until moved elsewhere.
             target: Some((side, at)),
             ext: None,
@@ -611,16 +637,18 @@ impl CimApp {
     }
 
     /// A floating window's drag seen by its `show_panel` (`Dock::dragging`):
-    /// it may dock from now on, if Ctrl is held. `from` is where it was.
-    pub(super) fn start_side_drag(&mut self, kind: PanelKind, from: Rect) {
+    /// it may dock from now on, if Ctrl is held. `from` is where it was,
+    /// `grab` the pointer less its top-left now and `size` its size.
+    pub(super) fn start_side_drag(&mut self, kind: PanelKind, from: Rect, grab: Vec2, size: Vec2) {
         if self.side_drag.is_none() {
             self.side_drag = Some(SideDrag {
                 kind,
                 from_view: false,
-                grab: Vec2::ZERO,
-                size: Vec2::ZERO,
+                grab,
+                size,
                 from,
                 ctrl: false,
+                hidden: false,
                 target: None,
                 ext: None,
             });
@@ -649,6 +677,7 @@ impl CimApp {
                     size,
                     from: Rect::NOTHING,
                     ctrl,
+                    hidden: false,
                     target: None,
                     ext: Some((at, down, ctrl)),
                 });
@@ -680,6 +709,7 @@ impl CimApp {
         base.retain(|x| x.0 != d.kind);
         if let Some(p) = pos {
             d.ctrl = ctrl;
+            d.hidden |= ctrl;
             d.target = if ctrl {
                 // The thicknesses as shown: the slot opened under the pointer
                 // keeps the side (`side_target`'s `prev`).
@@ -724,7 +754,9 @@ impl CimApp {
                     self.refloat.insert(d.kind);
                 }
             }
-            None if d.from_view => {
+            // Lifted off a side, or hidden in docking mode: floating again
+            // where it is dropped, under the pointer as it was grabbed.
+            None if d.from_view || (d.hidden && d.ext.is_none()) => {
                 self.sided.retain(|x| x.0 != d.kind);
                 if let Some(p) = pos {
                     self.config
@@ -749,42 +781,22 @@ impl CimApp {
             self.side_sizes(),
             &self.side_weights(),
         );
-        let now = ctx.input(|i| i.time);
-        let time = if self.side_drag.is_some() || now < self.drag_settle {
-            GLIDE
-        } else {
-            0.0
-        };
-        let held = self.side_drag.filter(|d| d.from_view).and_then(|d| {
-            let p = ctx.pointer_latest_pos()?;
-            Some((d.kind, Rect::from_min_size(p - d.grab, d.size)))
-        });
-        // A floating window held over the view stays floating, over the
-        // slot it would take.
-        let floating = self.side_drag.filter(|d| !d.from_view).map(|d| d.kind);
+        let time = self.dock_ease_secs();
+        // The window held is not in the view: hidden while Ctrl is held,
+        // else floating under the pointer (`CimApp::dock`).
+        let held = self.side_drag.map(|d| d.kind);
         let ctx = ctx.clone();
         let bg = self.pane_bg();
         move |kind| {
-            if floating == Some(kind) {
+            if held == Some(kind) {
                 return None;
             }
-            let id = Id::unique(("panel_glide", kind));
-            if let Some((_, r)) = held.filter(|h| h.0 == kind) {
-                glide_to(&ctx, id, r.min, 0.0);
-                return Some(Placed {
-                    rect: r,
-                    origin: r.min,
-                    held: true,
-                    bg,
-                    ctrl_lift: true,
-                });
-            }
             let &(_, _, cell) = rects.iter().find(|r| r.0 == kind)?;
-            let at = glide_to(&ctx, id, cell.min, time);
-            let (top, bot) = self.chrome_insets(cell);
-            let shown = Rect::from_min_size(at, cell.size());
+            let id = Id::unique(("panel_ease", kind));
+            let shown = ease_rect(&ctx, id, cell, time);
+            let (top, bot) = self.chrome_insets(shown);
             Some(Placed {
-                origin: at,
+                origin: shown.min,
                 rect: Rect::from_min_max(
                     Pos2::new(shown.min.x, shown.min.y + top),
                     Pos2::new(shown.max.x, shown.max.y - bot),
@@ -851,30 +863,30 @@ impl CimApp {
                     &self.side_weights(),
                 );
                 if let Some(&(_, _, slot)) = rects.iter().find(|r| r.0 == d.kind) {
+                    // Eased from side to side, as the panes make room.
+                    let slot = ease_rect(ctx, slot_ease_id(), slot, DOCK_EASE);
                     painter.rect_filled(slot, 0.0, self.pane_bg());
                     reorder::paint_open_slot(&painter, slot);
                 }
+            } else {
+                forget_ease(ctx, slot_ease_id());
             }
-            let text = match d.target {
-                None if !d.ctrl => t!("window.dock_hint"),
-                None => t!("window.dock_edge"),
-                Some((s, _)) if base.iter().any(|x| x.1 == s) => t!("window.dock_share"),
-                Some(_) => t!("window.dock_release"),
-            };
-            let rest = self.last_area;
-            let (top, _) = self.chrome_insets(rest);
-            let at = Pos2::new(rest.center().x, rest.min.y + top + HEADER_H + 10.0);
-            let galley =
-                painter.layout_no_wrap(text.into_owned(), FontId::proportional(13.0), TEXT_DEFAULT);
-            let r = Rect::from_center_size(
-                at + Vec2::new(0.0, galley.size().y / 2.0 + 4.0),
-                galley.size() + Vec2::new(20.0, 8.0),
-            );
-            painter.rect_filled(r, 0.0, Color32::from_black_alpha(210));
-            painter.rect_stroke(r, 0.0, (1.0, TIP_BORDER), egui::StrokeKind::Inside);
-            painter.galley(r.min + Vec2::new(10.0, 4.0), galley, TEXT_DEFAULT);
+            // Docking mode: the window hidden, its title under the cursor. An
+            // OS window of its own is that label itself (`native_window`).
+            if d.ctrl && d.ext.is_none() {
+                if let (Some(p), Some(title)) =
+                    (ctx.pointer_latest_pos(), self.panel_titles.get(&d.kind))
+                {
+                    let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("dock_label"));
+                    let size = dock_label_size(ctx, title);
+                    let at =
+                        Rect::from_min_size(Pos2::new(p.x - size.x / 2.0, p.y + LABEL_BELOW), size);
+                    paint_dock_label(&ctx.layer_painter(layer), at, title);
+                }
+            }
             return;
         }
+        forget_ease(ctx, slot_ease_id());
         // A left or right dock is set off from the panes by a thin line on
         // the panes' edge, between the toolbar and the frame bar: on the
         // panes' layer, so every window comes over it.
@@ -899,6 +911,7 @@ impl CimApp {
         let docks = self.side_open();
         let full = self.full_area;
         let (rects, rest) = side_layout(full, &docks, self.side_size, &self.side_weight);
+        self.seam_held = false;
         for s in Side::ALL {
             if !docks.iter().any(|x| x.1 == s) {
                 continue;
@@ -951,6 +964,7 @@ impl CimApp {
                 });
             }
             if r.dragged() {
+                self.seam_held = true;
                 let d = r.drag_delta();
                 let delta = match s {
                     Side::Left => d.x,
@@ -1009,6 +1023,7 @@ impl CimApp {
                 if !r.dragged() {
                     continue;
                 }
+                self.seam_held = true;
                 let d = r.drag_delta();
                 let (la, lb, delta, len) = if s.upright() {
                     let len = on.iter().map(|x| x.1.height()).sum::<f32>();
@@ -1024,6 +1039,49 @@ impl CimApp {
             }
         }
     }
+}
+
+/// The id the predicted slot eases under, while a window is held.
+fn slot_ease_id() -> Id {
+    Id::unique("dock_slot_ease")
+}
+
+/// Drop what `ease_rect` remembers under `id`: the next one starts where it
+/// is asked to, rather than easing from where the last one ended.
+fn forget_ease(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<(Rect, Rect, f64)>(id));
+}
+
+/// The font of the docking label.
+fn dock_label_font() -> FontId {
+    FontId::proportional(13.0)
+}
+
+/// The room around the docking label's text.
+const LABEL_PAD: Vec2 = Vec2::new(10.0, 5.0);
+
+/// The size of the docking label showing `title` (`paint_dock_label`).
+pub(super) fn dock_label_size(ctx: &egui::Context, title: &str) -> Vec2 {
+    let text = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(title.to_owned(), dock_label_font(), TEXT_DEFAULT)
+            .size()
+    });
+    (text + LABEL_PAD * 2.0).ceil()
+}
+
+/// The docking label: the held window's `title` in `rect`, on a faded dark
+/// ground with a thin accent border. Square, like every box here; cut off by
+/// the screen's edge rather than kept inside it.
+pub(super) fn paint_dock_label(painter: &egui::Painter, rect: Rect, title: &str) {
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(190));
+    painter.rect_stroke(
+        rect,
+        0.0,
+        (1.0, ACCENT.gamma_multiply(0.7)),
+        egui::StrokeKind::Inside,
+    );
+    let galley = painter.layout_no_wrap(title.to_owned(), dock_label_font(), TEXT_DEFAULT);
+    painter.galley(rect.min + LABEL_PAD, galley, TEXT_DEFAULT);
 }
 
 /// The seam between two neighbouring windows of a side, `la` and `lb` long,

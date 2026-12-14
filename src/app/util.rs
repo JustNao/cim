@@ -127,6 +127,35 @@ pub(super) fn glide_to(ctx: &egui::Context, id: Id, target: Pos2, time: f32) -> 
     )
 }
 
+/// Where to show a rect whose place is `target`: eased out (cubic) from where
+/// it was shown towards it over `secs` seconds whenever the target moves,
+/// per `id`; `secs` 0 snaps. Asks for repaints until it arrives.
+pub(super) fn ease_rect(ctx: &egui::Context, id: Id, target: Rect, secs: f32) -> Rect {
+    let now = ctx.input(|i| i.time);
+    let state: Option<(Rect, Rect, f64)> = ctx.data(|d| d.get_temp(id));
+    let at = |(from, to, t0): (Rect, Rect, f64)| {
+        let x = if secs > 0.0 {
+            ((now - t0) as f32 / secs).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let e = 1.0 - (1.0 - x).powi(3);
+        let r = Rect::from_min_max(from.min.lerp(to.min, e), from.max.lerp(to.max, e));
+        (r, x < 1.0)
+    };
+    let state = match state {
+        Some(s) if secs > 0.0 && s.1 == target => s,
+        Some(s) if secs > 0.0 && s.1.is_finite() => (at(s).0, target, now),
+        _ => (target, target, now),
+    };
+    ctx.data_mut(|d| d.insert_temp(id, state));
+    let (shown, moving) = at(state);
+    if moving {
+        ctx.request_repaint();
+    }
+    shown
+}
+
 /// The index the next shape painted on `ui`'s layer will get: bracket what an
 /// item paints with two of these to move it with [`shift_shapes`].
 pub(super) fn shapes_mark(ui: &egui::Ui) -> egui::layers::ShapeIdx {
