@@ -2357,6 +2357,46 @@ fn the_transform_panel_does_not_grow() {
     );
 }
 
+/// A selected overlay with a long name is cut to the panel's room: the
+/// panel keeps its width, and holds it.
+#[test]
+fn a_long_overlay_name_does_not_widen_the_transform_panel() {
+    let dir = testutil::fixture_dir("headless_overlay_width");
+    let pngs = testutil::write_png_run(&dir, 2, 96, 64);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(pngs.iter().cloned().map(cli::Input::Single).collect()),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.show_transform = true;
+    let id = egui::Id::unique(super::canvas::TRANSFORM_WINDOW);
+    let width = |app: &mut CimApp| {
+        let mut w = 0.0;
+        for _ in 0..10 {
+            screen.pass(app, |_, ctx| {
+                w = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
+            });
+        }
+        w
+    };
+    let plain = width(&mut app);
+    app.panes[1].custom_name = Some("a very long overlay source name ".repeat(6));
+    app.visual_mut(0).overlay = Some(OverlaySpec {
+        src_id: app.panes[1].id,
+        color: Color32::RED,
+        opacity: 0.5,
+        shown: true,
+    });
+    let with = width(&mut app);
+    assert!(plain > 0.0);
+    assert!((with - plain).abs() < 1.0, "{plain} -> {with}");
+    assert!((width(&mut app) - with).abs() < 1.0, "it drifts");
+}
+
 /// The keyboard shortcuts open beside Settings, touching neither it nor
 /// the screen's edge, and hold still from frame to frame.
 #[test]

@@ -256,13 +256,14 @@ impl CimApp {
                                     .and_then(|id| sources.iter().find(|(m, ..)| *m == id))
                                     .map(|(_, n, _)| n.clone())
                                     .unwrap_or_else(|| t!("transform.overlay_none").into_owned());
-                                // The full name, never ellipsized: telling two
-                                // similarly named sources apart beats fitting the
-                                // panel, so a long one may run past its right edge.
+                                // Cut to the row's room with an ellipsis, so a
+                                // long name doesn't widen the panel; the list
+                                // and the hover give it whole.
+                                let width = ui.available_width().max(60.0);
                                 egui::ComboBox::from_id_salt(("opt_overlay", pane_id))
-                                    .selected_text(sel)
-                                    .width(120.0)
-                                    .wrap_mode(egui::TextWrapMode::Extend)
+                                    .selected_text(sel.clone())
+                                    .width(width)
+                                    .wrap_mode(egui::TextWrapMode::Truncate)
                                     .show_ui(ui, |ui| {
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                                         ui.selectable_value(
@@ -277,7 +278,9 @@ impl CimApp {
                                                 mname.as_str(),
                                             );
                                         }
-                                    });
+                                    })
+                                    .response
+                                    .on_hover_text(sel);
                             }
                         });
                         if let Some(sid) = ov_src {
