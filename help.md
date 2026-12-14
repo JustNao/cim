@@ -61,7 +61,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 - Without Ctrl, a docked window doesn't move: clicks and drags are its own.
 - The left edge never docks (the tool rail's side).
-- **DAI** and **Probe** are separate OS windows (can go on another monitor). To dock them, hold Ctrl *before* you start the drag.
+- **DAI** and **Probe** are separate OS windows (can go on another monitor). They dock the same way.
 - Where windows are docked is remembered across restarts.
 
 ## Graphs (Probe, DAI)

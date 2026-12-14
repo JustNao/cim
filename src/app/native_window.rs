@@ -4,10 +4,10 @@
 //!
 //! It looks like the app's other windows: no native title bar, but the same
 //! `egui::Window`, with its header and buttons, filling the OS window
-//! (`fill_window`). Dragging it by its header, or by an edge, is handed
-//! over to the system's own move and resize (`drive_grab`) — except a move
-//! begun with Ctrl held, which the app makes itself so the window can dock on
-//! a side of the app's view (`side_dock`).
+//! (`fill_window`). Dragging it by an edge is handed over to the system's own
+//! resize (`drive_grab`); dragging it by its header the app moves it itself,
+//! so Ctrl, pressed at any point of the move, can dock it on a side of the
+//! app's view (`side_dock`).
 //!
 //! It is an *immediate* egui viewport: its content draws inside the app's own
 //! update, with the whole app at hand, at the price of the two windows always
@@ -47,8 +47,8 @@ pub(super) struct NativeWindow {
     owned: bool,
     /// Grabbed by its header or an edge, and not handed over yet.
     grab: Option<Grab>,
-    /// Dragged by its header with Ctrl held: moved by the app itself (not the
-    /// system), so it can dock on a side of the app's view (`side_dock`).
+    /// Dragged by its header: moved by the app itself (not the system), so it
+    /// can dock on a side of the app's view (`side_dock`).
     /// The pointer's offset from the window's outer corner.
     own_move: Option<Vec2>,
     /// Where it was before that move, while it may have docked: it reopens
@@ -120,12 +120,11 @@ fn edge_at(rect: Rect, p: Pos2, side: f32, corner: f32) -> Option<egui::ResizeDi
 }
 
 impl NativeWindow {
-    /// Hand a drag of the window (`window`: the response of the one filling it)
-    /// over to the system.
-    ///
-    /// Except a move begun with Ctrl held: that one the app does itself,
-    /// following the pointer (the button held, the system keeps sending it
-    /// here wherever it goes), and returns as it stands.
+    /// Drive a drag of the window (`window`: the response of the one filling
+    /// it). A resize by an edge is handed over to the system; a move by the
+    /// header the app does itself, following the pointer (the button held,
+    /// the system keeps sending it here wherever it goes), and returns as it
+    /// stands — so Ctrl, pressed at any point of it, docks the window.
     fn drive_grab(&mut self, ctx: &egui::Context, window: &egui::Response) -> Option<OwnMove> {
         let (pressed, down, origin, far, focused, latest, ctrl, v) = ctx.input(|i| {
             let p = &i.pointer;
@@ -171,11 +170,13 @@ impl NativeWindow {
         // A mere click on the header stays one (it ends a text edit).
         let moved = || header(ctx, window).is_some_and(|h| h.dragged());
         if self.grab.is_none() && far && moved() {
-            // With Ctrl: moved by the app, to dock it.
+            // Moved by the app, Ctrl or not, so Ctrl may be pressed at any
+            // point of the move to dock it. To the system only where the
+            // window's place isn't known (Wayland).
             let offset = origin
                 .zip(v.inner_rect.zip(v.outer_rect))
                 .map(|(o, (inner, outer))| o.to_vec2() + (inner.min - outer.min));
-            if let (true, Some(offset), Some(screen)) = (ctrl, offset, screen) {
+            if let (Some(offset), Some(screen)) = (offset, screen) {
                 self.own_move = Some(offset);
                 self.before_own = self.place;
                 return Some(OwnMove { screen, down, ctrl });
@@ -231,7 +232,7 @@ impl CimApp {
             };
             (w.age, w.hwnd, w.owned) = (0, None, false);
         } else if w.own_move.is_none() {
-            // Still its own window after a Ctrl move: it did not dock.
+            // Still its own window after a move: it did not dock.
             w.before_own = None;
         }
         w.drawn = clock;

@@ -61,7 +61,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 - Sans Ctrl, une fenêtre ancrée ne bouge pas : clics et glissés sont les siens.
 - Le bord gauche n'ancre jamais (côté de la barre d'outils).
-- **DAI** et **Sonde** sont des fenêtres du système (elles vont sur un autre écran). Pour les ancrer, tenir Ctrl *avant* de commencer à glisser.
+- **DAI** et **Sonde** sont des fenêtres du système (elles vont sur un autre écran). Elles s'ancrent de la même façon.
 - L'ancrage des fenêtres est gardé d'un lancement à l'autre.
 
 ## Graphes (Sonde, DAI)

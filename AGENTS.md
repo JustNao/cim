@@ -4163,13 +4163,15 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   into the view and back out re-attaches it, and so does its parent floating again (moved
   out of the view: `PanelKind::side_panels`). Per session.
 - **The DAI and Probe windows are OS windows** (`app/native_window.rs`, `show_native_window`;
-  each keeps a `NativeWindow` and forwards its Ctrl move, `moved`, to `own_side_drag`), so it
+  each keeps a `NativeWindow` and forwards its move, `moved`, to `own_side_drag`), so it
   drags onto another monitor; no button, it opens that way. It **looks like every other
   window**: borderless, filled by the same `egui::Window` + `show_panel` (`fill_window`; the
   content must take all the room, `set_min_size`, or egui shrinks the window to it). A drag
-  of its header (egui's widget, by egui's own id for it) or of an edge is handed to the
-  system (`drive_grab`: `StartDrag` / `BeginResize`), only once the window has the focus —
-  X11 would keep the pointer otherwise. On Windows `square_frame` turns off the rounded
+  of an edge is handed to the system (`drive_grab`: `BeginResize`), only once the window has
+  the focus — X11 would keep the pointer otherwise; a drag of its header (egui's widget, by
+  egui's own id for it) the app moves itself (below), so Ctrl can dock it at any point of the
+  move. Only where the window's place isn't known (Wayland) does the system move it
+  (`StartDrag`). On Windows `square_frame` turns off the rounded
   corners, and the shadow with the pixel row egui's `with_undecorated_shadow` reserves for it.
   An *immediate* egui viewport: its content draws inside `CimApp::frame` with `&mut self`,
   so both windows always repaint together, each present waiting for its own monitor.
@@ -4244,15 +4246,15 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   docked (sides, their order and thickness, and the grid cells) is kept across runs:
   `Config::docks` (`DockPlaces`, by panel and side keys), written by `keep_docks` each pass
   (not while a window is held) and read back by `restore_docks` at startup; which windows are
-  open is not kept. The DAI and Probe windows, OS windows of their own, dock too: a header drag begun
-  with Ctrl held is not handed to the system (`drive_grab`) but moved by the app
+  open is not kept. The DAI and Probe windows, OS windows of their own, dock too: a header drag is
+  not handed to the system (`drive_grab`) but moved by the app, Ctrl or not
   (`ViewportCommand::OuterPosition` under the pointer, which the held button keeps sending to that
-  window; Ctrl also read from the system, `platform::ctrl_held`, as the keyboard may be the app
-  window's), and reported (`NativeWindow::moved`, in the app window's points) to
+  window; on X11 the pointer's screen place is asked of the server, `platform::pointer_on_screen`,
+  since the window's place plus the pointer's in it ran ahead of the pointer; Ctrl also read from
+  the system, `platform::ctrl_held`, as the keyboard may be the app window's), and reported (`NativeWindow::moved`, in the app window's points) to
   `own_side_drag`: the `SideDrag` then reads the pointer, button and Ctrl from it (`ext`), the app
   window seeing none of them. Docked, it is the in-app panel; it reopens as an OS window where it
-  was before that move (`before_own`). Ctrl pressed only after a plain move began does nothing:
-  the system has the move. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+  was before that move (`before_own`). Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it
