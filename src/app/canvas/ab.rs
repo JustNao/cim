@@ -112,7 +112,9 @@ impl CimApp {
                 let side = if pos.x < split_x { a } else { b };
                 self.tool_click(ctx, &resp, side, img);
             }
-            if resp.hovered() {
+            // By where the pointer is, as on the grid: a zone's handles over
+            // the image take its hover.
+            if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
                 let scroll = wheel_delta(ctx);
                 if scroll != 0.0 {
                     // Ctrl / Shift + wheel scrubs, as on the grid/single panes;

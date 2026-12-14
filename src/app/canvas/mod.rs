@@ -690,7 +690,10 @@ impl CimApp {
         if over_chrome && self.lens_at.is_some_and(|(i, ..)| i == idx) {
             self.lens_at = None;
         }
-        if resp.hovered() && !over_chrome {
+        // The wheel goes by where the pointer is, not by `hovered`: the zone's
+        // move / resize handles and its chip are widgets over the pane, which
+        // take its hover, so the wheel did nothing inside a zone.
+        if (resp.hovered() || ui.rect_contains_pointer(self.bleed(img_area))) && !over_chrome {
             let scroll = wheel_delta(ctx);
             if scroll != 0.0 {
                 // Ctrl / Shift + wheel scrubs the sequence instead of zooming —
