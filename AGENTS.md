@@ -2719,9 +2719,9 @@ asked for.) `media::Reduce` modes:
 - **Divide** (`Reduce::Divide`, after Sub in the picker) — a generated sequence over **one**
   source like FFT's: frame `k` is the source's frame at `k` divided by the pane's
   `media::Divisor` (`Compute::div`, chosen in the form under the source): a **Constant**
-  (any non-zero number → `f32`, `x / c`) or a **Power of 2** `2^n` (`n` 0–16), which
-  shifts an integer frame right and **keeps its type** (`u8`/`u16`, the quotient rounded
-  down) and divides a float one. `media::divide_frame`; the divisor is part of
+  (any non-zero number → `f32`, `x / c`) or a **Power of 2** `2^n` (`n` 0–16), also
+  `f32` whatever the frame's type (exact: a power of two drops no fraction).
+  `media::divide_frame`; the divisor is part of
   `compute_sig` and the name (`Divide 2^3 · a.tif`), and rides with the FFT view in
   `media::GenOpts` through `ComputeJob::Frame`, `generate_frame` and
   `ExportSource::Computed`. View command `compute:div:<src>:<c2.5|p3>`.

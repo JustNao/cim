@@ -283,9 +283,7 @@ pub fn combine_frames(a: &FrameData, b: &FrameData, kind: Reduce) -> Option<Fram
 pub enum Divisor {
     /// Any non-zero number: the result is float (`x / c`).
     Constant(f32),
-    /// `2^n`: an integer frame is shifted right `n` bits and keeps its type
-    /// (the quotient rounded down, as dropping the low bits does); a float
-    /// frame is divided by `2^n`.
+    /// `2^n`: the result is float (`x / 2^n`), whatever the frame's type.
     Pow2(u8),
 }
 
@@ -353,20 +351,10 @@ pub fn divide_frame(a: &FrameData, d: Divisor) -> Option<FrameData> {
         };
         Samples::F32(out)
     };
-    let samples = match (d, &a.samples) {
-        (Divisor::Constant(c), _) if c == 0.0 || !c.is_finite() => return None,
-        (Divisor::Constant(c), _) => float(c),
-        (Divisor::Pow2(k), Samples::U8(v)) => Samples::U8(
-            v.iter()
-                .map(|&x| x.checked_shr(k as u32).unwrap_or(0))
-                .collect(),
-        ),
-        (Divisor::Pow2(k), Samples::U16(v)) => Samples::U16(
-            v.iter()
-                .map(|&x| x.checked_shr(k as u32).unwrap_or(0))
-                .collect(),
-        ),
-        (Divisor::Pow2(k), Samples::F32(_)) => float((k as f32).exp2()),
+    let samples = match d {
+        Divisor::Constant(c) if c == 0.0 || !c.is_finite() => return None,
+        Divisor::Constant(c) => float(c),
+        Divisor::Pow2(k) => float((k as f32).exp2()),
     };
     Some(FrameData::new(a.size, a.channels, samples))
 }
@@ -1025,18 +1013,20 @@ mod tests {
         assert_eq!(Reduce::from_token("diff"), Some(Reduce::Sub));
     }
 
-    /// Divide: a power of two shifts an integer frame and keeps its type (the
-    /// low bits dropped), a constant gives float, and zero divides nothing.
+    /// Divide: a power of two or a constant gives float (exact for a power
+    /// of two: no fraction dropped), and zero divides nothing.
     #[test]
-    fn divide_shifts_integers_and_divides_floats() {
+    fn divide_gives_float() {
         let u16f = FrameData::new([3, 1], 1, Samples::U16(vec![7, 1024, 65535]));
         let r = divide_frame(&u16f, Divisor::Pow2(3)).unwrap();
-        assert!(matches!(&r.samples, Samples::U16(v) if v == &[0, 128, 8191]));
+        assert!(matches!(&r.samples, Samples::F32(v) if v == &[0.875, 128.0, 8191.875]));
         let r = divide_frame(&u16f, Divisor::Pow2(16)).unwrap();
-        assert!(matches!(&r.samples, Samples::U16(v) if v == &[0, 0, 0]));
+        assert!(
+            matches!(&r.samples, Samples::F32(v) if v == &[7.0 / 65536.0, 1.0 / 64.0, 65535.0 / 65536.0])
+        );
         let u8f = FrameData::new([2, 1], 1, Samples::U8(vec![255, 9]));
         let r = divide_frame(&u8f, Divisor::Pow2(1)).unwrap();
-        assert!(matches!(&r.samples, Samples::U8(v) if v == &[127, 4]));
+        assert!(matches!(&r.samples, Samples::F32(v) if v == &[127.5, 4.5]));
         let r = divide_frame(&u16f, Divisor::Constant(2.0)).unwrap();
         assert!(matches!(&r.samples, Samples::F32(v) if v == &[3.5, 512.0, 32767.5]));
         let f = FrameData::new([1, 1], 1, Samples::F32(vec![3.0]));

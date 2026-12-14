@@ -452,7 +452,7 @@ compute.reduce_div: Division
 compute.divide_by: Par
 compute.divide_constant: Constante
 compute.divide_pow2: Puissance de 2
-compute.divide_pow2_hover: Une image entière est décalée à droite et garde son type (quotient arrondi par défaut) ; une image flottante est divisée
+compute.divide_pow2_hover: Divisée par 2^n, en float32 quel que soit le type de l'image
 compute.reduce_surface: Surface
 compute.reduce_fft: FFT
 compute.fft_mag: Module

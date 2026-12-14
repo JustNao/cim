@@ -465,12 +465,12 @@ fn a_divide_pane_fills_with_each_frame_divided() {
     for k in 0..3 {
         let src = app.panes[0].media.resident(k).expect("source frame");
         let got = app.panes[1].media.resident(k).expect("divided frame");
-        let (crate::media::Samples::U16(s), crate::media::Samples::U16(g)) =
+        let (crate::media::Samples::U16(s), crate::media::Samples::F32(g)) =
             (&src.samples, &got.samples)
         else {
-            panic!("a u16 frame shifted stays u16");
+            panic!("a u16 frame divided is float");
         };
-        assert!(s.iter().zip(g).all(|(x, y)| x >> 2 == *y));
+        assert!(s.iter().zip(g).all(|(x, y)| *x as f32 / 4.0 == *y));
     }
     let token = app.compute_token(&app.panes[1]).expect("token");
     assert_eq!(token, "compute:div:0:p2");
