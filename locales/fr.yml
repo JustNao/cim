@@ -950,6 +950,9 @@ cli.help: |
                                  à répéter par panneau renommé
           --stats-region <X,Y,L,H> Région de statistiques, en pixels image
           --region-tone <1|0>      Rendu calculé sur la région de statistiques
+          --dock <SPEC>            Ouvrir une fenêtre ancrée (à répéter) :
+                                 CÔTÉ=ÉPAIS:FEN[/POIDS],... sur un côté (right,
+                                 top, bottom), ou view=PLACE:FEN dans une case
 
   EXPORT :
       Normalement générées par le bouton « Commande » du panneau Export, qui

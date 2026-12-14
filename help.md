@@ -56,7 +56,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | Move button (header) | Put the window in a grid cell / float it back |
 | **Ctrl**+drag the title | Dock it on the right, top or bottom edge; the view previews the drop |
 | Drop on an occupied side | Share it (before / after, by the half you drop on) |
-| Drag the seam | Resize the side |
+| Drag the seam | Resize the side, or share it between two windows |
 | **Ctrl**+drag a docked window | Lift it out: to another side, or release without Ctrl to float it |
 
 - Without Ctrl, a docked window doesn't move: clicks and drags are its own.

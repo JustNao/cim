@@ -3,9 +3,11 @@
 //! free edge of the panes' area (`BAND`), the view lays itself out as if it
 //! were dropped there — the panes give up that side, and the slot it would
 //! take stays open and tinted — and releasing with Ctrl docks it. A side holds
-//! any number of windows, dividing its length equally; one dropped on a side
-//! that has some goes before or after them by where along the side it is
-//! dropped. The toolbar and frame bar stay where they are: the docks run
+//! any number of windows, dividing its length by their weights
+//! (`CimApp::side_weight`), changed by dragging the seam between two of them;
+//! one dropped on a side that has some goes before or after them by where
+//! along the side it is dropped, and takes half the side. A side a window
+//! opens takes half of what the panes had. The toolbar and frame bar stay where they are: the docks run
 //! under them, as the panes do (`chrome_insets`).
 //!
 //! Left and right docks run the view's whole height, top and bottom ones
@@ -26,6 +28,8 @@ pub(super) const BAND: f32 = 64.0;
 const MIN_SIDE: f32 = 160.0;
 /// What the docks leave the panes at least, each way.
 const MIN_REST: f32 = 200.0;
+/// The shortest a window on a side is made by the seam between two of them.
+const MIN_ALONG: f32 = 80.0;
 /// The width of the grip on the seam between a side and the panes.
 const SEAM: f32 = 6.0;
 /// A side's thickness until the user drags its seam: left, right, top, bottom.
@@ -100,26 +104,30 @@ pub(super) struct SideDrag {
     pub ext: Option<(Pos2, bool, bool)>,
 }
 
-impl SideDrag {
-    /// The size the window has while held: a side it opens takes it.
-    fn held_size(&self) -> Vec2 {
-        if self.from_view || !self.from.is_finite() {
-            self.size
-        } else {
-            self.from.size()
-        }
-    }
+/// Each docked window's share of its side's length, against the others on
+/// that side (`CimApp::side_weight`). One not in it weighs 1.
+pub(super) type Weights = HashMap<PanelKind, f32>;
+
+/// The weight of `kind` in `weights`.
+fn weight_of(weights: &Weights, kind: PanelKind) -> f32 {
+    weights
+        .get(&kind)
+        .copied()
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(1.0)
 }
 
 /// The docks `docks` (the open docked windows, each with its side, in order
 /// along their sides) laid out in the view's `full` area at the sides'
-/// thicknesses `size`: each window's side and rect, and what is left for the
-/// panes. A side is no thinner than `MIN_SIDE`, and the sides of one axis
-/// shrink together to leave the panes `MIN_REST`.
+/// thicknesses `size`, each side's length divided by the windows' `weights`:
+/// each window's side and rect, and what is left for the panes. A side is no
+/// thinner than `MIN_SIDE`, and the sides of one axis shrink together to
+/// leave the panes `MIN_REST`.
 pub(super) fn side_layout(
     full: Rect,
     docks: &[(PanelKind, Side)],
     size: [f32; 4],
+    weights: &Weights,
 ) -> (Vec<(PanelKind, Side, Rect)>, Rect) {
     let mut t = [0.0_f32; 4];
     for s in Side::ALL {
@@ -157,10 +165,11 @@ pub(super) fn side_layout(
     let mut out = Vec::new();
     for s in Side::ALL {
         let on: Vec<PanelKind> = docks.iter().filter(|d| d.1 == s).map(|d| d.0).collect();
-        let n = on.len() as f32;
+        let total: f32 = on.iter().map(|&k| weight_of(weights, k)).sum();
         let q = sides[s.index()];
-        for (i, k) in on.into_iter().enumerate() {
-            let (a, z) = (i as f32 / n, (i + 1) as f32 / n);
+        let mut a = 0.0;
+        for k in on {
+            let z = (a + weight_of(weights, k) / total).min(1.0);
             let rect = if s.upright() {
                 let y = |f: f32| (q.min.y + q.height() * f).round();
                 Rect::from_x_y_ranges(q.x_range(), y(a)..=y(z))
@@ -169,6 +178,7 @@ pub(super) fn side_layout(
                 Rect::from_x_y_ranges(x(a)..=x(z), q.y_range())
             };
             out.push((k, s, rect));
+            a = z;
         }
     }
     (out, rest)
@@ -184,13 +194,14 @@ pub(super) fn side_target(
     full: Rect,
     base: &[(PanelKind, Side)],
     size: [f32; 4],
+    weights: &Weights,
     p: Pos2,
     prev: Option<(Side, usize)>,
 ) -> Option<(Side, usize)> {
     if !full.contains(p) {
         return None;
     }
-    let (rects, rest) = side_layout(full, base, size);
+    let (rects, rest) = side_layout(full, base, size, weights);
     for s in Side::ALL {
         let mine: Vec<Rect> = rects.iter().filter(|x| x.1 == s).map(|x| x.2).collect();
         let q = mine.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
@@ -226,6 +237,30 @@ pub(super) fn side_target(
         .map(|s| (s, 0))
 }
 
+/// What a window docking on `side` beside the docks `base` (it left out)
+/// starts at: the side's thickness, half of what the panes had, when it
+/// opens the side; and its weight, the others' on that side together, so
+/// that it takes half the side.
+pub(super) fn joining(
+    full: Rect,
+    base: &[(PanelKind, Side)],
+    size: [f32; 4],
+    weights: &Weights,
+    side: Side,
+) -> (Option<f32>, f32) {
+    let others: Vec<PanelKind> = base.iter().filter(|x| x.1 == side).map(|x| x.0).collect();
+    if others.is_empty() {
+        let (_, rest) = side_layout(full, base, size, weights);
+        let room = if side.upright() {
+            rest.width()
+        } else {
+            rest.height()
+        };
+        return (Some((room / 2.0).round().max(MIN_SIDE)), 1.0);
+    }
+    (None, others.iter().map(|&k| weight_of(weights, k)).sum())
+}
+
 /// Put `kind` on side `side` at place `at` among the windows of that side that
 /// `counts` (the open ones): before the `at`-th, or after the last.
 pub(super) fn insert_side(
@@ -251,18 +286,40 @@ impl CimApp {
     /// The sides' thicknesses as the view shows them: a side a held window
     /// would open takes its size, as the drop will give it.
     pub(super) fn side_sizes(&self) -> [f32; 4] {
+        self.side_preview().0
+    }
+
+    /// The windows' weights along their sides as the view shows them: a held
+    /// window joining a side takes half of it, as the drop will give it.
+    pub(super) fn side_weights(&self) -> Weights {
+        self.side_preview().1
+    }
+
+    /// The sides' thicknesses and the windows' weights, with what a drop of
+    /// the held window would give them (`joining`).
+    fn side_preview(&self) -> ([f32; 4], Weights) {
         let mut size = self.side_size;
-        if let Some(d) = self.side_drag {
-            if let Some((s, _)) = d.target {
-                let empty = !self.side_open().iter().any(|x| x.1 == s && x.0 != d.kind);
-                let held = d.held_size();
-                let along = if s.upright() { held.x } else { held.y };
-                if empty && along.is_finite() && along > 0.0 {
-                    size[s.index()] = along.max(MIN_SIDE);
+        let mut weights = self.side_weight.clone();
+        if let Some((s, _)) = self.side_drag.and_then(|d| d.target) {
+            let kind = self.side_drag.map(|d| d.kind);
+            let mut base = self.side_open();
+            base.retain(|x| Some(x.0) != kind);
+            if !self.side_drag.is_some_and(|d| d.from_view) || !self.is_sided_on(kind, s) {
+                let (thick, w) = joining(self.full_area, &base, size, &weights, s);
+                if let Some(t) = thick {
+                    size[s.index()] = t;
+                }
+                if let Some(k) = kind {
+                    weights.insert(k, w);
                 }
             }
         }
-        size
+        (size, weights)
+    }
+
+    /// Whether `kind` is docked on `side` now.
+    fn is_sided_on(&self, kind: Option<PanelKind>, side: Side) -> bool {
+        self.sided.iter().any(|x| Some(x.0) == kind && x.1 == side)
     }
 
     pub(super) fn side_docks(&self) -> Vec<(PanelKind, Side)> {
@@ -294,6 +351,11 @@ impl CimApp {
                 .map(|(k, s)| (k.key().to_owned(), s.key().to_owned()))
                 .collect(),
             side_size: Some(self.side_size),
+            weights: self
+                .sided
+                .iter()
+                .filter_map(|(k, _)| Some((k.key().to_owned(), *self.side_weight.get(k)?)))
+                .collect(),
             cells: self
                 .docked
                 .iter()
@@ -334,6 +396,106 @@ impl CimApp {
         if let Some(size) = places.side_size {
             self.side_size = size.map(|s| s.max(MIN_SIDE));
         }
+        for (k, w) in &places.weights {
+            if let Some(k) = known(k).filter(|_| w.is_finite() && *w > 0.0) {
+                self.side_weight.insert(k, *w);
+            }
+        }
+    }
+
+    /// Where the open windows are docked, for the view command (`--dock`):
+    /// each side with its thickness and its windows' weights, then each
+    /// window in a cell of the view. Not the view command's own window,
+    /// which is open to copy it.
+    pub(super) fn dock_specs(&self) -> Vec<cli::DockSpec> {
+        let keep = |k: PanelKind| k != PanelKind::ViewCmd;
+        let open = self.side_open();
+        let mut out: Vec<cli::DockSpec> = Side::ALL
+            .into_iter()
+            .filter_map(|s| {
+                let panels: Vec<(String, f32)> = open
+                    .iter()
+                    .filter(|x| x.1 == s && keep(x.0))
+                    .map(|x| (x.0.key().to_owned(), weight_of(&self.side_weight, x.0)))
+                    .collect();
+                (!panels.is_empty()).then(|| cli::DockSpec {
+                    place: s.key().to_owned(),
+                    at: self.side_size[s.index()].round(),
+                    panels,
+                })
+            })
+            .collect();
+        out.extend(
+            self.docked_open()
+                .into_iter()
+                .filter(|x| keep(x.0))
+                .map(|(k, at)| cli::DockSpec {
+                    place: "view".to_owned(),
+                    at: at as f32,
+                    panels: vec![(k.key().to_owned(), 1.0)],
+                }),
+        );
+        out
+    }
+
+    /// Dock and open the windows `specs` name (`--dock`), in place of where
+    /// the config had them. A window or side this build doesn't know is
+    /// skipped.
+    pub(super) fn apply_docks(&mut self, specs: &[cli::DockSpec]) {
+        if specs.is_empty() {
+            return;
+        }
+        self.sided.clear();
+        self.docked.clear();
+        for spec in specs {
+            let kinds = spec
+                .panels
+                .iter()
+                .filter_map(|(k, w)| Some((PanelKind::from_key(k)?, *w)));
+            if spec.place == "view" {
+                for (k, _) in kinds {
+                    self.docked.retain(|x| x.0 != k);
+                    self.docked.push((k, spec.at as usize));
+                    self.open_panel(k);
+                }
+                continue;
+            }
+            let Some(s) = Side::from_key(&spec.place).filter(|s| Side::DOCKABLE.contains(s)) else {
+                continue;
+            };
+            self.side_size[s.index()] = spec.at.max(MIN_SIDE);
+            for (k, w) in kinds {
+                self.sided.retain(|x| x.0 != k);
+                self.sided.push((k, s));
+                self.side_weight.insert(k, w);
+                self.open_panel(k);
+            }
+        }
+    }
+
+    /// Open window `kind` (and the one it sits beside, for a side panel). The
+    /// operator parameters follow their tone and pane, so they are only
+    /// placed: they show there once opened.
+    fn open_panel(&mut self, kind: PanelKind) {
+        match kind {
+            PanelKind::Manager => self.show_manager = true,
+            PanelKind::Transform | PanelKind::OpParams => self.show_transform = true,
+            PanelKind::LutEditor => {
+                self.show_transform = true;
+                self.config.lut_editor = true;
+            }
+            PanelKind::Export | PanelKind::ExportPreview => {
+                if !self.export.show {
+                    self.toggle_export();
+                }
+            }
+            PanelKind::Settings | PanelKind::Shortcuts => self.show_settings = true,
+            PanelKind::ViewCmd => self.show_viewcmd = true,
+            PanelKind::Help => self.show_help = true,
+            PanelKind::Dai => self.dai_panel.show = true,
+            PanelKind::Probe => self.probe.show = true,
+            PanelKind::Debug => self.show_debug = crate::debug::enabled(),
+        }
     }
 
     /// Whether `kind` is docked on a side (open or not).
@@ -360,7 +522,12 @@ impl CimApp {
         self.keep_docks();
         self.lift_side(ctx);
         self.drive_side_drag(ctx);
-        let (_, rest) = side_layout(full, &self.side_docks(), self.side_sizes());
+        let (_, rest) = side_layout(
+            full,
+            &self.side_docks(),
+            self.side_sizes(),
+            &self.side_weights(),
+        );
         self.last_area = rest;
     }
 
@@ -398,7 +565,12 @@ impl CimApp {
             return;
         }
         self.side_press = None;
-        let (rects, _) = side_layout(self.full_area, &self.side_docks(), self.side_size);
+        let (rects, _) = side_layout(
+            self.full_area,
+            &self.side_docks(),
+            self.side_size,
+            &self.side_weight,
+        );
         let Some(&(_, side, rect)) = rects.iter().find(|r| r.0 == kind) else {
             return;
         };
@@ -501,7 +673,10 @@ impl CimApp {
         if let Some(p) = pos {
             d.ctrl = ctrl;
             d.target = if ctrl {
-                side_target(self.full_area, &base, self.side_sizes(), p, d.target)
+                // The thicknesses as shown: the slot opened under the pointer
+                // keeps the side (`side_target`'s `prev`).
+                let (size, weights) = (self.side_sizes(), &self.side_weight);
+                side_target(self.full_area, &base, size, weights, p, d.target)
             } else {
                 None
             };
@@ -518,13 +693,21 @@ impl CimApp {
                 // A window in one of the view's cells leaves it.
                 self.docked.retain(|x| x.0 != d.kind);
                 let open: Vec<PanelKind> = self.side_open().iter().map(|x| x.0).collect();
-                // A side it opens takes its width (or height) as it floated.
-                if !base.iter().any(|x| x.1 == t.0) {
-                    let size = d.held_size();
-                    let along = if t.0.upright() { size.x } else { size.y };
-                    if along.is_finite() && along > 0.0 {
-                        self.side_size[t.0.index()] = along.max(MIN_SIDE);
+                // A side it opens takes half of what the panes had; a side it
+                // joins, half of the side. Put back where it was, it keeps
+                // its share.
+                if !(d.from_view && self.is_sided_on(Some(d.kind), t.0)) {
+                    let (thick, w) = joining(
+                        self.full_area,
+                        &base,
+                        self.side_size,
+                        &self.side_weight,
+                        t.0,
+                    );
+                    if let Some(thick) = thick {
+                        self.side_size[t.0.index()] = thick;
                     }
+                    self.side_weight.insert(d.kind, w);
                 }
                 insert_side(&mut self.sided, d.kind, t, |k| open.contains(&k));
                 if !d.from_view && d.from.is_finite() {
@@ -552,7 +735,12 @@ impl CimApp {
         &self,
         ctx: &egui::Context,
     ) -> impl Fn(PanelKind) -> Option<Placed> + '_ {
-        let (rects, _) = side_layout(self.full_area, &self.side_docks(), self.side_sizes());
+        let (rects, _) = side_layout(
+            self.full_area,
+            &self.side_docks(),
+            self.side_sizes(),
+            &self.side_weights(),
+        );
         let now = ctx.input(|i| i.time);
         let time = if self.side_drag.is_some() || now < self.drag_settle {
             GLIDE
@@ -610,7 +798,8 @@ impl CimApp {
             let mut base = self.side_open();
             base.retain(|x| x.0 != d.kind);
             if d.ctrl {
-                let (_, rest) = side_layout(self.full_area, &base, self.side_size);
+                let (_, rest) =
+                    side_layout(self.full_area, &base, self.side_size, &self.side_weight);
                 for s in Side::DOCKABLE {
                     if base.iter().any(|x| x.1 == s) || d.target.is_some_and(|t| t.0 == s) {
                         continue;
@@ -650,10 +839,16 @@ impl CimApp {
                 }
             }
             if d.target.is_some() {
-                let (rects, _) = side_layout(self.full_area, &self.side_docks(), self.side_sizes());
+                let (rects, _) = side_layout(
+                    self.full_area,
+                    &self.side_docks(),
+                    self.side_sizes(),
+                    &self.side_weights(),
+                );
                 if let Some(&(_, _, slot)) = rects.iter().find(|r| r.0 == d.kind) {
+                    // Tinted, with no border: nor has the window held.
                     painter.rect_filled(slot, 0.0, self.pane_bg());
-                    reorder::paint_open_slot(&painter, slot);
+                    reorder::paint_slot_tint(&painter, slot);
                 }
             }
             let text = match d.target {
@@ -680,7 +875,7 @@ impl CimApp {
         // the panes' edge, between the toolbar and the frame bar: on the
         // panes' layer, so every window comes over it.
         let docks = self.side_open();
-        let (_, rest) = side_layout(self.full_area, &docks, self.side_size);
+        let (_, rest) = side_layout(self.full_area, &docks, self.side_size, &self.side_weight);
         let (top, bot) = self.chrome_insets(rest);
         for (_, side) in docks {
             let x = match side {
@@ -699,7 +894,7 @@ impl CimApp {
     fn side_seams(&mut self, ctx: &egui::Context) {
         let docks = self.side_open();
         let full = self.full_area;
-        let (_, rest) = side_layout(full, &docks, self.side_size);
+        let (rects, rest) = side_layout(full, &docks, self.side_size, &self.side_weight);
         for s in Side::ALL {
             if !docks.iter().any(|x| x.1 == s) {
                 continue;
@@ -762,7 +957,84 @@ impl CimApp {
                 self.side_size[s.index()] = (thick + delta).max(MIN_SIDE);
             }
         }
+        // Between two windows of a side: moves the line between them, the
+        // two sharing what they had.
+        for s in Side::ALL {
+            let on: Vec<(PanelKind, Rect)> = rects
+                .iter()
+                .filter(|r| r.1 == s)
+                .map(|r| (r.0, r.2))
+                .collect();
+            let total: f32 = on
+                .iter()
+                .map(|&(k, _)| weight_of(&self.side_weight, k))
+                .sum();
+            for (i, pair) in on.windows(2).enumerate() {
+                let ((a, ra), (b, rb)) = (pair[0], pair[1]);
+                let seam = if s.upright() {
+                    Rect::from_x_y_ranges(
+                        ra.x_range(),
+                        ra.max.y - SEAM / 2.0..=ra.max.y + SEAM / 2.0,
+                    )
+                } else {
+                    Rect::from_x_y_ranges(
+                        ra.max.x - SEAM / 2.0..=ra.max.x + SEAM / 2.0,
+                        ra.y_range(),
+                    )
+                };
+                let r = egui::Area::new(Id::unique(("side_split", s, i)))
+                    .fade_in(false)
+                    .order(egui::Order::Middle)
+                    .constrain(false)
+                    .fixed_pos(seam.min)
+                    .show(ctx, |ui| {
+                        let (rect, r) = ui.allocate_exact_size(seam.size(), Sense::drag());
+                        if r.hovered() || r.dragged() {
+                            ui.painter().rect_filled(rect.shrink(1.5), 0.0, ACCENT);
+                        }
+                        r
+                    })
+                    .inner;
+                if r.hovered() || r.dragged() {
+                    ctx.set_cursor_icon(if s.upright() {
+                        egui::CursorIcon::ResizeVertical
+                    } else {
+                        egui::CursorIcon::ResizeHorizontal
+                    });
+                }
+                if !r.dragged() {
+                    continue;
+                }
+                let d = r.drag_delta();
+                let (la, lb, delta, len) = if s.upright() {
+                    let len = on.iter().map(|x| x.1.height()).sum::<f32>();
+                    (ra.height(), rb.height(), d.y, len)
+                } else {
+                    let len = on.iter().map(|x| x.1.width()).sum::<f32>();
+                    (ra.width(), rb.width(), d.x, len)
+                };
+                if let Some((wa, wb)) = split_seam(la, lb, delta, len, total) {
+                    self.side_weight.insert(a, wa);
+                    self.side_weight.insert(b, wb);
+                }
+            }
+        }
     }
+}
+
+/// The seam between two neighbouring windows of a side, `la` and `lb` long,
+/// dragged by `delta`: their weights after it, out of `total` for a side
+/// `len` long — what they had together shared anew, neither under
+/// `MIN_ALONG` (unless they were already). `None` on an empty side.
+fn split_seam(la: f32, lb: f32, delta: f32, len: f32, total: f32) -> Option<(f32, f32)> {
+    if len <= 0.0 || total <= 0.0 {
+        return None;
+    }
+    let both = la + lb;
+    let lo = MIN_ALONG.min(both / 2.0);
+    let na = (la + delta).clamp(lo, both - lo);
+    let per = total / len;
+    Some((na * per, (both - na) * per))
 }
 
 #[cfg(test)]
@@ -782,7 +1054,7 @@ mod tests {
             (PanelKind::Manager, Side::Right),
             (PanelKind::Help, Side::Bottom),
         ];
-        let (rects, rest) = side_layout(full(), &docks, DEFAULT_SIDE_SIZE);
+        let (rects, rest) = side_layout(full(), &docks, DEFAULT_SIDE_SIZE, &Weights::new());
         assert_eq!(
             rest,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(960.0, 580.0))
@@ -809,7 +1081,7 @@ mod tests {
             (PanelKind::Probe, Side::Left),
             (PanelKind::Help, Side::Right),
         ];
-        let (_, rest) = side_layout(full(), &docks, [900.0, 900.0, 0.0, 0.0]);
+        let (_, rest) = side_layout(full(), &docks, [900.0, 900.0, 0.0, 0.0], &Weights::new());
         assert!(rest.width() >= MIN_REST - 1.0, "{rest:?}");
     }
 
@@ -820,31 +1092,98 @@ mod tests {
         let none: [(PanelKind, Side); 0] = [];
         let at = |x, y| Pos2::new(x, y);
         let s = DEFAULT_SIDE_SIZE;
+        let w = Weights::new();
         assert_eq!(
-            side_target(full(), &none, s, at(1250.0, 300.0), None),
+            side_target(full(), &none, s, &w, at(1250.0, 300.0), None),
             Some((Side::Right, 0))
         );
         assert_eq!(
-            side_target(full(), &none, s, at(400.0, 20.0), None),
+            side_target(full(), &none, s, &w, at(400.0, 20.0), None),
             Some((Side::Top, 0))
         );
-        assert_eq!(side_target(full(), &none, s, at(640.0, 400.0), None), None);
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(640.0, 400.0), None),
+            None
+        );
         // Never the left: the vertical panels keep it.
-        assert_eq!(side_target(full(), &none, s, at(30.0, 400.0), None), None);
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(30.0, 400.0), None),
+            None
+        );
         // Once shown there, it stays while the pointer is over the opened slot.
         assert_eq!(
-            side_target(full(), &none, s, at(1000.0, 300.0), Some((Side::Right, 0))),
+            side_target(
+                full(),
+                &none,
+                s,
+                &w,
+                at(1000.0, 300.0),
+                Some((Side::Right, 0))
+            ),
             Some((Side::Right, 0))
         );
         let one = [(PanelKind::Probe, Side::Right)];
         assert_eq!(
-            side_target(full(), &one, s, at(1100.0, 100.0), None),
+            side_target(full(), &one, s, &w, at(1100.0, 100.0), None),
             Some((Side::Right, 0))
         );
         assert_eq!(
-            side_target(full(), &one, s, at(1100.0, 700.0), None),
+            side_target(full(), &one, s, &w, at(1100.0, 700.0), None),
             Some((Side::Right, 1))
         );
+    }
+
+    /// A side's windows divide its length by their weights, end to end.
+    #[test]
+    fn a_side_s_windows_share_it_by_weight() {
+        let docks = [
+            (PanelKind::Probe, Side::Right),
+            (PanelKind::Dai, Side::Right),
+        ];
+        let w = Weights::from([(PanelKind::Probe, 3.0)]);
+        let (rects, _) = side_layout(full(), &docks, DEFAULT_SIDE_SIZE, &w);
+        assert_eq!((rects[0].2.min.y, rects[0].2.max.y), (0.0, 600.0));
+        assert_eq!((rects[1].2.min.y, rects[1].2.max.y), (600.0, 800.0));
+    }
+
+    /// The seam between two windows moves the line between them: they share
+    /// what they had, neither below `MIN_ALONG`, the others untouched.
+    #[test]
+    fn a_seam_shares_two_windows_length_anew() {
+        // Two of 400 on an 800 side of total weight 2: a 100 drag.
+        let (a, b) = split_seam(400.0, 400.0, 100.0, 800.0, 2.0).unwrap();
+        assert_eq!((a, b), (1.25, 0.75));
+        let (a, b) = split_seam(400.0, 400.0, 1000.0, 800.0, 2.0).unwrap();
+        assert!((a * 400.0 - (800.0 - MIN_ALONG)).abs() < 1e-3, "{a}");
+        assert!((b * 400.0 - MIN_ALONG).abs() < 1e-3, "{b}");
+        assert_eq!(split_seam(0.0, 0.0, 5.0, 0.0, 2.0), None);
+    }
+
+    /// A window opening a side takes half the panes' room; one joining a side
+    /// takes half the side.
+    #[test]
+    fn a_new_window_takes_half_the_free_space() {
+        let w = Weights::new();
+        let none: [(PanelKind, Side); 0] = [];
+        assert_eq!(
+            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Right),
+            (Some(640.0), 1.0)
+        );
+        assert_eq!(
+            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Bottom),
+            (Some(400.0), 1.0)
+        );
+        let two = [
+            (PanelKind::Probe, Side::Right),
+            (PanelKind::Help, Side::Right),
+        ];
+        let (thick, weight) = joining(full(), &two, DEFAULT_SIDE_SIZE, &w, Side::Right);
+        assert_eq!((thick, weight), (None, 2.0));
+        let mut docks = two.to_vec();
+        docks.push((PanelKind::Dai, Side::Right));
+        let w = Weights::from([(PanelKind::Dai, weight)]);
+        let (rects, _) = side_layout(full(), &docks, DEFAULT_SIDE_SIZE, &w);
+        assert_eq!(rects[2].2.height(), 400.0);
     }
 
     /// The place counts only the windows that are open.

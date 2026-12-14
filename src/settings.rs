@@ -868,6 +868,8 @@ pub struct DockPlaces {
     pub sides: Vec<(String, String)>,
     /// Each side's thickness (left, right, top, bottom), when it was set.
     pub side_size: Option<[f32; 4]>,
+    /// Each window's share of its side's length, against the others there.
+    pub weights: Vec<(String, f32)>,
     /// Docked among the panes, with the place it takes among them.
     pub cells: Vec<(String, usize)>,
 }

@@ -1426,6 +1426,8 @@ pub struct CimApp {
     sided: Vec<(PanelKind, Side)>,
     /// Each side's thickness: left, right, top, bottom (`side_dock`).
     side_size: [f32; 4],
+    /// Each docked window's share of its side's length (`side_dock::Weights`).
+    side_weight: side_dock::Weights,
     /// A window held over the view, which Ctrl docks on a side.
     side_drag: Option<SideDrag>,
     /// A press on a docked window's background, which lifts it once the
@@ -1837,6 +1839,7 @@ impl CimApp {
             side_free: HashSet::new(),
             sided: Vec::new(),
             side_size: side_dock::DEFAULT_SIDE_SIZE,
+            side_weight: Default::default(),
             side_drag: None,
             side_press: None,
             refloat: HashSet::new(),

@@ -3073,6 +3073,7 @@ fn docked_windows_come_back_where_they_were() {
             ("settings".into(), "nowhere".into()),
         ],
         side_size: Some([300.0, 410.0, 10.0, 220.0]),
+        weights: vec![("dai".into(), 2.5), ("gone".into(), 3.0)],
         cells: vec![("help".into(), 2)],
     };
     let config = Config {
@@ -3096,6 +3097,7 @@ fn docked_windows_come_back_where_they_were() {
     );
     assert_eq!(app.docked, [(PanelKind::Help, 2)]);
     assert_eq!(app.side_size[1], 410.0);
+    assert_eq!(app.side_weight.get(&PanelKind::Dai), Some(&2.5));
     assert!(
         app.side_size[2] >= 160.0,
         "a side keeps its least thickness"
@@ -3104,4 +3106,53 @@ fn docked_windows_come_back_where_they_were() {
     screen.pass(&mut app, |_, _| {});
     assert_eq!(app.config.docks.sides.len(), before - 2);
     assert_eq!(app.config.docks.cells, [("help".to_owned(), 2)]);
+}
+
+/// The view command carries the docks: replayed, the windows open where
+/// they were, each side at its thickness and the windows at their shares;
+/// the view command's own window is left out.
+#[test]
+fn the_view_command_replays_the_docks() {
+    use super::dock::PanelKind;
+    use super::side_dock::Side;
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let new = || {
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(Vec::new()),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        app
+    };
+    let mut live = new();
+    live.sided = vec![
+        (PanelKind::Probe, Side::Right),
+        (PanelKind::Help, Side::Right),
+        (PanelKind::ViewCmd, Side::Bottom),
+    ];
+    live.docked = vec![(PanelKind::Manager, 1)];
+    (live.probe.show, live.show_help, live.show_viewcmd) = (true, true, true);
+    live.show_manager = true;
+    live.side_size[1] = 512.0;
+    live.side_weight.insert(PanelKind::Probe, 1.5);
+    let cmd = live.view_command();
+    assert!(cmd.contains("--dock right=512:probe/1.5,help"), "{cmd}");
+    assert!(cmd.contains("--dock view=1:manager"), "{cmd}");
+    assert!(!cmd.contains("bottom"), "{cmd}");
+    let (parsed, _) = cli::parse_command(&cmd).expect("parses");
+    let mut replay = new();
+    replay.apply_view_state(parsed);
+    assert_eq!(
+        replay.sided,
+        [
+            (PanelKind::Probe, Side::Right),
+            (PanelKind::Help, Side::Right)
+        ]
+    );
+    assert_eq!(replay.docked, [(PanelKind::Manager, 1)]);
+    assert!(replay.probe.show && replay.show_help && replay.show_manager);
+    assert_eq!(replay.side_size[1], 512.0);
+    assert_eq!(replay.side_weight.get(&PanelKind::Probe), Some(&1.5));
 }

@@ -129,8 +129,6 @@ pub(super) struct Dock {
     shown: Option<Rect>,
     /// Floating again after it was docked on a side: put back at `saved`.
     refloat: bool,
-    /// Held over the view with Ctrl, to dock on a side: outlined.
-    outline: bool,
     /// Being dragged by egui (floating in the app's window).
     dragging: bool,
 }
@@ -190,7 +188,7 @@ impl CimApp {
     }
 
     /// The panels in the view that are open, in their cells' order.
-    fn docked_open(&self) -> Vec<(PanelKind, usize)> {
+    pub(super) fn docked_open(&self) -> Vec<(PanelKind, usize)> {
         let mut v: Vec<_> = self
             .docked
             .iter()
@@ -574,9 +572,6 @@ impl CimApp {
             sized: true,
             shown: None,
             refloat: self.refloat.contains(&kind),
-            outline: self
-                .side_drag
-                .is_some_and(|d| d.kind == kind && !d.from_view && d.ctrl),
             dragging: false,
         }
     }
@@ -673,9 +668,6 @@ impl ShowPanel for egui::Window<'_> {
             dock.dragging = (ctx.is_being_dragged(area.with("__title_click"))
                 || ctx.is_being_dragged(area.with("move")))
                 && ctx.input(|i| i.pointer.primary_down());
-            if dock.outline {
-                reorder::paint_held_outline(&ctx.layer_painter(win.layer_id), win.rect);
-            }
         }
         // egui's title bar: one row inside the window margin, as tall as the
         // (Heading) title or an interactive widget; its close button sits at
@@ -815,8 +807,9 @@ pub(super) fn show_docked<R>(
                     ctx.set_cursor_icon(egui::CursorIcon::Grab);
                 }
             }
-            // No border of its own in the view; held, outlined like a held pane.
-            if placed.held {
+            // No border of its own in the view; held, outlined like a held
+            // pane — but not lifted off a side with Ctrl, which shows none.
+            if placed.held && !placed.ctrl_lift {
                 reorder::paint_held_outline(ui.painter(), cell);
             }
             let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));

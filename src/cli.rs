@@ -168,6 +168,9 @@ pub struct ViewState {
     /// The DAI filter's conditions (`--dai-filter K=SPEC`, repeatable), `K`
     /// indexing `dai_columns`.
     pub dai_filters: Vec<(usize, DaiCond)>,
+    /// Where the tool windows are docked (`--dock`, repeatable): on a side of
+    /// the view, or in one of its cells.
+    pub docks: Vec<DockSpec>,
     /// The shared image-space statistics region `X,Y,W,H` (`--stats-region`).
     pub stats_region: Option<[f32; 4]>,
     /// Whether the panes' tone follows that region (`--region-tone 1|0`).
@@ -191,6 +194,72 @@ pub enum DaiCond {
     Value(String),
     /// `text:TEXT`.
     Text(String),
+}
+
+/// Windows docked in the view (`--dock`): `SIDE=THICK:KEY/WEIGHT,KEY/WEIGHT`
+/// for a side (`right`, `top`, `bottom`), its thickness and its windows in
+/// order along it, each with its share of the side (`/WEIGHT` may be left
+/// out: 1); or `view=AT:KEY` for a window in a cell of the view, at place
+/// `AT` among the view's items. Windows by their config key; one this build
+/// doesn't know is skipped on apply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockSpec {
+    /// The side's name, or `view`.
+    pub place: String,
+    /// A side's thickness, or the cell's place.
+    pub at: f32,
+    /// The windows, each with its weight.
+    pub panels: Vec<(String, f32)>,
+}
+
+impl DockSpec {
+    /// The flag's argument, as written by [`DockSpec::token`].
+    pub fn parse(arg: &str) -> Option<Self> {
+        let (head, list) = arg.split_once(':')?;
+        let (place, at) = head.split_once('=')?;
+        let at: f32 = at
+            .trim()
+            .parse()
+            .ok()
+            .filter(|v: &f32| v.is_finite() && *v >= 0.0)?;
+        let panels = list
+            .split(',')
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| match p.split_once('/') {
+                Some((k, w)) => {
+                    let w = w
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|w: &f32| w.is_finite() && *w > 0.0)?;
+                    Some((k.trim().to_owned(), w))
+                }
+                None => Some((p.trim().to_owned(), 1.0)),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!panels.is_empty()).then(|| DockSpec {
+            place: place.trim().to_owned(),
+            at,
+            panels,
+        })
+    }
+
+    /// The argument: numbers to at most two decimals, a weight of 1 left out.
+    pub fn token(&self) -> String {
+        let num = |v: f32| {
+            let s = format!("{:.2}", v);
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        let panels: Vec<String> = self
+            .panels
+            .iter()
+            .map(|(k, w)| match num(*w).as_str() {
+                "1" => k.clone(),
+                w => format!("{k}/{w}"),
+            })
+            .collect();
+        format!("{}={}:{}", self.place, num(self.at), panels.join(","))
+    }
 }
 
 impl DaiCond {
@@ -483,6 +552,12 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                 if let (Ok(k), Some(cond)) = (k.trim().parse(), DaiCond::parse(spec)) {
                     view.dai_filters.push((k, cond));
                 }
+            }
+            *i += 1;
+        }
+        "--dock" => {
+            if let Some(spec) = next(*i).and_then(DockSpec::parse) {
+                view.docks.push(spec);
             }
             *i += 1;
         }
@@ -2030,6 +2105,25 @@ mod tests {
             view.names,
             vec![(1, "left, cam = 2".to_string()), (0, "ref".to_string())]
         );
+    }
+
+    #[test]
+    fn dock_specs_parse_and_round_trip() {
+        let spec = DockSpec::parse("right=420:dai/1.5,probe").unwrap();
+        assert_eq!(spec.place, "right");
+        assert_eq!(spec.at, 420.0);
+        assert_eq!(
+            spec.panels,
+            vec![("dai".to_owned(), 1.5), ("probe".to_owned(), 1.0)]
+        );
+        assert_eq!(spec.token(), "right=420:dai/1.5,probe");
+        let cell = DockSpec::parse("view=2:transform").unwrap();
+        assert_eq!(cell.token(), "view=2:transform");
+        assert_eq!(DockSpec::parse("right=420:"), None);
+        assert_eq!(DockSpec::parse("right=x:dai"), None);
+        assert_eq!(DockSpec::parse("right=420:dai/0"), None);
+        let (_, view) = run_args(&["a.tif", "--dock", "bottom=200.25:help/0.333"]);
+        assert_eq!(view.docks[0].token(), "bottom=200.25:help/0.33");
     }
 
     #[test]

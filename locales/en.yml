@@ -916,6 +916,9 @@ cli.help: |
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
           --stats-region <X,Y,W,H> Statistics region, in image pixels
           --region-tone <1|0>      Tone computed over the statistics region
+          --dock <SPEC>            Open a window docked (repeatable):
+                                 SIDE=THICK:WIN[/WEIGHT],... on a side (right,
+                                 top, bottom), or view=AT:WIN in a cell
 
   EXPORT:
       Normally generated for you by the Export panel's "Command" button, which

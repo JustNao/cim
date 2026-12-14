@@ -180,6 +180,7 @@ impl CimApp {
         }
         // The DAI window's pinned columns, and the filter's conditions on
         // them (which switch the filter on).
+        self.apply_docks(&vs.docks);
         if !vs.dai_columns.is_empty() {
             self.dai_panel.columns = vs.dai_columns.clone();
             self.dai_panel.preview = None;
@@ -428,8 +429,15 @@ impl CimApp {
     /// While the View command window is open, its *Start at 0* / *Add offsets*
     /// rewrites apply (`viewcmd_start`) — to the command only, not the view.
     pub(super) fn view_command(&self) -> String {
-        self.view_command_parts(false, &self.viewcmd_start())
-            .join(" ")
+        let mut parts = self.view_command_parts(false, &self.viewcmd_start());
+        // Where the windows are docked: not in the export command's
+        // `view_command_parts`, whose `--canvas` is the panes' area already.
+        parts.extend(
+            self.dock_specs()
+                .iter()
+                .map(|d| format!("--dock {}", d.token())),
+        );
+        parts.join(" ")
     }
 
     /// The arguments of [`Self::view_command`]. `exact` (the export command)

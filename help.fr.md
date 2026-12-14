@@ -56,7 +56,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | Bouton de placement (en-tête) | Placer la fenêtre dans une case de la grille / la remettre en fenêtre |
 | **Ctrl**+glisser le titre | L'ancrer au bord droit, haut ou bas ; la vue montre le résultat |
 | Lâcher sur un côté occupé | Le partager (avant / après, selon la moitié visée) |
-| Glisser la jointure | Élargir le côté |
+| Glisser la jointure | Élargir le côté, ou le partager entre deux fenêtres |
 | **Ctrl**+glisser une fenêtre ancrée | La détacher : vers un autre côté, ou lâcher sans Ctrl pour la laisser flotter |
 
 - Sans Ctrl, une fenêtre ancrée ne bouge pas : clics et glissés sont les siens.
