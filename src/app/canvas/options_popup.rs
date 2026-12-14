@@ -533,8 +533,8 @@ impl CimApp {
     }
 }
 
-/// The Bits section: one small toggle per bit of a `depth`-bit sample, from
-/// the top one down to bit 0 — 16 to a row when they fit, else 8. A bit no
+/// The Bits section: a Reset turning every bit back on, then one small toggle
+/// per bit of a `depth`-bit sample, from the top one down to bit 0 — 16 to a row when they fit, else 8. A bit no
 /// sample of the frame sets (`used`) shows off and can't be toggled: dropping
 /// it would change nothing. Writes the bits turned off into `bits_off`.
 fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
@@ -552,6 +552,14 @@ fn draw_bits(ui: &mut egui::Ui, depth: u32, used: u16, bits_off: &mut u16) {
             .ceil(),
         18.0,
     );
+    // Every bit back on, above the toggles; greyed while none is off.
+    if ui
+        .add_enabled(*bits_off != 0, egui::Button::new(t!("transform.reset")))
+        .on_hover_text(t!("transform.bits_reset_hover"))
+        .clicked()
+    {
+        *bits_off = 0;
+    }
     let gap = ui.spacing().item_spacing.x;
     let per_row = if depth as f32 * (size.x + gap) <= ui.available_width() {
         depth

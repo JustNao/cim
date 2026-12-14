@@ -166,6 +166,7 @@ transform.rc: RC
 transform.bits: Bits
 transform.bit_hover: "Bit %{bit}: click to show or drop it (a dropped bit reads as 0)"
 transform.bit_unused: "Bit %{bit}: no pixel of the image uses it"
+transform.bits_reset_hover: Show every bit again
 transform.invert: Invert
 transform.invert_hover: Swap black and white on the image shown, after the whole tone (LUT, palette, operators, details)
 transform.rc_hover: Enhancement / sharpening

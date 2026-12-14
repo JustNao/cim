@@ -175,6 +175,7 @@ transform.rc: RC
 transform.bits: Bits
 transform.bit_hover: "Bit %{bit} : cliquer pour l'afficher ou le retirer (un bit retiré vaut 0)"
 transform.bit_unused: "Bit %{bit} : aucun pixel de l'image ne l'utilise"
+transform.bits_reset_hover: Réafficher tous les bits
 transform.invert: Inverser
 transform.invert_hover: Échange le noir et le blanc de l'image affichée, après tout le ton (LUT, palette, opérateurs, détails)
 transform.rc_hover: Rehaussement / netteté

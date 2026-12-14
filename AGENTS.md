@@ -1195,7 +1195,7 @@ Overlays are drawn over the inverted image, uninverted.
 
 **Bits** (`ToneOptions::bits_off`, `--bits-off 0x00f0,…`): the first section of the
 Transformations panel, collapsed by default, shown only for an integer (8- or 16-bit),
-non-mask frame. One small toggle per bit, top bit to bit 0 (16 to a row when they fit,
+non-mask frame. A **Reset** (every bit back on, greyed while none is off), then one small toggle per bit, top bit to bit 0 (16 to a row when they fit,
 else 8, `draw_bits`); a bit no sample sets (`FrameData::bits_used`, an OR scan run on the stats
 worker and cached per frame in `Pane::bits_used`) shows off and disabled. A bit turned off reads as 0: the
 render's curve carries the kept mask (`Curve::with_keep` — `map_u8` / `map_u16` map
