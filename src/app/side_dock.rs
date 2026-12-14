@@ -1,6 +1,6 @@
 //! Windows docked on a side of the view, beside the panes. A floating window
 //! dragged with **Ctrl** held shows, over the view, where it would dock: near a
-//! free edge of the panes' area (`BAND`), the view lays itself out as if it
+//! free edge of the panes' area (`band`), the view lays itself out as if it
 //! were dropped there — the panes give up that side, and the slot it would
 //! take stays open and tinted — and releasing with Ctrl docks it. A side holds
 //! any number of windows, dividing its length by their weights
@@ -22,8 +22,16 @@
 use super::*;
 use dock::{PanelKind, Placed};
 
-/// How near a free edge of the panes' area the pointer docks on that side.
-pub(super) const BAND: f32 = 64.0;
+/// How near a free edge of the panes' area the pointer docks on side `side`:
+/// a quarter of the view `full`, across that side (its width for left and
+/// right, its height for top and bottom).
+pub(super) fn band(full: Rect, side: Side) -> f32 {
+    if side.upright() {
+        full.width() / 4.0
+    } else {
+        full.height() / 4.0
+    }
+}
 /// The thinnest a side is shown.
 const MIN_SIDE: f32 = 160.0;
 /// What the docks leave the panes at least, each way.
@@ -187,7 +195,7 @@ pub(super) fn side_layout(
 /// Where a window dropped at `p` would dock, with the docks `base` (the held
 /// one left out) laid out in `full`: over a side that has windows, before or
 /// after them by where along it; else on the nearest free side whose edge of
-/// the panes' area is within `BAND` — or, for the side it is already shown
+/// the panes' area is within its `band` — or, for the side it is already shown
 /// on (`prev`), within that side's thickness, so the slot opening under the
 /// pointer keeps it.
 pub(super) fn side_target(
@@ -227,9 +235,9 @@ pub(super) fn side_target(
         .filter(|s| !base.iter().any(|x| x.1 == *s))
         .filter(|s| {
             let band = if prev.is_some_and(|q| q.0 == *s) {
-                size[s.index()].max(BAND)
+                size[s.index()].max(band(full, *s))
             } else {
-                BAND
+                band(full, *s)
             };
             (0.0..band).contains(&d[s.index()])
         })
@@ -804,30 +812,27 @@ impl CimApp {
                     if base.iter().any(|x| x.1 == s) || d.target.is_some_and(|t| t.0 == s) {
                         continue;
                     }
+                    let w = band(self.full_area, s);
                     let (band, edge) = match s {
                         Side::Left => {
-                            let b = Rect::from_min_size(rest.min, Vec2::new(BAND, rest.height()));
+                            let b = Rect::from_min_size(rest.min, Vec2::new(w, rest.height()));
                             (b, Rect::from_min_size(b.min, Vec2::new(3.0, b.height())))
                         }
                         Side::Right => {
-                            let b = Rect::from_min_max(
-                                Pos2::new(rest.max.x - BAND, rest.min.y),
-                                rest.max,
-                            );
+                            let b =
+                                Rect::from_min_max(Pos2::new(rest.max.x - w, rest.min.y), rest.max);
                             (
                                 b,
                                 Rect::from_min_max(Pos2::new(b.max.x - 3.0, b.min.y), b.max),
                             )
                         }
                         Side::Top => {
-                            let b = Rect::from_min_size(rest.min, Vec2::new(rest.width(), BAND));
+                            let b = Rect::from_min_size(rest.min, Vec2::new(rest.width(), w));
                             (b, Rect::from_min_size(b.min, Vec2::new(b.width(), 3.0)))
                         }
                         Side::Bottom => {
-                            let b = Rect::from_min_max(
-                                Pos2::new(rest.min.x, rest.max.y - BAND),
-                                rest.max,
-                            );
+                            let b =
+                                Rect::from_min_max(Pos2::new(rest.min.x, rest.max.y - w), rest.max);
                             (
                                 b,
                                 Rect::from_min_max(Pos2::new(b.min.x, b.max.y - 3.0), b.max),
@@ -846,9 +851,8 @@ impl CimApp {
                     &self.side_weights(),
                 );
                 if let Some(&(_, _, slot)) = rects.iter().find(|r| r.0 == d.kind) {
-                    // Tinted, with no border: nor has the window held.
                     painter.rect_filled(slot, 0.0, self.pane_bg());
-                    reorder::paint_slot_tint(&painter, slot);
+                    reorder::paint_open_slot(&painter, slot);
                 }
             }
             let text = match d.target {
@@ -1104,6 +1108,20 @@ mod tests {
         assert_eq!(
             side_target(full(), &none, s, &w, at(640.0, 400.0), None),
             None
+        );
+        // The band is a quarter of the view across the side: 320 of 1280
+        // for the right, 200 of 800 for the bottom.
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(970.0, 400.0), None),
+            Some((Side::Right, 0))
+        );
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(950.0, 400.0), None),
+            None
+        );
+        assert_eq!(
+            side_target(full(), &none, s, &w, at(640.0, 610.0), None),
+            Some((Side::Bottom, 0))
         );
         // Never the left: the vertical panels keep it.
         assert_eq!(

@@ -4232,9 +4232,10 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   export) works unchanged. `chrome_insets` measures against `full_area`, so a dock under the
   toolbar or frame bar keeps its content clear of them and the panes under a top dock don't.
   While held, the view is laid out as if dropped (`side_docks`): the panes snap to what's left,
-  the slot opens tinted, with no border (`paint_slot_tint`), under the window — which stays
-  floating, egui moving it, and shows no outline either — the free edges light up with Ctrl, and a line says what a release does. Near a free edge
-  (`BAND`, from the panes' edge; the whole slot once shown there) docks on it; over a side with
+  the slot opens tinted (`paint_open_slot`) under the window — which stays floating, egui moving
+  it — the free edges light up with Ctrl, and a line says what a release does. Near a free edge
+  (`band`: a quarter of the view's width for the right side, of its height for top and bottom,
+  from the panes' edge; the whole slot once shown there) docks on it; over a side with
   windows, before or after them by where along it (`side_target`). Left and right run the whole
   height, top and bottom between them; a side's windows divide it by their weights
   (`side_weight`, `side_dock::Weights`), and the seam between two of them (`split_seam`) shares
