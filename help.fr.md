@@ -112,6 +112,6 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 ## Profils (Réglages)
 
 - Un profil garde les réglages de **Visualisation** (sauf la superposition) qui diffèrent de **Basique**, ce avec quoi un média s'ouvre.
-- **Profils** dans les Réglages ouvre la liste à côté : **Nouveau profil** reprend les réglages du média sélectionné, **Mettre à jour depuis la sélection** les remplace.
+- **Gestionnaire** (Réglages > Profils) ouvre la liste à côté : **Nouveau profil** reprend les réglages du média sélectionné, **Mettre à jour depuis la sélection** les remplace.
 - **Par défaut** : le profil avec lequel chaque média s'ouvre. **Basique** est intégré et ne peut pas être supprimé.
 - Supprimer un profil fait remonter les suivants d'un raccourci.

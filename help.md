@@ -112,6 +112,6 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 ## Profiles (Settings)
 
 - A profile saves the **Visualization** settings (not the overlay) that differ from **Basic**, what a media opens with.
-- **Profiles** in Settings opens the list beside it: **New profile** takes the focused media's settings, **Update from selected** replaces them.
+- **Manager** (Settings > Profiles) opens the list beside Settings: **New profile** takes the focused media's settings, **Update from selected** replaces them.
 - **Default**: the profile every media opens with. **Basic** is built in and can't be deleted.
 - Deleting a profile moves the ones after it up a shortcut.

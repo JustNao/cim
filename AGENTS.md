@@ -3613,7 +3613,7 @@ cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the
 operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
 preview — margin-free frame, header strip with a close cross, following Settings —
-X (`CimApp::settings_side`:
+opened by the **Keyboard shortcuts** toggle at the end of Settings' Interface group (`CimApp::settings_side`:
 it and the Profiles panel, §12.3, are the two side panels of Settings, one at a time), and
 movable into the view like any side panel; its footer holds
 **Reset shortcuts**. The actions are listed in three groups (`Action::group` →
@@ -3657,12 +3657,15 @@ deleted); slot `k` is `Config::profiles[k - 1]`, at most `profiles::MAX` (9) in 
 - **Default** (`Config::default_profile`, 0 = Basic): every media opens with it
   (`opening_visual`, in `add_pane`), except in a windowless `--export`, which opens at
   Basic so its command replays exactly. A view command's own flags still override it.
-- **The panel** (`PanelKind::Profiles`, beside Settings, opened by its **Profiles** toggle):
+- **The panel** (`PanelKind::Profiles`, beside Settings, opened by the **Manager** toggle at the
+  right end of the Profiles section's Default row):
   the list (Basic first) and **New profile** (the selected media's changes, named
   `Profile N`, name field focused); for the picked one its name, a **Default** toggle, its
   shortcut (Rebind / Clear, the shortcuts' own rebinding), the changes from Basic, **Update
   from selected** and delete. Deleting moves the later profiles up a slot, and so onto its
-  shortcut. Settings' section shows the default in a dropdown.
+  shortcut. Settings' section shows the default in a dropdown; the Manager toggle sits at its
+  row's right end by last frame's widths (`settings_width_id`), since a right-to-left layout
+  would widen the auto-sized window for good.
 
 ### 12.2 Proprietary names (`proprietary.rs`, `proprietary.yaml`)
 
