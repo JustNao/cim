@@ -3411,3 +3411,35 @@ fn the_profiles_panel_docks_beside_settings() {
     });
     assert!(!shown);
 }
+
+/// The Manager toggle pushed to the Default row's right end doesn't widen
+/// Settings: the window, which sizes itself to its content, holds still.
+#[test]
+fn settings_hold_still_with_the_manager_at_the_right() {
+    let dir = testutil::fixture_dir("headless_settings_width");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let screen = Screen::new((1800.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.show_settings = true;
+    let win = egui::Id::unique(super::panels::SETTINGS_WINDOW);
+    let mut rects = Vec::new();
+    for _ in 0..20 {
+        screen.pass(&mut app, |_, ctx| {
+            if let Some(r) = ctx.memory(|m| m.area_rect(win)) {
+                rects.push(r);
+            }
+        });
+    }
+    let (first, last) = (rects[3], *rects.last().unwrap());
+    assert!(
+        (last.size() - first.size()).length() < 1.0,
+        "Settings grew {first:?} -> {last:?}"
+    );
+}

@@ -3613,7 +3613,7 @@ cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the
 operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
 preview — margin-free frame, header strip with a close cross, following Settings —
-opened by the **Shortcuts** toggle in Settings' Profiles section (`CimApp::settings_side`:
+X (`CimApp::settings_side`:
 it and the Profiles panel, §12.3, are the two side panels of Settings, one at a time), and
 movable into the view like any side panel; its footer holds
 **Reset shortcuts**. The actions are listed in three groups (`Action::group` →

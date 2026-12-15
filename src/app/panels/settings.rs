@@ -9,6 +9,16 @@ const LIB_DIR_W: f32 = 240.0;
 /// The Settings window's id.
 pub(in crate::app) const SETTINGS_WINDOW: &str = "settings_window";
 
+/// Where the Settings content's width is kept from frame to frame.
+fn settings_width_id() -> Id {
+    Id::unique("settings_content_width")
+}
+
+/// Where the Manager toggle's width is kept from frame to frame.
+fn manager_width_id() -> Id {
+    Id::unique("settings_manager_width")
+}
+
 impl CimApp {
     pub(in crate::app) fn draw_settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
@@ -114,6 +124,7 @@ impl CimApp {
                     t!("settings.timeline_preview"),
                 )
                 .on_hover_text(t!("settings.timeline_preview_hover"));
+                self.settings_side_toggle(ui, PanelKind::Shortcuts);
                 ui.add_space(8.0);
                 fit_separator(ui);
                 ui.heading(t!("settings.performance"));
@@ -269,6 +280,9 @@ impl CimApp {
                 ui.add_space(8.0);
                 fit_separator(ui);
                 self.draw_profiles_section(ui);
+                // What the widest row took, for the Manager toggle's place.
+                let w = ui.min_rect().width();
+                ui.ctx().data_mut(|d| d.insert_temp(settings_width_id(), w));
                 // Settings save themselves shortly after an edit settles (see
                 // `autosave_config`), so there's nothing to press.
             });
@@ -309,6 +323,8 @@ impl CimApp {
 
     /// Settings' Profiles section: the default profile, and the two toggles
     /// opening the side panel beside Settings — Profiles or Shortcuts.
+    /// Settings' Profiles section: the default profile and, at the row's
+    /// right end, the Manager toggle opening the Profiles side panel.
     fn draw_profiles_section(&mut self, ui: &mut egui::Ui) {
         ui.heading(t!("settings.profiles"));
         ui.add_space(4.0);
@@ -325,23 +341,41 @@ impl CimApp {
                         ui.selectable_value(&mut self.config.default_profile, k, name);
                     }
                 });
-        });
-        ui.horizontal(|ui| {
-            for kind in [PanelKind::Profiles, PanelKind::Shortcuts] {
-                let (label, hover) = match kind {
-                    PanelKind::Profiles => (t!("settings.profiles"), t!("settings.profiles_hover")),
-                    _ => (t!("settings.shortcuts"), t!("settings.shortcuts_hover")),
-                };
-                let on = self.settings_side == Some(kind);
-                if ui
-                    .add(Toggle::new(on, label))
-                    .on_hover_text(hover)
-                    .clicked()
-                {
-                    self.settings_side = (!on).then_some(kind);
-                }
+            // At the window's right edge: the window sizes itself to its
+            // content, so a right-to-left layout would widen it for good. Push
+            // the button over by what the widest row took last frame instead.
+            let (total, btn) = ui.ctx().data(|d| {
+                (
+                    d.get_temp::<f32>(settings_width_id()).unwrap_or(0.0),
+                    d.get_temp::<f32>(manager_width_id()).unwrap_or(0.0),
+                )
+            });
+            let gap = total - ui.min_rect().width() - btn - ui.spacing().item_spacing.x;
+            if gap > 0.0 {
+                ui.add_space(gap);
             }
+            let r = self.settings_side_toggle(ui, PanelKind::Profiles);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(manager_width_id(), r.rect.width()));
         });
+    }
+
+    /// The toggle opening side panel `kind` beside Settings (Profiles or
+    /// Shortcuts: one at a time).
+    fn settings_side_toggle(&mut self, ui: &mut egui::Ui, kind: PanelKind) -> egui::Response {
+        let (label, hover) = match kind {
+            PanelKind::Profiles => (
+                t!("settings.profiles_manager"),
+                t!("settings.profiles_hover"),
+            ),
+            _ => (t!("settings.shortcuts"), t!("settings.shortcuts_hover")),
+        };
+        let on = self.settings_side == Some(kind);
+        let r = ui.add(Toggle::new(on, label)).on_hover_text(hover);
+        if r.clicked() {
+            self.settings_side = (!on).then_some(kind);
+        }
+        r
     }
 
     fn draw_shortcuts(&mut self, ui: &mut egui::Ui) {

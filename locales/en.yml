@@ -708,6 +708,7 @@ settings.group_tools: Tools
 settings.group_profiles: Profiles
 settings.profiles: Profiles
 settings.profiles_hover: Open the profiles beside Settings
+settings.profiles_manager: Manager
 settings.shortcuts_hover: Open the keyboard shortcuts beside Settings
 settings.close_side: Close
 settings.profile_slot: "Profile %{n}: %{name}"

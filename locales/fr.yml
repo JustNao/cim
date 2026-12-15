@@ -728,6 +728,7 @@ settings.group_tools: Outils
 settings.group_profiles: Profils
 settings.profiles: Profils
 settings.profiles_hover: Ouvrir les profils à côté des Réglages
+settings.profiles_manager: Gestionnaire
 settings.shortcuts_hover: Ouvrir les raccourcis clavier à côté des Réglages
 settings.close_side: Fermer
 settings.profile_slot: "Profil %{n} : %{name}"
