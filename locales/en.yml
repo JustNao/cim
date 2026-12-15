@@ -705,6 +705,12 @@ settings.reset_one_unbound: Back to the default (no shortcut)
 settings.group_interface: Interface
 settings.group_control: Control
 settings.group_tools: Tools
+settings.group_profiles: Profiles
+settings.profiles: Profiles
+settings.profiles_hover: Open the profiles beside Settings
+settings.shortcuts_hover: Open the keyboard shortcuts beside Settings
+settings.close_side: Close
+settings.profile_slot: "Profile %{n}: %{name}"
 settings.reset: Reset shortcuts
 settings.reset_hover: Restore the default keyboard shortcuts. The other settings are left as they are.
 
@@ -745,6 +751,9 @@ action.pin_pixel: Pin the pixel under the cursor
 action.tool_pan: Pan tool
 action.toggle_probe: Show / hide the Probe panel
 action.select_media: Select media %{n}
+action.apply_profile: Apply profile %{n}
+action.next_profile: Next profile
+action.prev_profile: Previous profile
 
 # ---- transient status line & modals ----------------------------------------
 status.load_all_queued: Queued all frames for background decoding…
@@ -762,6 +771,34 @@ status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_saved: Settings saved
 status.settings_reset: Keyboard shortcuts reset to defaults
+status.profile_applied: "Profile \"%{name}\" applied to %{n} media"
+profiles.basic: Basic
+profiles.basic_hover: Built in, cannot be renamed or deleted
+profiles.basic_none: "Basic changes nothing: every media keeps what it opened with."
+profiles.none: Nothing changed from Basic.
+profiles.on: "On"
+profiles.off: "Off"
+profiles.clip_percent: Clip percentile
+profiles.curve: Curve
+profiles.curve_points: "Manual, %{n} points"
+profiles.curve_auto: Automatic
+profiles.bits_off: "%{n} bits off"
+profiles.op_params: "%{op} parameters"
+profiles.changed: Changed
+profiles.new_name: Profile %{n}
+profiles.default: Default
+profiles.default_hover: The profile every media opens with
+profiles.tag_default: default
+profiles.tag_built_in: built in
+profiles.new: New profile
+profiles.new_hover: A new profile holding the Visualization of the selected media
+profiles.full: "At most %{n} profiles, Basic included"
+profiles.name: Name
+profiles.shortcut: Shortcut
+profiles.changes: "Visualization: changes from Basic"
+profiles.update: Update from selected
+profiles.update_hover: Replace this profile with the Visualization of the selected media
+profiles.delete_hover: Delete this profile (the ones after it move up a shortcut)
 modal.error: Error
 modal.warning: Warning
 modal.many_sequences: Many sequences

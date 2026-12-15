@@ -7,6 +7,7 @@ use super::*;
 
 mod frame_bar;
 mod manager;
+mod profiles;
 mod settings;
 mod view_cmd;
 

@@ -45,6 +45,7 @@ mod panels;
 mod plot_zoom;
 mod preview;
 mod profile;
+mod profiles;
 mod rail;
 mod reorder;
 mod roi;
@@ -1451,6 +1452,11 @@ pub struct CimApp {
     /// button — so editing `help.md` doesn't need a restart.
     help_doc: Option<help::HelpDoc>,
     rebinding: Option<Action>,
+    /// The side panel open beside Settings: Profiles or Shortcuts, one at a
+    /// time (both toggles in Settings).
+    settings_side: Option<PanelKind>,
+    /// The profiles' panel state (`profiles.rs`).
+    profiles: profiles::ProfilesUi,
     /// A Compute pane's in-pane **Compute** / **Refresh** button was clicked.
     /// Deferred so the recompute runs at the *top* of the next update, before
     /// `refresh_textures`, so the fresh result re-renders and commits in the same
@@ -1859,6 +1865,8 @@ impl CimApp {
             dai_filter: Default::default(),
             help_doc: None,
             rebinding: None,
+            settings_side: None,
+            profiles: Default::default(),
             pending_recompute: None,
             probe: Default::default(),
             zone_log: false,

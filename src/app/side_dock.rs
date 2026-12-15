@@ -508,7 +508,11 @@ impl CimApp {
                     self.toggle_export();
                 }
             }
-            PanelKind::Settings | PanelKind::Shortcuts => self.show_settings = true,
+            PanelKind::Settings => self.show_settings = true,
+            PanelKind::Shortcuts | PanelKind::Profiles => {
+                self.show_settings = true;
+                self.settings_side = Some(kind);
+            }
             PanelKind::ViewCmd => self.show_viewcmd = true,
             PanelKind::Help => self.show_help = true,
             PanelKind::Dai => self.dai_panel.show = true,

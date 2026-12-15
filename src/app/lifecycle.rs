@@ -908,11 +908,9 @@ impl CimApp {
     pub(super) fn add_pane(&mut self, media: Media, source: Source) {
         let id = self.next_id;
         self.next_id += 1;
-        // Always the built-in Linear map; the clip toggle carries the auto-
-        // contrast. >8-bit sources need it to be legible, so clip defaults on;
-        // 8-bit displays 1:1, so clip defaults off (a plain identity map).
-        let mut visual = Visual::default();
-        visual.tone.clip.enabled = media.hi_depth();
+        // Basic (Linear, the clip on above 8 bits) with the default profile's
+        // changes.
+        let visual = self.opening_visual(&media);
         // Transformations sync is on by default; the first opened media seeds the
         // shared set (so its depth-appropriate tone becomes the group default).
         if self.panes.is_empty() {

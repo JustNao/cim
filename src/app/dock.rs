@@ -25,6 +25,8 @@ pub(super) enum PanelKind {
     ExportPreview,
     Settings,
     Shortcuts,
+    /// The profiles, beside Settings (one of its two side panels).
+    Profiles,
     ViewCmd,
     Help,
     Dai,
@@ -34,7 +36,7 @@ pub(super) enum PanelKind {
 }
 
 impl PanelKind {
-    pub(super) const ALL: [PanelKind; 13] = [
+    pub(super) const ALL: [PanelKind; 14] = [
         PanelKind::Manager,
         PanelKind::Transform,
         PanelKind::OpParams,
@@ -43,6 +45,7 @@ impl PanelKind {
         PanelKind::ExportPreview,
         PanelKind::Settings,
         PanelKind::Shortcuts,
+        PanelKind::Profiles,
         PanelKind::ViewCmd,
         PanelKind::Help,
         PanelKind::Dai,
@@ -60,7 +63,7 @@ impl PanelKind {
         match self {
             PanelKind::Transform => &[PanelKind::OpParams, PanelKind::LutEditor],
             PanelKind::Export => &[PanelKind::ExportPreview],
-            PanelKind::Settings => &[PanelKind::Shortcuts],
+            PanelKind::Settings => &[PanelKind::Shortcuts, PanelKind::Profiles],
             // A parent added here joins `CimApp::side_parent` too.
             _ => &[],
         }
@@ -161,6 +164,7 @@ impl PanelKind {
             PanelKind::ExportPreview => "export_preview",
             PanelKind::Settings => "settings",
             PanelKind::Shortcuts => "shortcuts",
+            PanelKind::Profiles => "profiles",
             PanelKind::ViewCmd => "view_cmd",
             PanelKind::Help => "help",
             PanelKind::Dai => "dai",
@@ -186,7 +190,10 @@ impl CimApp {
             PanelKind::Export | PanelKind::ExportPreview => {
                 self.export.show && !self.export.selecting
             }
-            PanelKind::Settings | PanelKind::Shortcuts => self.show_settings,
+            PanelKind::Settings => self.show_settings,
+            PanelKind::Shortcuts | PanelKind::Profiles => {
+                self.show_settings && self.settings_side == Some(kind)
+            }
             PanelKind::ViewCmd => self.show_viewcmd,
             PanelKind::Help => self.show_help,
             PanelKind::Dai => self.dai_panel.show,

@@ -725,6 +725,12 @@ settings.reset_one_unbound: Revenir au défaut (aucun raccourci)
 settings.group_interface: Interface
 settings.group_control: Contrôle
 settings.group_tools: Outils
+settings.group_profiles: Profils
+settings.profiles: Profils
+settings.profiles_hover: Ouvrir les profils à côté des Réglages
+settings.shortcuts_hover: Ouvrir les raccourcis clavier à côté des Réglages
+settings.close_side: Fermer
+settings.profile_slot: "Profil %{n} : %{name}"
 settings.reset: Réinitialiser les raccourcis
 settings.reset_hover: Rétablir les raccourcis clavier par défaut. Les autres réglages restent inchangés.
 # ---- actions assignables (clé = action.<id>) -------------------------------
@@ -764,6 +770,9 @@ action.pin_pixel: Épingler le pixel sous le curseur
 action.tool_pan: Outil Déplacer
 action.toggle_probe: Afficher / masquer le panneau Sonde
 action.select_media: Sélectionner le média %{n}
+action.apply_profile: Appliquer le profil %{n}
+action.next_profile: Profil suivant
+action.prev_profile: Profil précédent
 
 # ---- notifications & fenêtres modales --------------------------------------
 status.load_all_queued: Toutes les images ont été mises en file de décodage…
@@ -782,6 +791,34 @@ status.proprietary_failed: "Impossible de lire %{err} — noms génériques util
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés
 status.settings_reset: Raccourcis clavier rétablis par défaut
+status.profile_applied: "Profil « %{name} » appliqué à %{n} média(s)"
+profiles.basic: Basique
+profiles.basic_hover: Intégré, ne peut être ni renommé ni supprimé
+profiles.basic_none: "Basique ne change rien : chaque média garde ce qu'il avait à l'ouverture."
+profiles.none: Rien de changé par rapport à Basique.
+profiles.on: Activé
+profiles.off: Désactivé
+profiles.clip_percent: Percentile de clip
+profiles.curve: Courbe
+profiles.curve_points: "Manuelle, %{n} points"
+profiles.curve_auto: Automatique
+profiles.bits_off: "%{n} bits désactivés"
+profiles.op_params: "Paramètres de %{op}"
+profiles.changed: Modifiés
+profiles.new_name: Profil %{n}
+profiles.default: Par défaut
+profiles.default_hover: Le profil avec lequel chaque média s'ouvre
+profiles.tag_default: par défaut
+profiles.tag_built_in: intégré
+profiles.new: Nouveau profil
+profiles.new_hover: Un nouveau profil reprenant la Visualisation du média sélectionné
+profiles.full: "Au plus %{n} profils, Basique compris"
+profiles.name: Nom
+profiles.shortcut: Raccourci
+profiles.changes: "Visualisation : changements par rapport à Basique"
+profiles.update: Mettre à jour depuis la sélection
+profiles.update_hover: Remplacer ce profil par la Visualisation du média sélectionné
+profiles.delete_hover: Supprimer ce profil (les suivants remontent d'un raccourci)
 modal.error: Erreur
 modal.warning: Avertissement
 modal.many_sequences: Nombreuses séquences

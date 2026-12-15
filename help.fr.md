@@ -21,6 +21,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | A | Masquer toute l'interface (plein écran) |
 | M | Afficher / masquer la superposition du média |
 | Ctrl+T | Loupe |
+| Ctrl+Shift+1 … 9 | Appliquer le profil 1–9 au média sélectionné (1 = Basique) |
 | H | Outil Déplacer |
 | K | Épingler le pixel sous le curseur |
 | J / Z / Q / V / E / X | Fenêtre Sonde / DAI / Médias / Transformations / Export / Réglages |
@@ -107,3 +108,10 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 - Modifiée, la ligne d'écrêtage affiche **Manuel** ; **Réinit.** rend la courbe automatique.
 - Les réglages s'enregistrent d'eux-mêmes peu après un changement.
+
+## Profils (Réglages)
+
+- Un profil garde les réglages de **Visualisation** (sauf la superposition) qui diffèrent de **Basique**, ce avec quoi un média s'ouvre.
+- **Profils** dans les Réglages ouvre la liste à côté : **Nouveau profil** reprend les réglages du média sélectionné, **Mettre à jour depuis la sélection** les remplace.
+- **Par défaut** : le profil avec lequel chaque média s'ouvre. **Basique** est intégré et ne peut pas être supprimé.
+- Supprimer un profil fait remonter les suivants d'un raccourci.

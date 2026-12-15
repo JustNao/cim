@@ -21,6 +21,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | A | Hide all UI (fullscreen) |
 | M | Show / hide the media's overlay |
 | Ctrl+T | Magnifying glass |
+| Ctrl+Shift+1 … 9 | Apply profile 1–9 to the focused media (1 = Basic) |
 | H | Pan tool |
 | K | Pin the pixel under the cursor |
 | J / Z / Q / V / E / X | Probe / DAI / Media / Transformations / Export / Settings window |
@@ -107,3 +108,10 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 - Edited, the clip row shows **Manual**; **Reset** brings back the automatic curve.
 - Settings save themselves a moment after a change.
+
+## Profiles (Settings)
+
+- A profile saves the **Visualization** settings (not the overlay) that differ from **Basic**, what a media opens with.
+- **Profiles** in Settings opens the list beside it: **New profile** takes the focused media's settings, **Update from selected** replaces them.
+- **Default**: the profile every media opens with. **Basic** is built in and can't be deleted.
+- Deleting a profile moves the ones after it up a shortcut.

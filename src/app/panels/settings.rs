@@ -266,12 +266,20 @@ impl CimApp {
                         .on_hover_text(t!("settings.gpu_operators_hover"));
                     draw_gpu_status(ui, self.config.gpu_operators);
                 });
+                ui.add_space(8.0);
+                fit_separator(ui);
+                self.draw_profiles_section(ui);
                 // Settings save themselves shortly after an edit settles (see
                 // `autosave_config`), so there's nothing to press.
             });
-        // The shortcuts dock beside the window, like the export preview.
+        // The shortcuts or the profiles dock beside the window, like the
+        // export preview: one at a time.
         if let Some(r) = shown {
-            self.draw_shortcuts_window(ctx, r.response.rect);
+            match self.settings_side {
+                Some(PanelKind::Shortcuts) => self.draw_shortcuts_window(ctx, r.response.rect),
+                Some(PanelKind::Profiles) => self.draw_profiles_window(ctx, r.response.rect),
+                _ => {}
+            }
         }
         self.apply_dock(dock);
         self.show_settings = open;
@@ -299,11 +307,51 @@ impl CimApp {
         });
     }
 
+    /// Settings' Profiles section: the default profile, and the two toggles
+    /// opening the side panel beside Settings — Profiles or Shortcuts.
+    fn draw_profiles_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading(t!("settings.profiles"));
+        ui.add_space(4.0);
+        let count = self.profile_count();
+        ui.horizontal(|ui| {
+            ui.label(t!("profiles.default"))
+                .on_hover_text(t!("profiles.default_hover"));
+            let cur = self.config.default_profile.min(count - 1);
+            egui::ComboBox::from_id_salt("default_profile")
+                .selected_text(self.profile_name(cur))
+                .show_ui(ui, |ui| {
+                    for k in 0..count {
+                        let name = self.profile_name(k);
+                        ui.selectable_value(&mut self.config.default_profile, k, name);
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            for kind in [PanelKind::Profiles, PanelKind::Shortcuts] {
+                let (label, hover) = match kind {
+                    PanelKind::Profiles => (t!("settings.profiles"), t!("settings.profiles_hover")),
+                    _ => (t!("settings.shortcuts"), t!("settings.shortcuts_hover")),
+                };
+                let on = self.settings_side == Some(kind);
+                if ui
+                    .add(Toggle::new(on, label))
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    self.settings_side = (!on).then_some(kind);
+                }
+            }
+        });
+    }
+
     fn draw_shortcuts(&mut self, ui: &mut egui::Ui) {
         let title = |_: &Self, ui: &mut egui::Ui| {
             ui.strong(t!("settings.shortcuts"));
         };
-        self.side_header(ui, PanelKind::Shortcuts, title, None);
+        let close = t!("settings.close_side");
+        if self.side_header(ui, PanelKind::Shortcuts, title, Some(&close)) {
+            self.settings_side = None;
+        }
         egui::Frame::NONE
             .inner_margin(egui::Margin {
                 left: 8,
@@ -320,7 +368,14 @@ impl CimApp {
     /// One action's row: its name, its chord (or the prompt while it is being
     /// rebound), and Rebind / Clear / Reset.
     fn draw_shortcut_row(&mut self, ui: &mut egui::Ui, action: Action) {
-        ui.label(action.label());
+        match action {
+            Action::ApplyProfile(k) => ui.label(t!(
+                "settings.profile_slot",
+                n = k + 1,
+                name = self.profile_name(k)
+            )),
+            _ => ui.label(action.label()),
+        };
         let chord = self.config.keybindings.chord_for(action);
         if self.rebinding == Some(action) {
             ui.colored_label(Color32::from_rgb(240, 200, 120), t!("settings.press_key"));
@@ -384,8 +439,14 @@ impl CimApp {
                             // doesn't read as one more shortcut row.
                             bold_heading(ui, &group.label(), if k > 0 { 10.0 } else { 0.0 });
                             ui.end_row();
+                            let profiles = self.profile_count();
                             for action in Action::all() {
-                                if action.group() == group {
+                                // A slot is listed only while a profile holds it.
+                                let shown = match action {
+                                    Action::ApplyProfile(k) => k < profiles,
+                                    _ => true,
+                                };
+                                if action.group() == group && shown {
                                     self.draw_shortcut_row(ui, action);
                                 }
                             }

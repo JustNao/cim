@@ -105,6 +105,8 @@ src/
                  the placeholders in imageproc::OPS — imageproc::Op). PaneOps owns a pane's
                  per-operator instances (create/apply/destroy; 16-bit buffers) and
                  the shared render tail render_display; ops_active gates them.
+  profiles.rs    Profiles (§12.3): what a profile changes from Basic (Changes:
+                 between / apply / rows), pure and unit-tested.
   op_params.rs   Operator construction parameters (§7): the library's Schema
                  (parameters + presets), interned value sets (ParamsRef), a
                  pane's selection (OpParamSel), user presets (op_presets.json).
@@ -239,8 +241,12 @@ src/
                  the cold-frame dwell policy, and the box above the scrubber (§8.1).
     panels/      The toolbar and Debug window (mod.rs), frame_bar.rs (transport,
                  loop, readout, scrubber), view_cmd.rs, manager.rs (drag the ⠿
-                 handle to reorder rows, live: §9), settings.rs (+ shortcuts).
+                 handle to reorder rows, live: §9), settings.rs (+ shortcuts),
+                 profiles.rs (the Profiles side panel).
     profile.rs   The Line-profile plot window.
+    profiles.rs  Profiles (§12.3): Basic (basic_visual), applying a slot to the
+                 selected media, the default a media opens with, new / update /
+                 delete. The panel is panels/profiles.rs.
     stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
     widgets.rs   The app's small shared widgets: painted icon buttons (close, move,
@@ -3571,7 +3577,8 @@ the parameters over the default; §7),
 ## 12. Settings & persistence (`settings.rs`)
 
 `Config { language, background, max_columns, header_parents, ui_scale, cache_budget_mb, cpu_budget, jp2_max_mp,
-cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, rail_pinned, step, windows, keybindings }`
+cursor_dot, cursor_square_filled, cursor_square_size, timeline_preview, adaptive_render, cpp_lib_dir, gpu_operators, hardware_accel, export, rail_pinned, step, windows, docks, profiles, default_profile, keybindings }`
+(`profiles` / `default_profile` = the saved profiles and the one a media opens with, §12.3)
 (`step` = the frame bar's Step value, written when it is edited and read back as the
 next run's `Playback::fast_forward` — the toggle itself starts off)
 (`windows` = where each tool window was left and its outer size, keyed by
@@ -3605,8 +3612,10 @@ in the title, cursor square + filled, timeline preview), **Performance** (adapti
 cache, CPU threads, JPEG 2000 detail, and the shelved hardware toggle), then the C++
 operators. The **keyboard shortcuts** are a side panel of Settings
 (`PanelKind::Shortcuts`, `draw_shortcuts_window`): docked beside it like the export
-preview — margin-free frame, header strip, following Settings —
-open while Settings is, and movable into the view like any side panel; its footer holds
+preview — margin-free frame, header strip with a close cross, following Settings —
+opened by the **Shortcuts** toggle in Settings' Profiles section (`CimApp::settings_side`:
+it and the Profiles panel, §12.3, are the two side panels of Settings, one at a time), and
+movable into the view like any side panel; its footer holds
 **Reset shortcuts**. The actions are listed in three groups (`Action::group` →
 `ActionGroup`: **Interface** — views, windows, chrome; **Control** — media, frames,
 playback, zoom, reloads; **Tools** — the tool windows, overlay, lens), each row with
@@ -3627,6 +3636,33 @@ otherwise-idle app still writes. The grid's **max columns** (`max_columns`, 1–
 in Settings but on the toolbar — the **Cols** slider between the zoom field and Media, in
 a section of its own. **Reset shortcuts** (`Keybindings::default()` — the keybindings alone; every other
 setting is left as is) is then saved the same way.
+
+### 12.3 Profiles (`profiles.rs`, `app/profiles.rs`, `app/panels/profiles.rs`)
+
+A profile is a named set of **Visualization** settings that a shortcut applies to the
+selected media. It stores only what differs from **Basic** — what a media opens with:
+Linear, the clip on above 8 bits (`app::profiles::basic_visual`, which `add_pane` starts
+from) — as `profiles::Changes`: tone, palette, clip on/off and percentile, Share clip,
+global statistics, a manual curve's points, Invert, bits off, Details, and operator
+parameters by key (like the user presets). So a profile that leaves the clip alone gives
+an 8-bit and a 16-bit media each its own. The **overlay** is left out: it names another
+open media. Slot 0 is the built-in **Basic** (no change, never stored, can't be renamed or
+deleted); slot `k` is `Config::profiles[k - 1]`, at most `profiles::MAX` (9) in all.
+
+- **Applying** (`apply_profile`): Basic of the selected pane with the changes made, the
+  overlay kept, written through `visual_mut` — so every synced pane follows, as with a
+  Transformations edit. `Action::ApplyProfile(k)` (default Ctrl+Shift+`k+1`; Shift gives
+  the digits on AZERTY), `NextProfile` / `PrevProfile` (unbound) from the last applied.
+  The Shortcuts panel lists a slot only while a profile holds it, named.
+- **Default** (`Config::default_profile`, 0 = Basic): every media opens with it
+  (`opening_visual`, in `add_pane`), except in a windowless `--export`, which opens at
+  Basic so its command replays exactly. A view command's own flags still override it.
+- **The panel** (`PanelKind::Profiles`, beside Settings, opened by its **Profiles** toggle):
+  the list (Basic first) and **New profile** (the selected media's changes, named
+  `Profile N`, name field focused); for the picked one its name, a **Default** toggle, its
+  shortcut (Rebind / Clear, the shortcuts' own rebinding), the changes from Basic, **Update
+  from selected** and delete. Deleting moves the later profiles up a slot, and so onto its
+  shortcut. Settings' section shows the default in a dropdown.
 
 ### 12.2 Proprietary names (`proprietary.rs`, `proprietary.yaml`)
 

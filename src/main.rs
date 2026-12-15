@@ -16,6 +16,7 @@ mod media;
 mod offsets;
 mod op_params;
 mod palette;
+mod profiles;
 mod proprietary;
 mod raster;
 mod renderer;

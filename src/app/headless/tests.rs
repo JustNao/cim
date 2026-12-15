@@ -2415,6 +2415,7 @@ fn the_shortcuts_dock_beside_settings() {
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
     app.show_settings = true;
+    app.settings_side = Some(PanelKind::Shortcuts);
     let keys = super::super::dock::side_panel_id(PanelKind::Shortcuts);
     let mut rects = Vec::new();
     for _ in 0..30 {
@@ -3302,4 +3303,111 @@ fn a_window_held_with_ctrl_hides_and_docks() {
         "eases: {easing} between {} and {docked}",
         full.width()
     );
+}
+
+/// A profile made from a pane gives that look back after a reset to Basic,
+/// leaves each media its own value of what it doesn't change, opens new media
+/// as the default, and a deleted default falls back to Basic.
+#[test]
+fn a_profile_saves_and_applies_the_look() {
+    let dir = testutil::fixture_dir("headless_profiles");
+    let tif = dir.join("seq.tif");
+    testutil::write_multipage_tiff_u16(&tif, &[[16, 8]; 2]);
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(tif.clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.visual_mut(0).tone.invert = true;
+    app.visual_mut(0).tone.clip.percent = 0.5;
+    app.new_profile();
+    assert_eq!(app.profile_count(), 2);
+    assert_eq!(app.profiles.sel, 1);
+    let changes = &app.config.profiles[0].changes;
+    assert!(changes.clip.is_none(), "the clip toggle wasn't changed");
+    assert_eq!(changes.invert, Some(true));
+
+    app.apply_profile(0);
+    assert!(!app.visual(0).tone.invert, "Basic resets it");
+    assert!(app.visual(0).tone.clip.enabled, "a 16-bit media's own clip");
+    assert_eq!(app.visual(0).tone.clip.percent, 0.01);
+    app.apply_profile(1);
+    assert!(app.visual(0).tone.invert);
+    assert_eq!(app.visual(0).tone.clip.percent, 0.5);
+    app.step_profile(true);
+    assert!(!app.visual(0).tone.invert, "Next wraps to Basic");
+
+    app.config.default_profile = 1;
+    let media = crate::media::load(&tif).unwrap();
+    assert!(
+        !app.opening_visual(&media).tone.invert,
+        "not in a windowless export"
+    );
+    app.headless = false;
+    assert!(
+        app.opening_visual(&media).tone.invert,
+        "opens with the default"
+    );
+    app.headless = true;
+    app.delete_profile(1);
+    assert_eq!(app.config.default_profile, 0);
+    assert_eq!(app.profile_count(), 1);
+}
+
+/// The Profiles panel opens beside Settings in place of the shortcuts, and
+/// holds still from frame to frame with a profile picked.
+#[test]
+fn the_profiles_panel_docks_beside_settings() {
+    let dir = testutil::fixture_dir("headless_profiles_panel");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let screen = Screen::new((1800.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.visual_mut(0).tone.invert = true;
+    app.new_profile();
+    app.show_settings = true;
+    app.settings_side = Some(PanelKind::Profiles);
+    let panel = super::super::dock::side_panel_id(PanelKind::Profiles);
+    let keys = super::super::dock::side_panel_id(PanelKind::Shortcuts);
+    let mut rects = Vec::new();
+    for _ in 0..20 {
+        screen.pass(&mut app, |_, ctx| {
+            if let Some(r) = ctx.memory(|m| m.area_rect(panel)) {
+                rects.push(r);
+            }
+        });
+    }
+    let (first, last) = (rects[3], *rects.last().unwrap());
+    assert!(
+        (last.min - first.min).length() < 1.0 && (last.size() - first.size()).length() < 1.0,
+        "profiles panel drifted {first:?} -> {last:?}"
+    );
+    assert!(!app.profiles.focus_name, "the new name was focused");
+    let win = egui::Id::unique(super::panels::SETTINGS_WINDOW);
+    let mut settings = None;
+    screen.pass(&mut app, |_, ctx| {
+        settings = ctx.memory(|m| m.area_rect(win))
+    });
+    let gap = last.left() - settings.unwrap().right();
+    assert!((0.0..=8.0).contains(&gap), "beside Settings: {gap}");
+    // One side panel at a time: the shortcuts stay closed.
+    assert!(!app.panel_open(PanelKind::Shortcuts));
+    let mut shown = false;
+    screen.pass(&mut app, |_, ctx| {
+        shown = ctx.memory(|m| {
+            m.areas()
+                .visible_last_frame(&egui::LayerId::new(egui::Order::Middle, keys))
+        })
+    });
+    assert!(!shown);
 }

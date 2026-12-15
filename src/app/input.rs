@@ -200,6 +200,9 @@ impl CimApp {
                 self.focus_media(i);
                 self.mode = Mode::Single;
             }
+            Action::ApplyProfile(k) => self.apply_profile(k),
+            Action::NextProfile => self.step_profile(true),
+            Action::PrevProfile => self.step_profile(false),
             _ => {}
         }
         ctx.request_repaint();

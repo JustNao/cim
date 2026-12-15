@@ -139,7 +139,10 @@ impl Zone {
         let c = Pos2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
         let mid = r.min + eframe::egui::vec2(before[0] as f32 + 0.5, before[1] as f32 + 0.5);
         let p = self.orient.inverse().map(mid, c);
-        let (x, y) = (p.x.floor() as i64 - before[0], p.y.floor() as i64 - before[1]);
+        let (x, y) = (
+            p.x.floor() as i64 - before[0],
+            p.y.floor() as i64 - before[1],
+        );
         [x, y, x + n[0], y + n[1]]
     }
 
@@ -367,7 +370,9 @@ mod tests {
             let rect = Rect::from_min_max(Pos2::new(12.0, 8.0), Pos2::new(27.0, 19.0));
             let z = Zone::composed(rect, [false, false], theta, 0.0);
             let ring = z.outline(size);
-            assert!(ring.iter().all(|p| p.x.fract() == 0.0 && p.y.fract() == 0.0));
+            assert!(ring
+                .iter()
+                .all(|p| p.x.fract() == 0.0 && p.y.fract() == 0.0));
             // Shoelace: the ring encloses one unit per held pixel.
             let n = ring.len();
             let area: f32 = (0..n)

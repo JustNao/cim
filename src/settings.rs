@@ -80,6 +80,11 @@ pub enum Action {
     /// Show / hide the Probe panel.
     ToggleProbe,
     SelectMedia(usize),
+    /// Apply profile slot `i` (0 = Basic) to the selected media.
+    ApplyProfile(usize),
+    /// Apply the profile after / before the last one applied.
+    NextProfile,
+    PrevProfile,
 }
 
 impl Action {
@@ -122,6 +127,9 @@ impl Action {
             Action::ToolPan => "tool_pan".into(),
             Action::ToggleProbe => "toggle_probe".into(),
             Action::SelectMedia(i) => format!("select_media_{}", i + 1),
+            Action::ApplyProfile(i) => format!("apply_profile_{}", i + 1),
+            Action::NextProfile => "next_profile".into(),
+            Action::PrevProfile => "prev_profile".into(),
         }
     }
 
@@ -131,6 +139,7 @@ impl Action {
     pub fn label(&self) -> String {
         match self {
             Action::SelectMedia(i) => t!("action.select_media", n = i + 1).into_owned(),
+            Action::ApplyProfile(i) => t!("action.apply_profile", n = i + 1).into_owned(),
             _ => t!(format!("action.{}", self.id())).into_owned(),
         }
     }
@@ -174,6 +183,9 @@ impl Action {
             | Action::ReloadAll
             | Action::HideMedia
             | Action::SelectMedia(_) => ActionGroup::Control,
+            Action::ApplyProfile(_) | Action::NextProfile | Action::PrevProfile => {
+                ActionGroup::Profiles
+            }
         }
     }
 
@@ -217,6 +229,8 @@ impl Action {
             Action::ToggleProbe,
         ];
         v.extend((0..8).map(Action::SelectMedia));
+        v.extend((0..crate::profiles::MAX).map(Action::ApplyProfile));
+        v.extend([Action::NextProfile, Action::PrevProfile]);
         v
     }
 }
@@ -230,13 +244,16 @@ pub enum ActionGroup {
     Control,
     /// The tools that work on the media.
     Tools,
+    /// Switching between the profiles.
+    Profiles,
 }
 
 impl ActionGroup {
-    pub const ALL: [ActionGroup; 3] = [
+    pub const ALL: [ActionGroup; 4] = [
         ActionGroup::Interface,
         ActionGroup::Control,
         ActionGroup::Tools,
+        ActionGroup::Profiles,
     ];
 
     pub fn label(self) -> std::borrow::Cow<'static, str> {
@@ -244,6 +261,7 @@ impl ActionGroup {
             ActionGroup::Interface => t!("settings.group_interface"),
             ActionGroup::Control => t!("settings.group_control"),
             ActionGroup::Tools => t!("settings.group_tools"),
+            ActionGroup::Profiles => t!("settings.group_profiles"),
         }
     }
 }
@@ -494,6 +512,26 @@ impl Default for Keybindings {
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Quote, Key::Num5];
         for (i, k) in digits.into_iter().enumerate() {
             set(Action::SelectMedia(i), key(k));
+        }
+        // Profile n on Ctrl+Shift+n: Shift gives the digits on AZERTY's top
+        // row, and with them the keys these name.
+        let digits = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        for (i, k) in digits.into_iter().take(crate::profiles::MAX).enumerate() {
+            let chord = Chord {
+                shift: true,
+                ..ctrl(k)
+            };
+            set(Action::ApplyProfile(i), chord);
         }
         Self {
             map,
@@ -855,6 +893,13 @@ pub struct Config {
     /// the panes — kept across runs: each opens there again.
     #[serde(default)]
     pub docks: DockPlaces,
+    /// The saved profiles (Settings > Profiles), Basic not among them: it is
+    /// built in (`crate::profiles`).
+    #[serde(default)]
+    pub profiles: Vec<crate::profiles::Profile>,
+    /// The profile a media opens with: 0 is Basic, `k` is `profiles[k - 1]`.
+    #[serde(default)]
+    pub default_profile: usize,
     pub keybindings: Keybindings,
 }
 
@@ -1009,6 +1054,8 @@ impl Default for Config {
             step: default_step(),
             windows: BTreeMap::new(),
             docks: DockPlaces::default(),
+            profiles: Vec::new(),
+            default_profile: 0,
             keybindings: Keybindings::default(),
         }
     }
@@ -1338,6 +1385,7 @@ mod tests {
         for a in Action::all() {
             let key = match a {
                 Action::SelectMedia(_) => "action.select_media".to_owned(),
+                Action::ApplyProfile(_) => "action.apply_profile".to_owned(),
                 _ => format!("action.{}", a.id()),
             };
             assert!(keys.contains(&key), "no locale entry for {key}");
