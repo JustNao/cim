@@ -4343,6 +4343,13 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   doesn't churn). A window that sizes itself (`Dock::auto_sized`: Export, Settings) keeps
   only its place. Not for a window drawn in an OS window of its own (`native_window`
   keeps that one's place itself), nor docked in the view.
+- **The Media manager's list** (`panels/manager.rs`) asks for `MANAGER_ROWS` (10) media rows,
+  measured from last frame's rows, as its scroll area's `min_scrolled_height`: the window
+  (whose height follows its content) grows to them, a shorter list takes just its rows, and
+  past ten it scrolls. A scroll area otherwise fits in the height the window already has, so
+  a window that opened small (or at a small saved height) never grew. Its height is set by
+  dragging the strip along the window's bottom edge (`manager_list_h`, for the session); a
+  double-click there gives the automatic height back.
 - **Windows fit their content, both ways.** A window that is a form (Export, Settings)
   is `Window::auto_sized()`: a row that appears widens it and it shrinks back when the
   row goes, and a side panel docked to it (`dock_beside`, from this frame's rect) moves

@@ -64,6 +64,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - The left edge never docks (the tool rail's side).
 - **DAI** and **Probe** are separate OS windows (can go on another monitor). They dock the same way.
 - Where windows are docked is remembered across restarts.
+- **Media** window: shows up to 10 media, then scrolls. Drag its bottom edge to change that; double-click the edge to go back.
 
 ## Graphs (Probe, DAI)
 

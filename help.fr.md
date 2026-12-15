@@ -64,6 +64,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Le bord gauche n'ancre jamais (côté de la barre d'outils).
 - **DAI** et **Sonde** sont des fenêtres du système (elles vont sur un autre écran). Elles s'ancrent de la même façon.
 - L'ancrage des fenêtres est gardé d'un lancement à l'autre.
+- Fenêtre **Médias** : jusqu'à 10 médias, puis elle défile. Glisser son bord bas pour changer cela ; double-cliquer le bord pour revenir.
 
 ## Graphes (Sonde, DAI)
 

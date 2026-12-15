@@ -3487,3 +3487,83 @@ fn escape_closes_the_floating_windows() {
     );
     assert!(app.show_manager, "a docked window stays");
 }
+
+/// The Media manager grows to show 10 media rows — even from a small saved
+/// height — then scrolls; a shorter list takes just its rows, and a height
+/// dragged on its bottom edge holds until double-clicked away.
+#[test]
+fn the_media_manager_shows_ten_rows_then_scrolls() {
+    let dir = testutil::fixture_dir("headless_manager_rows");
+    let pngs = testutil::write_png_run(&dir, 14, 32, 24);
+    let mut config = Config::default();
+    config.windows.insert(
+        "manager".into(),
+        crate::settings::WindowPlace {
+            x: 100.0,
+            y: 100.0,
+            w: 560.0,
+            h: 120.0,
+        },
+    );
+    let screen = Screen::new((1800.0, 1400.0, 1.0), 1.0);
+    let inputs = |n: usize| {
+        pngs[..n]
+            .iter()
+            .map(|p| cli::Input::Single(p.clone()))
+            .collect()
+    };
+    let height = |app: &mut CimApp| {
+        let win = egui::Id::unique(super::panels::MANAGER_WINDOW);
+        let mut h = 0.0;
+        for _ in 0..6 {
+            screen.pass(app, |_, ctx| {
+                h = ctx.memory(|m| m.area_rect(win)).map_or(0.0, |r| r.height())
+            });
+        }
+        h
+    };
+    let metrics = |app: &mut CimApp| {
+        let mut m = None;
+        screen.pass(app, |_, ctx| {
+            m = ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::unique("manager_row_metrics")))
+        });
+        m.unwrap()
+    };
+    let open = |n: usize| {
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            config.clone(),
+            Preload::start(inputs(n)),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        assert_eq!(app.panes.len(), n);
+        app.show_manager = true;
+        app
+    };
+    let mut many = open(14);
+    let tall = height(&mut many);
+    let (lead, pitch) = metrics(&mut many);
+    let ten = lead + 10.0 * pitch;
+    assert!(
+        tall > ten && tall < ten + 80.0,
+        "{tall} for ten rows of {pitch}"
+    );
+
+    let mut few = open(3);
+    let short = height(&mut few);
+    assert!(
+        short < tall - 6.0 * pitch,
+        "a short list fits its rows: {short}"
+    );
+
+    many.manager_list_h = Some(lead + 4.0 * pitch);
+    let dragged = height(&mut many);
+    assert!(
+        (tall - dragged - 6.0 * pitch).abs() < 2.0,
+        "{tall} -> {dragged}"
+    );
+    many.manager_list_h = None;
+    assert!((height(&mut many) - tall).abs() < 1.0);
+}

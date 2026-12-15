@@ -12,6 +12,8 @@ mod settings;
 mod view_cmd;
 
 #[cfg(test)]
+pub(super) use manager::MANAGER_WINDOW;
+#[cfg(test)]
 pub(super) use settings::{SETTINGS_WINDOW, SHORTCUTS_W};
 
 impl CimApp {

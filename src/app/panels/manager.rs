@@ -3,6 +3,20 @@
 
 use super::*;
 
+/// The media rows the list shows before it scrolls, until its height is
+/// dragged.
+const MANAGER_ROWS: f32 = 10.0;
+/// The Media manager window's id.
+pub(in crate::app) const MANAGER_WINDOW: &str = "manager_window";
+/// The resize strip along the window's bottom edge.
+const GRIP_H: f32 = 6.0;
+
+/// Where the list's row metrics are kept from frame to frame: the height
+/// above the first media row (titles, the "all" row) and a row's pitch.
+fn row_metrics_id() -> Id {
+    Id::unique("manager_row_metrics")
+}
+
 impl CimApp {
     pub(in crate::app) fn draw_manager(&mut self, ctx: &egui::Context) {
         let mut open = self.show_manager;
@@ -22,12 +36,14 @@ impl CimApp {
 
         let mut dock = self.dock(ctx, PanelKind::Manager, t!("manager.title"));
         egui::Window::new(t!("manager.title"))
+            .id(Id::unique(MANAGER_WINDOW))
             .fade_in(false)
             .fade_out(false)
             .default_pos(window_pos(ctx, 560.0))
-            // Width stays user-resizable, but let the height auto-size so the
-            // window grows to include every media row (the inner ScrollArea only
-            // kicks in once the list is taller than the screen).
+            // Width stays user-resizable; the height follows the list, which
+            // asks for `MANAGER_ROWS` rows (or the height dragged on its bottom
+            // edge, below) — a window resizable that way would keep whatever
+            // height it was left at, and the list could only fit in it.
             .resizable([true, false])
             .default_width(560.0)
             .show_panel(ctx, &mut open, &mut dock, |ui| {
@@ -36,16 +52,28 @@ impl CimApp {
                     return;
                 }
 
-                // Cap at ~the screen height so an auto-sizing window doesn't grow
-                // off-screen; below that the ScrollArea shrinks to content so every
-                // row shows without scrolling.
+                // `MANAGER_ROWS` rows (by last frame's measures), or the height
+                // dragged, capped at ~the screen height; a shorter list takes
+                // just its rows. Asked for as the least height it scrolls at:
+                // the list then grows the window to it rather than fitting in
+                // the height the window had.
                 let max_h = ctx.content_rect().height() * 0.85;
+                let (lead, pitch) = ctx
+                    .data(|d| d.get_temp::<(f32, f32)>(row_metrics_id()))
+                    .unwrap_or((52.0, 26.0));
+                let list_h = self
+                    .manager_list_h
+                    .unwrap_or(lead + MANAGER_ROWS * pitch)
+                    .clamp(lead + pitch, max_h.max(lead + pitch));
                 // A solid (not floating) bar: once the list overflows it takes
                 // its own strip instead of covering the rows' close "✖" column.
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-                egui::ScrollArea::vertical()
-                    .max_height(max_h)
+                let mut list_top = 0.0;
+                let scroll = egui::ScrollArea::vertical()
+                    .max_height(list_h)
+                    .min_scrolled_height(list_h)
                     .show(ui, |ui| {
+                        list_top = ui.cursor().top();
                         egui::Grid::new("media_table")
                             .num_columns(8)
                             .striped(true)
@@ -364,6 +392,12 @@ impl CimApp {
                                     ui.end_row();
                                 }
                                 rows_bottom = ui.cursor().top();
+                                if let Some(first) = rows.first() {
+                                    let n = rows.len() as f32;
+                                    let metrics =
+                                        (first.top - list_top, (rows_bottom - first.top) / n);
+                                    ctx.data_mut(|d| d.insert_temp(row_metrics_id(), metrics));
+                                }
 
                                 if let Some(i) = to_remove {
                                     self.deferred.push(Deferred::Remove(i));
@@ -373,6 +407,25 @@ impl CimApp {
                                 }
                             });
                     });
+
+                // The window's bottom edge resizes the list (the window's own
+                // edge can't: its height follows the list). A double-click
+                // gives the automatic height back.
+                let (_, grip) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), GRIP_H),
+                    egui::Sense::click_and_drag(),
+                );
+                if grip.hovered() || grip.dragged() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                if grip.double_clicked() {
+                    self.manager_list_h = None;
+                } else if grip.dragged() {
+                    let shown = scroll.inner_rect.height();
+                    let most = scroll.content_size.y.min(max_h).max(lead + pitch);
+                    let h = self.manager_list_h.unwrap_or(shown).min(most) + grip.drag_delta().y;
+                    self.manager_list_h = Some(h.clamp(lead + pitch, most));
+                }
 
                 // Live drag-reorder: while a ⠿ handle is held, the rows are
                 // shown as if it were dropped — the others in the slots the drop

@@ -1613,6 +1613,9 @@ pub struct CimApp {
     manager_grab: f32,
     /// Until this time the Media manager's rows glide into place after a drop.
     manager_settle: f64,
+    /// The Media manager list's height, once dragged by its bottom edge
+    /// (`None`: as tall as `MANAGER_ROWS` rows, scrolling past them).
+    manager_list_h: Option<f32>,
     /// A pane title being renamed in place (double-click on the header title):
     /// the pane's id and the text being edited. Committed on Enter or when the
     /// field loses focus, dropped on Escape.
@@ -1918,6 +1921,7 @@ impl CimApp {
             manager_drag: None,
             manager_grab: 0.0,
             manager_settle: 0.0,
+            manager_list_h: None,
             renaming: None,
             deferred: Vec::new(),
             pending_open: None,
