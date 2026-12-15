@@ -28,7 +28,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | Ctrl+E | Fenêtre Commande |
 | Ctrl+Maj+C | Copier la commande de vue (rouvre cette vue) |
 | Ctrl+C | Avec la Pipette : copier la valeur de chaque média (tabulations) |
-| Échap | Effacer la zone et la ligne |
+| Échap | Fermer les fenêtres flottantes ; sans fenêtre ouverte, effacer la zone et la ligne |
 
 ## Souris sur un panneau
 

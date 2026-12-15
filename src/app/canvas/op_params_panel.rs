@@ -54,6 +54,13 @@ pub(crate) struct OpPanel {
     unfolded: std::collections::HashSet<(&'static str, String)>,
 }
 
+impl OpPanel {
+    /// Close the panel, as its close button does.
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+}
+
 /// What the parameters panel is open for: the pane's operator tone, or its
 /// Details stage. Two at most, since a pane runs one tone operator and Details.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -521,6 +521,53 @@ impl CimApp {
         }
     }
 
+    /// Close window `kind`, the way its own close button does. A side panel
+    /// that can't be closed on its own (the export preview) is left.
+    fn close_panel(&mut self, kind: PanelKind) {
+        match kind {
+            PanelKind::Manager => self.show_manager = false,
+            PanelKind::Transform => self.show_transform = false,
+            PanelKind::OpParams => self.op_panel.close(),
+            PanelKind::LutEditor => self.config.lut_editor = false,
+            PanelKind::Export => {
+                if self.export.show {
+                    self.toggle_export();
+                }
+            }
+            PanelKind::ExportPreview => {}
+            PanelKind::Settings => self.show_settings = false,
+            PanelKind::Shortcuts | PanelKind::Profiles => self.settings_side = None,
+            PanelKind::ViewCmd => self.show_viewcmd = false,
+            PanelKind::Help => self.show_help = false,
+            PanelKind::Dai => self.dai_panel.show = false,
+            PanelKind::Probe => {
+                self.probe.show = false;
+                self.probe.forget_auto();
+            }
+            PanelKind::Debug => self.show_debug = false,
+        }
+    }
+
+    /// Close every floating window — every open one not docked in the view
+    /// or on a side, a side panel floating free of a docked parent too (Esc).
+    /// Whether any was.
+    pub(super) fn close_floating(&mut self) -> bool {
+        let floating: Vec<PanelKind> = PanelKind::ALL
+            .into_iter()
+            .filter(|&k| self.panel_open(k) && !self.is_docked(k))
+            .filter(|&k| match self.side_parent(k) {
+                // A side panel goes with its parent, unless that is docked.
+                Some(parent) => self.is_docked(parent),
+                None => true,
+            })
+            .filter(|&k| k != PanelKind::ExportPreview)
+            .collect();
+        for &k in &floating {
+            self.close_panel(k);
+        }
+        !floating.is_empty()
+    }
+
     /// Whether `kind` is docked on a side (open or not).
     pub(super) fn is_sided(&self, kind: PanelKind) -> bool {
         self.sided.iter().any(|d| d.0 == kind)

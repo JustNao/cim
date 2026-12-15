@@ -2391,7 +2391,9 @@ plot. **The reference is
 selecting a pane any other way moves it too; with no row for `current` the first row
 stands in. The per-media zone histograms (`zone_hist`, keyed on
 `(frame, pixels, axis)`) are computed **only while the window is open**, so a closed
-one costs nothing beyond the chips. **Escape** clears the zone and the profile line
+one costs nothing beyond the chips. **Escape** closes every floating window — open and
+not docked in the view or on a side (`close_floating`, `close_panel`; a side panel goes with
+its parent unless that is docked) — and, with none open, clears the zone and the profile line
 (`clear_shapes`, from `handle_input` — not while a text field, a popup or the export
 crop's selection has the key, nor mid-drag), and so does a plain left **click** (egui's
 `clicked`: no drag, no long hold) off both of them while the rail's Zone or Line tool is

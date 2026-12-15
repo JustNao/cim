@@ -546,7 +546,7 @@ impl CimApp {
 
     /// The panel side panel `kind` opens beside (the inverse of
     /// [`PanelKind::side_panels`]).
-    fn side_parent(&self, kind: PanelKind) -> Option<PanelKind> {
+    pub(super) fn side_parent(&self, kind: PanelKind) -> Option<PanelKind> {
         [PanelKind::Transform, PanelKind::Export, PanelKind::Settings]
             .into_iter()
             .find(|p| p.side_panels().contains(&kind))

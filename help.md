@@ -28,7 +28,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | Ctrl+E | View command window |
 | Ctrl+Shift+C | Copy the view command (reopens this view) |
 | Ctrl+C | With the Pipette: copy each media's value (tab-separated) |
-| Esc | Remove the zone and the line |
+| Esc | Close the floating windows; with none open, remove the zone and the line |
 
 ## Mouse on a pane
 

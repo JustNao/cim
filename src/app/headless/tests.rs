@@ -2227,6 +2227,11 @@ fn the_picked_tool_takes_the_left_drag() {
         repeat: false,
         modifiers: Default::default(),
     };
+    // The line opened the Probe panel: the first Escape closes it (every
+    // floating window), the next removes the zone and the line.
+    screen.pass_with(&mut app, vec![esc.clone()], |_, _| {});
+    assert!(!app.probe.show, "the floating window closes first");
+    assert!(app.stats_region.is_some() && app.line_profile.is_some());
     screen.pass_with(&mut app, vec![esc], |_, _| {});
     assert!(app.stats_region.is_none() && app.line_profile.is_none());
 }
@@ -3442,4 +3447,43 @@ fn settings_hold_still_with_the_manager_at_the_right() {
         (last.size() - first.size()).length() < 1.0,
         "Settings grew {first:?} -> {last:?}"
     );
+}
+
+/// Escape closes every floating window, and leaves the ones docked in the
+/// view or on a side.
+#[test]
+fn escape_closes_the_floating_windows() {
+    let dir = testutil::fixture_dir("headless_escape_windows");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let screen = Screen::new((1800.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.show_settings = true;
+    app.settings_side = Some(PanelKind::Profiles);
+    app.show_help = true;
+    app.show_manager = true;
+    app.toggle_dock(PanelKind::Manager); // into the view
+    for _ in 0..3 {
+        screen.pass(&mut app, |_, _| {});
+    }
+    assert!(app.is_docked(PanelKind::Manager));
+    let esc = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    screen.pass_with(&mut app, vec![esc], |_, _| {});
+    assert!(
+        !app.show_settings && !app.show_help,
+        "floating windows closed"
+    );
+    assert!(app.show_manager, "a docked window stays");
 }

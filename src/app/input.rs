@@ -457,12 +457,14 @@ impl CimApp {
             }
         }
 
-        // Escape removes the statistics zone and the profile line — unless a
-        // text field, a popup or the export crop's selection has it.
+        // Escape closes every floating window; with none open, it removes the
+        // statistics zone and the profile line — unless a text field, a popup
+        // or the export crop's selection has it.
         if !typing
             && !self.export.selecting
             && !egui::Popup::is_any_open(ctx)
             && ctx.input(|i| i.key_pressed(Key::Escape))
+            && !self.close_floating()
         {
             self.clear_shapes();
         }
