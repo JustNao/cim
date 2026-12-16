@@ -23,6 +23,7 @@ mod native_window;
 mod overlay;
 mod pipette;
 mod probe;
+mod probes;
 mod surface;
 mod toggle;
 pub use lifecycle::Preload;
@@ -1468,6 +1469,8 @@ pub struct CimApp {
 
     /// The **Probe** panel: which probe it shows, on which tab (`probe`).
     probe: probe::Probe,
+    /// The right-click menu open on a probe drawn on the images (`probes`).
+    probe_menu: Option<probes::ProbeMenu>,
     /// The Over time tab's per-frame measurements (`measure`).
     measure: measure::Measure,
     /// The Pipette tool's probe (`pipette`).
@@ -1872,6 +1875,7 @@ impl CimApp {
             profiles: Default::default(),
             pending_recompute: None,
             probe: Default::default(),
+            probe_menu: None,
             zone_log: false,
             zone_zoom: Default::default(),
             stats_region: None,
@@ -3258,6 +3262,7 @@ impl CimApp {
         if self.show_debug {
             self.draw_debug(ctx);
         }
+        self.draw_probe_menu(ctx);
 
         self.draw_modals(ctx);
         self.apply_deferred(ctx);

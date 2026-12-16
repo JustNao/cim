@@ -1,10 +1,11 @@
 //! The right-drag statistics region ("zone"): selection input, the committed
-//! outline (edited in place like the export crop — `region_edit.rs`: handles,
-//! move, size box and the Global / Local LUT switch), each pane's `μ ± σ` chip
-//! hanging under it, and the Probe panel's **Frame** tab on a zone, which the
-//! chips open: the media's zone histograms overlaid (`hist_lut::draw_zone_plot`)
-//! and a μ / σ / Δμ / Δσ table against a reference media. The zone lives in image
-//! space, so it and its stats replicate across every pane.
+//! outline (edited in place like the export crop — `region_edit.rs`: handles
+//! and move), its corners turned into brackets while the LUT is computed over
+//! it (Local), the right-click menu that switches that, and the Probe panel's
+//! **Frame** tab on a zone: the media's zone histograms overlaid
+//! (`hist_lut::draw_zone_plot`) and a μ / σ / Δμ / Δσ table against a
+//! reference media. The zone lives in image space, so it and its stats
+//! replicate across every pane.
 
 use super::hist_lut::{draw_zone_plot, value_labels, PANEL_PLOT_H};
 use super::{
@@ -13,11 +14,9 @@ use super::{
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
 
-/// The chip: `rgba(14,14,14,.82)`, its text.
-const CHIP_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 209);
-const CHIP_TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
-/// The chip's offset under the zone's bottom edge.
-const CHIP_GAP: f32 = 3.0;
+/// The Local brackets: their stroke, and their arms' longest reach.
+const BRACKET_W: f32 = 3.0;
+const BRACKET_ARM: f32 = 14.0;
 /// A zone narrower or lower than this on screen (a pinned pixel zoomed out)
 /// gets a crosshair round it, whose arms reach this far past its gap.
 const MARKER_BELOW: f32 = 9.0;
@@ -38,7 +37,7 @@ struct ZoneRow {
 impl CimApp {
     /// Process the right-drag selection for pane `idx` and draw its result: the
     /// live rubber band while dragging on this pane, otherwise the committed
-    /// region outline plus the pane's stats chip. `coord_area` maps screen↔image (the
+    /// region outline (bracketed while Local). `coord_area` maps screen↔image (the
     /// pane's image area, or the shared A/B image rect); `clip_rect` bounds the
     /// visible side and where a drag may start.
     pub(super) fn region_overlay_for_pane(
@@ -85,21 +84,18 @@ impl CimApp {
         }
         self.draw_zone_pixels(ui, idx, reg, r, coord_area, clip_rect);
 
-        // Resize / move handles, and the size box + Global / Local switch.
+        // Resize / move handles.
         let full = Rect::from_two_pos(
             v.img_to_screen(reg.min.to_vec2(), coord_area),
             v.img_to_screen(reg.max.to_vec2(), coord_area),
         );
-        // Too small to see (a pinned pixel, zoomed out): a crosshair marks it,
-        // and the chip hangs under the crosshair instead.
-        let marker = (full.width() < MARKER_BELOW || full.height() < MARKER_BELOW)
-            .then(|| draw_zone_marker(&ui.painter_at(clip_rect), full));
-        let r = marker.unwrap_or(r);
+        // Too small to see (a pinned pixel, zoomed out): a crosshair marks it.
+        if full.width() < MARKER_BELOW || full.height() < MARKER_BELOW {
+            draw_zone_marker(&ui.painter_at(clip_rect), full);
+        } else if self.panes[idx].region_tone {
+            draw_brackets(&ui.painter_at(clip_rect), full);
+        }
         self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
-
-        // The pane's `μ ± σ` chip under the zone (it opens the panel).
-        self.ensure_region_stats(idx);
-        self.draw_zone_chip(ui, idx, r, clip_rect, marker.is_some());
     }
 
     /// The zone's outline on pane `idx`: the edges of the very pixels its
@@ -224,8 +220,9 @@ impl CimApp {
         }
     }
 
-    /// Convert the finished right-drag into an image-space region (or clear it
-    /// on a near-zero drag), using the pane's view and stored coordinate area.
+    /// Convert the finished right-drag into an image-space region, using the
+    /// pane's view and stored coordinate area. A near-zero drag is a click:
+    /// on the zone, it opens the zone's menu.
     fn finalize_region(&mut self, idx: usize) {
         let start = self.region_sel.start.take();
         let now = self.region_sel.now.take();
@@ -235,7 +232,17 @@ impl CimApp {
             return;
         };
         if (s - n).length() < MIN_DRAG_PX {
-            self.set_stats_region(None); // treat a right-click as "clear"
+            if let Some(reg) = self.stats_region {
+                let v = self.view_ref(idx);
+                let on = Rect::from_two_pos(
+                    v.img_to_screen(reg.min.to_vec2(), area),
+                    v.img_to_screen(reg.max.to_vec2(), area),
+                )
+                .expand(LINE_HANDLE);
+                if on.contains(s) {
+                    self.open_probe_menu(s, crate::app::probes::MenuOn::Zone);
+                }
+            }
             return;
         }
         self.zone_zoom = Default::default(); // another zone, other values
@@ -256,89 +263,6 @@ impl CimApp {
     /// becomes `current`, and so the panel's reference.
     pub(in crate::app) fn pick_zone_media(&mut self, idx: usize) {
         self.focus_media(idx);
-    }
-
-    /// Pane `idx`'s chip, hanging under the zone's on-screen rect `r` from its
-    /// bottom-left corner: the media's colour, then `μ mean ± std` from the
-    /// cached zone statistics. A click opens the Zone statistics panel and
-    /// selects the media. Left out on a mask pane, a pane the zone doesn't
-    /// cover, and when the zone is too narrow (or too low in the pane) for it.
-    /// `marker`: `r` is the crosshair round a zone too small to see, which
-    /// the chip may be wider than.
-    fn draw_zone_chip(&mut self, ui: &mut egui::Ui, idx: usize, r: Rect, clip: Rect, marker: bool) {
-        if self.zone_mask(idx) {
-            return;
-        }
-        let Some(z) = self.panes[idx].stats.as_ref().and_then(|s| s.data) else {
-            return;
-        };
-        // One pixel has a value, not a spread.
-        let text = if z.count == 1 {
-            fmt_value(z.mean as f32, z.integer).into()
-        } else {
-            t!(
-                "zone.chip",
-                mean = fmt_value(z.mean as f32, z.integer),
-                std = fmt_value(z.std as f32, z.integer),
-            )
-        };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.into_owned(), FontId::monospace(11.0), CHIP_TEXT);
-        let (bar, gap, pad) = (Vec2::new(8.0, 3.0), 6.0, Vec2::new(8.0, 2.0));
-        let size = Vec2::new(bar.x + gap + galley.size().x, galley.size().y) + 2.0 * pad;
-        // A few points below the zone, clear of its outline.
-        let chip = Rect::from_min_size(r.left_bottom() + Vec2::new(0.0, CHIP_GAP), size);
-        if (chip.width() > r.width() && !marker) || chip.bottom() > clip.bottom() {
-            return;
-        }
-        let resp = ui
-            .interact(
-                chip,
-                Id::unique(("zone_chip", self.panes[idx].id)),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(t!("zone.open_hover"));
-        let painter = ui.painter_at(clip);
-        let fill = if resp.hovered() {
-            Color32::from_rgba_premultiplied(30, 30, 30, 224)
-        } else {
-            CHIP_FILL
-        };
-        painter.rect_filled(chip, 0.0, fill);
-        // Bordered on three sides only: it reads as attached to the zone.
-        let border = Stroke::new(1.0_f32, REGION_COL.gamma_multiply(0.45));
-        let b = chip.shrink(0.5);
-        painter.add(egui::Shape::line(
-            vec![
-                b.left_top(),
-                b.left_bottom(),
-                b.right_bottom(),
-                b.right_top(),
-            ],
-            border,
-        ));
-        let inner = chip.shrink2(pad);
-        painter.rect_filled(
-            Rect::from_center_size(Pos2::new(inner.left() + bar.x / 2.0, inner.center().y), bar),
-            0.0,
-            media_color(idx),
-        );
-        painter.galley(
-            Pos2::new(inner.left() + bar.x + gap, inner.top()),
-            galley,
-            CHIP_TEXT,
-        );
-        if resp.clicked() {
-            let kind = if crate::app::measure::one_pixel(self.stats_region) {
-                crate::app::probe::ProbeKind::Pixel
-            } else {
-                crate::app::probe::ProbeKind::Zone
-            };
-            self.open_probe(kind, crate::app::probe::ProbeTab::Frame);
-            self.pick_zone_media(idx);
-        }
     }
 
     /// The table's rows: every shown, non-mask media whose frame the zone
@@ -540,7 +464,28 @@ fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [Stri
 /// A crosshair round zone `full` (on screen), its arms off the zone by a gap:
 /// a pinned pixel stays findable however far out the view is zoomed. Returns
 /// the box the arms span, which the chip hangs under.
-fn draw_zone_marker(painter: &egui::Painter, full: Rect) -> Rect {
+fn draw_brackets(painter: &egui::Painter, full: Rect) {
+    let arm = BRACKET_ARM.min(full.width() / 3.0).min(full.height() / 3.0);
+    let stroke = Stroke::new(BRACKET_W, REGION_COL);
+    let (l, t, r, b) = (full.left(), full.top(), full.right(), full.bottom());
+    for (corner, dx, dy) in [
+        (Pos2::new(l, t), 1.0, 1.0),
+        (Pos2::new(r, t), -1.0, 1.0),
+        (Pos2::new(r, b), -1.0, -1.0),
+        (Pos2::new(l, b), 1.0, -1.0),
+    ] {
+        painter.add(egui::Shape::line(
+            vec![
+                corner + Vec2::new(0.0, dy * arm),
+                corner,
+                corner + Vec2::new(dx * arm, 0.0),
+            ],
+            stroke,
+        ));
+    }
+}
+
+fn draw_zone_marker(painter: &egui::Painter, full: Rect) {
     let c = full.center();
     let gap = full.width().max(full.height()) / 2.0 + 3.0;
     let reach = gap + MARKER_ARM;
@@ -556,5 +501,4 @@ fn draw_zone_marker(painter: &egui::Painter, full: Rect) -> Rect {
             painter.line_segment([c + d * gap, c + d * reach], Stroke::new(w, col));
         }
     }
-    Rect::from_center_size(c, Vec2::splat(2.0 * reach))
 }

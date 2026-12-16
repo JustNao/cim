@@ -378,8 +378,8 @@ stats.lut_local: Locale
 stats.lut_local_hover: LUT calculée sur la région sélectionnée uniquement
 stats.lut_scope_off: "La LUT actuelle utilise toute la plage : une région ne la modifie pas"
 zone.extent: "%{w} × %{h} px en (%{x}, %{y}) · %{count} px · image %{frame}"
-zone.chip: "μ %{mean} ± %{std}"
-zone.open_hover: Ouvrir le panneau Sonde sur la zone et sélectionner ce média
+zone.lut_here: LUT sur cette zone
+zone.remove: Supprimer la zone
 zone.media: Média
 zone.mu: μ
 zone.sigma: σ

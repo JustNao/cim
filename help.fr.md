@@ -41,7 +41,8 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | Clic gauche | Activer le panneau (cible des touches et des fenêtres) |
 | Ctrl+glisser | Déplacer le panneau dans une autre case de la grille |
 | Alt+glisser | Tourner le panneau |
-| Glisser / clic droit | Tracer / effacer la zone de statistiques |
+| Glisser (droit) | Tracer la zone de statistiques |
+| Clic droit sur la zone | Son menu : **LUT sur cette zone** (coins en crochets tant qu'elle est active), supprimer |
 | Maj+glisser droit | Tracer la ligne de profil (près d'un bout : le déplacer ; du milieu : déplacer la ligne) |
 | Ctrl+clic droit | Épingler le pixel (comme K) |
 | Double-clic sur le nom du panneau | Le renommer |

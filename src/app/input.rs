@@ -463,6 +463,7 @@ impl CimApp {
         if !typing
             && !self.export.selecting
             && !egui::Popup::is_any_open(ctx)
+            && self.probe_menu.is_none()
             && ctx.input(|i| i.key_pressed(Key::Escape))
             && !self.close_floating()
         {

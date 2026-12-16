@@ -369,8 +369,8 @@ stats.lut_local: Local
 stats.lut_local_hover: LUT computed over the selected region only
 stats.lut_scope_off: "The current LUT maps the full range: a region doesn't change it"
 zone.extent: "%{w} × %{h} px at (%{x}, %{y}) · %{count} px · frame %{frame}"
-zone.chip: "μ %{mean} ± %{std}"
-zone.open_hover: Open the Probe panel on the zone and select this media
+zone.lut_here: LUT over this zone
+zone.remove: Remove zone
 zone.media: Media
 zone.mu: μ
 zone.sigma: σ

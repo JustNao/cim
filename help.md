@@ -41,7 +41,8 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | Left-click | Focus the pane (target of keys and panels) |
 | Ctrl+left-drag | Move the pane to another grid cell |
 | Alt+left-drag | Rotate the pane |
-| Right-drag / right-click | Draw / clear the statistics zone |
+| Right-drag | Draw the statistics zone |
+| Right-click on the zone | Its menu: **LUT over this zone** (corner brackets while on), remove |
 | Shift+right-drag | Draw the profile line (near an end: move it; near the middle: move the line) |
 | Ctrl+right-click | Pin the pixel (like K) |
 | Double-click the pane's name | Rename it |

@@ -1,8 +1,9 @@
 //! In-place editing shared by the two image-space regions on the canvas — the
 //! **export crop** and the **stats region** — so both behave the same once
-//! drawn: drag an edge or corner to resize, left-drag inside to move, and a
-//! `W × H px` box at the top-left corner to set the size exactly, with the
-//! region's **Global / Local** LUT switch right of it. Both regions live in the
+//! drawn: drag an edge or corner to resize, left-drag inside to move. The
+//! export crop also has a `W × H px` box at its top-left corner to set the
+//! size exactly, with its **Global / Local** LUT switch right of it (the
+//! zone's switch is in its right-click menu). Both regions live in the
 //! pane's *unrotated* view frame (see `select_region_bounds`); the live edit is
 //! held in a [`RegionEdit`] and committed on release, so whatever keys on the
 //! region (tone bounds, stats) recomputes once rather than every drag frame.
@@ -79,10 +80,8 @@ impl CimApp {
     /// The editing controls for region `t` on pane `idx`: `full` is the region's
     /// screen rect (unclipped), `coord` the area that maps screen↔image and
     /// `clip` the visible part of the pane that the handles are held to (the
-    /// same rect but on an A/B side). Draws the size box + switch once per pass:
-    /// the stats zone's on the selected pane when it is on screen (it follows
-    /// the selection), else — and the export crop's always — on the first pane
-    /// drawn.
+    /// same rect but on an A/B side). Draws the export crop's size box +
+    /// switch once per pass, on the first pane drawn; the stats zone has none.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn region_edit(
         &mut self,
@@ -94,20 +93,12 @@ impl CimApp {
         full: Rect,
     ) {
         self.region_handles(ui, t, idx, coord, clip, full);
-        // A pinned pixel, or any zone while the Pipette's window shows its
-        // place and size, needs no size box: and a one-pixel Local tone is
-        // meaningless.
-        let pixel = self
-            .edit_shown(t)
-            .is_some_and(|r| r.width().round() == 1.0 && r.height().round() == 1.0);
-        if t == EditTarget::Stats && (self.tool == Tool::Pipette || pixel) {
+        // The stats zone has no box: its size is what was drawn, and its
+        // Global / Local switch is in its right-click menu.
+        if t == EditTarget::Stats {
             return;
         }
-        let here = t != EditTarget::Stats
-            || idx == self.current
-            || !self.displayed_indices().contains(&self.current)
-            || self.shows_compute_form(self.current);
-        if here && !self.edit_state(t).box_drawn {
+        if !self.edit_state(t).box_drawn {
             self.edit_state(t).box_drawn = true;
             self.region_size_box(ui, t, idx, clip, full);
         }
@@ -264,8 +255,7 @@ impl CimApp {
     }
 
     /// The `W × H px` box at region `t`'s top-left corner (screen rect `full`
-    /// over pane `idx`), and right of it the **Global / Local** LUT switch —
-    /// the switch alone on the stats zone, whose size is what was drawn.
+    /// over pane `idx`), and right of it the **Global / Local** LUT switch.
     /// Editing a size moves the right / bottom edge, keeping the top-left corner
     /// where it is. The switch is greyed on a full-range tone (operators, Raw),
     /// which a region never restricts.
@@ -339,11 +329,6 @@ impl CimApp {
         let drawn = egui::Frame::popup(child.style())
             .show(&mut child, |ui| {
                 ui.horizontal(|ui| {
-                    // The stats zone's size is what it was drawn: only the
-                    // export crop's is typed.
-                    if t == EditTarget::Stats {
-                        return switch(ui);
-                    }
                     let hover = t!("export.region_size_hover");
                     // Only an edit is clamped: on a pane whose image is
                     // smaller than the region, clamping the value shown would

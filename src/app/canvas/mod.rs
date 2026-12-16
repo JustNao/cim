@@ -772,8 +772,14 @@ impl CimApp {
         // while a crop selection owns the right button, nor on a Compute pane
         // still showing its form (its image is only a placeholder).
         if !self.export.selecting && !self.shows_compute_form(idx) {
-            self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, resp.hovered());
-            self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, resp.hovered());
+            // The zone's own move area covers the pane's response there: a
+            // pointer over it is still over this pane (a window over it isn't).
+            let here = resp.hovered()
+                || (resp.contains_pointer()
+                    && ctx.pointer_hover_pos().and_then(|p| ctx.layer_id_at(p))
+                        == Some(ui.layer_id()));
+            self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
+            self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
         }
 
         // Compute-pane controls (source / kind / recompute, then its status) —

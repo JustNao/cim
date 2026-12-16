@@ -1939,6 +1939,7 @@ fn a_turned_pane_measures_the_pixels_under_its_zone() {
     app.set_rotation(0, theta);
     let rect = Rect::from_min_max(Pos2::new(10.0, 14.0), Pos2::new(44.0, 26.0));
     app.set_stats_region(Some(rect));
+    app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
     for _ in 0..3 {
         screen.pass(&mut app, |_, _| {});
     }
@@ -1959,7 +1960,7 @@ fn a_turned_pane_measures_the_pixels_under_its_zone() {
         .stats
         .as_ref()
         .and_then(|s| s.data)
-        .expect("chip");
+        .expect("zone stats");
     let mean = seen.iter().sum::<f64>() / seen.len() as f64;
     assert!(
         z.count.abs_diff(seen.len() as u64) <= 2,
@@ -1977,10 +1978,10 @@ fn a_turned_pane_measures_the_pixels_under_its_zone() {
     assert_eq!(zone, app.zone_at(0, rect, 0));
 }
 
-/// The zone chips read only the cheap per-pane statistics: the media's
-/// zone histograms are binned while the Zone statistics panel is open,
-/// never before, all on one axis. A pick (chip or row) selects the media —
-/// the panel's reference — and clearing the zone closes the panel.
+/// A zone's statistics and its media's histograms are computed while the
+/// Probe panel shows it, never before (the zone draws no chip), the
+/// histograms all on one axis. A pick (a table row) selects the media — the
+/// panel's reference — and clearing the zone drops them.
 #[test]
 fn zone_histograms_wait_for_the_panel() {
     let dir = testutil::fixture_dir("headless_zone");
@@ -2006,14 +2007,19 @@ fn zone_histograms_wait_for_the_panel() {
     }
     wait_stats(&mut app);
     for p in &app.panes {
-        let z = p.stats.as_ref().and_then(|s| s.data).expect("chip stats");
-        assert_eq!(z.count, 26 * 16);
+        assert!(p.stats.is_none(), "a closed panel measures nothing");
         assert!(p.zone_hist.is_none(), "a closed panel bins nothing");
     }
 
     app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
     screen.pass(&mut app, |_, _| {});
     wait_stats(&mut app);
+    screen.pass(&mut app, |_, _| {});
+    wait_stats(&mut app);
+    for p in &app.panes {
+        let z = p.stats.as_ref().and_then(|s| s.data).expect("zone stats");
+        assert_eq!(z.count, 26 * 16);
+    }
     let keys: Vec<_> = app
         .panes
         .iter()
@@ -2032,6 +2038,56 @@ fn zone_histograms_wait_for_the_panel() {
 
     app.set_stats_region(None);
     assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
+}
+
+/// A right-click on the zone opens its menu and leaves the zone; one off it
+/// does nothing (it used to clear the zone).
+#[test]
+fn a_right_click_on_the_zone_opens_its_menu() {
+    let dir = testutil::fixture_dir("headless_zone_menu");
+    let pngs = testutil::write_png_run(&dir, 1, 640, 480);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.export.show = false;
+    app.show_chrome = true;
+    screen.pass(&mut app, |_, _| {});
+    let zone = Rect::from_min_max(Pos2::new(100.0, 100.0), Pos2::new(300.0, 250.0));
+    app.set_stats_region(Some(zone));
+    let at = |app: &CimApp, p: Pos2| {
+        app.view_ref(0)
+            .img_to_screen(p.to_vec2(), app.panes[0].cell)
+    };
+    let right_click = |app: &mut CimApp, p: Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(p)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ] {
+            screen.pass_with(app, events, |_, _| {});
+        }
+    };
+    let off = at(&app, Pos2::new(500.0, 400.0));
+    right_click(&mut app, off);
+    assert!(app.probe_menu.is_none(), "off the zone: no menu");
+    assert_eq!(app.stats_region, Some(zone), "nor cleared");
+    let on = at(&app, zone.center());
+    right_click(&mut app, on);
+    assert!(app.probe_menu.is_some(), "on the zone: its menu");
+    assert_eq!(app.stats_region, Some(zone));
 }
 
 /// A right-drag on the Probe panel's plot — over time, a zone's histogram,

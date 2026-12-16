@@ -228,7 +228,7 @@ src/
                      to add a tone knob).
       op_params_panel.rs  The operator-parameters panel docked beside it (§7).
       hist_lut.rs    The panel's Histogram section + the docked LUT editor (§9).
-      region_stats.rs   Right-drag stats zone: per-pane chip + the Probe panel's
+      region_stats.rs   Right-drag stats zone: outline, Local brackets + the Probe panel's
                         Frame tab on a zone (histograms, μ / σ / Δμ / Δσ).
       compare.rs        The media-comparison table + line plot (the Probe panel's
                         graphs).
@@ -247,7 +247,7 @@ src/
     profiles.rs  Profiles (§12.3): Basic (basic_visual), applying a slot to the
                  selected media, the default a media opens with, new / update /
                  delete. The panel is panels/profiles.rs.
-    stats.rs     The statistics a pane shows of its frame (zone chip, zone and frame
+    stats.rs     The statistics a pane shows of its frame (zone stats, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
     widgets.rs   The app's small shared widgets: painted icon buttons (close, move,
                  pop-out, reset, trash…), segmented / lin_log, caption (§18).
@@ -262,6 +262,8 @@ src/
                  its Frame / Over time tabs and the media table (§9).
     measure.rs   The Probe panel's Over time tab: a probe's statistic plotted
                  over the timeline (zone, pixel, or the samples along the line).
+    probes.rs    The right-click menu on a probe drawn on the images (the zone's:
+                 LUT over this zone, remove).
     pipette.rs   The Pipette tool and its rows in the Probe panel: a probe round a pixel,
                  following the cursor or pinned as the stats zone (§9).
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
@@ -2355,24 +2357,24 @@ left out of the export too (the export replicates the view).
 stored in **image space** (`stats_region`) so the region and each pane's own stats
 **replicate across panes**. `region_overlay_for_pane` (from `draw_pane` and both A/B
 sides) runs the selection (`region_input`, secondary-button edge detection), draws the
-rubber band, else the outline plus the pane's **chip** hanging a few points under the
-zone's bottom-left corner (clear of its outline): the media's colour (`media_color`, a fixed 10-colour palette by pane
-index, repeating from the 11th — colour in this UI always means *which media*, never the probes' orange nor the clip
-orange; the Line profile uses it too) and `μ mean ± std`. Those come from
+rubber band, else the outline. It draws **no per-pane chip** (the `μ ± σ` chip that hung under
+it was removed at the user's request: the Probe panel shows the numbers). Each pane's zone
+statistics come from
 `FrameData::zone_stats` — one pass over the zone's **levels** (the sample, or the Rec. 709
 luminance on colour, like the Transformations histogram), NaN/±∞ left out — cached per
 pane as `stats` keyed on the frame and the pixels the zone *as shown* covers
-(`edit_shown`: the live edit during a move / resize, so the chips and the panel follow
-the drag, rescanning only when it reaches another pixel) (`ensure_region_stats`; `data: None` = the
-zone covers no finite pixel: no chip). **Every statistic a pane shows of its frame** — this chip,
+(`edit_shown`: the live edit during a move / resize, so the panel follows
+the drag, rescanning only when it reaches another pixel) (`ensure_region_stats`, asked by the
+panel's table; `data: None` = the zone covers no finite pixel). Colour in this UI always means
+*which media* (`media_color`, a fixed 10-colour palette by pane index, repeating from the 11th),
+never the probes' orange nor the clip orange. **Every statistic a pane shows of its frame** — the zone's,
 the zone histograms below, the Transformations histogram and the Bits scan — is computed **off
 the UI thread** (`app/stats.rs`: one `KeyedWorker`, `Workers::stats`, keyed by pane and
 `stats::Kind`, newest wins), cached under the frame's `uid`; until a new one lands the last stays
 up (decided with the user: a value an update or two late beats a hitch on a large frame). Each
 zone scan folds the frame's typed samples once dispatched (`fold_zone_typed`), through the one
-colour rule `stats::pixel_level` (the sample, or the Rec. 709 luminance). No chip on a mask pane or when the zone is too
-narrow / too low in the pane to fit it. Clicking a chip opens the **Probe** panel on the zone's
-**Frame** tab (`open_probe`; on the Pixel kind for a 1 × 1 zone) and selects that media. That
+colour rule `stats::pixel_level` (the sample, or the Rec. 709 luminance). The **Probe** panel's
+zone **Frame**
 tab (`zone_frame_body`, the extent row above the tabs: `zone_extent_row`) shows the zone's size/place, its pixel count and frame, a collapsible **Histogram**
 (`Lin | Log`, `zone_log`) drawn by `hist_lut::draw_zone_plot` — the panel plot's
 background, grid and peak markers, one plain line per media normalised to its own peak,
@@ -2390,31 +2392,35 @@ plot. **The reference is
 `current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so
 selecting a pane any other way moves it too; with no row for `current` the first row
 stands in. The per-media zone histograms (`zone_hist`, keyed on
-`(frame, pixels, axis)`) are computed **only while the window is open**, so a closed
-one costs nothing beyond the chips. **Escape** closes every floating window — open and
+`(frame, pixels, axis)`) and the zone statistics are computed **only while the window is
+open**, so a closed one costs nothing. **Escape** closes every floating window — open and
 not docked in the view or on a side (`close_floating`, `close_panel`; a side panel goes with
 its parent unless that is docked) — and, with none open, clears the zone and the profile line
 (`clear_shapes`, from `handle_input` — not while a text field, a popup or the export
 crop's selection has the key, nor mid-drag), and so does a plain left **click** (egui's
 `clicked`: no drag, no long hold) off both of them while the rail's Zone or Line tool is
-picked (`tool_click`). A near-zero drag / plain right-click clears the
-zone. Once drawn it is **edited exactly like the export crop** (§10 — the shared
-`canvas/region_edit.rs`, `EditTarget::Stats`, live edit in `stats_edit`, committed through
-`set_stats_region` on release): edge/corner handles resize, a left-drag inside moves, and
-a box at its corner holds the **Global / Local** switch alone — no **W × H px** fields, unlike the
-crop's: the zone's size is what was drawn (decided with the user) — (default
-**Global**), which pins every pane's tone to the region when Local (`region_tone`, §7) —
-greyed on a full-range tone (`ContrastMode::full_range`: the operators and Raw), which a
-region never restricts. The size box is drawn once per pass (`RegionEdit::box_drawn`, reset
-in `draw_central`) — the zone's on the selected pane when it is on screen, so it follows
-the selection; the crop's (and the zone's otherwise) on the first pane drawn. A Compute
+picked (`tool_click`). A plain right-click (a near-zero right-drag) **on** the zone opens its
+**menu** (`app/probes.rs`, `open_probe_menu` → `draw_probe_menu`, an `Area` on the foreground
+order closed by a click elsewhere or Escape, which then does nothing else): **LUT over this
+zone** and **Remove zone**; off the zone it does nothing (it used to clear the zone). The pane's
+`hovered` for the zone and line inputs also counts the pointer over the zone's own move area
+(`contains_pointer` on the pane's layer), which covers the pane's response. Once drawn it is
+**edited like the export crop** (§10 — the shared `canvas/region_edit.rs`, `EditTarget::Stats`,
+live edit in `stats_edit`, committed through `set_stats_region` on release): edge/corner handles
+resize, a left-drag inside moves — but it has **no box**: its size is what was drawn, and its
+**Global / Local** switch is the menu's **LUT over this zone** (decided with the user, design D
+of the *Multiple probes* canvas: nothing on the image). Local pins every pane's tone to the
+region (`region_tone`, §7) and is shown by the zone's **corners turning into solid brackets**
+(`draw_brackets`); it is greyed on a full-range tone (`ContrastMode::full_range`: the operators
+and Raw), which a region never restricts. The crop's size box is drawn once per pass
+(`RegionEdit::box_drawn`, reset in `draw_central`) on the first pane drawn. A Compute
 pane still showing its form (`shows_compute_form`: its image is the 64×64 placeholder)
 draws no zone (nor line) and never hosts the box. The crop's box's `DragValue`s cap an **edit**
 at the hosting pane's image (`clamp_existing_to_range(false)`): clamping the value shown
 reads as an edit, and committed the zone shrunk to a smaller current image — 1×1 px on a
 newly added Compute pane. It is
 a child of the pane's `ui` (the image area's layer), not an `Area`, so every window
-covers it. Scaling the LUT to the zone lives on that switch only — the
+covers it. Scaling the LUT to the zone lives on the menu's switch only — the
 statistics UI never duplicates it. Pan/reorder are **primary-button-only** so the right-drag isn't stolen.
 
 **Pane rotation (Alt + drag / Transformations panel Geometry slider).** Each pane
@@ -2605,7 +2611,7 @@ cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the
 `pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
 stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
 Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — or **Ctrl + right-click**, caught in `region_input` before a zone can start; with any tool, at
-`cursor_img`) sets `stats_region` to `probe_rect`. So the chips, the Probe panel and the
+`cursor_img`) sets `stats_region` to `probe_rect`. So the Probe panel and the
 Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
 frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image
 centre; unturned, rounded to whole pixels so a plain zone touches no neighbour), so on a turned or
@@ -2615,10 +2621,7 @@ inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
 **Size:** a slider to `SLIDER_MAX` (64) beside a field that takes any size up to the image;
 **Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
-off (`region_handles`): the Pipette moves it by pinning. Nor does the zone's box (its
-Global / Local switch) show while the tool is picked, or on a 1 × 1 zone with any tool
-(`region_edit`): the Probe panel shows the place and size, and a one-pixel Local tone means
-nothing. Its rows in the panel (`pipette_controls`) are Follow (`segmented`), the centre
+off (`region_handles`): the Pipette moves it by pinning. Its rows in the panel (`pipette_controls`) are Follow (`segmented`), the centre
 (DragValues) and the size; its Frame tab (`pixel_frame_body`) has the value axis and the media
 table — value and Δ to the selected media for a 1-pixel probe (`MediaColumns<2>`: the table is
 generic over its column count), μ / σ / min / max otherwise. **Ctrl+C** with the tool (not while a text field
@@ -2626,8 +2629,7 @@ has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, 
 size, mean, std, min, max), integers whole and floats in full. Drawing: the cursor probe is a red
 square (`CURSOR_RED`, the cursor square's) on every pane, on the hovered one only for 1 px; a zone
 smaller than `MARKER_BELOW` on screen gets a **orange crosshair** round it (`draw_zone_marker`), so
-a pin stays findable zoomed out, with the chip hanging under the crosshair; a 1-pixel zone's chip
-shows its value, not `μ ± σ`. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
+a pin stays findable zoomed out. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
 `Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric buttons.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The
