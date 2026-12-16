@@ -4337,7 +4337,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   centred a little under it (`paint_dock_label` on the tooltip layer, `panel_titles`; cut off by
   the screen's edge, never pushed inside it), so a window can't be stopped by the screen's border.
   egui's own move of it ends when it hides: from then on, with Ctrl released, the app draws it
-  under the pointer where it was grabbed (`SideDrag::hidden`, `Dock::pin`), and a release with
+  centred on the pointer, its title bar under it (`side_dock::title_grab`: the grab is reset as docking mode starts; `SideDrag::hidden`, `Dock::pin`), and a release with
   no slot floats it there. The view is laid out as if dropped (`side_docks`): the slot opens
   in a light, faded accent blue outlined in the accent (`DOCK_SLOT_FILL` / `DOCK_SLOT_BORDER`);
   the free edges are not drawn. **The layout eases** (`ease_rect`,
@@ -4379,7 +4379,7 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   window manager taking the size first held it at the old least, 480 x 240, around a small label),
   painted with the title alone at its own size and held centred under the cursor by that size
   (`drive_grab`'s `label` grab); out of docking mode it takes back its size (`restore`, asked again
-  for up to `RESTORE_TRIES` passes) under the pointer as grabbed, and records no place meanwhile. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+  for up to `RESTORE_TRIES` passes) centred on the pointer, its title bar under it (`title_grab`), and records no place meanwhile. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it

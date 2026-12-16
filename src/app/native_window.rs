@@ -174,7 +174,7 @@ impl NativeWindow {
                 .or(screen);
             if !down {
                 self.own_move = None;
-                // Dropped as the label: back under the pointer as grabbed
+                // Dropped as the label: back centred on the pointer, its title bar under it
                 // (and to its size, `show_native_window`).
                 if let Some(s) = screen.filter(|_| label.is_some()) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(s - grab));
@@ -329,6 +329,12 @@ impl CimApp {
                 // Back in docking mode while it was still growing back: the
                 // size it had before, not the one on the way.
                 w.restore = Some(w.restore.unwrap_or(now));
+                // Out of docking mode it comes back centred on the pointer,
+                // its title bar under it (`side_dock::title_grab`).
+                let width = w.restore.map_or(now.x, |r| r.x);
+                if w.own_move.is_some() {
+                    w.own_move = Some(side_dock::title_grab(&ctx, width));
+                }
             } else if !label && w.label {
                 w.restoring = RESTORE_TRIES;
             }

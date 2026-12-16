@@ -699,7 +699,7 @@ impl ShowPanel for egui::Window<'_> {
                 window = window.current_pos(r.min);
             }
         }
-        // Back from docking mode: under the pointer where it was grabbed,
+        // Back from docking mode: centred on the pointer, its title bar under it,
         // moved by the app until the button is released.
         if let Some(at) = dock.pin.filter(|_| root) {
             window = window.current_pos(at).movable(false);

@@ -96,6 +96,18 @@ impl Side {
     }
 }
 
+/// The pointer less a window's top-left that puts the window centred
+/// horizontally on the pointer and its title bar vertically: where a window
+/// `width` wide comes back out of docking mode (Ctrl released, or dropped
+/// with no side to dock on). The title bar's middle is the window frame's
+/// top margin plus half the heading's row, as egui lays the title out.
+pub(super) fn title_grab(ctx: &egui::Context, width: f32) -> Vec2 {
+    let style = ctx.global_style();
+    let top = egui::Frame::window(&style).total_margin().top;
+    let row = ctx.fonts_mut(|f| f.row_height(&egui::TextStyle::Heading.resolve(&style)));
+    Vec2::new(width / 2.0, top + row / 2.0)
+}
+
 /// A window held over the view, which a release with Ctrl docks on a side.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SideDrag {
@@ -759,6 +771,11 @@ impl CimApp {
         if let Some(p) = pos {
             d.ctrl = ctrl;
             d.hidden |= ctrl;
+            if ctrl {
+                // Out of docking mode it comes back centred on the pointer,
+                // its title bar under it, wherever it was grabbed.
+                d.grab = title_grab(ctx, d.size.x);
+            }
             d.target = if ctrl {
                 // The thicknesses as shown: the slot opened under the pointer
                 // keeps the side (`side_target`'s `prev`).
@@ -804,7 +821,8 @@ impl CimApp {
                 }
             }
             // Lifted off a side, or hidden in docking mode: floating again
-            // where it is dropped, under the pointer as it was grabbed.
+            // where it is dropped: under the pointer as it was grabbed, or
+            // out of docking mode centred on it, its title bar under it.
             None if d.from_view || (d.hidden && d.ext.is_none()) => {
                 self.sided.retain(|x| x.0 != d.kind);
                 if let Some(p) = pos {
