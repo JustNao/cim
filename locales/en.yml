@@ -380,7 +380,7 @@ zone.tip: "%{value} · %{count} px"
 
 # ---- line profile ----------------------------------------------------------
 preview.linear: linear (operators off)
-plot.whole: Whole axis
+plot.whole: Reset graph
 plot.whole_hover: Show the whole x axis again
 plot.zoom_hint: "Wheel over the plot: zoom · right-drag: zoom to a part · drag: pan"
 profile.clear_line: Clear line
@@ -405,6 +405,10 @@ probe.hide: Hide
 probe.remove: Remove
 probe.opt_colour: Colour
 probe.opt_statistic: Statistic
+probe.opt_scale: Scale
+probe.all: All
+probe.all_hover: Show every media's lines again
+probe.legend_hint: "Click a media to hide or show it"
 probe.by_media: Media
 probe.by_probe: Probe
 probe.pixel: Pixel

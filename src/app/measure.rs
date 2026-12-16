@@ -13,11 +13,7 @@
 
 use std::sync::{Arc, Weak};
 
-use super::canvas::{
-    draw_line_plot, draw_line_plot_styled, media_table, media_table_height, media_table_hovered,
-    LineStyle, MediaColumns, MediaRow, XAxis, XUnit,
-};
-use super::probe::ProbeKind;
+use super::canvas::{draw_line_plot_styled, LineStyle, MediaColumns, MediaRow, XAxis, XUnit};
 use super::profile::line_cells;
 use super::*;
 use crate::media::{FrameData, Zone};
@@ -208,7 +204,7 @@ impl Measure {
         }
     }
 
-    /// The **Whole axis** button over the plot.
+    /// The **Reset graph** button over the plot.
     pub fn whole_button(&mut self, ui: &mut egui::Ui) {
         self.zoom.whole_button(ui);
     }
@@ -259,7 +255,7 @@ impl Measure {
 impl CimApp {
     /// The media the window measures: the shown ones that have intensities to
     /// measure (not a mask, not a Surface).
-    fn measured_panes(&self) -> Vec<usize> {
+    pub(super) fn measured_panes(&self) -> Vec<usize> {
         self.visible_indices()
             .into_iter()
             .filter(|&i| !self.panes[i].media.is_mask() && !self.is_surface(i))
@@ -406,49 +402,6 @@ impl CimApp {
         (out, fresh)
     }
 
-    /// What the Over time tab measures for probe `kind`, and its heading
-    /// (`None`: nothing to measure yet, with the hint to say so).
-    fn time_source(&mut self, kind: ProbeKind) -> Result<(Source, String), String> {
-        match kind {
-            ProbeKind::Line => match self.line_profile {
-                Some(lp) => Ok((
-                    Source::Line(lp),
-                    t!("measure.line", len = (lp.b - lp.a).length().round() as i64).into_owned(),
-                )),
-                None => Err(t!("probe.draw_line").into_owned()),
-            },
-            ProbeKind::Pixel => {
-                let (Some(reg), Some(([x, y], _))) =
-                    (self.edit_shown(canvas::EditTarget::Stats), self.pinned())
-                else {
-                    return Err(t!("pipette.empty_pinned").into_owned());
-                };
-                Ok((
-                    Source::Zone(Some(reg)),
-                    t!("measure.pixel", x = x, y = y).into_owned(),
-                ))
-            }
-            ProbeKind::Zone => {
-                let zone = self.edit_shown(canvas::EditTarget::Stats);
-                let head = match zone {
-                    Some(reg) => {
-                        let (x, y) = (reg.min.x.floor(), reg.min.y.floor());
-                        let (w, h) = (reg.max.x.ceil() - x, reg.max.y.ceil() - y);
-                        t!(
-                            "measure.zone",
-                            w = w as i64,
-                            h = h as i64,
-                            x = x as i64,
-                            y = y as i64
-                        )
-                    }
-                    None => t!("measure.whole"),
-                };
-                Ok((Source::Zone(zone), head.into_owned()))
-            }
-        }
-    }
-
     /// What every shown kept probe measures, by its number.
     pub(super) fn kept_sources(&self) -> Vec<(u32, Source)> {
         self.probes
@@ -465,106 +418,89 @@ impl CimApp {
             .collect()
     }
 
-    /// The Probe panel's **Over time** tab: every kept probe on one graph,
-    /// or — with none — the panel's own probe (the cursor's, the whole frame).
-    pub(super) fn time_body(&mut self, ui: &mut egui::Ui, kind: ProbeKind) {
+    /// The Probe panel's **Over time** graph, `size` at most: every shown
+    /// kept probe of every measured media on one graph, in raw values, each
+    /// line styled as its probe's outline is on that media's pane
+    /// (`probe_style`) — or, with no probe kept, the whole frame of each. A
+    /// click on a line makes its probe the active one, and seeks there. The
+    /// legend sums the selected probe's line in each media up.
+    pub(super) fn probe_time_graph(
+        &mut self,
+        ui: &mut egui::Ui,
+        size: Vec2,
+    ) -> Option<canvas::Legend> {
         self.measure.drain(&mut self.work.measure);
         let kept = self.kept_sources();
-        if kept.is_empty() {
-            self.single_time_body(ui, kind);
+        let whole = kept.is_empty();
+        let sources = if whole {
+            vec![(0, Source::Zone(None))]
         } else {
-            self.probes_time_body(ui, &kept);
-        }
-    }
-
-    /// The Over time options over the graph of every probe, each a caption
-    /// over its buttons, split by a vertical rule: what the lines are
-    /// **Coloured** by, the **Statistic**.
-    fn time_options(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let group = |ui: &mut egui::Ui, caption: String, add: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(egui::RichText::new(caption).size(11.0).color(MUTED));
-                    ui.horizontal(|ui| add(ui));
-                });
-            };
-            let mut by = self.probes.colour_by;
-            group(ui, t!("probe.opt_colour").into_owned(), &mut |ui| {
-                let opts = [
-                    (probes::ColourBy::Media, t!("probe.by_media").into_owned()),
-                    (probes::ColourBy::Probe, t!("probe.by_probe").into_owned()),
-                ];
-                segmented(ui, &mut by, &opts);
-            });
-            self.probes.colour_by = by;
-            ui.separator();
-            let measure = &mut self.measure;
-            group(ui, t!("probe.opt_statistic").into_owned(), &mut |ui| {
-                measure.metric_buttons(ui);
-            });
-        });
-    }
-
-    /// Every shown kept probe of every media measured, on one graph in raw
-    /// values: each probe's line in each media styled as its outline is on
-    /// that media's pane (`probe_style`), a probe's lines singled out
-    /// together while its row, tag or a line of it is hovered.
-    fn probes_time_body(&mut self, ui: &mut egui::Ui, kept: &[(u32, Source)]) {
-        self.time_options(ui);
+            kept
+        };
         let panes = self.measured_panes();
         let len = self.timeline_len();
         let shown = self.shared_frame;
+        // The line the legend sums up: the selected probe's, else the first.
+        let summed = self
+            .probes
+            .selected
+            .filter(|n| sources.iter().any(|(m, _)| m == n))
+            .unwrap_or(sources[0].0);
 
         let mut done = 0;
         let mut series: Vec<(Color32, Vec<f32>)> = Vec::new();
         let mut styles: Vec<LineStyle> = Vec::new();
-        for &(n, src) in kept {
+        let mut legend: Vec<(usize, Vec<f32>, bool)> = Vec::new();
+        for &(n, src) in &sources {
+            let single = matches!(src, Source::Zone(z) if one_pixel(z));
             for &i in &panes {
                 let (vals, fresh) = self.measure_series(i, n, src, len);
                 done += fresh;
-                let (col, dash) = self.probe_style(n, i);
-                series.push((col, vals));
-                styles.push(LineStyle {
-                    dash,
-                    group: n as usize,
-                    label: Some(if panes.len() > 1 {
-                        format!("{} \u{b7} {}", self.probes.label(n), self.pane_name(i))
-                    } else {
-                        self.probes.label(n)
-                    }),
-                });
+                if n == summed {
+                    legend.push((i, vals.clone(), single));
+                }
+                if !self.graph_shows(i) {
+                    continue;
+                }
+                let (col, style) = if whole {
+                    (media_color(i), LineStyle::plain(0))
+                } else {
+                    (
+                        self.probe_style(n, i).0,
+                        self.graph_style(n, i, panes.len()),
+                    )
+                };
+                series.push((self.graph_tint(i, col), vals));
+                styles.push(style);
             }
         }
-        let total = series.len() * len;
+        let total = sources.len() * panes.len() * len;
         let status = if self.work.measure.in_flight_where(|_| true) > 0 {
             t!("measure.measuring", done = done, total = total)
         } else {
             t!("measure.measured", done = done, total = total)
         };
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(status)
-                        .monospace()
-                        .size(11.0)
-                        .color(MUTED),
-                )
-                .truncate(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.measure.whole_button(ui);
-            });
-        });
+        let status = if whole {
+            format!("{} \u{b7} {status}", t!("measure.whole"))
+        } else {
+            status.into_owned()
+        };
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(status)
+                    .monospace()
+                    .size(11.0)
+                    .color(MUTED),
+            )
+            .truncate(),
+        );
 
-        let key_h = if panes.len() > 1 { 18.0 } else { 0.0 };
-        let w = ui.available_width();
-        let plot_h = (ui.available_height() - key_h - 8.0).max(120.0);
         let refs: Vec<(Color32, &[f32])> = series.iter().map(|(c, v)| (*c, v.as_slice())).collect();
         let mut zoom = self.measure.zoom;
+        let plot_h = (size.y - 22.0).max(120.0);
         let (hover, line_hit) = draw_line_plot_styled(
             ui,
-            Vec2::new(w, plot_h),
+            Vec2::new(size.x, plot_h),
             &refs,
             &styles,
             self.probes.selected.map(|n| n as usize),
@@ -577,149 +513,38 @@ impl CimApp {
             &mut zoom,
         );
         self.measure.zoom = zoom;
-        if let Some(s) = line_hit {
+        if let Some(s) = line_hit.filter(|_| !whole) {
             self.probes.hover_now = Some(styles[s].group as u32);
         }
         if let Some(x) = hover.filter(|_| ui.input(|i| i.pointer.primary_clicked())) {
-            if let Some(s) = line_hit {
+            if let Some(s) = line_hit.filter(|_| !whole) {
                 self.activate_probe(styles[s].group as u32);
             }
             self.seek_to(x.round().max(0.0) as usize);
         }
-        if panes.len() > 1 {
-            self.media_key(ui, &panes);
-        }
-    }
 
-    /// Under the graph, what tells the media apart: their colours, or (lines
-    /// coloured by probe) their dashes.
-    fn media_key(&self, ui: &mut egui::Ui, panes: &[usize]) {
-        ui.horizontal_wrapped(|ui| {
-            for (k, &i) in panes.iter().enumerate() {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(22.0, 12.0), Sense::hover());
-                let painter = ui.painter_at(rect);
-                match self.probes.colour_by {
-                    probes::ColourBy::Media => {
-                        painter.rect_filled(
-                            Rect::from_center_size(rect.center(), Vec2::splat(9.0)),
-                            0.0,
-                            media_color(i),
-                        );
-                    }
-                    probes::ColourBy::Probe => probes::add_dashed(
-                        &painter,
-                        vec![rect.left_center(), rect.right_center()],
-                        false,
-                        Stroke::new(1.5_f32, TEXT_DEFAULT),
-                        probes::Dash::nth(k),
-                    ),
-                }
-                ui.label(egui::RichText::new(self.pane_name(i)).size(11.0));
-                ui.add_space(8.0);
-            }
-        });
-    }
-
-    /// The panel's own probe over time (no probe kept): the cursor's, or the
-    /// whole frame.
-    fn single_time_body(&mut self, ui: &mut egui::Ui, kind: ProbeKind) {
-        let (src, head) = match self.time_source(kind) {
-            Ok(s) => s,
-            Err(hint) => {
-                ui.label(egui::RichText::new(hint).color(MUTED));
-                return;
-            }
-        };
-        let len = self.timeline_len();
-        let panes = self.measured_panes();
-        let mut done = 0;
-        let series: Vec<(usize, Vec<f32>)> = panes
+        let rows = legend
             .iter()
-            .map(|&i| {
-                let (vals, fresh) = self.measure_series(i, 0, src, len);
-                done += fresh;
-                (i, vals)
-            })
-            .collect();
-        // Every frame queued is one the window waits on: say how far it got.
-        let total = series.len() * len;
-        let pending = self.work.measure.in_flight_where(|_| true);
-        let single = matches!(src, Source::Zone(z) if one_pixel(z));
-        let status = if pending > 0 {
-            t!("measure.measuring", done = done, total = total)
-        } else {
-            t!("measure.measured", done = done, total = total)
-        };
-
-        let table: Vec<MediaRow> = series
-            .iter()
-            .map(|(i, vals)| {
+            .map(|(i, vals, single)| {
                 let integer = self.panes[*i]
                     .media
                     .resident(self.frame_disp(*i))
                     .is_some_and(|f| !f.is_float());
                 // A std or a mean is fractional whatever the samples are.
-                let integer =
-                    integer && (single || matches!(self.measure.metric, Metric::Min | Metric::Max));
+                let integer = integer
+                    && (*single || matches!(self.measure.metric, Metric::Min | Metric::Max));
                 MediaRow {
                     idx: *i,
                     name: self.pane_name(*i),
                     color: media_color(*i),
                     cells: line_cells(vals, integer),
                     selected: *i == self.current,
+                    dash: self.legend_dash(*i),
+                    dimmed: !self.graph_shows(*i),
                 }
             })
             .collect();
-        let cols = MediaColumns::series_stats();
-        let table_h = media_table_height(table.len());
-        let current = self.current;
-        let shown = self.shared_frame;
-        let mut zoom = self.measure.zoom;
-
-        let w = ui.available_width();
-        ui.spacing_mut().item_spacing.y = 10.0;
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!("{head} · {status}"))
-                    .monospace()
-                    .size(11.0)
-                    .color(MUTED),
-            )
-            .truncate(),
-        );
-        // The plot takes the height the table leaves.
-        let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
-        let refs: Vec<(Color32, &[f32])> = series
-            .iter()
-            .map(|(i, v)| (media_color(*i), v.as_slice()))
-            .collect();
-        let selected = series.iter().position(|(i, _)| *i == current);
-        let hovered = media_table_hovered(ui);
-        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-        let hover = draw_line_plot(
-            ui,
-            Vec2::new(w, plot_h),
-            &refs,
-            selected,
-            focus,
-            XAxis {
-                max: len.saturating_sub(1) as f32,
-                unit: XUnit::Frame,
-                marker: Some(shown as f32),
-            },
-            &mut zoom,
-        );
-        let seek = hover
-            .filter(|_| ui.input(|i| i.pointer.primary_clicked()))
-            .map(|x| x.round().max(0.0) as usize);
-        let pick = media_table(ui, w, &cols, &table);
-        self.measure.zoom = zoom;
-        if let Some(i) = pick {
-            self.focus_media(i);
-        }
-        if let Some(t) = seek {
-            self.seek_to(t);
-        }
+        Some(canvas::Legend::Four(MediaColumns::series_stats(), rows))
     }
 }
 

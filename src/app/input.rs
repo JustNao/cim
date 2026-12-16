@@ -457,16 +457,21 @@ impl CimApp {
         }
 
         // Escape closes every floating window; with none open, it removes the
-        // statistics zone and the profile line — unless a text field, a popup
-        // or the export crop's selection has it.
+        // selected probe (the last left is then selected, so pressing it again
+        // removes that one), else the statistics zone and the profile line —
+        // unless a text field, a popup or the export crop's selection has it.
         if !typing
             && !self.export.selecting
             && !egui::Popup::is_any_open(ctx)
             && self.probe_menu.is_none()
+            && self.probes.renaming.is_none()
             && ctx.input(|i| i.key_pressed(Key::Escape))
             && !self.close_floating()
         {
-            self.clear_shapes();
+            match self.probes.selected {
+                Some(n) if !self.shape_busy() => self.remove_probe(n),
+                _ => self.clear_shapes(),
+            }
         }
 
         // Delete or Backspace removes the selected probe (not while a field

@@ -268,6 +268,9 @@ pub(super) struct ProbeMenu {
     on: MenuOn,
 }
 
+/// How far round a zone a click still hits it, in screen points.
+const HIT_SLACK: f32 = 4.0;
+
 /// A probe menu's least width.
 pub(super) const MENU_W: f32 = 150.0;
 
@@ -398,7 +401,9 @@ impl CimApp {
         }
     }
 
-    /// Remove probe `n`: the zone or line it is goes with it.
+    /// Remove probe `n`: the zone or line it is goes with it. The last probe
+    /// left is then selected and made active, so Escape or Delete pressed
+    /// again removes it in turn.
     pub(super) fn remove_probe(&mut self, n: u32) {
         if self.probes.zone == Some(n) {
             self.set_stats_region(None);
@@ -409,6 +414,64 @@ impl CimApp {
         self.probes
             .sync(self.stats_region, self.line_profile, self.pipette.pin);
         self.probes.remove(n);
+        for p in &mut self.panes {
+            p.probe_stats.remove(&n);
+            p.probe_hist.remove(&n);
+        }
+        self.probes.selected = self.probes.items.last().map(|k| k.n);
+        if let Some(m) = self.probes.selected {
+            self.activate_probe(m);
+        }
+    }
+
+    /// The probe drawn at screen point `p` of pane `idx` (`coord_area`
+    /// mapping it): a line within reach of it first, else the smallest zone
+    /// holding the point (or just round it, so a pin too small to see can be
+    /// hit). Hidden probes aren't there.
+    pub(in crate::app) fn probe_at(&self, idx: usize, coord_area: Rect, p: Pos2) -> Option<u32> {
+        if self.is_surface(idx) {
+            return None;
+        }
+        let v = *self.view_ref(idx);
+        let mut best: Option<(f32, u32)> = None;
+        for k in self.probes.items.iter().filter(|k| !k.hidden) {
+            match self.live_shape(k) {
+                Shape::Line(l) => {
+                    let a = self.rot_img_to_screen(idx, l.a.to_vec2(), coord_area);
+                    let b = self.rot_img_to_screen(idx, l.b.to_vec2(), coord_area);
+                    if canvas::dist_to_segment(p, a, b) <= LINE_HANDLE {
+                        return Some(k.n);
+                    }
+                }
+                Shape::Zone(r) | Shape::Pixel(r, _) => {
+                    let s = Rect::from_two_pos(
+                        v.img_to_screen(r.min.to_vec2(), coord_area),
+                        v.img_to_screen(r.max.to_vec2(), coord_area),
+                    );
+                    if s.expand(HIT_SLACK).contains(p)
+                        && best.is_none_or(|(area, _)| s.area() < area)
+                    {
+                        best = Some((s.area(), k.n));
+                    }
+                }
+            }
+        }
+        best.map(|(_, n)| n)
+    }
+
+    /// Open the menu of the probe at screen point `p` of pane `idx`, if any
+    /// (a right-click): the zone's own when it is the stats zone.
+    pub(in crate::app) fn probe_menu_at(&mut self, idx: usize, coord_area: Rect, p: Pos2) -> bool {
+        let Some(n) = self.probe_at(idx, coord_area, p) else {
+            return false;
+        };
+        let on = if self.probes.zone == Some(n) {
+            MenuOn::Zone
+        } else {
+            MenuOn::Probe(n)
+        };
+        self.open_probe_menu(p, on);
+        true
     }
 
     /// Hide or show probe `n`. A hidden probe is no longer the zone or the

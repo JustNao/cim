@@ -1020,14 +1020,15 @@ fn paint_peak(painter: &egui::Painter, rect: Rect, x: f32, col: Color32) {
 /// Headroom above the zone plot's tallest line, room for the peak markers.
 const ZONE_TOP_PAD: f32 = 15.0;
 
-/// The **Zone statistics** plot (`region_stats.rs`): the panel plot's
-/// background, grid and peak markers, but one plain line per media in its
-/// colour — `series[i]` is `(colour, bins on axis)` — each normalised to its
-/// own peak so the shapes compare whatever the pixel counts. No curve. The
-/// hover snaps to a bin and reports the one line nearest the cursor's height:
-/// a dot on it and a tooltip with that media's swatch, the value and the
-/// count. `zoom` is the part of the axis shown (its gestures are handled here);
-/// the peaks are then those in view. Returns the axis drawn.
+/// The Probe panel's zone histograms (`probe_graph.rs`): the panel plot's
+/// background, grid and peak markers, one line per `series` entry —
+/// `(colour, bins on axis)`, drawn as `styles` says (dash, group) — each
+/// normalised to its own peak so the shapes compare whatever the pixel
+/// counts. No curve. The hover snaps to a bin and reports the one line nearest
+/// the cursor's height: a dot on it and a tooltip with its swatch, its label,
+/// the value and the count. `selected` / `focus` are groups. `zoom` is the
+/// part of the axis shown (its gestures are handled here); the peaks are then
+/// those in view. Returns the axis drawn and the line the hover reports.
 // The plot's inputs are all distinct (data, axis, emphasis, scale, format);
 // a struct for one call site would only rename them.
 #[allow(clippy::too_many_arguments)]
@@ -1036,12 +1037,13 @@ pub(super) fn draw_zone_plot(
     size: Vec2,
     axis: &histo::ZoneAxis,
     series: &[(Color32, &[u64])],
+    styles: &[super::LineStyle],
     selected: Option<usize>,
     focus: Option<usize>,
     log: bool,
     integer: bool,
     zoom: &mut PlotZoom,
-) -> Axis {
+) -> (Axis, Option<usize>) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     paint_plot_base(&painter, rect, ZONE_TOP_PAD, true);
@@ -1056,7 +1058,7 @@ pub(super) fn draw_zone_plot(
     let x_of = |g: usize| value_to_x(groups.value(axis, g), dax, rect.left(), rect.width());
     let all = groups.first..=groups.last;
     let in_view = |g: &usize| (dax.min..=dax.max).contains(&groups.value(axis, *g));
-    // Each media's counts, from run `groups.first` on.
+    // Each line's counts, from run `groups.first` on.
     let series: Vec<(Color32, Vec<u64>)> = series
         .iter()
         .map(|(c, b)| (*c, all.clone().map(|g| groups.count(b, g)).collect()))
@@ -1083,12 +1085,14 @@ pub(super) fn draw_zone_plot(
             .collect();
         (pos, bin, histo::closest_series(&ys, pos.y))
     });
-    for s in histo::paint_order(series.len(), selected, focus) {
+    for s in super::compare::group_order(styles, selected, focus) {
         if peaks[s] == 0 {
             continue;
         }
-        let col = &fade(series[s].0, s, focus);
-        let stroke = Stroke::new(1.4_f32, *col);
+        let group = styles[s].group;
+        let col = fade(series[s].0, group, focus);
+        let width = if focus == Some(group) { 2.2 } else { 1.4 };
+        let stroke = Stroke::new(width, col);
         if axis.n <= 1 {
             // A constant zone: a single spike.
             painter.vline(x_of(0), y_of(s, 0)..=rect.bottom(), stroke);
@@ -1097,24 +1101,24 @@ pub(super) fn draw_zone_plot(
                 .clone()
                 .map(|i| Pos2::new(x_of(i), y_of(s, i)))
                 .collect();
-            painter.add(egui::Shape::line(pts, stroke));
+            crate::app::probes::add_dashed(&painter, pts, false, stroke, styles[s].dash);
         }
         // The fullest bin in view (the first on a tie).
         let shown = all.clone().filter(in_view);
         if let Some(p) = shown.max_by_key(|&g| (count(s, g), std::cmp::Reverse(g))) {
-            paint_peak(&painter, rect, x_of(p), *col);
+            paint_peak(&painter, rect, x_of(p), col);
         }
     }
 
     zoom.paint_band(ui, rect, (lo, hi));
 
     let Some((_, bin, s)) = hover else {
-        return dax;
+        return (dax, None);
     };
     let x = x_of(bin);
     painter.vline(x, rect.y_range(), Stroke::new(1.0_f32, CURSOR));
     let Some(s) = s else {
-        return dax;
+        return (dax, None);
     };
     let col = series[s].0;
     let dot = Pos2::new(x, y_of(s, bin));
@@ -1125,8 +1129,12 @@ pub(super) fn draw_zone_plot(
         value = fmt_value(groups.value(axis, bin), integer),
         count = histo::fmt_count(count(s, bin)),
     );
-    paint_series_tip(ui, rect, dot, col, text.into_owned());
-    dax
+    let text = match &styles[s].label {
+        Some(l) => format!("{l} \u{b7} {text}"),
+        None => text.into_owned(),
+    };
+    paint_series_tip(ui, rect, dot, col, text);
+    (dax, Some(s))
 }
 
 /// A comparison plot line's colour: faded when another media (`focus`, its

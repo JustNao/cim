@@ -5,8 +5,8 @@ mod ab;
 mod chrome;
 mod compare;
 pub(in crate::app) use compare::{
-    draw_line_plot, draw_line_plot_styled, media_table, media_table_height, media_table_hovered,
-    LineStyle, MediaColumns, MediaRow, XAxis, XUnit,
+    draw_line_plot_styled, media_table, media_table_height, LineStyle, MediaColumns, MediaRow,
+    XAxis, XUnit,
 };
 mod compute_ui;
 mod hist_lut;
@@ -17,6 +17,7 @@ mod line_profile;
 mod op_params_panel;
 pub(crate) use op_params_panel::OpPanel;
 mod options_popup;
+mod probe_graph;
 /// The image-space bounding box of an `img`-pixel image turned by `theta`
 /// (radians) about its centre — what a turned pane shows of it.
 pub(in crate::app) fn turned_bounds(img: [usize; 2], theta: f32) -> Rect {
@@ -39,6 +40,7 @@ mod region_stats;
 mod surface_ui;
 mod transform;
 
+pub(in crate::app) use probe_graph::{legend_height, FrameGraph, Legend};
 pub(in crate::app) use region_edit::EditTarget;
 pub(in crate::app) use region_stats::draw_zone_marker;
 pub(in crate::app) use transform::*;

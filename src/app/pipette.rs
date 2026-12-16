@@ -16,9 +16,7 @@
 //! a table of each media's value; Ctrl+C copies that table as tab-separated
 //! rows.
 
-use super::canvas::{media_table, media_table_hovered, MediaColumns, MediaRow};
 use super::*;
-use crate::histo::fmt_value;
 
 /// One media's statistics of the probe: its pane and, once landed and
 /// unless the probe is off its frame, the values.
@@ -262,13 +260,14 @@ impl CimApp {
         let Some((centre, _)) = self.pinned() else {
             return (None, Vec::new());
         };
+        let (Some(n), Some(reg)) = (self.probes.zone, self.edit_shown(canvas::EditTarget::Stats))
+        else {
+            return (Some(centre), Vec::new());
+        };
         let rows = self
             .probed_panes()
             .into_iter()
-            .map(|i| {
-                self.ensure_region_stats(i);
-                (i, self.panes[i].stats.as_ref().and_then(|s| s.data))
-            })
+            .map(|i| (i, self.probe_zone_stats(i, n, reg).flatten()))
             .collect();
         (Some(centre), rows)
     }
@@ -371,159 +370,6 @@ impl CimApp {
         if let (Some(px), Some(idx)) = (typed, self.probe_pane()) {
             self.pin_pixel(idx, px, false);
         }
-    }
-
-    /// The Probe panel's **Frame** tab on a pin of one pixel: each media's
-    /// value on one value axis, and the table of values, Δ to the selected
-    /// media.
-    pub(super) fn pixel_frame_body(&mut self, ui: &mut egui::Ui) {
-        let (centre, values) = self.probe_values();
-        if centre.is_none() {
-            ui.label(egui::RichText::new(t!("pipette.empty_pinned")).color(MUTED));
-            return;
-        }
-        let single = self.probe_is_single();
-        let integer = values.iter().filter_map(|(_, z)| *z).all(|z| z.integer);
-        let dash = || "—".to_string();
-        let reference = values
-            .iter()
-            .find(|(i, _)| *i == self.current)
-            .or(values.first())
-            .and_then(|(i, z)| z.map(|z| (*i, z.mean)));
-        let w = ui.available_width();
-        ui.spacing_mut().item_spacing.y = 10.0;
-        let hovered = media_table_hovered(ui);
-        let dots: Vec<(usize, f32)> = values
-            .iter()
-            .filter_map(|&(i, z)| z.map(|z| (i, z.mean as f32)))
-            .collect();
-        draw_value_axis(ui, w, &dots, hovered, integer && single);
-        let pick = if single {
-            let rows: Vec<MediaRow<2>> = values
-                .iter()
-                .map(|&(i, z)| MediaRow {
-                    idx: i,
-                    name: self.pane_name(i),
-                    color: media_color(i),
-                    cells: [
-                        z.map_or_else(dash, |z| fmt_value(z.mean as f32, z.integer)),
-                        match (z, reference) {
-                            (Some(z), Some((r, m))) if r != i => {
-                                crate::histo::fmt_delta(z.mean - m, z.integer)
-                            }
-                            _ => dash(),
-                        },
-                    ],
-                    selected: i == self.current,
-                })
-                .collect();
-            let cols = MediaColumns {
-                heads: [
-                    t!("pipette.value").into_owned(),
-                    t!("pipette.delta").into_owned(),
-                ],
-                widths: [64.0, 56.0],
-                muted_from: 1,
-            };
-            media_table(ui, w, &cols, &rows)
-        } else {
-            let rows: Vec<MediaRow> = values
-                .iter()
-                .map(|&(i, z)| MediaRow {
-                    idx: i,
-                    name: self.pane_name(i),
-                    color: media_color(i),
-                    cells: match z {
-                        Some(z) => [
-                            fmt_value(z.mean as f32, false),
-                            fmt_value(z.std as f32, false),
-                            fmt_value(z.min, integer),
-                            fmt_value(z.max, integer),
-                        ],
-                        None => std::array::from_fn(|_| dash()),
-                    },
-                    selected: i == self.current,
-                })
-                .collect();
-            media_table(ui, w, &MediaColumns::series_stats(), &rows)
-        };
-        ui.label(
-            egui::RichText::new(t!("pipette.copy_hint"))
-                .size(11.0)
-                .color(MUTED),
-        );
-        if let Some(i) = pick {
-            self.focus_media(i);
-        }
-    }
-}
-
-/// Each media's value as a dot on one horizontal value axis, its number over
-/// it (staggered in three rows so close values stay readable); a hovered
-/// table row's dot drawn larger. `whole` prints the labels whole.
-fn draw_value_axis(
-    ui: &mut egui::Ui,
-    w: f32,
-    dots: &[(usize, f32)],
-    hovered: Option<usize>,
-    whole: bool,
-) {
-    const H: f32 = 86.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, H), egui::Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, PLOT_BG);
-    if dots.is_empty() {
-        return;
-    }
-    let (lo, hi) = dots
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &(_, v)| {
-            (a.min(v), b.max(v))
-        });
-    let pad = ((hi - lo) * 0.12).max(if whole { 2.0 } else { 1e-3 });
-    let (lo, hi) = (lo - pad, hi + pad);
-    let inner = rect.shrink2(Vec2::new(14.0, 0.0));
-    let x_of = |v: f32| inner.left() + (v - lo) / (hi - lo) * inner.width();
-    let base = rect.bottom() - 22.0;
-    p.line_segment(
-        [
-            Pos2::new(inner.left(), base),
-            Pos2::new(inner.right(), base),
-        ],
-        Stroke::new(1.0_f32, MUTED),
-    );
-    let font = egui::FontId::monospace(10.0);
-    for (k, &(i, v)) in dots.iter().enumerate() {
-        let x = x_of(v);
-        let col = media_color(i);
-        let on = hovered == Some(i);
-        let top = base - 14.0 - (k % 3) as f32 * 14.0;
-        p.line_segment(
-            [Pos2::new(x, top + 4.0), Pos2::new(x, base)],
-            Stroke::new(if on { 2.0 } else { 1.0 }, col),
-        );
-        p.circle_filled(Pos2::new(x, base), if on { 5.0 } else { 3.5 }, col);
-        p.text(
-            Pos2::new(x, top),
-            egui::Align2::CENTER_BOTTOM,
-            format!("{}", i + 1),
-            font.clone(),
-            col,
-        );
-    }
-    for (v, align) in [(lo, egui::Align2::LEFT_TOP), (hi, egui::Align2::RIGHT_TOP)] {
-        let x = if align == egui::Align2::LEFT_TOP {
-            inner.left()
-        } else {
-            inner.right()
-        };
-        p.text(
-            Pos2::new(x, base + 5.0),
-            align,
-            fmt_value(v, whole),
-            font.clone(),
-            MUTED,
-        );
     }
 }
 

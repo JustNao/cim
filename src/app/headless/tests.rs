@@ -1957,8 +1957,8 @@ fn a_turned_pane_measures_the_pixels_under_its_zone() {
         }
     }
     let z = app.panes[0]
-        .stats
-        .as_ref()
+        .probe_stats
+        .get(&1)
         .and_then(|s| s.data)
         .expect("zone stats");
     let mean = seen.iter().sum::<f64>() / seen.len() as f64;
@@ -2007,37 +2007,56 @@ fn zone_histograms_wait_for_the_panel() {
     }
     wait_stats(&mut app);
     for p in &app.panes {
-        assert!(p.stats.is_none(), "a closed panel measures nothing");
-        assert!(p.zone_hist.is_none(), "a closed panel bins nothing");
+        assert!(p.probe_stats.is_empty(), "a closed panel measures nothing");
+        assert!(p.probe_hist.is_empty(), "a closed panel bins nothing");
     }
 
     app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
-    screen.pass(&mut app, |_, _| {});
-    wait_stats(&mut app);
-    screen.pass(&mut app, |_, _| {});
-    wait_stats(&mut app);
+    let settle = |app: &mut CimApp| {
+        for _ in 0..2 {
+            screen.pass(app, |_, _| {});
+            wait_stats(app);
+        }
+    };
+    settle(&mut app);
     for p in &app.panes {
-        let z = p.stats.as_ref().and_then(|s| s.data).expect("zone stats");
+        let z = p
+            .probe_stats
+            .get(&1)
+            .and_then(|s| s.data)
+            .expect("zone stats");
         assert_eq!(z.count, 26 * 16);
     }
-    let keys: Vec<_> = app
-        .panes
-        .iter()
-        .map(|p| {
-            let h = p.zone_hist.as_ref().expect("binned while open");
-            assert_eq!(h.bins.iter().sum::<u64>(), 26 * 16);
-            h.key.2
-        })
-        .collect();
-    assert_eq!(keys[0], keys[1], "one shared axis");
+    let keys = |app: &CimApp, n: u32, count: u64| -> Vec<_> {
+        app.panes
+            .iter()
+            .map(|p| {
+                let h = p.probe_hist.get(&n).expect("binned while open");
+                assert_eq!(h.bins.iter().sum::<u64>(), count);
+                h.key.2
+            })
+            .collect()
+    };
+    let one = keys(&app, 1, 26 * 16);
+    assert_eq!(one[0], one[1], "one shared axis");
 
-    app.pick_zone_media(1);
-    assert_eq!(app.current, 1);
-    app.pick_zone_media(0);
-    assert_eq!(app.current, 0);
+    // A second zone: both on the graph, on one axis.
+    app.probes.expect_zone(false);
+    app.set_stats_region(Some(Rect::from_min_max(
+        Pos2::new(40.0, 20.0),
+        Pos2::new(50.0, 30.0),
+    )));
+    settle(&mut app);
+    settle(&mut app);
+    assert_eq!(app.probes.items.len(), 2);
+    let (one, two) = (keys(&app, 1, 26 * 16), keys(&app, 2, 100));
+    assert_eq!(one, two, "every probe on one axis");
 
-    app.set_stats_region(None);
-    assert!(app.panes.iter().all(|p| p.zone_hist.is_none()));
+    // Removing one drops its statistics and selects the other.
+    app.remove_probe(2);
+    assert!(app.panes.iter().all(|p| !p.probe_hist.contains_key(&2)));
+    assert_eq!(app.probes.selected, Some(1));
+    assert_eq!(app.probes.zone, Some(1), "the one left is active again");
 }
 
 /// A right-click on the zone opens its menu and leaves the zone; one off it
@@ -2116,6 +2135,7 @@ fn a_right_drag_zooms_each_comparison_plot() {
     let right_drag = |app: &mut CimApp, window: &str| {
         for _ in 0..3 {
             screen.pass(app, |_, _| {});
+            wait_stats(app);
         }
         let mut r = None;
         screen.pass(app, |_, ctx| {
@@ -2345,8 +2365,8 @@ fn the_picked_tool_takes_the_left_drag() {
         "a click off them clears the zone and the line"
     );
 
-    // A click inside the zone keeps both; Escape then removes them. Low on
-    // the image, clear of the Probe panel.
+    // A click inside the zone keeps both, and selects the zone; Escape then
+    // removes them. Low on the image, clear of the Probe panel.
     let (za, zb) = (Pos2::new(700.0, 600.0), Pos2::new(900.0, 780.0));
     app.tool = Tool::Zone;
     drag(&mut app, za, zb);
@@ -2366,6 +2386,7 @@ fn the_picked_tool_takes_the_left_drag() {
         });
     }
     assert!(app.stats_region.is_some() && app.line_profile.is_some());
+    assert_eq!(app.probes.selected, app.probes.zone, "the click selects it");
     let esc = egui::Event::Key {
         key: egui::Key::Escape,
         physical_key: None,
@@ -2374,10 +2395,15 @@ fn the_picked_tool_takes_the_left_drag() {
         modifiers: Default::default(),
     };
     // No window open (a line doesn't open the Probe panel): Escape removes
-    // the zone and the line.
+    // the selected probe — the zone, which the click inside it selected —
+    // and selects the line, which the next Escape removes.
     assert!(!app.probe.show);
+    screen.pass_with(&mut app, vec![esc.clone()], |_, _| {});
+    assert!(app.stats_region.is_none() && app.line_profile.is_some());
+    assert_eq!(app.probes.selected, app.probes.line);
     screen.pass_with(&mut app, vec![esc], |_, _| {});
     assert!(app.stats_region.is_none() && app.line_profile.is_none());
+    assert!(app.probes.items.is_empty());
 }
 
 /// The rail and its tab stay centred on the window when a sequence brings

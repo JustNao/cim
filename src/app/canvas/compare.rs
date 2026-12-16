@@ -12,7 +12,7 @@ use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
 use crate::histo::{self, fmt_value};
 
-const COL_SWATCH: f32 = 12.0;
+const COL_SWATCH: f32 = 22.0;
 const COL_GAP: f32 = 6.0;
 const ROW_PAD: f32 = 6.0;
 const ROW_H: f32 = 22.0;
@@ -30,6 +30,11 @@ pub(in crate::app) struct MediaRow<const N: usize = 4> {
     pub cells: [String; N],
     /// Highlighted: the selected media (the Zone statistics reference).
     pub selected: bool,
+    /// The swatch is this dash in grey (the lines coloured by probe tell
+    /// media apart by dash), not a bar of `color`.
+    pub dash: Option<Dash>,
+    /// Its lines are hidden from the graph: the row is dimmed.
+    pub dimmed: bool,
 }
 
 /// A comparison table's columns: the number headers (four, unless said),
@@ -66,13 +71,13 @@ pub(in crate::app) fn media_table_height(rows: usize) -> f32 {
 /// as they are — an uppercase style would turn μ / σ into Μ / Σ), then one
 /// clickable row per media. Names are ellipsized to the width left once the
 /// numbers are placed, so widening the window shows more of them. Returns the
-/// clicked row's media.
+/// clicked row's media and the one under the pointer.
 pub(in crate::app) fn media_table<const N: usize>(
     ui: &mut egui::Ui,
     w: f32,
     cols: &MediaColumns<N>,
     rows: &[MediaRow<N>],
-) -> Option<usize> {
+) -> (Option<usize>, Option<usize>) {
     let mut clicked = None;
     let mut hovered = None;
     // Each number column at least as wide as its widest value or header, so a
@@ -119,26 +124,7 @@ pub(in crate::app) fn media_table<const N: usize>(
             }
         }
     });
-    // Kept for the plot above, drawn before the table: it reads this pass's
-    // hover on the next one, so a change asks for that pass right away.
-    let id = table_hover_id(ui);
-    if ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten() != hovered {
-        ui.ctx().request_repaint();
-    }
-    ui.data_mut(|d| d.insert_temp(id, hovered));
-    clicked
-}
-
-fn table_hover_id(ui: &egui::Ui) -> Id {
-    ui.scope_id().with("cim_media_table_hover")
-}
-
-/// The media whose row of this window's [`media_table`] the pointer is on
-/// (as of the last pass): its plot fades the other lines behind it. Call it
-/// from the same `ui` the table is drawn in.
-pub(in crate::app) fn media_table_hovered(ui: &egui::Ui) -> Option<usize> {
-    ui.data(|d| d.get_temp::<Option<usize>>(table_hover_id(ui)))
-        .flatten()
+    (clicked, hovered)
 }
 
 /// A row `rect`'s columns: swatch, name (what is left), the numbers.
@@ -172,17 +158,36 @@ fn table_row<const N: usize>(
         p.rect_filled(rect, 0.0, ROW_HOVER);
     }
     let (swatch, name, nums) = columns(rect, widths);
-    p.rect_filled(
-        Rect::from_center_size(
-            Pos2::new(swatch.left() + 5.0, swatch.center().y),
-            Vec2::new(10.0, 3.0),
+    let fade = |c: Color32| {
+        if row.dimmed {
+            c.gamma_multiply(0.35)
+        } else {
+            c
+        }
+    };
+    match row.dash {
+        Some(dash) => add_dashed(
+            p,
+            vec![swatch.left_center(), swatch.right_center()],
+            false,
+            Stroke::new(1.5_f32, fade(TABLE_TEXT)),
+            dash,
         ),
-        0.0,
-        row.color,
-    );
+        None => {
+            p.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(swatch.left() + 8.0, swatch.center().y),
+                    Vec2::new(16.0, 3.0),
+                ),
+                0.0,
+                fade(row.color),
+            );
+        }
+    }
+    let text = if row.dimmed { MUTED } else { TABLE_TEXT };
     let mut job = egui::text::LayoutJob::single_section(
         row.name.clone(),
-        egui::TextFormat::simple(FontId::proportional(12.0), TABLE_TEXT),
+        egui::TextFormat::simple(FontId::proportional(12.0), text),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(name.width().max(8.0));
     let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -190,12 +195,12 @@ fn table_row<const N: usize>(
     p.galley(
         Pos2::new(name.left(), name.center().y - galley.size().y / 2.0),
         galley,
-        TABLE_TEXT,
+        text,
     );
     // The values can be selected and copied (a drag over them selects
     // rather than clicking the row).
     for (k, (r, text)) in nums.iter().zip(&row.cells).enumerate() {
-        let col = if k < cols.muted_from {
+        let col = if k < cols.muted_from && !row.dimmed {
             TABLE_TEXT
         } else {
             MUTED
@@ -233,27 +238,6 @@ const TOP_PAD: f32 = 6.0;
 /// The exact extremes' labels, brighter than the ticks'.
 const EXTREME: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
 
-/// A line plot of each media's values along a position axis (`0..=x_max`),
-/// in the histogram's theme: one line per `series` entry (`(colour, values)`,
-/// evenly spaced, broken at NaN), the y axis spanning every finite value
-/// exactly, its ends labelled with the true min / max and nice ticks between.
-/// The hover snaps to a sample, draws the cursor line and, on the line nearest
-/// the cursor's height, a dot and a `value · position` tooltip. `zoom` is the
-/// part of the axis shown (its gestures are handled here); the y axis then
-/// spans the values in view. Returns the hovered position, if any.
-pub(in crate::app) fn draw_line_plot(
-    ui: &mut egui::Ui,
-    size: Vec2,
-    series: &[(Color32, &[f32])],
-    selected: Option<usize>,
-    focus: Option<usize>,
-    x: XAxis,
-    zoom: &mut PlotZoom,
-) -> Option<f32> {
-    let styles: Vec<LineStyle> = (0..series.len()).map(LineStyle::plain).collect();
-    draw_line_plot_styled(ui, size, series, &styles, selected, focus, x, zoom).0
-}
-
 /// How [`draw_line_plot_styled`] draws one line: its dash, the group it
 /// belongs to (lines of one group are selected, singled out and faded
 /// together — a probe's line in each media) and the name its tooltip gives.
@@ -274,9 +258,16 @@ impl LineStyle {
     }
 }
 
-/// [`draw_line_plot`] with a style per line (`styles`, index-aligned with
-/// `series`): `selected` and `focus` are groups. Returns the hovered position
-/// and the line the hover reports.
+/// A line plot of values along a position axis (`0..=x_max`), in the
+/// histogram's theme: one line per `series` entry (`(colour, values)`, evenly
+/// spaced, broken at NaN), drawn as `styles` says (index-aligned: dash,
+/// group), the y axis spanning every finite value exactly, its ends labelled
+/// with the true min / max and nice ticks between. `selected` and `focus` are
+/// groups. The hover snaps to a sample, draws the cursor line and, on the line
+/// nearest the cursor's height, a dot and a `value · position` tooltip.
+/// `zoom` is the part of the axis shown (its gestures are handled here); the
+/// y axis then spans the values in view. Returns the hovered position and the
+/// line the hover reports.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn draw_line_plot_styled(
     ui: &mut egui::Ui,
@@ -549,9 +540,12 @@ pub(in crate::app) fn draw_line_plot_styled(
 }
 
 /// The order the lines are painted in, last on top: the others, then the
-/// `selected` group's, then the `focus` group's (`histo::paint_order` by
-/// group).
-fn group_order(styles: &[LineStyle], selected: Option<usize>, focus: Option<usize>) -> Vec<usize> {
+/// `selected` group's, then the `focus` group's.
+pub(super) fn group_order(
+    styles: &[LineStyle],
+    selected: Option<usize>,
+    focus: Option<usize>,
+) -> Vec<usize> {
     let rank = |g: usize| {
         if Some(g) == focus {
             2
@@ -599,7 +593,18 @@ fn fmt_extreme(v: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::fmt_extreme;
+    use super::{fmt_extreme, group_order, LineStyle};
+
+    /// The selected probe's lines are painted over the others, the singled
+    /// out one's over everything.
+    #[test]
+    fn lines_paint_selected_then_focused_last() {
+        let styles: Vec<LineStyle> = [0, 1, 2, 1].into_iter().map(LineStyle::plain).collect();
+        assert_eq!(group_order(&styles, None, None), vec![0, 1, 2, 3]);
+        assert_eq!(group_order(&styles, Some(1), None), vec![0, 2, 1, 3]);
+        assert_eq!(group_order(&styles, Some(0), Some(1)), vec![2, 0, 1, 3]);
+        assert_eq!(group_order(&styles, Some(5), None), vec![0, 1, 2, 3]);
+    }
 
     #[test]
     fn extremes_keep_two_decimals_at_most() {

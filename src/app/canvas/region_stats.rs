@@ -7,13 +7,9 @@
 //! reference media. The zone lives in image space, so it and its stats
 //! replicate across every pane.
 
-use super::hist_lut::{draw_zone_plot, value_labels, PANEL_PLOT_H};
-use super::{
-    media_table, media_table_height, media_table_hovered, EditTarget, MediaColumns, MediaRow,
-};
+use super::EditTarget;
 use crate::app::probes::{add_dashed, Dash};
 use crate::app::*;
-use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
 
 /// The Local brackets: their stroke, and their arms' longest reach.
 const BRACKET_W: f32 = 3.0;
@@ -25,15 +21,6 @@ const MARKER_ARM: f32 = 8.0;
 /// Below this zoom (screen points per image pixel) a turned zone's staircase
 /// blurs into its rectangle, which is drawn instead.
 const MIN_STEP_ZOOM: f32 = 2.0;
-
-/// One media's row of the Zone statistics table.
-struct ZoneRow {
-    idx: usize,
-    name: String,
-    color: Color32,
-    /// `None` while its frame isn't decoded yet (the row shows dashes).
-    stats: Option<ZoneStats>,
-}
 
 impl CimApp {
     /// Process the right-drag selection for pane `idx` and draw its result: the
@@ -247,8 +234,8 @@ impl CimApp {
     }
 
     /// Convert the finished right-drag into an image-space region, using the
-    /// pane's view and stored coordinate area. A near-zero drag is a click:
-    /// on the zone, it opens the zone's menu.
+    /// pane's view and stored coordinate area. A near-zero right drag is a
+    /// click: on a probe, it opens its menu.
     fn finalize_region(&mut self, idx: usize) {
         let start = self.region_sel.start.take();
         let now = self.region_sel.now.take();
@@ -258,16 +245,10 @@ impl CimApp {
             return;
         };
         if (s - n).length() < MIN_DRAG_PX {
-            if let Some(reg) = self.stats_region {
-                let v = self.view_ref(idx);
-                let on = Rect::from_two_pos(
-                    v.img_to_screen(reg.min.to_vec2(), area),
-                    v.img_to_screen(reg.max.to_vec2(), area),
-                )
-                .expand(LINE_HANDLE);
-                if on.contains(s) {
-                    self.open_probe_menu(s, crate::app::probes::MenuOn::Zone);
-                }
+            // A right-click on a probe (the zone, a line, a kept one) opens
+            // its menu; off them it does nothing.
+            if self.region_sel.button == PointerButton::Secondary {
+                self.probe_menu_at(idx, area, s);
             }
             return;
         }
@@ -275,47 +256,6 @@ impl CimApp {
         self.probes.expect_zone(false); // a drawing is a new probe
                                         // Same viewer-aligned release conversion as the export crop.
         self.set_stats_region(self.select_region_bounds(idx, Rect::from_two_pos(s, n), area));
-    }
-
-    /// Pane `idx` shows a mask (no statistics of its own: no chip, no row).
-    fn zone_mask(&self, idx: usize) -> bool {
-        let p = &self.panes[idx];
-        p.media.is_mask()
-            || p.media
-                .resident(self.frame_disp(idx))
-                .is_some_and(|f| f.is_mask())
-    }
-
-    /// Select media `idx` from the zone UI (its chip or its table row): it
-    /// becomes `current`, and so the panel's reference.
-    pub(in crate::app) fn pick_zone_media(&mut self, idx: usize) {
-        self.focus_media(idx);
-    }
-
-    /// The table's rows: every shown, non-mask media whose frame the zone
-    /// covers, in pane order.
-    fn zone_rows(&mut self) -> Vec<ZoneRow> {
-        let mut rows = Vec::new();
-        for idx in self.visible_indices() {
-            if self.zone_mask(idx) {
-                continue;
-            }
-            self.ensure_region_stats(idx);
-            let stats = match self.panes[idx].stats.as_ref() {
-                Some(c) => match c.data {
-                    Some(z) => Some(z),
-                    None => continue, // covers no finite pixel
-                },
-                None => None,
-            };
-            rows.push(ZoneRow {
-                idx,
-                name: self.pane_name(idx),
-                color: media_color(idx),
-                stats,
-            });
-        }
-        rows
     }
 
     /// The zone's size, place, pixel count and frame (in the Probe panel).
@@ -353,156 +293,6 @@ impl CimApp {
             .find(|&i| i == self.current)
             .or(shown.first().copied())
     }
-
-    /// The Probe panel's **Frame** tab on a zone: every media's zone histogram
-    /// overlaid on one axis, and the μ / σ / Δμ / Δσ table. Clicking a row
-    /// selects that media, which is the deltas' reference (the reference *is*
-    /// the selection, so selecting a pane any other way moves it too; when the
-    /// selection has no row, the first row stands in).
-    pub(in crate::app) fn zone_frame_body(&mut self, ui: &mut egui::Ui) {
-        if self.edit_shown(EditTarget::Stats).is_none() {
-            ui.label(egui::RichText::new(t!("probe.draw_zone")).color(MUTED));
-            return;
-        }
-        let rows = self.zone_rows();
-        let reference = rows
-            .iter()
-            .find(|r| r.idx == self.current)
-            .or(rows.first())
-            .map(|r| r.idx);
-        let ref_stats = rows
-            .iter()
-            .find(|r| Some(r.idx) == reference)
-            .and_then(|r| r.stats);
-        let ready: Vec<(usize, ZoneStats)> = rows
-            .iter()
-            .filter_map(|r| r.stats.map(|z| (r.idx, z)))
-            .collect();
-        let integer = ready.iter().all(|(_, z)| z.integer);
-        let axis = ZoneAxis::union(ready.iter().map(|(_, z)| (z.min, z.max)), integer);
-        // Zoomed, the plot is cut from finer bins, counted once: zooming and
-        // panning further scan nothing.
-        let mut zoom = self.zone_zoom;
-        let axis = axis.map(|a| if zoom.zoomed() { a.fine(integer) } else { a });
-        let mut series: Vec<(usize, Vec<u64>)> = Vec::new();
-        if let Some(axis) = &axis {
-            for &(idx, _) in &ready {
-                self.ensure_zone_hist(idx, axis);
-                if let Some(h) = self.panes[idx]
-                    .zone_hist
-                    .as_ref()
-                    .filter(|h| h.key.2 == axis.key())
-                {
-                    series.push((idx, h.bins.clone()));
-                }
-            }
-        }
-        // Until every media's histogram on this axis has landed (the next
-        // frame's, playing), the last whole set stays up.
-        let (axis, series) = match (&axis, &self.zone_plot_held) {
-            (Some(a), _) if !ready.is_empty() && series.len() == ready.len() => {
-                self.zone_plot_held = Some((*a, series.clone()));
-                (axis, series)
-            }
-            (_, Some((a, held))) if !ready.is_empty() => {
-                let held = held
-                    .iter()
-                    .filter(|(i, _)| ready.iter().any(|(r, _)| r == i))
-                    .cloned()
-                    .collect();
-                (Some(*a), held)
-            }
-            _ => (axis, series),
-        };
-        let table: Vec<MediaRow> = rows
-            .iter()
-            .map(|r| {
-                let selected = Some(r.idx) == reference;
-                MediaRow {
-                    idx: r.idx,
-                    name: r.name.clone(),
-                    color: r.color,
-                    cells: zone_cells(r.stats, selected, ref_stats),
-                    selected,
-                }
-            })
-            .collect();
-        let cols = MediaColumns {
-            heads: [
-                t!("zone.mu").into_owned(),
-                t!("zone.sigma").into_owned(),
-                t!("zone.dmu").into_owned(),
-                t!("zone.dsigma").into_owned(),
-            ],
-            widths: [46.0, 42.0, 42.0, 42.0],
-            muted_from: 2,
-        };
-        let table_h = media_table_height(table.len());
-        let log = self.zone_log;
-
-        let w = ui.available_width();
-        // A hovered table row singles its media's line out.
-        let hovered = media_table_hovered(ui);
-        let refs: Vec<(Color32, &[u64])> = series
-            .iter()
-            .map(|(i, b)| (media_color(*i), b.as_slice()))
-            .collect();
-        // The reference (the selected media) draws over the rest.
-        let selected = series.iter().position(|(i, _)| Some(*i) == reference);
-        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-        match &axis {
-            Some(axis) => {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                // Labels (13 + 4), then 10 to the table.
-                let plot_h = (ui.available_height() - 27.0 - table_h).max(PANEL_PLOT_H);
-                let dax = draw_zone_plot(
-                    ui,
-                    Vec2::new(w, plot_h),
-                    axis,
-                    &refs,
-                    selected,
-                    focus,
-                    log,
-                    integer,
-                    &mut zoom,
-                );
-                // Zoomed close, whole labels would repeat.
-                let whole = integer && (!zoom.zoomed() || dax.max - dax.min >= 16.0);
-                value_labels(ui, w, dax, 5, |v| fmt_value(v, whole));
-                ui.spacing_mut().item_spacing.y = 10.0;
-            }
-            None => {
-                ui.label(egui::RichText::new(t!("lut.no_data")).color(MUTED));
-            }
-        }
-        let pick = media_table(ui, w, &cols, &table);
-        self.zone_zoom = zoom;
-        if let Some(i) = pick {
-            self.pick_zone_media(i);
-        }
-    }
-}
-
-/// A row's four numbers: μ, σ, then Δμ, Δσ against the reference (dashes on
-/// the reference itself, and wherever a side has no statistics yet).
-fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [String; 4] {
-    let dash = || "—".to_owned();
-    let Some(z) = z else {
-        return [dash(), dash(), dash(), dash()];
-    };
-    let (dm, ds) = match r.filter(|_| !is_ref) {
-        Some(r) => (
-            fmt_delta(z.mean - r.mean, z.integer),
-            fmt_delta(z.std - r.std, z.integer),
-        ),
-        None => (dash(), dash()),
-    };
-    [
-        fmt_value(z.mean as f32, z.integer),
-        fmt_value(z.std as f32, z.integer),
-        dm,
-        ds,
-    ]
 }
 
 /// A crosshair round zone `full` (on screen), its arms off the zone by a gap:

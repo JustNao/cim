@@ -124,6 +124,11 @@ pub(in crate::app) enum Icon {
     Remove,
     /// A cross (close the editor); framed only while hovered.
     Close,
+    /// An open eye (shown: a click hides); framed only while hovered.
+    Eye,
+    /// The eye struck through (hidden: a click shows); framed only while
+    /// hovered.
+    EyeOff,
 }
 
 /// The header's icon buttons, and the table's.
@@ -166,7 +171,11 @@ pub(in crate::app) fn icon_button(
         )
     };
     let p = ui.painter();
-    if !matches!(icon, Icon::Close | Icon::Edit | Icon::Dock | Icon::Undock) || hovered {
+    if !matches!(
+        icon,
+        Icon::Close | Icon::Edit | Icon::Dock | Icon::Undock | Icon::Eye | Icon::EyeOff
+    ) || hovered
+    {
         p.rect(
             rect,
             0.0,
@@ -244,6 +253,24 @@ pub(in crate::app) fn icon_button(
                 ink,
                 Stroke::NONE,
             ));
+        }
+        Icon::Eye | Icon::EyeOff => {
+            // An almond of two arcs round a round pupil.
+            let (w, h) = (6.5, 3.8);
+            let arc = |sign: f32| -> Vec<Pos2> {
+                (0..=12)
+                    .map(|k| {
+                        let t = k as f32 / 12.0 * 2.0 - 1.0;
+                        c + Vec2::new(t * w, sign * h * (1.0 - t * t))
+                    })
+                    .collect()
+            };
+            p.add(egui::Shape::line(arc(-1.0), s));
+            p.add(egui::Shape::line(arc(1.0), s));
+            p.circle_filled(c, 1.9, ink);
+            if matches!(icon, Icon::EyeOff) {
+                p.line_segment([c + Vec2::new(-5.5, 5.0), c + Vec2::new(5.5, -5.0)], s);
+            }
         }
         Icon::Close => {
             let d = 4.0;

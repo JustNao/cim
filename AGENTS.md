@@ -228,8 +228,11 @@ src/
                      to add a tone knob).
       op_params_panel.rs  The operator-parameters panel docked beside it (§7).
       hist_lut.rs    The panel's Histogram section + the docked LUT editor (§9).
-      region_stats.rs   Right-drag stats zone: outline, Local brackets + the Probe panel's
-                        Frame tab on a zone (histograms, μ / σ / Δμ / Δσ).
+      region_stats.rs   Right-drag stats zone: input, outline, Local brackets, the
+                        zone's extent row in the Probe panel.
+      probe_graph.rs    The Probe panel's Frame graph (every probe of the selected
+                        one's kind: values, histograms, profiles) and the legend
+                        every Probe graph shares (click: hide / show a media).
       compare.rs        The media-comparison table + line plot (the Probe panel's
                         graphs).
       line_profile.rs   Shift+right-drag profile line overlay.
@@ -2364,54 +2367,62 @@ it was removed at the user's request: the Probe panel shows the numbers). Each p
 statistics come from
 `FrameData::zone_stats` — one pass over the zone's **levels** (the sample, or the Rec. 709
 luminance on colour, like the Transformations histogram), NaN/±∞ left out — cached per
-pane as `stats` keyed on the frame and the pixels the zone *as shown* covers
-(`edit_shown`: the live edit during a move / resize, so the panel follows
-the drag, rescanning only when it reaches another pixel) (`ensure_region_stats`, asked by the
-panel's table; `data: None` = the zone covers no finite pixel). Colour in this UI always means
+pane **and probe** (`Pane::probe_stats`, by probe number) keyed on the frame and the pixels
+the zone *as shown* covers (`live_shape`: the active zone's live edit during a move / resize,
+so the panel follows the drag, rescanning only when it reaches another pixel)
+(`probe_zone_stats`, asked by the panel's graph; `Some(None)` = the zone covers no finite
+pixel). A cache per probe is what lets switching probes, or releasing a moved zone (which
+commits through `move_stats_region`, not `set_stats_region`), keep the last values up. Colour in this UI always means
 *which media* (`media_color`, a fixed 10-colour palette by pane index, repeating from the 11th),
 never the probes' orange nor the clip orange. **Every statistic a pane shows of its frame** — the zone's,
 the zone histograms below, the Transformations histogram and the Bits scan — is computed **off
 the UI thread** (`app/stats.rs`: one `KeyedWorker`, `Workers::stats`, keyed by pane and
-`stats::Kind`, newest wins), cached under the frame's `uid`; until a new one lands the last stays
+`stats::Kind` — a zone's by probe number —, newest wins), cached under the frame's `uid`; until a new one lands the last stays
 up (decided with the user: a value an update or two late beats a hitch on a large frame). Each
 zone scan folds the frame's typed samples once dispatched (`fold_zone_typed`), through the one
 colour rule `stats::pixel_level` (the sample, or the Rec. 709 luminance). The **Probe** panel's
-zone **Frame**
-tab (`zone_frame_body`, the extent row above the tabs: `zone_extent_row`) shows the zone's size/place, its pixel count and frame, a collapsible **Histogram**
-(`Lin | Log`, `zone_log`) drawn by `hist_lut::draw_zone_plot` — the panel plot's
-background, grid and peak markers, one plain line per media normalised to its own peak,
-every media binned on one shared `histo::ZoneAxis` (the union of their zone extents; one
-bin per value on a narrow integer span), hover = the line closest to the cursor's height
-(`histo::closest_series`) with a dot and a value · count tooltip — and a μ / σ / Δμ / Δσ
-table (one row per shown, non-mask media covering the zone; `canvas/compare.rs`'s
-`media_table`, shared with the Line profile). Both comparison plots (this one and the Line profile's) paint the
-selected media's line over the others and, while the pointer is on a media's
-**table row**, draw that line on top and fade the others (`histo::paint_order`, `fade`;
-the table keeps its hovered row in egui temp data, `media_table_hovered`, read on the
-next pass since the plot draws first). The window resizes both ways: the width
-goes to the media names (ellipsized to the room left) and the plot, extra height to the
-plot. **The reference is
-`current`**: clicking a row selects that media (`pick_zone_media` → `focus_media`), so
-selecting a pane any other way moves it too; with no row for `current` the first row
-stands in. The per-media zone histograms (`zone_hist`, keyed on
-`(frame, pixels, axis)`) and the zone statistics are computed **only while the window is
+**Frame** graph (`canvas/probe_graph.rs`, `probe_frame_graph`; the extent row above the tabs:
+`zone_extent_row`) plots **every shown probe of the selected probe's kind**
+(`FrameGraph::of`): the one-pixel pins' values on one value axis (`draw_value_axis`), the
+zones' (and square pins') histograms, or the lines' profiles (`profiles_graph`, padded to the
+longest line, a sample a pixel). The histograms (`Lin | Log`, `zone_log`) are drawn by
+`hist_lut::draw_zone_plot` — the panel plot's background, grid and peak markers, one line per
+probe and media styled like the line plot's (`LineStyle`: dash, probe group), normalised to
+its own peak, every one binned on one shared `histo::ZoneAxis` (the union of their zone
+extents; one bin per value on a narrow integer span; `Pane::probe_hist`), hover = the line
+closest to the cursor's height (`histo::closest_series`) with a dot and a label · value ·
+count tooltip; the last whole set is held (`zone_plot_held`) until every line on the axis has
+landed. Every graph of the panel paints the selected probe's lines over the others
+(`compare::group_order`) and thickens the hovered one's. **The legend** (`draw_legend`,
+`canvas::Legend`) is the `media_table`, one row per media with the selected probe's numbers
+(μ / σ / Δμ / Δσ for a zone, value / Δ for a pin, μ / σ / min / max for a line or a series over
+time), its swatch the media's colour or, under Colour: Probe, its dash (`legend_dash`). A
+click on a row **hides or shows that media's lines** (`Probe::hidden`, pane ids; **All** clears
+it); while the pointer is on a row the other media's lines fade (`Probe::legend_hover`, read
+the next pass, `graph_tint`). The Δ **reference is `current`**, else the first row. The
+statistics and histograms are computed **only while the window is
 open**, so a closed one costs nothing. **Escape** closes every floating window — open and
 not docked in the view or on a side (`close_floating`, `close_panel`; a side panel goes with
-its parent unless that is docked) — and, with none open, clears the zone and the profile line
-(`clear_shapes`, from `handle_input` — not while a text field, a popup or the export
-crop's selection has the key, nor mid-drag), and so does a plain left **click** (egui's
-`clicked`: no drag, no long hold) off both of them while the rail's Zone or Line tool is
-picked (`tool_click`). A plain right-click (a near-zero right-drag) **on** the zone opens its
+its parent unless that is docked) — and, with none open, removes the **selected probe**
+(`remove_probe`, which then selects and activates the last probe left, so Escape pressed again
+removes that one; with no probe selected, `clear_shapes`), from `handle_input` — not while a
+text field, a popup, a rename or the export crop's selection has the key, nor mid-drag
+(`shape_busy`). A plain left **click** (egui's `clicked`: no drag, no long hold) on a probe —
+inside a zone, on a line (`probe_at`: a line within reach first, else the smallest zone) —
+selects it (`tool_click`, any tool but the Pipette, whose click pins); off them, with the rail's
+Zone or Line tool picked, it clears the zone and the line. A plain right-click (a near-zero
+right-drag) **on** any probe (`probe_menu_at`: the zone, the line or a kept one) opens its
 **menu** (`app/probes.rs`, `open_probe_menu` → `draw_probe_menu`: egui's own menu popup,
 `egui::Popup` of `PopupKind::Menu` at the click, items the menu's width, closed by a pick, a click
-elsewhere or Escape, which then does nothing else): **LUT over this zone**, then the zone's
-probe's items (the list's own, below); off the zone it does nothing (it used to clear the zone).
+elsewhere or Escape, which then does nothing else): on the zone **LUT over this zone**, then
+the probe's items (the list's own, below); off every probe it does nothing.
 A right press shows no rubber band until it has moved `MIN_DRAG_PX`, and the zone stays drawn
 under a new one being dragged out (it becomes a kept probe), so a right-click never blinks it. The pane's
 `hovered` for the zone and line inputs also counts the pointer over the zone's own move area
 (`contains_pointer` on the pane's layer), which covers the pane's response. Once drawn it is
 **edited like the export crop** (§10 — the shared `canvas/region_edit.rs`, `EditTarget::Stats`,
-live edit in `stats_edit`, committed through `set_stats_region` on release): edge/corner handles
+live edit in `stats_edit`, committed through `move_stats_region` on release, so the panes'
+statistics stay up until the moved zone's land; a drag of it selects its probe): edge/corner handles
 resize, a left-drag inside moves — but it has **no box**: its size is what was drawn, and its
 **Global / Local** switch is the menu's **LUT over this zone** (decided with the user, design D
 of the *Multiple probes* canvas: nothing on the image). Local pins every pane's tone to the
@@ -2526,8 +2537,8 @@ near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
 same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
 after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom), only while the pointer is on the line (within `LINE_HANDLE`) or it is held. With **Pan**, a left press on the line or within `LINE_HANDLE` of it grabs it like the zone's move area (`line_hit`: an end, or the whole line; the cursor turns to a grab hand), so it moves without Shift. A new line never opens the Probe panel (decided with the user); an open one shows it (`track_probe`). The
-Probe panel's **Frame** tab on a line (`app/profile.rs::line_frame_body`) — its
-**Clear line** button sits in the line's extent row — plots each **shown** media's
+Probe panel's **Frame** graph on lines (`canvas/probe_graph.rs::profiles_graph`) — the line's
+**Clear line** button sits in its extent row — plots, for every line probe, each **shown** media's
 pixel **intensity** (only `visible_indices` — a Hidden pane draws no curve and no
 legend entry; colour stays keyed on pane index so a media keeps its colour regardless
 of which others are hidden) (`FrameData::intensity_at` — mono
@@ -2536,11 +2547,11 @@ value or Rec. 709 luminance, the rule every per-pixel scalar uses) sampled along
 y axis**, the y range spanning the samples exactly with the true **min / max** labelled at
 its ends (two decimals at most; the label column is as wide as its widest label) and
 `nice_ticks` between. It shares the Zone statistics window's theme and
-parts (`canvas/compare.rs`): `draw_line_plot` (the histogram's background, grid, cursor
-line and tooltip; one line per media in its `media_color`, broken at NaN; the hover
+parts (`canvas/compare.rs`): `draw_line_plot_styled` (the histogram's background, grid, cursor
+line and tooltip; one line per probe and media in its probe style, broken at NaN; the hover
 snaps to a sample, picks the line nearest the cursor's height — `histo::closest_series` —
-and shows a dot and a `value · position` tooltip), then `media_table` with each media's
-μ / σ / min / max along the line (a row click selects the media), then **Clear line**.
+and shows a dot and a `label · value · position` tooltip), then the legend with each media's
+μ / σ / min / max along the selected line.
 The window resizes both ways: the plot
 takes the height, the names the width. The hovered position is stored in
 `CimApp.line_hover` (distance along the line, in line pixels) so **every pane** echoes it
@@ -2550,8 +2561,9 @@ resets `line_hover` each frame and only re-sets it while hovered); since the pan
 
 **Zooming the comparison plots** (`app/plot_zoom.rs::PlotZoom`). The Measure, Line profile and
 Zone statistics plots take the DAI graph's gestures on their x axis: wheel zooms about the
-cursor, drag pans, right-drag / Shift+drag zooms to a part, **Whole axis** (top right
-of every one; the DAI graph has **Reset graph** there, as it resets its lanes' y zooms too),
+cursor, drag pans, right-drag / Shift+drag zooms to a part, **Reset graph** (at the right
+end of the Probe panel's tabs row, for whichever graph is shown; the DAI graph's own, at its
+top right, resets its lanes' y zooms too),
 or zooming fully out, resets. The y axis then follows what is in view (the values; each media's peak on the
 histogram); the tables still sum up the whole series. The range is kept as the user left it
 and only *clamped when drawn*, so a frame whose axis is shorter doesn't lose it. The line's
@@ -2567,7 +2579,7 @@ selection sets the width only, `centre_on` keeps a zoomed view on it), a drag th
 **Probe** button toggles the panel). It measures the probe of the panel's kind (`time_source`,
 a `measure::Source`): the zone (or the whole frame with none), the Pipette's pin, or the line — each frame's samples along
 it (`Over::Line`, `profile::samples_on`, folded by `stats_of` into a `ZoneStats`), keyed by its
-ends (`ZoneKey::Line`). The metric's buttons sit beside the tabs (`Measure::metric_buttons`). The same `draw_line_plot` + `media_table`, but along the **shared
+ends (`ZoneKey::Line`). The metric's buttons are among the graph's options (`Measure::metric_buttons`). The same `draw_line_plot_styled` + legend, but along the **shared
 timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
 marker at `shared_frame` in `PLAYHEAD_COL` — the gold every timeline graph marks the current
 frame with, the DAI graph's too — a click on the plot `seek_to`s), y = one statistic of each
@@ -2590,15 +2602,18 @@ statistics, Line profile, Measure and Pixel windows, decided with the user). It 
 (`track_probe`: picking the Pipette opens the panel on its active pin, the Zone and Line tools select
 the active zone / line, Pan leaves it). The list sits **beside** the rest when the panel is wide
 (`WIDE_AT`, and wider than tall: docked at the bottom), **above** it otherwise (`probe_body`),
-with no setting. The whole body is in a vertical scroll area filling the window (`probe_body`): the
-graphs size to the height it shows and, past their least height, the rest scrolls rather than
-being cut at the window's bottom. Under the kind's own rows
-(the pin's centre / size, the zone's extent, the line's ends and Clear line), two
-tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_options`):
-**Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
-square's is the zone histogram), the zone's histograms (Lin / Log), the line's profile — and
-**Over time** (below). The media table keeps one row per media, so many sequences add rows,
-never columns. Closing the panel with the Pipette picked puts Pan back. `Action::ToggleProbe` (default **J**) shows / hides it like the rail's button; `Action::ToolPan` (default **H**) picks Pan. (A line's
+with no setting. **Wide** (`probe_body_wide`, two child columns): the list on the left with the
+**legend at that column's bottom**, each scrolling past half the height; on the right the kind's
+rows, then the tabs with the graph's options and **Reset graph** on the same row, then the
+graph. **Tall** (`probe_body_tall`, in a vertical scroll area filling the window, so past the
+graph's least height the rest scrolls rather than being cut off): the list, the kind's rows
+(the pin's centre / size, the zone's extent, the line's ends and Clear line), the tabs with
+Reset graph at the row's end, the options on a row of their own, the graph, then the legend
+(scrolling past half the height). The options (`graph_options`) are captioned groups split by
+vertical rules: **Colour** (Media | Probe) on both tabs, **Statistic** over time, **Scale**
+(Lin | Log) on the histograms. The two tabs (`ProbeTab`): **Frame** (`probe_graph.rs`, above)
+and **Over time** (below), both every probe on one graph with the same legend. The legend keeps
+one row per media, so many sequences add rows, never columns. Closing the panel with the Pipette picked puts Pan back. `Action::ToggleProbe` (default **J**) shows / hides it like the rail's button; `Action::ToolPan` (default **H**) picks Pan. (A line's
 kymograph was removed at the user's request.) The zone's Frame histograms hold the last whole set
 (`zone_plot_held`, with its axis) until every media's histogram for the next frame has landed, so
 playing never blanks the plot; the media tables' values are selectable labels. With the Pipette, the lens also draws the probe's orange square round its centre pixel
@@ -2623,25 +2638,26 @@ under **Colour: Media** the pane's media colour and the probe's dash, under **Co
 probe's colour (`probe_color`, an 8-colour palette of its own, only in that mode) and the media's
 dash (`Dash::nth` of the pane's place among the shown ones; eight dashes before they repeat). A
 pin too small to see on screen gets a crosshair in that colour (`draw_zone_marker`). The list
-(`probe_list`): one row per probe — tag, line sample, name, place
-— a click activates, a **right-click** offers **Rename… / Hide / Remove** only (`probe_menu_items`, Remove in red
-`DANGER`; the same items, in the same egui menu, as a tag's; the zone's menu adds **LUT over this
-zone**); **Delete** or **Backspace** removes the selected probe (`handle_input`, not while a field
-or a menu has the key); renaming edits the
-row in place. **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
+(`probe_list`): one row per probe — tag, line sample, name, place, then a painted **eye**
+(`Icon::Eye` / `EyeOff`: hide / show) and **cross** (remove) — a click activates, a double-click
+renames, a **right-click** offers **Rename… / Hide / Remove** only (`probe_menu_items`, Remove in red
+`DANGER`; the same items, in the same egui menu, as a tag's or a shape's; the zone's menu adds
+**LUT over this zone**); **Delete** or **Backspace** removes the selected probe (`handle_input`,
+not while a field or a menu has the key), and so does Escape; a removal selects and activates
+the last probe left (`remove_probe`). Renaming edits the row in place, the old name selected
+whole. A tag (and the hit test) follows a zone or line being dragged (`live_shape`). **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
 measured. **Clear all** under it. No Keep / Ctrl + click (decided with the user). Hover is shared:
 a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
 
-**Over time with kept probes** (`probes_time_body`): every shown probe of every measured media
+**Over time** (`measure.rs::probe_time_graph`): every shown probe of every measured media
 on **one graph, in raw values** (no Δ mode, decided with the user), through
-`canvas::draw_line_plot_styled` — `draw_line_plot` with a `LineStyle` per line (its `Dash`, the
-group it belongs to — the probe, selected / singled out / faded together — and a tooltip label).
-Over it, two captioned groups split by a vertical rule (`time_options`): **Colour** (Media |
-Probe), **Statistic** (Mean / Std / Min / Max); every media is measured, with a legend under the
-graph (`media_key`) when there are several. The measurements are keyed per probe: `Measure::series` and the
-worker's keys carry a **slot** (the probe's number; 0 = the panel's own probe, which the tab
-still shows when no probe is kept — the whole frame). A click on a line activates its probe and
-seeks there.
+`canvas::draw_line_plot_styled` — a `LineStyle` per line (its `Dash`, the group it belongs to —
+the probe, selected / singled out / faded together — and a tooltip label); the **Statistic**
+(Mean / Std / Min / Max) among the options; every media is measured (hidden ones too, for the
+legend), the legend summing the selected probe's series up per media. The measurements are keyed
+per probe: `Measure::series` and the worker's keys carry a **slot** (the probe's number; 0 = the
+whole frame, which the graph shows when no probe is kept). A click on a line activates its
+probe and seeks there.
 
 **Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
 It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even
@@ -2661,9 +2677,9 @@ mirrored pane the zone holds that pixel. Moving or resizing a pin goes through `
 **Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
 off (`region_handles`): the Pipette moves it by pinning. Its rows in the panel (`pipette_controls`) are the centre
-(DragValues) and the size; its Frame tab (`pixel_frame_body`) has the value axis and the media
-table — value and Δ to the selected media for a 1-pixel probe (`MediaColumns<2>`: the table is
-generic over its column count), μ / σ / min / max otherwise. **Ctrl+C** with the tool (not while a text field
+(DragValues) and the size; on the Frame graph a 1-pixel pin is on the value axis with every
+other one-pixel pin, its legend value and Δ to the selected media (`MediaColumns<2>`: the table
+is generic over its column count); a larger square is a zone there. **Ctrl+C** with the tool (not while a text field
 has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, then the value, or
 size, mean, std, min, max), integers whole and floats in full. Drawing: a zone
 smaller than `MARKER_BELOW` on screen gets a crosshair round it in its outline's colour

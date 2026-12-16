@@ -78,15 +78,16 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | Clic | Aller à cette image |
 | Glisser une poignée ⠿ | Réordonner les courbes (DAI) / lignes (Médias) |
 | Glisser une ligne pointillée | Déplacer une limite du filtre DAI |
-| Axe entier / Réinitialiser le graphe | Tout revoir |
+| Réinitialiser le graphe | Tout revoir |
 
 ## Fenêtre Sonde
 
-- Chaque zone, ligne ou pixel épinglé tracé est une nouvelle **sonde** numérotée, listée en haut et étiquetée sur les images. Cliquez une ligne de la liste ou une étiquette pour l'afficher ; clic droit : **Renommer**, **Masquer**, **Supprimer**. **Suppr** / **Retour arrière** supprime la sonde sélectionnée. Une nouvelle sonde prend le plus petit numéro libre.
-- **Image** : les valeurs de la sonde affichée dans cette image. **Dans le temps** : toutes les sondes en valeurs brutes, un seul graphe — choisissez la **Couleur** (par média ou par sonde) et la **Statistique** ; une légende nomme les médias. Un contour sur l'image est tracé comme sa courbe.
+- Chaque zone, ligne ou pixel épinglé tracé est une nouvelle **sonde** numérotée, listée en haut et étiquetée sur les images. Cliquez une ligne de la liste, une étiquette ou la sonde elle-même sur une image pour la sélectionner ; double-cliquez une ligne pour la renommer ; son œil la masque / l'affiche, sa croix la supprime. Clic droit sur une sonde (ligne, étiquette ou forme) : **Renommer**, **Masquer**, **Supprimer**. **Suppr** / **Retour arrière** / **Échap** supprime la sonde sélectionnée et sélectionne la dernière restante, pour supprimer la suivante en recommençant. Une nouvelle sonde prend le plus petit numéro libre.
+- **Image** : toutes les sondes du type de la sélectionnée dans cette image (valeurs des épingles, histogrammes des zones, profils des lignes). **Dans le temps** : toutes les sondes en valeurs brutes. Les deux sur un seul graphe — choisissez la **Couleur** (par média ou par sonde), et la **Statistique** dans le temps. Un contour sur l'image est tracé comme sa courbe.
+- Légende (une ligne par média, les valeurs de la sonde sélectionnée) : cliquez un média pour masquer / afficher ses courbes, **Tous** pour toutes les réafficher.
 - La Pipette épingle le pixel cliqué (une nouvelle sonde) ; une épingle reste sur son pixel de l'image à chaque image.
 - Avec Déplacer, glissez une ligne (ou tout près) pour la déplacer ; sa longueur s'affiche tant que le pointeur est dessus.
-- Tableau : survoler une ligne fait ressortir sa courbe, la cliquer en fait la référence des Δ.
+- Légende : survoler une ligne fait ressortir ses courbes. La référence des Δ est le média sélectionné.
 
 ## Fenêtre DAI
 

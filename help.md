@@ -78,15 +78,16 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | Click | Jump to that frame |
 | Drag a ⠿ grip | Reorder curves (DAI) / rows (Media) |
 | Drag a dashed line | Move a DAI filter limit |
-| Whole axis / Reset graph | Show everything again |
+| Reset graph | Show everything again |
 
 ## Probe window
 
-- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row or a tag to show it; right-click: **Rename**, **Hide**, **Remove**. **Delete** / **Backspace** removes the selected one. A new probe takes the smallest free number.
-- **Frame**: the shown probe's values in this frame. **Over time**: every probe in raw values, one graph — pick the **Colour** (by media or by probe) and the **Statistic**; a legend names the media. An outline on the image is drawn like its line.
+- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row, a tag or the probe itself on an image to select it; double-click a row to rename it; its eye hides / shows it, its cross removes it. Right-click a probe (row, tag or shape): **Rename**, **Hide**, **Remove**. **Delete** / **Backspace** / **Esc** removes the selected one and selects the last left, so pressing again removes the next. A new probe takes the smallest free number.
+- **Frame**: every probe of the selected one's kind in this frame (pins' values, zones' histograms, lines' profiles). **Over time**: every probe in raw values. Both on one graph — pick the **Colour** (by media or by probe), and the **Statistic** over time. An outline on the image is drawn like its line.
+- Legend (one row per media, the selected probe's numbers): click a media to hide / show its curves, **All** to show them all again.
 - The Pipette pins the pixel clicked (a new probe); a pin stays on its image pixel on every frame.
 - With Pan, drag a line (or near it) to move it; its length shows while the pointer is on it.
-- Table: hover a row to pick out its curve, click it to make it the Δ reference.
+- Legend: hover a row to pick out its curves. The Δ reference is the selected media.
 
 ## DAI window
 

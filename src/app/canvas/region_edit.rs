@@ -197,6 +197,10 @@ impl CimApp {
                 let q = self.view_ref(idx).screen_to_img(p, coord).to_pos2();
                 if resp.drag_started_by(left) {
                     self.edit_state(t).grab = Some(q - base.min);
+                    // Moving the zone selects its probe.
+                    if t == EditTarget::Stats && self.probes.zone.is_some() {
+                        self.probes.selected = self.probes.zone;
+                    }
                 }
                 if let Some(off) = self.edit_state(t).grab.filter(|_| resp.dragged_by(left)) {
                     let size = base.size();

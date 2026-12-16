@@ -226,7 +226,7 @@ pub(in crate::app) fn paint_rotated_about(
 
 /// Shortest distance from point `p` to the segment `a`–`b` (screen space), used
 /// to hit-test the profile line's body.
-pub(super) fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+pub(in crate::app) fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let len2 = ab.length_sq();
     if len2 <= f32::EPSILON {

@@ -26,9 +26,10 @@ impl CimApp {
         self.draw_line_overlay(ui, idx, coord_area, clip_rect);
     }
 
-    /// A plain left click on pane `idx` (`resp`, mapped through `coord_area`)
-    /// with the Zone or Line tool picked: off the zone and the line, it clears
-    /// them both. With the Pipette it pins the pixel clicked.
+    /// A plain left click on pane `idx` (`resp`, mapped through `coord_area`):
+    /// on a probe (inside a zone, on a line), it selects it. Otherwise, with
+    /// the Zone or Line tool picked, off the zone and the line it clears them
+    /// both. With the Pipette it pins the pixel clicked.
     pub(super) fn tool_click(
         &mut self,
         ctx: &egui::Context,
@@ -36,8 +37,7 @@ impl CimApp {
         idx: usize,
         coord_area: Rect,
     ) {
-        if self.tool == Tool::Pan
-            || self.export.selecting
+        if self.export.selecting
             || !resp.clicked_by(PointerButton::Primary)
             || ctx.input(|i| i.modifiers.ctrl || i.modifiers.alt)
         {
@@ -48,6 +48,13 @@ impl CimApp {
         };
         if self.tool == Tool::Pipette {
             self.pin_at_screen(idx, coord_area, p);
+            return;
+        }
+        if let Some(n) = self.probe_at(idx, coord_area, p) {
+            self.activate_probe(n);
+            return;
+        }
+        if self.tool == Tool::Pan {
             return;
         }
         let v = *self.view_ref(idx);
@@ -66,14 +73,18 @@ impl CimApp {
         }
     }
 
-    /// Remove the statistics zone and the profile line (Escape, or a click off
-    /// them with the Zone / Line tool). Not while one is being drawn or moved.
-    pub(in crate::app) fn clear_shapes(&mut self) {
-        if self.region_sel.pane.is_some()
+    /// A zone or a line is being drawn or moved.
+    pub(in crate::app) fn shape_busy(&self) -> bool {
+        self.region_sel.pane.is_some()
             || self.line_sel.grab.is_some()
             || self.stats_edit.resize.is_some()
             || self.stats_edit.grab.is_some()
-        {
+    }
+
+    /// Remove the statistics zone and the profile line (Escape, or a click off
+    /// them with the Zone / Line tool). Not while one is being drawn or moved.
+    pub(in crate::app) fn clear_shapes(&mut self) {
+        if self.shape_busy() {
             return;
         }
         if self.stats_region.is_some() {

@@ -940,8 +940,8 @@ impl CimApp {
             dai_column: None,
             overlay_tex: None,
             region_tone: false,
-            stats: None,
-            zone_hist: None,
+            probe_stats: HashMap::new(),
+            probe_hist: HashMap::new(),
             hist: None,
             bits_used: None,
             stats_asked: HashMap::new(),
@@ -1051,8 +1051,8 @@ impl CimApp {
         }
         let p = &mut self.panes[i];
         p.render_gen = p.render_gen.wrapping_add(1);
-        p.stats = None;
-        p.zone_hist = None;
+        p.probe_stats.clear();
+        p.probe_hist.clear();
         p.hist = None;
         p.overlay_tex = None;
         p.error = None;

@@ -1,13 +1,8 @@
-//! The Probe panel's **Frame** tab on a line: samples each media's pixel
-//! intensities along the editable amber line (`line_profile`, drawn with
-//! shift + right-drag) and plots them — pixel position on the x axis, native intensity on the y axis — on the
-//! shared comparison line plot (`canvas::draw_line_plot`), one line per media in
-//! its colour, with the comparison table (`canvas::media_table`) underneath.
+//! A line's samples: each media's pixel intensities along a line (the
+//! editable amber line, `line_profile`, or a kept line probe), which the
+//! Probe panel's Frame graph plots (`canvas/probe_graph.rs`) and its Over
+//! time graph measures; and the plots' axis ticks.
 
-use super::canvas::{
-    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
-    XAxis, XUnit,
-};
 use super::*;
 use crate::histo::fmt_value;
 
@@ -15,96 +10,11 @@ impl CimApp {
     /// Sample pane `idx`'s current frame intensity at `npts` evenly spaced points
     /// along the image-space line `lp` (see [`samples_on`]); a frame that isn't
     /// decoded yet reads as all `NaN`.
-    fn line_samples(&self, idx: usize, lp: LineProfile, npts: usize) -> Vec<f32> {
+    pub(super) fn line_samples(&self, idx: usize, lp: LineProfile, npts: usize) -> Vec<f32> {
         let f = self.frame_disp(idx);
         match self.panes[idx].media.resident(f) {
             Some(frame) => samples_on(&frame, lp, npts),
             None => vec![f32::NAN; npts],
-        }
-    }
-
-    /// The Probe panel's **Frame** tab on a line: every shown media's values
-    /// along it on one line plot (y spanning the values, the exact min / max
-    /// at its ends), and a table of each media's μ / σ / min / max along the
-    /// line. A row click selects the media.
-    pub(super) fn line_frame_body(&mut self, ui: &mut egui::Ui) {
-        // Re-established below only while the pointer is actually over the plot,
-        // so a cursor that left clears the green marker.
-        let prev_hover = self.line_hover;
-        self.line_hover = None;
-        let Some(lp) = self.line_profile else {
-            ui.label(egui::RichText::new(t!("probe.draw_line")).color(MUTED));
-            return;
-        };
-
-        // Sample every shown media along the line (shared x axis = the line's
-        // image-space length in pixels). Colour stays keyed on the pane index,
-        // so a media keeps its colour whichever others are hidden.
-        let length = (lp.b - lp.a).length();
-        let npts = line_points(lp);
-        let series: Vec<(usize, Vec<f32>)> = self
-            .visible_indices()
-            .into_iter()
-            .map(|i| (i, self.line_samples(i, lp, npts)))
-            .collect();
-        let table: Vec<MediaRow> = series
-            .iter()
-            .map(|(i, vals)| {
-                let integer = self.panes[*i]
-                    .media
-                    .resident(self.frame_disp(*i))
-                    .is_some_and(|f| !f.is_float());
-                MediaRow {
-                    idx: *i,
-                    name: self.pane_name(*i),
-                    color: media_color(*i),
-                    cells: line_cells(vals, integer),
-                    selected: *i == self.current,
-                }
-            })
-            .collect();
-        let cols = MediaColumns::series_stats();
-        let table_h = media_table_height(table.len());
-        let current = self.current;
-        let mut zoom = self.line_zoom;
-
-        let w = ui.available_width();
-        ui.spacing_mut().item_spacing.y = 10.0;
-        // The plot takes the height the table leaves.
-        let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
-        let refs: Vec<(Color32, &[f32])> = series
-            .iter()
-            .map(|(i, v)| (media_color(*i), v.as_slice()))
-            .collect();
-        // The selected media's line draws over the rest.
-        let selected = series.iter().position(|(i, _)| *i == current);
-        // A hovered table row singles its media's line out.
-        let hovered = media_table_hovered(ui);
-        let focus = series.iter().position(|(i, _)| Some(*i) == hovered);
-        let hover = draw_line_plot(
-            ui,
-            Vec2::new(w, plot_h),
-            &refs,
-            selected,
-            focus,
-            XAxis {
-                max: length,
-                unit: XUnit::Px,
-                marker: None,
-            },
-            &mut zoom,
-        );
-        let pick = media_table(ui, w, &cols, &table);
-        self.line_hover = hover;
-        self.line_zoom = zoom;
-        if let Some(i) = pick {
-            self.focus_media(i);
-        }
-        // The panes draw before this window, so a hover change reaches their green
-        // marker only on the next frame: ask for one (only when it actually moved,
-        // so a resting cursor doesn't spin the loop).
-        if self.line_hover != prev_hover {
-            ui.ctx().request_repaint();
         }
     }
 }

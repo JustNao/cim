@@ -207,7 +207,7 @@ const SEQ_WARN_LIMIT: usize = 8;
 const LINE_HANDLE: f32 = 8.0;
 
 /// The zone histograms last drawn whole: their axis, and each media's bins.
-type HeldZonePlot = (crate::histo::ZoneAxis, Vec<(usize, Vec<u64>)>);
+type HeldZonePlot = (crate::histo::ZoneAxis, Vec<(u32, usize, Vec<u64>)>);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -1212,10 +1212,11 @@ struct Pane {
     /// instead of the whole image (min/max, or 0.01% clip). Replicated to every
     /// pane by the "Tone ⟵ region" button.
     region_tone: bool,
-    /// Cached statistics of the shared region for this pane's current frame.
-    stats: Option<RegionStatsCache>,
-    /// Its zone histogram on the Zone statistics plot's axis (panel open only).
-    zone_hist: Option<ZoneHistCache>,
+    /// Cached statistics of each probe's zone on this pane's current frame,
+    /// by probe number (Probe panel open only).
+    probe_stats: HashMap<u32, RegionStatsCache>,
+    /// Each probe's zone histogram on the Frame graph's axis (likewise).
+    probe_hist: HashMap<u32, ZoneHistCache>,
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
@@ -2860,8 +2861,6 @@ impl CimApp {
             self.stats_edit.grab = None;
         }
         for p in &mut self.panes {
-            p.stats = None;
-            p.zone_hist = None;
             if reg.is_none() && p.region_tone {
                 p.region_tone = false;
             }

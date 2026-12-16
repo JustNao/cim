@@ -15,8 +15,9 @@ use crate::media::{FrameData, PixelsKey, Zone};
 /// Which of a pane's statistics a job computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
-    Zone,
-    ZoneHist,
+    /// A probe's zone statistics, and its zone histogram, by its number.
+    Zone(u32),
+    ZoneHist(u32),
     Hist,
     Bits,
 }
@@ -29,15 +30,15 @@ pub(super) type ZoneKey = (u64, PixelsKey);
 pub(super) type ZoneHistKey = (u64, PixelsKey, (u32, u32, usize));
 
 pub(super) enum Job {
-    Zone(Arc<FrameData>, Zone, ZoneKey),
-    ZoneHist(Arc<FrameData>, Zone, ZoneAxis, ZoneHistKey),
+    Zone(u32, Arc<FrameData>, Zone, ZoneKey),
+    ZoneHist(u32, Arc<FrameData>, Zone, ZoneAxis, ZoneHistKey),
     Hist(Arc<FrameData>),
     Bits(Arc<FrameData>),
 }
 
 pub(super) enum Done {
-    Zone(ZoneKey, Option<ZoneStats>),
-    ZoneHist(ZoneHistKey, Vec<u64>),
+    Zone(u32, ZoneKey, Option<ZoneStats>),
+    ZoneHist(u32, ZoneHistKey, Vec<u64>),
     Hist(u64, Option<Arc<LevelHist>>),
     Bits(u64, Option<u16>),
 }
@@ -46,8 +47,8 @@ pub(super) enum Done {
 /// cores for a large frame).
 pub(super) fn run(job: Job) -> Done {
     crate::cpu::install(|| match job {
-        Job::Zone(f, zone, key) => Done::Zone(key, f.zone_stats(&zone)),
-        Job::ZoneHist(f, zone, axis, key) => Done::ZoneHist(key, f.zone_hist(&zone, &axis)),
+        Job::Zone(n, f, zone, key) => Done::Zone(n, key, f.zone_stats(&zone)),
+        Job::ZoneHist(n, f, zone, axis, key) => Done::ZoneHist(n, key, f.zone_hist(&zone, &axis)),
         Job::Hist(f) => Done::Hist(f.uid(), f.level_histogram().map(Arc::new)),
         Job::Bits(f) => Done::Bits(f.uid(), f.bits_used()),
     })
@@ -61,8 +62,12 @@ impl CimApp {
                 continue;
             };
             match done {
-                Done::Zone(key, data) => p.stats = Some(RegionStatsCache { key, data }),
-                Done::ZoneHist(key, bins) => p.zone_hist = Some(ZoneHistCache { key, bins }),
+                Done::Zone(n, key, data) => {
+                    p.probe_stats.insert(n, RegionStatsCache { key, data });
+                }
+                Done::ZoneHist(n, key, bins) => {
+                    p.probe_hist.insert(n, ZoneHistCache { key, bins });
+                }
                 Done::Hist(key, data) => {
                     p.hist = Some(HistCache {
                         key,
@@ -93,54 +98,61 @@ impl CimApp {
         self.work.stats.request((id, kind), job());
     }
 
-    /// Pane `idx`'s statistics of the shared stats zone **as shown** (the live
-    /// edit while one is dragged), cached per frame and pixels covered: asked
-    /// of the worker when they move, the last ones kept meanwhile.
-    pub(super) fn ensure_region_stats(&mut self, idx: usize) {
-        let Some(reg) = self.edit_shown(canvas::EditTarget::Stats) else {
-            self.panes[idx].stats = None;
-            return;
-        };
+    /// Pane `idx`'s statistics of probe `n`'s zone `reg` **as shown** (the
+    /// live edit while the active zone is dragged), cached per probe, frame
+    /// and pixels covered: asked of the worker when they move, the last ones
+    /// kept meanwhile — so switching probes or moving one never blanks the
+    /// graph. `None` before any landed; `Some(None)` when the zone covers no
+    /// finite pixel.
+    pub(super) fn probe_zone_stats(
+        &mut self,
+        idx: usize,
+        n: u32,
+        reg: Rect,
+    ) -> Option<Option<ZoneStats>> {
         let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return; // not decoded yet; keep any previous stats until it lands
-        };
-        // The pixels the zone outlines on this pane as it is oriented.
-        let zone = self.zone_at(idx, reg, f);
-        let key = (frame.uid(), zone.pixels_key(frame.size));
-        if self.panes[idx].stats.as_ref().map(|s| s.key) == Some(key) {
-            return;
+        if let Some(frame) = self.panes[idx].media.resident(f) {
+            // The pixels the zone outlines on this pane as it is oriented.
+            let zone = self.zone_at(idx, reg, f);
+            let key = (frame.uid(), zone.pixels_key(frame.size));
+            if self.panes[idx].probe_stats.get(&n).map(|s| s.key) != Some(key) {
+                let hash = hash_of(&key);
+                self.ask_stats(idx, Kind::Zone(n), hash, || Job::Zone(n, frame, zone, key));
+            }
         }
-        let hash = hash_of(&key);
-        self.ask_stats(idx, Kind::Zone, hash, || Job::Zone(frame, zone, key));
+        self.panes[idx].probe_stats.get(&n).map(|s| s.data)
     }
 
-    /// Pane `idx`'s zone levels binned on the Zone statistics panel's shared
-    /// `axis`, as [`ensure_region_stats`](Self::ensure_region_stats) keeps its
-    /// statistics. Only the open panel asks, so a closed one costs nothing
-    /// beyond the chips.
-    pub(super) fn ensure_zone_hist(&mut self, idx: usize, axis: &ZoneAxis) {
-        let Some(reg) = self.edit_shown(canvas::EditTarget::Stats) else {
-            return;
-        };
+    /// Pane `idx`'s levels in probe `n`'s zone `reg`, binned on the shared
+    /// `axis`, as [`probe_zone_stats`](Self::probe_zone_stats) keeps its
+    /// statistics: the bins once landed on this very axis (the last kept
+    /// meanwhile, but not handed back). Only the open panel asks, so a closed
+    /// one costs nothing.
+    pub(super) fn probe_zone_hist(
+        &mut self,
+        idx: usize,
+        n: u32,
+        reg: Rect,
+        axis: &ZoneAxis,
+    ) -> Option<Vec<u64>> {
         let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return; // not decoded yet; keep the last one until it lands
-        };
+        let frame = self.panes[idx].media.resident(f)?;
         let zone = self.zone_at(idx, reg, f);
         let pixels = zone.pixels_key(frame.size);
         if pixels.0.is_none() {
-            self.panes[idx].zone_hist = None;
-            return;
+            self.panes[idx].probe_hist.remove(&n);
+            return None;
         }
         let key = (frame.uid(), pixels, axis.key());
-        if self.panes[idx].zone_hist.as_ref().map(|h| h.key) == Some(key) {
-            return;
+        match self.panes[idx].probe_hist.get(&n) {
+            Some(h) if h.key == key => return Some(h.bins.clone()),
+            _ => {}
         }
         let (hash, axis) = (hash_of(&key), *axis);
-        self.ask_stats(idx, Kind::ZoneHist, hash, || {
-            Job::ZoneHist(frame, zone, axis, key)
+        self.ask_stats(idx, Kind::ZoneHist(n), hash, || {
+            Job::ZoneHist(n, frame, zone, axis, key)
         });
+        None
     }
 
     /// Pane `idx`'s shown frame's level histogram (the Transformations
