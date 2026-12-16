@@ -146,7 +146,7 @@ impl Workers {
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
         self.stats.cancel_where(|&(p, _)| p == id);
-        self.measure.cancel_where(|&(p, _)| p == id);
+        self.measure.cancel_where(|&(p, _, _)| p == id);
     }
 
     /// Forget every render queued, in flight or waiting to upload: their

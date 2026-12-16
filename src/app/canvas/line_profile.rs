@@ -90,9 +90,19 @@ impl CimApp {
         let sa = self.rot_img_to_screen(idx, lp.a.to_vec2(), coord_area);
         let sb = self.rot_img_to_screen(idx, lp.b.to_vec2(), coord_area);
         let painter = ui.painter_at(clip);
-        painter.line_segment([sa, sb], Stroke::new(2.0_f32, LINE_COL));
+        let (col, dash) = match self.probes.line {
+            Some(n) => self.probe_style(n, idx),
+            None => (LINE_COL, crate::app::probes::Dash::Solid),
+        };
+        crate::app::probes::add_dashed(
+            &painter,
+            vec![sa, sb],
+            false,
+            Stroke::new(2.0_f32, col),
+            dash,
+        );
         for p in [sa, sb] {
-            painter.circle_filled(p, 4.0, LINE_COL);
+            painter.circle_filled(p, 4.0, col);
             painter.circle_stroke(p, 4.0, Stroke::new(1.0_f32, Color32::from_black_alpha(180)));
         }
         // The line's length in image pixels (the x1 referential, whatever the
@@ -190,6 +200,7 @@ impl CimApp {
                     None => LineGrab::New(img),
                 };
                 if let LineGrab::New(anchor) = grab {
+                    self.probes.expect_line(); // a drawing is a new probe
                     self.line_profile = Some(LineProfile { a: anchor, b: img });
                 }
                 self.line_sel.grab = Some(grab);

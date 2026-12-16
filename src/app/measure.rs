@@ -14,8 +14,8 @@
 use std::sync::{Arc, Weak};
 
 use super::canvas::{
-    draw_line_plot, media_table, media_table_height, media_table_hovered, paint_series_tip,
-    MediaColumns, MediaRow, XAxis, XUnit,
+    draw_line_plot, draw_line_plot_styled, media_table, media_table_height, media_table_hovered,
+    paint_series_tip, LineStyle, MediaColumns, MediaRow, XAxis, XUnit,
 };
 use super::probe::ProbeKind;
 use super::profile::line_cells;
@@ -90,8 +90,11 @@ pub(super) struct MeasureJob {
 /// What the worker (`Workers::measure`) hands back: the frame it measured (see [`Measured`]), the
 /// zone's statistics (`None` when it covers no finite pixel of the frame) and
 /// the zone key they are for.
-/// The thread measuring frames, by `(pane id, frame)`.
-pub(super) type MeasureWorker = crate::worker::KeyedWorker<MeasureJob, MeasureDone, (u64, usize)>;
+/// The thread measuring frames, by `(pane id, probe slot, frame)` — the
+/// slot a kept probe's number, 0 for the panel's own probe (the cursor's,
+/// the whole frame).
+pub(super) type MeasureWorker =
+    crate::worker::KeyedWorker<MeasureJob, MeasureDone, (u64, u32, usize)>;
 
 /// A line's samples come back too, for the kymograph.
 pub(super) type MeasureDone = (
@@ -211,18 +214,23 @@ pub(super) enum LineView {
 
 pub(super) struct Measure {
     metric: Metric,
+    /// The media the graph of every probe measures: one (its pane id), or
+    /// all (`None`).
+    pub media: Option<u64>,
     pub line_view: LineView,
     /// Each pane's kymograph texture, under the key of what it was built from.
     kymo: HashMap<u64, (u64, egui::TextureHandle)>,
     /// The plot's x-axis zoom, in timeline frames.
     zoom: super::plot_zoom::PlotZoom,
-    series: HashMap<u64, PaneSeries>,
+    /// Each pane's series, by probe slot.
+    series: HashMap<(u64, u32), PaneSeries>,
 }
 
 impl Measure {
     pub fn new() -> Self {
         Self {
             metric: Metric::default(),
+            media: None,
             line_view: LineView::default(),
             kymo: HashMap::new(),
             zoom: Default::default(),
@@ -256,20 +264,28 @@ impl Measure {
         self.zoom.zoomed()
     }
 
+    /// The (pane id, probe slot) series measured so far.
+    #[cfg(test)]
+    pub fn measured_slots(&self) -> Vec<(u64, u32)> {
+        let mut v: Vec<_> = self.series.keys().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
     /// Drop pane `id`'s measurements and the jobs queued for it on `worker`
     /// (closed, or its frames changed).
     pub fn forget_pane(&mut self, worker: &mut MeasureWorker, id: u64) {
-        self.series.remove(&id);
+        self.series.retain(|&(p, _), _| p != id);
         self.kymo.remove(&id);
-        worker.cancel_where(|&(p, _)| p == id);
+        worker.cancel_where(|&(p, _, _)| p == id);
     }
 
     /// File every landed measurement under its pane, with the zone it was
     /// measured over (an earlier zone's is still worth showing until the
     /// current one's lands).
     pub(super) fn drain(&mut self, worker: &mut MeasureWorker) {
-        for ((id, f), (src, stats, zone, samples)) in worker.drain() {
-            if let Some(s) = self.series.get_mut(&id) {
+        for ((id, slot, f), (src, stats, zone, samples)) in worker.drain() {
+            if let Some(s) = self.series.get_mut(&(id, slot)) {
                 if zone == s.zone {
                     s.asked.remove(&f);
                 }
@@ -306,10 +322,12 @@ impl CimApp {
     pub(super) fn measure_series(
         &mut self,
         idx: usize,
+        slot: u32,
         src: Source,
         len: usize,
     ) -> (Vec<f32>, usize) {
-        let id = self.panes[idx].id;
+        let pane = self.panes[idx].id;
+        let id = (pane, slot);
         let zone = match src {
             Source::Zone(z) => z,
             Source::Line(_) => None,
@@ -345,7 +363,7 @@ impl CimApp {
             Some(s) if s.zone != key => {
                 // What is queued is for a zone gone by: drop it, keep the
                 // values until the new zone's land.
-                self.work.measure.cancel_where(|&(p, _)| p == id);
+                self.work.measure.cancel_where(|&(p, s, _)| (p, s) == id);
                 s.zone = key;
                 s.asked.clear();
                 s.rev += 1;
@@ -425,9 +443,9 @@ impl CimApp {
             };
             let job = MeasureJob { frame, over, key };
             if f == shown {
-                self.work.measure.request_urgent((id, f), job);
+                self.work.measure.request_urgent((pane, slot, f), job);
             } else {
-                self.work.measure.request((id, f), job);
+                self.work.measure.request((pane, slot, f), job);
             }
             self.measure.series.get_mut(&id).unwrap().asked.insert(f);
         }
@@ -490,9 +508,226 @@ impl CimApp {
         }
     }
 
-    /// The Probe panel's **Over time** tab.
+    /// What every shown kept probe measures, by its number.
+    pub(super) fn kept_sources(&self) -> Vec<(u32, Source)> {
+        self.probes
+            .items
+            .iter()
+            .filter(|k| !k.hidden)
+            .map(|k| {
+                let src = match k.shape {
+                    probes::Shape::Pixel(r) | probes::Shape::Zone(r) => Source::Zone(Some(r)),
+                    probes::Shape::Line(l) => Source::Line(l),
+                };
+                (k.n, src)
+            })
+            .collect()
+    }
+
+    /// The Probe panel's **Over time** tab: every kept probe on one graph,
+    /// or — with none — the panel's own probe (the cursor's, the whole frame).
     pub(super) fn time_body(&mut self, ui: &mut egui::Ui, kind: ProbeKind) {
         self.measure.drain(&mut self.work.measure);
+        let kept = self.kept_sources();
+        if kept.is_empty() {
+            self.single_time_body(ui, kind);
+        } else {
+            self.probes_time_body(ui, &kept);
+        }
+    }
+
+    /// The Over time options over the graph of every probe, each a caption
+    /// over its buttons, split by vertical rules: the **Media** measured (all,
+    /// or one), what the lines are **Coloured** by, the **Statistic**.
+    fn time_options(&mut self, ui: &mut egui::Ui, panes: &[usize]) {
+        ui.horizontal_wrapped(|ui| {
+            let group = |ui: &mut egui::Ui, caption: String, add: &mut dyn FnMut(&mut egui::Ui)| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.label(egui::RichText::new(caption).size(11.0).color(MUTED));
+                    ui.horizontal(|ui| add(ui));
+                });
+            };
+            let mut media = self.measure.media;
+            let mut opts = vec![(None, t!("probe.all_media").into_owned())];
+            for &i in panes {
+                opts.push((
+                    Some(self.panes[i].id),
+                    util::ellipsize(&self.pane_name(i), 16),
+                ));
+            }
+            group(ui, t!("probe.opt_media").into_owned(), &mut |ui| {
+                segmented(ui, &mut media, &opts);
+            });
+            self.measure.media = media;
+            ui.separator();
+            let mut by = self.probes.colour_by;
+            group(ui, t!("probe.opt_colour").into_owned(), &mut |ui| {
+                let opts = [
+                    (probes::ColourBy::Media, t!("probe.by_media").into_owned()),
+                    (probes::ColourBy::Probe, t!("probe.by_probe").into_owned()),
+                ];
+                segmented(ui, &mut by, &opts);
+            });
+            self.probes.colour_by = by;
+            ui.separator();
+            let measure = &mut self.measure;
+            group(ui, t!("probe.opt_statistic").into_owned(), &mut |ui| {
+                measure.metric_buttons(ui);
+            });
+        });
+    }
+
+    /// Every shown kept probe of every media measured, on one graph in raw
+    /// values: each probe's line in each media styled as its outline is on
+    /// that media's pane (`probe_style`), a probe's lines singled out
+    /// together while its row, tag or a line of it is hovered.
+    fn probes_time_body(&mut self, ui: &mut egui::Ui, kept: &[(u32, Source)]) {
+        let all = self.measured_panes();
+        if self
+            .measure
+            .media
+            .is_some_and(|id| !all.iter().any(|&i| self.panes[i].id == id))
+        {
+            self.measure.media = None;
+        }
+        self.time_options(ui, &all);
+        let panes: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| self.measure.media.is_none_or(|id| self.panes[i].id == id))
+            .collect();
+        let len = self.timeline_len();
+        let shown = self.shared_frame;
+
+        // The selected line's kymograph, when asked for.
+        let line = self.probes.selected.and_then(|n| {
+            kept.iter().find_map(|&(m, src)| match src {
+                Source::Line(l) if m == n => Some((n, l)),
+                _ => None,
+            })
+        });
+        if let (Some((n, lp)), LineView::Kymograph) = (line, self.measure.line_view) {
+            for &i in &panes {
+                self.measure_series(i, n, Source::Line(lp), len);
+            }
+            let size = ui.available_size();
+            if let Some(t) = self.draw_kymograph(ui, size, &panes, (n, lp), len, shown) {
+                self.seek_to(t);
+            }
+            return;
+        }
+
+        let mut done = 0;
+        let mut series: Vec<(Color32, Vec<f32>)> = Vec::new();
+        let mut styles: Vec<LineStyle> = Vec::new();
+        for &(n, src) in kept {
+            for &i in &panes {
+                let (vals, fresh) = self.measure_series(i, n, src, len);
+                done += fresh;
+                let (col, dash) = self.probe_style(n, i);
+                series.push((col, vals));
+                styles.push(LineStyle {
+                    dash,
+                    group: n as usize,
+                    label: Some(if panes.len() > 1 {
+                        format!("{} \u{b7} {}", self.probes.label(n), self.pane_name(i))
+                    } else {
+                        self.probes.label(n)
+                    }),
+                });
+            }
+        }
+        let total = series.len() * len;
+        let status = if self.work.measure.in_flight_where(|_| true) > 0 {
+            t!("measure.measuring", done = done, total = total)
+        } else {
+            t!("measure.measured", done = done, total = total)
+        };
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(status)
+                        .monospace()
+                        .size(11.0)
+                        .color(MUTED),
+                )
+                .truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.measure.whole_button(ui);
+                if line.is_some() {
+                    self.measure.line_view_buttons(ui);
+                }
+            });
+        });
+
+        let key_h = if panes.len() > 1 { 18.0 } else { 0.0 };
+        let w = ui.available_width();
+        let plot_h = (ui.available_height() - key_h - 8.0).max(120.0);
+        let refs: Vec<(Color32, &[f32])> = series.iter().map(|(c, v)| (*c, v.as_slice())).collect();
+        let mut zoom = self.measure.zoom;
+        let (hover, line_hit) = draw_line_plot_styled(
+            ui,
+            Vec2::new(w, plot_h),
+            &refs,
+            &styles,
+            self.probes.selected.map(|n| n as usize),
+            self.probes.hovered.map(|n| n as usize),
+            XAxis {
+                max: len.saturating_sub(1) as f32,
+                unit: XUnit::Frame,
+                marker: Some(shown as f32),
+            },
+            &mut zoom,
+        );
+        self.measure.zoom = zoom;
+        if let Some(s) = line_hit {
+            self.probes.hover_now = Some(styles[s].group as u32);
+        }
+        if let Some(x) = hover.filter(|_| ui.input(|i| i.pointer.primary_clicked())) {
+            if let Some(s) = line_hit {
+                self.activate_probe(styles[s].group as u32);
+            }
+            self.seek_to(x.round().max(0.0) as usize);
+        }
+        if panes.len() > 1 {
+            self.media_key(ui, &panes);
+        }
+    }
+
+    /// Under the graph, what tells the media apart: their colours, or (lines
+    /// coloured by probe) their dashes.
+    fn media_key(&self, ui: &mut egui::Ui, panes: &[usize]) {
+        ui.horizontal_wrapped(|ui| {
+            for (k, &i) in panes.iter().enumerate() {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(22.0, 12.0), Sense::hover());
+                let painter = ui.painter_at(rect);
+                match self.probes.colour_by {
+                    probes::ColourBy::Media => {
+                        painter.rect_filled(
+                            Rect::from_center_size(rect.center(), Vec2::splat(9.0)),
+                            0.0,
+                            media_color(i),
+                        );
+                    }
+                    probes::ColourBy::Probe => probes::add_dashed(
+                        &painter,
+                        vec![rect.left_center(), rect.right_center()],
+                        false,
+                        Stroke::new(1.5_f32, TEXT_DEFAULT),
+                        probes::Dash::nth(k),
+                    ),
+                }
+                ui.label(egui::RichText::new(self.pane_name(i)).size(11.0));
+                ui.add_space(8.0);
+            }
+        });
+    }
+
+    /// The panel's own probe over time (no probe kept): the cursor's, or the
+    /// whole frame.
+    fn single_time_body(&mut self, ui: &mut egui::Ui, kind: ProbeKind) {
         let (src, head) = match self.time_source(kind) {
             Ok(s) => s,
             Err(hint) => {
@@ -506,7 +741,7 @@ impl CimApp {
         let series: Vec<(usize, Vec<f32>)> = panes
             .iter()
             .map(|&i| {
-                let (vals, fresh) = self.measure_series(i, src, len);
+                let (vals, fresh) = self.measure_series(i, 0, src, len);
                 done += fresh;
                 (i, vals)
             })
@@ -561,7 +796,7 @@ impl CimApp {
         let plot_h = (ui.available_height() - table_h - 10.0).max(160.0);
         if let (Source::Line(lp), LineView::Kymograph) = (src, self.measure.line_view) {
             let ids: Vec<usize> = series.iter().map(|(i, _)| *i).collect();
-            let seek = self.draw_kymograph(ui, Vec2::new(w, plot_h), &ids, lp, len, shown);
+            let seek = self.draw_kymograph(ui, Vec2::new(w, plot_h), &ids, (0, lp), len, shown);
             let pick = media_table(ui, w, &cols, &table);
             if let Some(i) = pick {
                 self.focus_media(i);
@@ -608,8 +843,13 @@ impl CimApp {
 impl CimApp {
     /// Pane `idx`'s line samples along the timeline: each timeline frame's,
     /// once measured for the line now drawn (`None` until then).
-    pub(super) fn kymo_columns(&self, idx: usize, len: usize) -> Vec<Option<Arc<[f32]>>> {
-        let Some(series) = self.measure.series.get(&self.panes[idx].id) else {
+    pub(super) fn kymo_columns(
+        &self,
+        idx: usize,
+        slot: u32,
+        len: usize,
+    ) -> Vec<Option<Arc<[f32]>>> {
+        let Some(series) = self.measure.series.get(&(self.panes[idx].id, slot)) else {
             return vec![None; len];
         };
         (0..len)
@@ -634,7 +874,7 @@ impl CimApp {
         ui: &mut egui::Ui,
         size: Vec2,
         panes: &[usize],
-        lp: LineProfile,
+        (slot, lp): (u32, LineProfile),
         len: usize,
         shown: usize,
     ) -> Option<usize> {
@@ -642,8 +882,10 @@ impl CimApp {
         const STRIP: f32 = 3.0;
         const AXIS: f32 = 14.0;
         let length = (lp.b - lp.a).length();
-        let columns: Vec<Vec<Option<Arc<[f32]>>>> =
-            panes.iter().map(|&i| self.kymo_columns(i, len)).collect();
+        let columns: Vec<Vec<Option<Arc<[f32]>>>> = panes
+            .iter()
+            .map(|&i| self.kymo_columns(i, slot, len))
+            .collect();
         // One grey scale for every media, so their bands compare.
         let (lo, hi) = columns
             .iter()

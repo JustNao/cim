@@ -138,11 +138,18 @@ impl CimApp {
     }
 
     /// Pin the probe round image pixel `px` of pane `idx`: it becomes the
-    /// stats zone. Moving a pin keeps the zone's statistics up until the new
-    /// ones land, as a zone drag does.
-    pub(super) fn pin_pixel(&mut self, idx: usize, px: [i64; 2]) {
+    /// stats zone — a new probe when `new` (a click, the Pin key), else the
+    /// pinned one moved (a typed centre). Moving a pin keeps the zone's
+    /// statistics up until the new ones land, as a zone drag does.
+    pub(super) fn pin_pixel(&mut self, idx: usize, px: [i64; 2], new: bool) {
         let rect = self.probe_rect(idx, px, self.pipette.size);
         self.pipette.follow = Follow::Pinned;
+        if new {
+            self.probes.expect_zone(true);
+            self.zone_zoom = Default::default();
+            self.set_stats_region(Some(rect));
+            return;
+        }
         if self.stats_region == Some(rect) {
             return;
         }
@@ -163,7 +170,7 @@ impl CimApp {
         let p = self.rot_screen_to_img(idx, pos, coord_area);
         let [w, h] = self.disp_size(idx);
         if p.x >= 0.0 && p.y >= 0.0 && (p.x as usize) < w && (p.y as usize) < h {
-            self.pin_pixel(idx, [p.x.floor() as i64, p.y.floor() as i64]);
+            self.pin_pixel(idx, [p.x.floor() as i64, p.y.floor() as i64], true);
         }
     }
 
@@ -174,7 +181,7 @@ impl CimApp {
             return;
         };
         if idx < self.panes.len() && !self.is_surface(idx) {
-            self.pin_pixel(idx, [c.x.floor() as i64, c.y.floor() as i64]);
+            self.pin_pixel(idx, [c.x.floor() as i64, c.y.floor() as i64], true);
             // The panel, if up, shows the pin.
             self.probe.kind = super::probe::ProbeKind::Pixel;
         }
@@ -462,14 +469,14 @@ impl CimApp {
             // Pinning from the panel pins what the cursor probe last read.
             match (follow, self.pipette.last, self.probe_pane()) {
                 (Follow::Pinned, Some(px), Some(idx)) if self.stats_region.is_none() => {
-                    self.pin_pixel(idx, px)
+                    self.pin_pixel(idx, px, true)
                 }
                 _ => self.pipette.follow = follow,
             }
         }
         self.resize_probe(clamp_size(size));
         if let (Some(px), Some(idx)) = (typed, self.probe_pane()) {
-            self.pin_pixel(idx, px);
+            self.pin_pixel(idx, px, false);
         }
     }
 

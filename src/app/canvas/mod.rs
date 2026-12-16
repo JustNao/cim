@@ -5,8 +5,8 @@ mod ab;
 mod chrome;
 mod compare;
 pub(in crate::app) use compare::{
-    draw_line_plot, media_table, media_table_height, media_table_hovered, MediaColumns, MediaRow,
-    XAxis, XUnit,
+    draw_line_plot, draw_line_plot_styled, media_table, media_table_height, media_table_hovered,
+    LineStyle, MediaColumns, MediaRow, XAxis, XUnit,
 };
 mod compute_ui;
 mod hist_lut;
@@ -780,6 +780,7 @@ impl CimApp {
                         == Some(ui.layer_id()));
             self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
             self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
+            self.draw_kept_probes(ui, idx, img_area, img_area);
         }
 
         // Compute-pane controls (source / kind / recompute, then its status) —

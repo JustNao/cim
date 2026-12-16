@@ -11,6 +11,7 @@ use super::hist_lut::{draw_zone_plot, value_labels, PANEL_PLOT_H};
 use super::{
     media_table, media_table_height, media_table_hovered, EditTarget, MediaColumns, MediaRow,
 };
+use crate::app::probes::{add_dashed, Dash};
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
 
@@ -93,7 +94,7 @@ impl CimApp {
         if full.width() < MARKER_BELOW || full.height() < MARKER_BELOW {
             draw_zone_marker(&ui.painter_at(clip_rect), full);
         } else if self.panes[idx].region_tone {
-            draw_brackets(&ui.painter_at(clip_rect), full);
+            draw_brackets(&ui.painter_at(clip_rect), full, self.zone_style(idx).0);
         }
         self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
     }
@@ -114,12 +115,21 @@ impl CimApp {
         clip_rect: Rect,
     ) {
         let painter = ui.painter_at(clip_rect);
-        let stroke = Stroke::new(1.5_f32, REGION_COL);
+        let (col, dash) = self.zone_style(idx);
+        let stroke = Stroke::new(1.5_f32, col);
+        let rect = |r: Rect| {
+            vec![
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+            ]
+        };
         let size = self.disp_size(idx);
         let zone = self.zone_at(idx, reg, self.frame_disp(idx));
         let steps_blur = self.view_ref(idx).zoom < MIN_STEP_ZOOM;
         if self.is_surface(idx) || (!zone.is_plain() && steps_blur) {
-            painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+            add_dashed(&painter, rect(r), true, stroke, dash);
             return;
         }
         let ring: Vec<Pos2> = zone
@@ -128,18 +138,27 @@ impl CimApp {
             .map(|p| self.rot_img_to_screen(idx, p.to_vec2(), coord_area))
             .collect();
         if ring.is_empty() {
-            painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+            add_dashed(&painter, rect(r), true, stroke, dash);
             return;
         }
         if !zone.orient.is_identity() {
             painter.rect_stroke(
                 r,
                 0.0,
-                Stroke::new(1.0_f32, REGION_COL.gamma_multiply(0.35)),
+                Stroke::new(1.0_f32, col.gamma_multiply(0.35)),
                 egui::StrokeKind::Middle,
             );
         }
-        painter.add(egui::Shape::closed_line(ring, stroke));
+        add_dashed(&painter, ring, true, stroke, dash);
+    }
+
+    /// The zone's outline style on pane `idx`: its probe's line on the
+    /// Over time graph.
+    fn zone_style(&self, idx: usize) -> (Color32, Dash) {
+        match self.probes.zone {
+            Some(n) => self.probe_style(n, idx),
+            None => (REGION_COL, Dash::Solid),
+        }
     }
 
     /// Track the right-button drag (or the Zone tool's left one) with simple
@@ -246,7 +265,8 @@ impl CimApp {
             return;
         }
         self.zone_zoom = Default::default(); // another zone, other values
-                                             // Same viewer-aligned release conversion as the export crop.
+        self.probes.expect_zone(false); // a drawing is a new probe
+                                        // Same viewer-aligned release conversion as the export crop.
         self.set_stats_region(self.select_region_bounds(idx, Rect::from_two_pos(s, n), area));
     }
 
@@ -464,9 +484,9 @@ fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [Stri
 /// A crosshair round zone `full` (on screen), its arms off the zone by a gap:
 /// a pinned pixel stays findable however far out the view is zoomed. Returns
 /// the box the arms span, which the chip hangs under.
-fn draw_brackets(painter: &egui::Painter, full: Rect) {
+fn draw_brackets(painter: &egui::Painter, full: Rect, col: Color32) {
     let arm = BRACKET_ARM.min(full.width() / 3.0).min(full.height() / 3.0);
-    let stroke = Stroke::new(BRACKET_W, REGION_COL);
+    let stroke = Stroke::new(BRACKET_W, col);
     let (l, t, r, b) = (full.left(), full.top(), full.right(), full.bottom());
     for (corner, dx, dy) in [
         (Pos2::new(l, t), 1.0, 1.0),

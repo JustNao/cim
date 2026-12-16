@@ -1898,7 +1898,7 @@ fn measure_follows_a_moving_zone() {
         loop {
             app.measure.drain(&mut app.work.measure);
             let (v, fresh) =
-                app.measure_series(0, crate::app::measure::Source::Zone(Some(zone)), len);
+                app.measure_series(0, 0, crate::app::measure::Source::Zone(Some(zone)), len);
             if fresh == len {
                 return v;
             }
@@ -1910,7 +1910,7 @@ fn measure_follows_a_moving_zone() {
     let b = a.translate(Vec2::new(17.0, 9.0));
     let va = settle(&mut app, a);
     // The zone moved (as on every frame of a drag): the old values stay.
-    let (moving, fresh) = app.measure_series(0, crate::app::measure::Source::Zone(Some(b)), len);
+    let (moving, fresh) = app.measure_series(0, 0, crate::app::measure::Source::Zone(Some(b)), len);
     assert_eq!(fresh, 0);
     assert_eq!(moving, va, "a move keeps the last values up");
     let vb = settle(&mut app, b);
@@ -2122,7 +2122,7 @@ fn a_right_drag_zooms_each_comparison_plot() {
             r = ctx.memory(|m| m.area_rect(egui::Id::unique(window)))
         });
         let r = r.expect("the window is shown");
-        let at = |t: f32| Pos2::new(r.left() + t * r.width(), r.top() + 200.0);
+        let at = |t: f32| Pos2::new(r.left() + t * r.width(), r.top() + 0.6 * r.height());
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Secondary,
@@ -2163,6 +2163,96 @@ fn a_right_drag_zooms_each_comparison_plot() {
     assert_eq!(app.stats_region, Some(zone));
     let kept = app.line_profile.expect("the line stays");
     assert_eq!((kept.a, kept.b), (line.a, line.b));
+}
+
+/// Every zone or line drawn is a new numbered probe, the last drawn the
+/// active one; a probe made active again brings its zone back, a hidden one
+/// is no longer the zone, a removed one takes its line with it, and the
+/// Over time tab measures every shown probe.
+#[test]
+fn every_drawing_is_a_new_probe() {
+    use super::rail::Tool;
+    let dir = testutil::fixture_dir("headless_probes");
+    let pngs = testutil::write_png_run(&dir, 3, 640, 480);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Sequence {
+            token: dir.display().to_string(),
+            files: pngs,
+        }]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.export.show = false;
+    app.show_chrome = true;
+    screen.pass(&mut app, |_, _| {});
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let drag = |app: &mut CimApp, a: Pos2, b: Pos2| {
+        for events in [
+            vec![egui::Event::PointerMoved(a)],
+            vec![button(a, true)],
+            vec![egui::Event::PointerMoved(a + (b - a) * 0.5)],
+            vec![egui::Event::PointerMoved(b)],
+            vec![button(b, false)],
+            vec![],
+        ] {
+            screen.pass_with(app, events, |_, _| {});
+        }
+    };
+    app.tool = Tool::Zone;
+    drag(&mut app, Pos2::new(600.0, 300.0), Pos2::new(700.0, 380.0));
+    let first = app.stats_region.expect("a zone");
+    drag(&mut app, Pos2::new(800.0, 450.0), Pos2::new(900.0, 520.0));
+    let second = app.stats_region.expect("another zone");
+    assert_ne!(first, second);
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probes.items.len(), 2, "two probes");
+    assert_eq!(app.probes.zone, Some(2));
+
+    app.activate_probe(1);
+    assert_eq!(app.stats_region, Some(first), "the first zone is back");
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probes.items.len(), 2, "and no probe added");
+
+    app.tool = Tool::Line;
+    drag(&mut app, Pos2::new(500.0, 600.0), Pos2::new(700.0, 650.0));
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probes.items.len(), 3);
+    assert_eq!(app.probes.line, Some(3));
+
+    app.open_probe(ProbeKind::Zone, ProbeTab::Time);
+    for _ in 0..3 {
+        screen.pass(&mut app, |_, _| {});
+    }
+    let id = app.panes[0].id;
+    assert_eq!(
+        app.measure.measured_slots(),
+        vec![(id, 1), (id, 2), (id, 3)],
+        "every probe measured"
+    );
+
+    app.set_probe_hidden(1, true);
+    assert_eq!(
+        app.stats_region, None,
+        "a hidden probe is no longer the zone"
+    );
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(app.probes.items.len(), 3, "but kept");
+    app.remove_probe(3);
+    assert!(app.line_profile.is_none(), "its line goes with it");
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!(
+        app.probes.items.iter().map(|k| k.n).collect::<Vec<_>>(),
+        [1, 2]
+    );
 }
 
 /// The rail's tool is what a left-drag on an image does: pan it, or draw
@@ -2989,7 +3079,7 @@ fn a_pinned_probe_holds_whole_pixels_on_a_turned_pane() {
         app.set_rotation(0, deg);
         for n in [1_u32, 2, 3, 5] {
             app.pipette.size = n;
-            app.pin_pixel(0, [100, 60]);
+            app.pin_pixel(0, [100, 60], true);
             let reg = app.stats_region.expect("pinned");
             let zone = app.zone_at(0, reg, f);
             assert!(zone.block, "{deg}° n {n}");
@@ -3090,14 +3180,14 @@ fn a_line_over_time_keeps_its_samples() {
     let from = Instant::now();
     loop {
         app.measure.drain(&mut app.work.measure);
-        let (_, fresh) = app.measure_series(0, crate::app::measure::Source::Line(lp), len);
+        let (_, fresh) = app.measure_series(0, 0, crate::app::measure::Source::Line(lp), len);
         if fresh == len {
             break;
         }
         assert!(from.elapsed() < Duration::from_secs(10), "measure stalled");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let cols = app.kymo_columns(0, len);
+    let cols = app.kymo_columns(0, 0, len);
     assert!(cols
         .iter()
         .all(|c| c.as_ref().is_some_and(|c| c.len() == 51)));

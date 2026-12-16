@@ -406,6 +406,19 @@ measure.max: Max
 measure.pixel: "Pixel (%{x}, %{y})"
 measure.line: "Ligne, %{len} px de long"
 probe.title: Sonde
+probe.empty: "Aucune sonde : tracez une zone ou une ligne, ou épinglez un pixel"
+probe.cursor: Curseur
+probe.clear_all: Tout effacer
+probe.rename: Renommer…
+probe.show: Afficher
+probe.hide: Masquer
+probe.remove: Supprimer
+probe.all_media: Tous
+probe.opt_media: Média
+probe.opt_colour: Couleur
+probe.opt_statistic: Statistique
+probe.by_media: Média
+probe.by_probe: Sonde
 probe.pixel: Pixel
 probe.zone: Zone
 probe.line: Ligne

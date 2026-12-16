@@ -262,8 +262,10 @@ src/
                  its Frame / Over time tabs and the media table (§9).
     measure.rs   The Probe panel's Over time tab: a probe's statistic plotted
                  over the timeline (zone, pixel, or the samples along the line).
-    probes.rs    The right-click menu on a probe drawn on the images (the zone's:
-                 LUT over this zone, remove).
+    probes.rs    Kept probes (§9): every zone / line / pin drawn, numbered
+                 (ProbeList, synced with the stats zone and the line), their
+                 outlines and tags on the images, their style (probe_style) and
+                 the right-click menu (Rename / Hide / Remove; the zone's LUT).
     pipette.rs   The Pipette tool and its rows in the Probe panel: a probe round a pixel,
                  following the cursor or pinned as the stats zone (§9).
     toggle.rs    The dim-blue toggle button: Loop, Step, Flip, Scale… (§18).
@@ -2579,10 +2581,13 @@ stay up until the new ones land, so the plot follows the drag rather than blanki
 window cancels the queue. Masks and Surfaces are not measured.
 
 **The Probe panel** (`app/probe.rs`, `PanelKind::Probe`, `probe.show`; replaces the Zone
-statistics, Line profile, Measure and Pixel windows, decided with the user). One probe shows at a
-time (`ProbeKind`: Pixel, Zone, Line), picked by a segmented row; the kind **follows the tool**
-both ways (`track_probe`: picking the Pipette opens the panel on Pixel, the Zone and Line tools
-switch it, Pan leaves it; picking a kind in the panel picks its tool). Under the kind's own rows
+statistics, Line profile, Measure and Pixel windows, decided with the user). It starts with the
+**probe list** (below); the probe it shows (`ProbeKind`: Pixel, Zone, Line) is the selected one
+(`ProbeList::selected`, `sync_probes`), and the selection **follows the tool**
+(`track_probe`: picking the Pipette opens the panel on its cursor, the Zone and Line tools select
+the active zone / line, Pan leaves it). The list sits **beside** the rest when the panel is wide
+(`WIDE_AT`, and wider than tall: docked at the bottom), **above** it otherwise (`probe_body`),
+with no setting. Under the kind's own rows
 (the Pipette's Follow / centre / size, the zone's extent, the line's ends and Clear line), two
 tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_options`):
 **Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
@@ -2600,6 +2605,42 @@ nothing on the UI thread; each pane's texture (`kymo_texture`) is rebuilt only w
 the scale or the timeline changes. Hovering reads a sample and sets `line_hover`, so its place
 shows on the line in the panes; a click seeks. With the Pipette, the lens also draws the probe's orange square round its centre pixel
 (`paint_lens`, mapped through the pane's view frame like the pane's own `draw_probe`).
+
+**Kept probes** (`app/probes.rs`, design H of the *Multiple probes* canvas, decided with the
+user). **Every drawing is a new probe**: a zone drawn, a line drawn, a pixel pinned (a click with
+the Pipette, **K**, Ctrl + right-click) joins `CimApp::probes` (`ProbeList`), numbered from 1 and
+never renumbered. The stats zone and the profile line stay what every existing path reads: they
+are the list's **active** zone and line (`ProbeList::zone` / `line`), and `ProbeList::sync` (each
+`tick`, `sync_probes`) keeps the list in step with whatever changed them — a zone (line) where
+there was none, or one announced new by `expect_zone` / `expect_line` (from `finalize_region`, the
+line's `LineGrab::New`, `pin_pixel(.., new: true)`), is added; one changed moves the active probe
+(handles, a typed pin centre); one cleared (Escape, a click off it with the tool) removes it. So
+the Local tone, the Frame tab, the export and the Surface drape are unchanged: they read the
+active one. The others are drawn by `draw_kept_probes` (after the zone and line overlays, Grid /
+Single and both A/B sides) as outlines with a **tag** — the number (and name), amber, filled
+while selected or hovered — at a zone's top-left or a line's start; a click on a tag makes that
+probe active (`activate_probe`: back into the stats zone or line), a right-click opens the menu.
+**An outline takes its graph line's style** (`probe_style`, also the active zone's and line's):
+under **Colour: Media** the pane's media colour and the probe's dash, under **Colour: Probe** the
+probe's colour (`probe_color`, an 8-colour palette of its own, only in that mode) and the media's
+dash (`Dash::nth` of the pane's place among the shown ones). The list (`probe_list`): the
+Pipette's **Cursor** row (with that tool), then one row per probe — tag, line sample, name, place
+— a click activates, a **right-click** offers **Rename… / Hide / Remove** only (`probe_menu_items`,
+the same items as a tag's menu; the zone's menu adds **LUT over this zone**); renaming edits the
+row in place. **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
+measured. **Clear all** under it. No Keep / Ctrl + click (decided with the user). Hover is shared:
+a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
+
+**Over time with kept probes** (`probes_time_body`): every shown probe of every measured media
+on **one graph, in raw values** (no Δ mode, decided with the user), through
+`canvas::draw_line_plot_styled` — `draw_line_plot` with a `LineStyle` per line (its `Dash`, the
+group it belongs to — the probe, selected / singled out / faded together — and a tooltip label).
+Over it, three captioned groups split by vertical rules (`time_options`): **Media** (All, or one),
+**Colour** (Media | Probe), **Statistic** (Mean / Std / Min / Max); a media key under the graph
+when several are measured. The measurements are keyed per probe: `Measure::series` and the
+worker's keys carry a **slot** (the probe's number; 0 = the panel's own probe, which the tab
+still shows when no probe is kept — the cursor's, the whole frame). A click on a line activates
+its probe and seeks there. On a selected line, Plot | Kymograph still switches to its kymograph.
 
 **Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
 It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even

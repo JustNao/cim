@@ -82,8 +82,9 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 ## Fenêtre Sonde
 
-- **Pixel / Zone / Ligne** suivent l'outil choisi, et inversement. **Image** : les valeurs de cette image ; **Dans le temps** : une statistique par image (sur une ligne, **Kymographe** : chaque échantillon).
-- Pipette **Curseur** lit sous la souris ; **Épinglé** lit un pixel cliqué (il devient la zone).
+- Chaque zone, ligne ou pixel épinglé tracé est une nouvelle **sonde** numérotée, listée en haut et étiquetée sur les images. Cliquez une ligne de la liste ou une étiquette pour l'afficher ; clic droit : **Renommer**, **Masquer**, **Supprimer**.
+- **Image** : les valeurs de la sonde affichée dans cette image. **Dans le temps** : toutes les sondes en valeurs brutes, un seul graphe — choisissez le **Média** (tous ou un), la **Couleur** (par média ou par sonde) et la **Statistique**. Un contour sur l'image est tracé comme sa courbe.
+- Pipette **Curseur** lit sous la souris ; **Épinglé** lit un pixel cliqué (une nouvelle sonde).
 - Ouverte par une nouvelle ligne, elle se ferme quand la ligne disparaît.
 - Tableau : survoler une ligne fait ressortir sa courbe, la cliquer en fait la référence des Δ.
 

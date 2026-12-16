@@ -397,6 +397,19 @@ measure.max: Max
 measure.pixel: "Pixel (%{x}, %{y})"
 measure.line: "Line, %{len} px along"
 probe.title: Probe
+probe.empty: "No probe yet: draw a zone or a line, or pin a pixel"
+probe.cursor: Cursor
+probe.clear_all: Clear all
+probe.rename: Rename…
+probe.show: Show
+probe.hide: Hide
+probe.remove: Remove
+probe.all_media: All
+probe.opt_media: Media
+probe.opt_colour: Colour
+probe.opt_statistic: Statistic
+probe.by_media: Media
+probe.by_probe: Probe
 probe.pixel: Pixel
 probe.zone: Zone
 probe.line: Line

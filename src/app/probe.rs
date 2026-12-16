@@ -26,15 +26,6 @@ pub(super) enum ProbeKind {
 }
 
 impl ProbeKind {
-    /// The rail tool that draws this kind.
-    fn tool(self) -> Tool {
-        match self {
-            ProbeKind::Pixel => Tool::Pipette,
-            ProbeKind::Zone => Tool::Zone,
-            ProbeKind::Line => Tool::Line,
-        }
-    }
-
     /// The kind a tool draws (`None` for Pan, which draws none).
     fn of_tool(tool: Tool) -> Option<Self> {
         match tool {
@@ -85,6 +76,12 @@ impl Probe {
 /// The window's first width, and the least it can be narrowed to.
 const PROBE_W: f32 = 460.0;
 const PROBE_MIN_W: f32 = 340.0;
+/// From this width (and wider than tall), the list sits beside the graph.
+const WIDE_AT: f32 = 760.0;
+/// The list's width beside the graph.
+const LIST_W: f32 = 290.0;
+/// A row of the list.
+const ROW_H: f32 = 20.0;
 
 impl CimApp {
     /// Show the panel on `kind` and `tab`.
@@ -103,6 +100,13 @@ impl CimApp {
             self.probe.last_tool = self.tool;
             if let Some(kind) = ProbeKind::of_tool(self.tool) {
                 self.probe.kind = kind;
+                // The list's selection follows: the active probe of that kind
+                // (the cursor's readout for the Pipette's cursor).
+                self.probes.selected = match kind {
+                    ProbeKind::Pixel if self.pipette.follow == pipette::Follow::Cursor => None,
+                    ProbeKind::Line => self.probes.line,
+                    _ => self.probes.zone,
+                };
             }
             if self.tool == Tool::Pipette {
                 self.probe.show = true;
@@ -194,23 +198,35 @@ impl CimApp {
         }
     }
 
+    /// The panel: the probe list, then the probe it shows — side by side
+    /// when the panel is wide (docked at the bottom), the list on top when it
+    /// is tall (on a side, or floating).
     fn probe_body(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let mut kind = self.probe.kind;
-        ui.horizontal(|ui| {
-            let opts = [
-                (ProbeKind::Pixel, t!("probe.pixel").into_owned()),
-                (ProbeKind::Zone, t!("probe.zone").into_owned()),
-                (ProbeKind::Line, t!("probe.line").into_owned()),
-            ];
-            segmented(ui, &mut kind, &opts);
-        });
-        if kind != self.probe.kind {
-            self.probe.kind = kind;
-            self.tool = kind.tool();
-            self.probe.last_tool = self.tool;
+        let size = ui.available_size();
+        if size.x >= WIDE_AT && size.x > size.y * 1.4 {
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(LIST_W, size.y),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(LIST_W);
+                        self.probe_list(ui);
+                    },
+                );
+                ui.separator();
+                ui.vertical(|ui| self.probe_view(ui));
+            });
+        } else {
+            self.probe_list(ui);
+            ui.separator();
+            self.probe_view(ui);
         }
+    }
 
+    /// The probe the panel shows: its own rows, the tabs and the tab.
+    fn probe_view(&mut self, ui: &mut egui::Ui) {
+        let kind = self.probe.kind;
         // The kind's own rows: where it is.
         match kind {
             ProbeKind::Pixel => self.pipette_controls(ui),
@@ -263,6 +279,8 @@ impl CimApp {
                     lin_log(ui, &mut self.zone_log);
                 }
             },
+            // The graph of every probe has its options over it.
+            ProbeTab::Time if !self.kept_sources().is_empty() => {}
             ProbeTab::Time => {
                 let kymo = kind == ProbeKind::Line
                     && self.measure.line_view == measure::LineView::Kymograph;
@@ -307,5 +325,194 @@ impl CimApp {
         if clear {
             self.line_profile = None;
         }
+    }
+
+    /// The probe list: the Pipette's cursor (with that tool), then every
+    /// probe kept — a click makes one the active probe, a right-click offers
+    /// Rename, Hide, Remove — and **Clear all**.
+    fn probe_list(&mut self, ui: &mut egui::Ui) {
+        let w = ui.available_width();
+        let ids: Vec<u32> = self.probes.items.iter().map(|k| k.n).collect();
+        let cursor = self.tool == Tool::Pipette;
+        if ids.is_empty() && !cursor {
+            ui.label(egui::RichText::new(t!("probe.empty")).color(MUTED));
+            return;
+        }
+        egui::Frame::new()
+            .fill(PLOT_BG)
+            .stroke(Stroke::new(1.0_f32, CHROME_BORDER))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let w = w - 2.0;
+                if cursor {
+                    let on = self.pipette.follow == pipette::Follow::Cursor;
+                    let place = self
+                        .pipette
+                        .last
+                        .map(|[x, y]| format!("({x}, {y})"))
+                        .unwrap_or_default();
+                    let resp = self.probe_row(ui, w, None, &t!("probe.cursor"), &place, on);
+                    if resp.clicked() {
+                        self.pipette.follow = pipette::Follow::Cursor;
+                        self.probes.selected = None;
+                        self.probe.kind = ProbeKind::Pixel;
+                    }
+                }
+                let max_h = ROW_H * 8.0;
+                egui::ScrollArea::vertical()
+                    .max_height(max_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for n in ids {
+                            self.probe_list_row(ui, w, n);
+                        }
+                    });
+            });
+        if !self.probes.items.is_empty() && ui.button(t!("probe.clear_all")).clicked() {
+            self.clear_probes();
+        }
+    }
+
+    /// Probe `n`'s row, or its name being edited.
+    fn probe_list_row(&mut self, ui: &mut egui::Ui, w: f32, n: u32) {
+        if let Some((m, mut text)) = self.probes.renaming.take() {
+            if m == n {
+                let id = Id::unique(("probe_rename", n));
+                let resp = ui.add_sized([w, ROW_H], egui::TextEdit::singleline(&mut text).id(id));
+                if !resp.has_focus() && !resp.lost_focus() {
+                    resp.request_focus();
+                }
+                let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+                if resp.lost_focus() {
+                    if !escaped {
+                        let text = text.trim().to_owned();
+                        let default = self.probes.default_label(n);
+                        let name = (!text.is_empty() && text != default).then_some(text);
+                        self.probes.set_name(n, name);
+                    }
+                } else {
+                    self.probes.renaming = Some((m, text));
+                }
+                return;
+            }
+            self.probes.renaming = Some((m, text));
+        }
+        let Some(k) = self.probes.get(n).cloned() else {
+            return;
+        };
+        let place = self.probe_place(&k.shape);
+        let label = self.probes.label(n);
+        let selected = self.probes.selected == Some(n);
+        let resp = self.probe_row(ui, w, Some(&k), &label, &place, selected);
+        if resp.hovered() {
+            self.probes.hover_now = Some(n);
+        }
+        if resp.clicked() {
+            self.activate_probe(n);
+        }
+        resp.context_menu(|ui| {
+            if self.probe_menu_items(ui, n) {
+                ui.close();
+            }
+        });
+    }
+
+    /// Where a probe is, for its row: a pixel's centre, a zone's size, a
+    /// line's length.
+    fn probe_place(&self, shape: &probes::Shape) -> String {
+        match *shape {
+            probes::Shape::Pixel(r) => match self.probe_pane() {
+                Some(idx) => {
+                    let [x, y] = self.probe_centre(idx, r);
+                    format!("({x}, {y})")
+                }
+                None => String::new(),
+            },
+            probes::Shape::Zone(r) => format!(
+                "{} \u{d7} {}",
+                (r.max.x.ceil() - r.min.x.floor()) as i64,
+                (r.max.y.ceil() - r.min.y.floor()) as i64
+            ),
+            probes::Shape::Line(l) => format!("{:.0} px", (l.b - l.a).length()),
+        }
+    }
+
+    /// One row of the list: the probe's tag and line sample (none for the
+    /// cursor), its label and its place, filled while `selected`.
+    fn probe_row(
+        &self,
+        ui: &mut egui::Ui,
+        w: f32,
+        k: Option<&probes::Kept>,
+        label: &str,
+        place: &str,
+        selected: bool,
+    ) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 0.0, ROW_SELECTED_FILL);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 0.0, Color32::from_gray(0x2e));
+        }
+        let dim = k.is_some_and(|k| k.hidden);
+        let ink = if dim { MUTED } else { TEXT_DEFAULT };
+        let mut x = rect.left() + 6.0;
+        let cy = rect.center().y;
+        if let Some(k) = k {
+            let lit = selected || self.probes.hovered == Some(k.n);
+            let text_col = if lit {
+                Color32::from_gray(17)
+            } else {
+                PROBE_COL
+            };
+            let galley = painter.layout_no_wrap(k.n.to_string(), FontId::monospace(11.0), text_col);
+            let tag = Rect::from_min_size(
+                Pos2::new(x, cy - 7.0),
+                Vec2::new(galley.size().x.max(8.0) + 8.0, 14.0),
+            );
+            if lit {
+                painter.rect_filled(tag, 0.0, PROBE_COL);
+            } else {
+                painter.rect_stroke(
+                    tag,
+                    0.0,
+                    Stroke::new(1.0_f32, PROBE_COL),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            painter.galley(
+                Pos2::new(tag.center().x - galley.size().x / 2.0, tag.top()),
+                galley,
+                text_col,
+            );
+            x = tag.right() + 6.0;
+            // Its line on the graph: the probe's colour, or its dash in grey.
+            let (col, dash) = match self.probes.colour_by {
+                probes::ColourBy::Probe => (probes::probe_color(k.n), probes::Dash::Solid),
+                probes::ColourBy::Media => {
+                    (TEXT_DEFAULT, probes::Dash::nth(k.n.max(1) as usize - 1))
+                }
+            };
+            let col = if dim { col.gamma_multiply(0.4) } else { col };
+            probes::add_dashed(
+                &painter,
+                vec![Pos2::new(x, cy), Pos2::new(x + 26.0, cy)],
+                false,
+                Stroke::new(if lit { 2.5 } else { 1.5 }, col),
+                dash,
+            );
+            x += 32.0;
+        } else {
+            x += 22.0 + 32.0;
+        }
+        let font = FontId::proportional(13.0);
+        let name = painter.layout(label.to_owned(), font, ink, rect.right() - x);
+        let name_w = name.size().x;
+        painter.galley(Pos2::new(x, cy - name.size().y / 2.0), name, ink);
+        let place = painter.layout_no_wrap(place.to_owned(), FontId::monospace(11.0), MUTED);
+        let px = (rect.right() - 6.0 - place.size().x).max(x + name_w + 8.0);
+        painter.galley(Pos2::new(px, cy - place.size().y / 2.0), place, MUTED);
+        resp
     }
 }

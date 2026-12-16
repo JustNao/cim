@@ -110,7 +110,7 @@ impl CimApp {
     /// in image space about the image centre is the same as rotating the mapped
     /// screen point about the image-centre's screen position — so the drawn mesh
     /// (which rotates the image rect's corners) and every overlay stay aligned.
-    pub(super) fn rot_img_to_screen(&self, idx: usize, p: Vec2, area: Rect) -> Pos2 {
+    pub(in crate::app) fn rot_img_to_screen(&self, idx: usize, p: Vec2, area: Rect) -> Pos2 {
         rotate_img_to_screen(
             self.view_ref(idx),
             self.disp_size(idx),

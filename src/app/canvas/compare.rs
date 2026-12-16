@@ -7,6 +7,7 @@
 
 use super::hist_lut::{fade, paint_series_tip, BG, CURSOR, GRID};
 use crate::app::plot_zoom::PlotZoom;
+use crate::app::probes::{add_dashed, Dash};
 use crate::app::profile::{fmt_tick, nice_ticks};
 use crate::app::*;
 use crate::histo::{self, fmt_value};
@@ -239,6 +240,44 @@ pub(in crate::app) fn draw_line_plot(
     x: XAxis,
     zoom: &mut PlotZoom,
 ) -> Option<f32> {
+    let styles: Vec<LineStyle> = (0..series.len()).map(LineStyle::plain).collect();
+    draw_line_plot_styled(ui, size, series, &styles, selected, focus, x, zoom).0
+}
+
+/// How [`draw_line_plot_styled`] draws one line: its dash, the group it
+/// belongs to (lines of one group are selected, singled out and faded
+/// together — a probe's line in each media) and the name its tooltip gives.
+pub(in crate::app) struct LineStyle {
+    pub dash: Dash,
+    pub group: usize,
+    pub label: Option<String>,
+}
+
+impl LineStyle {
+    /// A solid line, its own group.
+    pub fn plain(group: usize) -> Self {
+        Self {
+            dash: Dash::Solid,
+            group,
+            label: None,
+        }
+    }
+}
+
+/// [`draw_line_plot`] with a style per line (`styles`, index-aligned with
+/// `series`): `selected` and `focus` are groups. Returns the hovered position
+/// and the line the hover reports.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn draw_line_plot_styled(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    series: &[(Color32, &[f32])],
+    styles: &[LineStyle],
+    selected: Option<usize>,
+    focus: Option<usize>,
+    x: XAxis,
+    zoom: &mut PlotZoom,
+) -> (Option<f32>, Option<usize>) {
     let XAxis {
         max: x_max,
         unit,
@@ -299,7 +338,7 @@ pub(in crate::app) fn draw_line_plot(
         outer.max - Vec2::new(0.0, X_LABELS_H),
     );
     if !plot.is_positive() {
-        return None;
+        return (None, None);
     }
     ui.data_mut(|d| d.insert_temp(rect_id, plot));
     let painter = ui.painter_at(outer);
@@ -390,10 +429,18 @@ pub(in crate::app) fn draw_line_plot(
         (pos, Some((k, histo::closest_series(&ys, pos.y))))
     });
     let lines = painter.with_clip_rect(plot.expand(1.0));
-    for s in histo::paint_order(series.len(), selected, focus) {
+    for s in group_order(styles, selected, focus) {
         let (col, vals) = series[s];
         let mut run: Vec<Pos2> = Vec::new();
-        let stroke = Stroke::new(1.4_f32, fade(col, s, focus));
+        let group = styles[s].group;
+        let col = fade(col, group, focus);
+        // A labelled line (a probe's) is thickened while singled out.
+        let width = if focus == Some(group) && styles[s].label.is_some() {
+            2.2
+        } else {
+            1.4
+        };
+        let stroke = Stroke::new(width, col);
         // One sample more on each side, for the line to reach the edges.
         let (a, b) = (first.saturating_sub(1), last + 2);
         if (b - a) as f32 > plot.width() * 1.5 {
@@ -401,7 +448,7 @@ pub(in crate::app) fn draw_line_plot(
             // reaching the sample before it, so a steep line has no gaps), one
             // mesh — not a polyline through every sample, which a long
             // timeline made tens of thousands of points a paint.
-            let color = fade(col, s, focus);
+            let color = col;
             let mut mesh = egui::Mesh::default();
             let mut bar: Option<(i64, f32, f32)> = None;
             let mut prev: Option<f32> = None;
@@ -440,18 +487,26 @@ pub(in crate::app) fn draw_line_plot(
             if v.is_finite() {
                 run.push(Pos2::new(x_of(k, vals.len()), sy(v)));
             } else if !run.is_empty() {
-                lines.add(egui::Shape::line(std::mem::take(&mut run), stroke));
+                add_dashed(
+                    &lines,
+                    std::mem::take(&mut run),
+                    false,
+                    stroke,
+                    styles[s].dash,
+                );
             }
         }
         if run.len() >= 2 {
-            lines.add(egui::Shape::line(run, stroke));
+            add_dashed(&lines, run, false, stroke, styles[s].dash);
         }
     }
     zoom.paint_band(ui, plot, (lo, hi));
 
-    let (pos, h) = hover?;
+    let Some((pos, h)) = hover else {
+        return (None, None);
+    };
     let Some((k, s)) = h else {
-        return Some(x_under(pos) as f32);
+        return (Some(x_under(pos) as f32), None);
     };
     let xv = k as f32 / (n - 1) as f32 * x_max;
     let x = sx(xv);
@@ -462,6 +517,10 @@ pub(in crate::app) fn draw_line_plot(
         let dot = Pos2::new(x, sy(v));
         painter.circle(dot, 3.5, col, Stroke::new(1.5_f32, BG));
         let value = fmt_value(v, v.fract() == 0.0);
+        let value = match &styles[s].label {
+            Some(l) => format!("{l} \u{b7} {value}"),
+            None => value,
+        };
         let text = match unit {
             XUnit::Px => t!(
                 "profile.tip",
@@ -476,7 +535,25 @@ pub(in crate::app) fn draw_line_plot(
         };
         paint_series_tip(ui, plot, dot, col, text.into_owned());
     }
-    Some(xv)
+    (Some(xv), s)
+}
+
+/// The order the lines are painted in, last on top: the others, then the
+/// `selected` group's, then the `focus` group's (`histo::paint_order` by
+/// group).
+fn group_order(styles: &[LineStyle], selected: Option<usize>, focus: Option<usize>) -> Vec<usize> {
+    let rank = |g: usize| {
+        if Some(g) == focus {
+            2
+        } else if Some(g) == selected {
+            1
+        } else {
+            0
+        }
+    };
+    let mut order: Vec<usize> = (0..styles.len()).collect();
+    order.sort_by_key(|&s| rank(styles[s].group));
+    order
 }
 
 /// The line plot's x axis: it spans `0..=max`, the samples spread evenly over it.

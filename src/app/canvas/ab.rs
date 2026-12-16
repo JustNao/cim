@@ -150,6 +150,8 @@ impl CimApp {
         self.region_overlay_for_pane(ui, ctx, b, img, right, ab_hover);
         self.line_overlay_for_pane(ui, ctx, a, img, left, ab_hover);
         self.line_overlay_for_pane(ui, ctx, b, img, right, ab_hover);
+        self.draw_kept_probes(ui, a, img, left);
+        self.draw_kept_probes(ui, b, img, right);
     }
 
     // ---- A/B wipe view ---------------------------------------------------

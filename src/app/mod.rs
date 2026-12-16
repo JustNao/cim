@@ -533,7 +533,7 @@ pub(super) struct OverlaySpec {
 /// IMAGE space (like `stats_region`) so it replicates on every pane and can be
 /// moved from any of them. Each media's pixel intensities sampled along it are
 /// plotted in the **Line profile** tab.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LineProfile {
     a: Pos2, // image-space endpoints
     b: Pos2,
@@ -1471,6 +1471,8 @@ pub struct CimApp {
     probe: probe::Probe,
     /// The right-click menu open on a probe drawn on the images (`probes`).
     probe_menu: Option<probes::ProbeMenu>,
+    /// Every zone, line and pinned pixel drawn, numbered (`probes`).
+    probes: probes::ProbeList,
     /// The Over time tab's per-frame measurements (`measure`).
     measure: measure::Measure,
     /// The Pipette tool's probe (`pipette`).
@@ -1876,6 +1878,7 @@ impl CimApp {
             pending_recompute: None,
             probe: Default::default(),
             probe_menu: None,
+            probes: Default::default(),
             zone_log: false,
             zone_zoom: Default::default(),
             stats_region: None,
@@ -2954,6 +2957,7 @@ impl CimApp {
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
         self.refresh_dai_filter(); // before anything steps the timeline
+        self.sync_probes();
         self.handle_input(ctx);
         self.advance_playback(ctx);
         self.drive_seek();
