@@ -970,6 +970,70 @@ fn dai_pins_and_filter_round_trip_through_the_view_command() {
     assert!(got.dai_filter.conds.is_empty(), "{cmd}");
 }
 
+/// Annotation files named on the command line are read on the worker into
+/// their panes — every media's, then pane N's — the frame shown picks a
+/// sequence csv's rows, and the view command replays the same layers.
+#[test]
+fn annotations_load_and_round_trip_through_the_view_command() {
+    let dir = testutil::fixture_dir("annot_cmd");
+    let a = dir.join("a.tif");
+    let b = dir.join("b.tif");
+    testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 2]);
+    testutil::write_multipage_tiff_u16(&b, &[[16, 8]; 2]);
+    let gt = dir.join("gt.csv");
+    std::fs::write(
+        &gt,
+        "frame,class,cx,cy,w,h\n0,car,4,4,2,2\n1,car,5,4,2,2\n1,bus,9,4,4,2\n",
+    )
+    .unwrap();
+    let pred = dir.join("pred b.csv");
+    std::fs::write(&pred, "x,y,dx,dy\n3,3,1,0\n").unwrap();
+    let open = |view| {
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(a.clone()), cli::Input::Single(b.clone())];
+        let mut app =
+            CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app
+    };
+    let view = cli::ViewState {
+        annot_files: vec![(None, gt.clone()), (Some(1), pred.clone())],
+        ..Default::default()
+    };
+    let live = open(view);
+    assert_eq!(live.panes[0].annot_files, std::slice::from_ref(&gt));
+    assert_eq!(live.panes[1].annot_files, [gt.clone(), pred.clone()]);
+    let count = |app: &CimApp, i: usize, frame: usize| -> usize {
+        app.panes[i]
+            .annot
+            .iter()
+            .map(|l| l.items(frame, None).count())
+            .sum()
+    };
+    assert_eq!(count(&live, 0, 0), 1);
+    assert_eq!(count(&live, 0, 1), 2);
+    assert_eq!(count(&live, 1, 1), 3); // the points csv is on every frame
+
+    let cmd = live.view_command();
+    let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+    let cli::Cli::Run { view, .. } = cli::parse(args) else {
+        panic!("the command parses: {cmd}");
+    };
+    let replay = open(view);
+    for i in 0..2 {
+        assert_eq!(
+            replay.panes[i].annot_files, live.panes[i].annot_files,
+            "{cmd}"
+        );
+        assert_eq!(
+            replay.panes[i].annot.len(),
+            live.panes[i].annot.len(),
+            "{cmd}"
+        );
+    }
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

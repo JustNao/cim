@@ -794,6 +794,9 @@ status.op_preset_unknown: "Aucun préréglage %{op} nommé %{name} : ses paramè
 status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
+status.annot_read_failed: "Impossible de lire les annotations %{err}"
+status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section annotations de proprietary.yaml)
+status.annot_empty_folder: aucun fichier csv dans ce dossier
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés
@@ -984,6 +987,10 @@ cli.help: |
           --dai-filter <K=SPEC>    Filtre DAI sur la K-ième --dai-column (à partir de 0) :
                                  inside:BAS:HAUT, outside:BAS:HAUT (une limite peut
                                  être vide), value:TEXTE (une par valeur), text:TEXTE
+          --annotations <[N=]CHEMIN> Dessiner les boîtes / points du csv CHEMIN (ou
+                                 d'un dossier de csv par image, par nom) sur le
+                                 panneau N (répétable, un calque chacun) ; sans
+                                 N=, sur tous les médias. Colonnes : proprietary.yaml
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)

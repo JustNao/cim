@@ -3,7 +3,8 @@
 //!
 //! - the DAI **rotation column** names (csv) and keys (yaml) — [`crate::dai`];
 //! - the three proprietary **operators**' display names, library file names and
-//!   C symbol prefixes — [`crate::imageproc`].
+//!   C symbol prefixes — [`crate::imageproc`];
+//! - the **annotation** column names (§19) — [`crate::annot`].
 //!
 //! Two places supply it, the first found winning:
 //!
@@ -58,6 +59,9 @@ pub struct Proprietary {
     pub lut_alpha: Operator,
     pub boost: Operator,
     pub details: Operator,
+    /// The `annotations:` section (§19), keys without their `annotations.`
+    /// prefix, in file order — read into a schema by `annot::Schema::from_yaml`.
+    pub annotations: Vec<(String, YamlEntry)>,
 }
 
 impl Proprietary {
@@ -81,6 +85,10 @@ impl Proprietary {
             match key.as_str() {
                 "dai.csv_rotation" => p.csv_rotation = list(),
                 "dai.yaml_rotation" => p.yaml_rotation = list(),
+                _ if key.starts_with("annotations.") => {
+                    let k = key["annotations.".len()..].to_string();
+                    p.annotations.push((k, entry.clone()));
+                }
                 _ => {
                     let Some((op, field)) = key
                         .strip_prefix("operators.")

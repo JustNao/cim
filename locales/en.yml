@@ -774,6 +774,9 @@ status.op_preset_unknown: "No %{op} preset named %{name}: its parameters apply o
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
 status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
+status.annot_read_failed: "Could not read annotations %{err}"
+status.annot_no_columns: No box or point columns found (see proprietary.yaml's annotations section)
+status.annot_empty_folder: no csv file in this folder
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_saved: Settings saved
@@ -952,6 +955,10 @@ cli.help: |
           --dai-filter <K=SPEC>    DAI filter on the K-th --dai-column (0-based):
                                  inside:LO:HI, outside:LO:HI (either limit may be
                                  empty), value:TEXT (repeat per value), text:TEXT
+          --annotations <[N=]PATH> Draw the boxes / points of the csv PATH (or of a
+                                 folder of per-image csv, by name) over pane N
+                                 (repeatable, one layer each); without N=, over
+                                 every media. Columns: proprietary.yaml
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane

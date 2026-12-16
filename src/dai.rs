@@ -419,6 +419,12 @@ pub fn decode_text(b: &[u8]) -> String {
 /// Split one `;`-separated line, honouring double quotes (`""` is a literal
 /// quote inside a quoted cell).
 fn split_csv_line(line: &str) -> Vec<String> {
+    split_csv(line, ';')
+}
+
+/// Split one line on `sep`, honouring double quotes (`""` is a literal quote
+/// inside a quoted cell). Also the annotation reader's (`annot`, §19).
+pub fn split_csv(line: &str, sep: char) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -430,7 +436,7 @@ fn split_csv_line(line: &str) -> Vec<String> {
                 chars.next();
             }
             '"' => quoted = !quoted,
-            ';' if !quoted => out.push(std::mem::take(&mut cur)),
+            _ if c == sep && !quoted => out.push(std::mem::take(&mut cur)),
             _ => cur.push(c),
         }
     }

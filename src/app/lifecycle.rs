@@ -178,6 +178,21 @@ impl CimApp {
                 self.request_dai(i);
             }
         }
+        // Annotation files: `--annotations PATH` adds a layer to every media,
+        // `--annotations N=PATH` to pane N, in the order given.
+        if !vs.annot_files.is_empty() {
+            for (pane, path) in &vs.annot_files {
+                for i in 0..self.panes.len() {
+                    let media = !matches!(self.panes[i].source, Source::Computed);
+                    if *pane == Some(i) || (pane.is_none() && media) {
+                        self.panes[i].annot_files.push(path.clone());
+                    }
+                }
+            }
+            for i in 0..self.panes.len() {
+                self.request_annot(i);
+            }
+        }
         // The DAI window's pinned columns, and the filter's conditions on
         // them (which switch the filter on).
         self.apply_docks(&vs.docks);
@@ -549,6 +564,32 @@ impl CimApp {
                         parts.push(format!("--dai {}", quote_arg(&arg)));
                     }
                 }
+            }
+        }
+        // Annotation files, per pane in layer order: one `--annotations PATH`
+        // per file every media has (in the same place), then per pane the rest.
+        let media: Vec<&Pane> = self
+            .panes
+            .iter()
+            .filter(|p| !matches!(p.source, Source::Computed))
+            .collect();
+        let shared = media
+            .iter()
+            .map(|p| p.annot_files.as_slice())
+            .reduce(|a, b| &a[..a.iter().zip(b).take_while(|(x, y)| x == y).count()])
+            .unwrap_or_default();
+        for path in shared {
+            parts.push(format!("--annotations {}", quote_path(path)));
+        }
+        for (i, p) in self.panes.iter().enumerate() {
+            let skip = if matches!(p.source, Source::Computed) {
+                0
+            } else {
+                shared.len()
+            };
+            for path in p.annot_files.iter().skip(skip) {
+                let arg = format!("{i}={}", path.display());
+                parts.push(format!("--annotations {}", quote_arg(&arg)));
             }
         }
         // The DAI window's pinned columns in lane order (one flag each: a
@@ -936,6 +977,8 @@ impl CimApp {
             flip: [false; 2],
             dai: None,
             dai_file: None,
+            annot_files: Vec::new(),
+            annot: Vec::new(),
             dai_rotate: true,
             dai_column: None,
             overlay_tex: None,
@@ -1210,8 +1253,9 @@ impl CimApp {
                 // scan still in flight against the old contents.
                 self.request_offset_scan(i);
                 // The DAI may have changed with the files (or the folder's
-                // listing); look again.
+                // listing); look again. The annotations too.
                 self.request_dai(i);
+                self.request_annot(i);
             }
             Err(e) => self.panes[i].error = Some(t!("error.reload_failed", err = e).into_owned()),
         }

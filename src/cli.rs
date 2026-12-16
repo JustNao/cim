@@ -162,6 +162,10 @@ pub struct ViewState {
     pub dai_files: Vec<(usize, PathBuf)>,
     /// One DAI file for every media (`--dai PATH`, no `N=`).
     pub dai_all: Option<PathBuf>,
+    /// Annotation files (`--annotations [N=]PATH`, repeatable, §19): the pane
+    /// they are for, `None` for every media; a csv or a folder of per-image
+    /// csv. A pane may take several, read in order as layers.
+    pub annot_files: Vec<(Option<usize>, PathBuf)>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
     pub dai_columns: Vec<String>,
@@ -538,6 +542,19 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                     Some((n, path)) => view.dai_files.push((n, PathBuf::from(path))),
                     None => view.dai_all = Some(PathBuf::from(arg)),
                 }
+            }
+            *i += 1;
+        }
+        "--annotations" => {
+            // As `--dai`: `N=PATH` for pane N, else a path for every media.
+            if let Some(arg) = next(*i) {
+                let pane = arg
+                    .split_once('=')
+                    .and_then(|(n, p)| Some((n.trim().parse().ok()?, p)));
+                view.annot_files.push(match pane {
+                    Some((n, path)) => (Some(n), PathBuf::from(path)),
+                    None => (None, PathBuf::from(arg)),
+                });
             }
             *i += 1;
         }
@@ -1951,6 +1968,18 @@ mod tests {
         let (_, view) = run("a.tif --dai shared/run=2.csv");
         assert_eq!(view.dai_all, Some(PathBuf::from("shared/run=2.csv")));
         assert!(view.dai_files.is_empty());
+    }
+
+    #[test]
+    fn parses_annotation_files() {
+        let (_, view) = run("a.tif b.tif --annotations gt --annotations 1=pred/b=2.csv");
+        assert_eq!(
+            view.annot_files,
+            [
+                (None, PathBuf::from("gt")),
+                (Some(1), PathBuf::from("pred/b=2.csv"))
+            ]
+        );
     }
 
     #[test]

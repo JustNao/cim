@@ -12,6 +12,7 @@
 //!
 //! All shared types and free helpers live here so every sibling can reach them.
 
+mod annot;
 mod canvas;
 mod compute;
 mod dai;
@@ -1193,6 +1194,11 @@ struct Pane {
     /// A DAI file the user named for this media (`--dai N=PATH`), read instead
     /// of looking for one by name. Kept across reloads.
     dai_file: Option<PathBuf>,
+    /// Annotation files named for this media (`--annotations [N=]PATH`, §19),
+    /// read in order into `annot`.
+    annot_files: Vec<PathBuf>,
+    /// The annotation layers read from `annot_files` (`CimApp::pump_annot`).
+    annot: crate::annot::Done,
     /// The Transformations panel's **with DAI** toggle: add the DAI's camera
     /// rotation (per frame) to the display rotation. On by default; only shown
     /// — and only effective — when the DAI carries one. Per pane, not part of
@@ -2960,6 +2966,7 @@ impl CimApp {
         self.pump_stats();
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
+        self.pump_annot(); // install annotation layers read
         self.refresh_dai_filter(); // before anything steps the timeline
         self.sync_probes();
         self.handle_input(ctx);

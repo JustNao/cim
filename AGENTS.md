@@ -29,6 +29,7 @@ names the same text:
 | 15 | Performance notes, network mounts | `docs/arch/performance.md` |
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
+| 19 | Annotations (boxes / points from csv), plugins, agent display — design & roadmap | `docs/arch/annotations.md` |
 
 ---
 
@@ -152,6 +153,10 @@ src/
   proprietary.rs Names kept out of the source (§12.2): DAI rotation columns and
                  the operators' names / libraries / symbols, from a git-ignored
                  proprietary.yaml — embedded at build, or read beside the exe.
+  annot.rs       Annotations (§19): Item / Shape (boxes, oriented or not; points
+                 with a vector), Layer (per frame / per image stem / every frame),
+                 the column Schema (proprietary.yaml's `annotations:` then public
+                 names), the csv reader and the loader worker. Pure, unit-tested.
   dai.rs         Auxiliary per-image information (DAI, §9.1): the csv / yaml found
                  beside a media's files — name matching, the typed Table/Value model,
                  file→row Binding, and the DaiLoader worker thread.
@@ -214,6 +219,8 @@ src/
                  frame; levels 1–2 built off-thread by build_surface on
                  the Compute worker); surface_hover (the probe as the shared
                  cursor).
+    annot.rs     A pane's annotation layers (§19): request / install off-thread,
+                 draw_annotations (items of the frame shown, tags, hover tooltip).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

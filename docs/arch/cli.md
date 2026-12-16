@@ -42,7 +42,10 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   `--gsync` (per-pane Geometry-sync — rotation), `--rotate` (per-pane display rotation
   in degrees, `-180..180`), `--dai-rotate` (per-pane 1/0, add the DAI camera rotation —
   §9.1), `--dai [N=]PATH` (read pane N's — or, without `N=`, every media's — DAI from
-  PATH; repeatable, §9.1), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
+  PATH; repeatable, §9.1), `--annotations [N=]PATH` (repeatable: one annotation layer —
+  a csv, or a folder of per-image csv — for pane N, or without `N=` for every media, in
+  order; the view command emits the layers every media shares first without `N=`, then
+  each pane's own; §19), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
 parameters that differ from the library default, `OP` = `lut_alpha` / `boost` / `details`;
 or, from a named preset, `N=OP[PRESET]` alone or `N=OP[PRESET]:KEY=v` with only the
 parameters changed from it — `op_params::Spec`, `CimApp::op_preset_base`; the library

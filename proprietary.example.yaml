@@ -15,6 +15,37 @@ dai:
   yaml_rotation:
     - camera_roll
 
+annotations:
+  # Annotation csv columns (--annotations, docs/arch/annotations.md §19.2):
+  # a list of names per field, the first in the header wins; then geometry
+  # forms, tried in order, each used only when all its columns are present.
+  # The public names (cx/cy/w/h/angle, xmin…, x/y/dx/dy…) are tried after these.
+  frame: [frameIndex]          # a sequence csv's frame column
+  frame_base: 0                # 1 when frames count from 1
+  object: [trackId]
+  class: [className]
+  score: [confidence]
+  box:
+    centre:
+      form: center_size        # cx, cy, w, h (+ angle: an oriented box)
+      cx: [boxCenterX]
+      cy: [boxCenterY]
+      w: [boxWidth]
+      h: [boxHeight]
+      angle: [boxAngle]
+      angle_unit: deg          # deg | rad
+    corners:                   # x1, y1, x2, y2; also top_left: x, y, w, h
+      x1: [boxLeft]
+      y1: [boxTop]
+      x2: [boxRight]
+      y2: [boxBottom]
+  point:
+    poi:
+      x: [poiX]
+      y: [poiY]
+      dx: [poiVx]              # a vector as dx/dy, or as angle/norm
+      dy: [poiVy]
+
 operators:
   # Each operator: the name shown in the UI, the library's file name (looked up
   # in Settings > Library folder), and the C symbol prefix it exports

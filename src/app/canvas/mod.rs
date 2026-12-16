@@ -782,6 +782,7 @@ impl CimApp {
                         == Some(ui.layer_id()));
             self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
             self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
+            self.draw_annotations(ui, idx, img_area, img_area, here);
             self.draw_kept_probes(ui, idx, img_area, img_area);
         }
 

@@ -57,10 +57,28 @@ impl Shape {
         };
         let (s, c) = angle.sin_cos();
         let (hw, hh) = (w / 2.0, h / 2.0);
-        Some([(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].map(|(x, y)| {
-            [cx + x * c - y * s, cy + x * s + y * c]
-        }))
+        Some(
+            [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+                .map(|(x, y)| [cx + x * c - y * s, cy + x * s + y * c]),
+        )
     }
+}
+
+/// Whether `p` lies inside the convex polygon `pts` (either winding) — a
+/// box's corners, mapped to the screen, for the hover hit-test.
+pub fn in_convex(pts: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let mut sign = 0.0_f32;
+    for (k, a) in pts.iter().enumerate() {
+        let b = pts[(k + 1) % pts.len()];
+        let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        if cross != 0.0 {
+            if sign != 0.0 && cross.signum() != sign {
+                return false;
+            }
+            sign = cross.signum();
+        }
+    }
+    sign != 0.0
 }
 
 /// The csv row an item was read from: the file's header and the row's cells,
@@ -106,7 +124,11 @@ impl Item {
     /// Which colour the item takes, stable across files and panes: its class
     /// (a number is its own index, a name hashed), else its object id.
     pub fn colour_key(&self) -> u64 {
-        let key = self.class.as_deref().or(self.object.as_deref()).unwrap_or("");
+        let key = self
+            .class
+            .as_deref()
+            .or(self.object.as_deref())
+            .unwrap_or("");
         if let Ok(n) = key.trim().parse::<u64>() {
             return n;
         }
@@ -120,7 +142,6 @@ impl Item {
 /// What one `--annotations` path gave.
 #[derive(Debug, Default)]
 pub struct Layer {
-    pub path: PathBuf,
     /// Items on every frame (a csv without a frame column).
     pub all: Vec<Item>,
     /// Items by frame index (a sequence csv's frame column, 0-based).
@@ -140,12 +161,6 @@ impl Layer {
             .iter()
             .chain(self.by_frame.get(&frame).into_iter().flatten())
             .chain(by_stem.into_iter().flatten())
-    }
-
-    pub fn len(&self) -> usize {
-        self.all.len()
-            + self.by_frame.values().map(Vec::len).sum::<usize>()
-            + self.by_stem.values().map(Vec::len).sum::<usize>()
     }
 }
 
@@ -237,10 +252,23 @@ impl Schema {
         let w = names(&["w", "width"]);
         let h = names(&["h", "height"]);
         Schema {
-            frame: names(&["frame", "frame_index", "frame_idx", "frame_id", "image_index"]),
+            frame: names(&[
+                "frame",
+                "frame_index",
+                "frame_idx",
+                "frame_id",
+                "image_index",
+            ]),
             frame_base: 0,
             object: names(&["object_id", "track_id", "object", "track", "id"]),
-            class: names(&["class", "class_name", "label", "category", "category_name", "cls"]),
+            class: names(&[
+                "class",
+                "class_name",
+                "label",
+                "category",
+                "category_name",
+                "cls",
+            ]),
             score: names(&["score", "confidence", "conf", "probability"]),
             boxes: vec![
                 BoxForm::CenterSize {
@@ -299,7 +327,10 @@ impl Schema {
             match key.as_str() {
                 "frame" => s.frame = list(e),
                 "frame_base" => {
-                    s.frame_base = list(e).first().and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+                    s.frame_base = list(e)
+                        .first()
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0)
                 }
                 "object" => s.object = list(e),
                 "class" => s.class = list(e),
@@ -403,9 +434,7 @@ fn scalar(v: &Value) -> String {
 pub fn schema() -> Arc<Schema> {
     static SCHEMA: OnceLock<Arc<Schema>> = OnceLock::new();
     Arc::clone(SCHEMA.get_or_init(|| {
-        Arc::new(
-            Schema::from_yaml(&crate::proprietary::get().annotations).then(Schema::builtin()),
-        )
+        Arc::new(Schema::from_yaml(&crate::proprietary::get().annotations).then(Schema::builtin()))
     }))
 }
 
@@ -437,9 +466,11 @@ struct PointCols {
 }
 
 fn find(header: &[String], names: &Names) -> Option<usize> {
-    names
-        .iter()
-        .find_map(|n| header.iter().position(|h| h.trim().eq_ignore_ascii_case(n.trim())))
+    names.iter().find_map(|n| {
+        header
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(n.trim()))
+    })
 }
 
 fn all4(header: &[String], n: [&Names; 4]) -> Option<[usize; 4]> {
@@ -556,12 +587,16 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         .collect();
-    let found = lines.iter().take(HEADER_SCAN).enumerate().find_map(|(n, l)| {
-        let sep = separator(l)?;
-        let header = crate::dai::split_csv(l, sep);
-        let cols = Columns::resolve(schema, &header);
-        cols.any_shape().then_some((n, sep, header, cols))
-    });
+    let found = lines
+        .iter()
+        .take(HEADER_SCAN)
+        .enumerate()
+        .find_map(|(n, l)| {
+            let sep = separator(l)?;
+            let header = crate::dai::split_csv(l, sep);
+            let cols = Columns::resolve(schema, &header);
+            cols.any_shape().then_some((n, sep, header, cols))
+        });
     let Some((at, sep, header, cols)) = found else {
         return Err(rust_i18n::t!("status.annot_no_columns").into_owned());
     };
@@ -675,13 +710,15 @@ fn is_csv(p: &Path) -> bool {
 /// Read `path` — a csv, or a folder of per-image csv — into a layer. Never
 /// fails: what couldn't be read is in `errors`.
 pub fn load(path: &Path, schema: &Schema) -> Layer {
-    let mut layer = Layer {
-        path: path.to_path_buf(),
-        ..Default::default()
-    };
+    let mut layer = Layer::default();
     let files: Vec<PathBuf> = if path.is_dir() {
         let mut v: Vec<PathBuf> = std::fs::read_dir(path)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| is_csv(p)).collect())
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| is_csv(p))
+                    .collect()
+            })
             .unwrap_or_default();
         v.sort();
         if v.is_empty() {
@@ -757,7 +794,14 @@ mod tests {
         assert_eq!(*frame, None);
         assert_eq!(it.class.as_deref(), Some("car"));
         assert_eq!(it.score, Some(0.9));
-        let Shape::Box { cx, cy, w, h, angle } = it.shape else {
+        let Shape::Box {
+            cx,
+            cy,
+            w,
+            h,
+            angle,
+        } = it.shape
+        else {
             panic!()
         };
         assert_eq!((cx, cy, w, h), (10.0, 20.0, 4.0, 2.0));
@@ -799,7 +843,10 @@ mod tests {
     #[test]
     fn a_point_vector_may_be_polar() {
         let items = builtin("x,y,direction,norm\n0,0,90,2\n");
-        let Shape::Point { vector: Some(v), .. } = items[0].1.shape else {
+        let Shape::Point {
+            vector: Some(v), ..
+        } = items[0].1.shape
+        else {
             panic!()
         };
         assert!(v[0].abs() < 1e-6 && (v[1] - 2.0).abs() < 1e-6);
@@ -857,7 +904,9 @@ annotations:
         assert_eq!(s.frame, vec!["frameIndex"]);
         assert_eq!(s.frame_base, 1);
         assert_eq!(s.boxes.len(), 2);
-        assert!(matches!(&s.boxes[0], BoxForm::CenterSize { unit: AngleUnit::Rad, cx, .. } if cx == &vec!["bcX".to_string()]));
+        assert!(
+            matches!(&s.boxes[0], BoxForm::CenterSize { unit: AngleUnit::Rad, cx, .. } if cx == &vec!["bcX".to_string()])
+        );
         assert!(matches!(&s.boxes[1], BoxForm::Corners { .. }));
         assert_eq!(s.points[0].x, vec!["poiX"]);
 
@@ -883,6 +932,23 @@ annotations:
         assert_eq!(layer.items(5, Some("IMG_0002")).count(), 2);
         assert_eq!(layer.items(0, Some("img_0001")).count(), 1);
         assert_eq!(layer.items(0, Some("other")).count(), 0);
+    }
+
+    #[test]
+    fn a_point_is_inside_a_turned_box_either_way_round() {
+        let b = Shape::Box {
+            cx: 10.0,
+            cy: 10.0,
+            w: 8.0,
+            h: 2.0,
+            angle: std::f32::consts::FRAC_PI_4,
+        };
+        let mut c = b.corners().unwrap();
+        assert!(in_convex(&c, [10.0, 10.0]));
+        assert!(in_convex(&c, [12.0, 12.0])); // along the turned long side
+        assert!(!in_convex(&c, [13.0, 10.0])); // inside the unturned box only
+        c.reverse();
+        assert!(in_convex(&c, [12.0, 12.0]));
     }
 
     #[test]

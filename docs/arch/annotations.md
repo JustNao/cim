@@ -117,6 +117,24 @@ annotations:
 common files with no configuration. Separator detected (`;` like the DAI, `,`,
 tab); a decimal comma is read when the separator is `;`.
 
+## 19.2.1 In the app (phase 1)
+
+- `Pane.annot_files` (the paths named, in layer order) and `Pane.annot` (the
+  layers read). `CimApp::request_annot` (`app/annot.rs`) sends the paths to the
+  `Workers::annot` `KeyedWorker` (`annot::loader`), on open from the command line
+  and on reload; `pump_annot` installs what lands, a file that failed noted on the
+  status line. The headless settle waits for it (`headless_settled`).
+- `draw_annotations` runs beside `draw_kept_probes` (Single / Grid and both A/B
+  sides), before them so probes stay on top: the frame shown (`frame_disp`) picks
+  a sequence csv's rows, the image file's stem (`Media::local_file`, else the
+  pane's file) a folder's per-image csv. Colour `theme::annot_color` of
+  `Item::colour_key`; boxes as closed outlines, points as circles, vectors as
+  arrows (scale 1); the hovered item (`annot::in_convex` on the screen corners,
+  or within `POINT_HIT` of a point) drawn thicker and its csv row shown in a
+  tooltip. Not on a Surface pane.
+- `--annotations` is the view command's (`view_command`); guarded by
+  `headless::annotations_load_and_round_trip_through_the_view_command`.
+
 ## 19.3 Plugins
 
 - **Data plugins (annotations, metadata)** — most needs are covered **without
@@ -164,7 +182,7 @@ general fix, harder (offsets, reload, start page are per pane) — later.
 
 | Phase | Content | Status |
 |---|---|---|
-| 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **in progress** |
+| 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
 | 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | todo |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | todo |
 | 4 | Auto-reload of annotation files (watcher) | todo |

@@ -47,6 +47,8 @@ pub(super) struct Workers {
     /// Which frames pass the DAI filter (`CimApp::refresh_dai_filter`), by
     /// pane id.
     pub dai_filter: crate::worker::KeyedWorker<super::dai_filter::Job, super::dai_filter::Done>,
+    /// Annotation files read for the panes (§19, `CimApp::request_annot`).
+    pub annot: crate::worker::KeyedWorker<crate::annot::Job, crate::annot::Done>,
     /// IFD offsets of the pages the panes show, for the View command window's
     /// *Add offsets* (`CimApp::drive_viewcmd_offsets`): header walks, file I/O.
     pub page_offsets: crate::worker::KeyedWorker<super::OffsetAsk, Result<u64, String>>,
@@ -91,6 +93,7 @@ impl Workers {
             dai: crate::dai::loader(ctx.clone()),
             dai_progress: HashMap::new(),
             dai_filter: crate::worker::KeyedWorker::new(ctx.clone(), super::dai_filter::run),
+            annot: crate::annot::loader(ctx.clone()),
             page_offsets: crate::worker::KeyedWorker::new(ctx.clone(), |ask: super::OffsetAsk| {
                 crate::media::page_offset(&ask.path, ask.origin, ask.page)
             }),
@@ -142,6 +145,7 @@ impl Workers {
         self.dai.cancel(id);
         self.dai_progress.remove(&id);
         self.dai_filter.cancel(id);
+        self.annot.cancel(id);
         self.page_offsets.cancel(id);
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);
