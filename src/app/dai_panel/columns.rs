@@ -64,6 +64,8 @@ impl CimApp {
         .on_hover_text(files.join("\n"));
         // Only the rows in view are laid out: a DAI may have thousands of columns.
         let row_h = ui.spacing().interact_size.y;
+        // A solid bar beside the rows: a floating one lies over the pins.
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::vertical()
             .id_salt("dai_columns")
             .auto_shrink([false, false])
