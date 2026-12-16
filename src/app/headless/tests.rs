@@ -2328,7 +2328,7 @@ fn the_picked_tool_takes_the_left_drag() {
     assert_eq!(app.stats_region, Some(zone));
     assert_eq!(on_image(&app, a), ia, "the view didn't move");
 
-    // Clear of the Probe panel that opened.
+    // Off the zone and the line.
     let clear = Pos2::new(150.0, 800.0);
     for events in [
         vec![egui::Event::PointerMoved(clear)],
@@ -2373,11 +2373,9 @@ fn the_picked_tool_takes_the_left_drag() {
         repeat: false,
         modifiers: Default::default(),
     };
-    // The line opened the Probe panel: the first Escape closes it (every
-    // floating window), the next removes the zone and the line.
-    screen.pass_with(&mut app, vec![esc.clone()], |_, _| {});
-    assert!(!app.probe.show, "the floating window closes first");
-    assert!(app.stats_region.is_some() && app.line_profile.is_some());
+    // No window open (a line doesn't open the Probe panel): Escape removes
+    // the zone and the line.
+    assert!(!app.probe.show);
     screen.pass_with(&mut app, vec![esc], |_, _| {});
     assert!(app.stats_region.is_none() && app.line_profile.is_none());
 }
@@ -2891,7 +2889,6 @@ fn a_side_panel_can_be_dragged_away() {
 /// Pin pixel shortcut pins with any tool.
 #[test]
 fn the_pipette_pins_a_pixel_as_the_zone() {
-    use super::pipette::Follow;
     use super::rail::Tool;
     let dir = testutil::fixture_dir("headless_pipette");
     let pngs = testutil::write_png_run(&dir, 1, 640, 480);
@@ -2943,7 +2940,7 @@ fn the_pipette_pins_a_pixel_as_the_zone() {
     }
     let c = pixel(&app, p);
     assert_eq!(app.stats_region, Some(square(c, 1.0, 0.0)), "a click pins");
-    assert_eq!(app.pipette.follow, Follow::Pinned);
+    assert_eq!(app.pipette.pin.map(|(r, _)| r), app.stats_region);
 
     let q = at(&app, 140.5, 420.5);
     let held = on_image(&app, p);
@@ -3082,7 +3079,7 @@ fn a_pinned_probe_holds_whole_pixels_on_a_turned_pane() {
             app.pin_pixel(0, [100, 60], true);
             let reg = app.stats_region.expect("pinned");
             let zone = app.zone_at(0, reg, f);
-            assert!(zone.block, "{deg}° n {n}");
+            assert!(zone.block.is_some(), "{deg}° n {n}");
             let b = (n as usize - 1) / 2;
             let (x0, y0) = (100 - b, 60 - b);
             let want = (x0, y0, x0 + n as usize, y0 + n as usize);
@@ -3096,7 +3093,7 @@ fn a_pinned_probe_holds_whole_pixels_on_a_turned_pane() {
     app.set_rotation(0, 45.0);
     let drawn = Rect::from_min_size(Pos2::new(200.0, 150.0), Vec2::new(40.0, 25.0));
     app.set_stats_region(Some(drawn));
-    assert!(!app.zone_at(0, drawn, f).block);
+    assert!(app.zone_at(0, drawn, f).block.is_none());
 }
 
 /// The Probe panel shows one probe, and its kind follows the tool: the
@@ -3147,10 +3144,9 @@ fn the_probe_kind_follows_the_tool() {
     assert_eq!(app.probe.tab, ProbeTab::Time);
 }
 
-/// A line measured over time keeps each frame's samples: the kymograph's
-/// columns, one sample per pixel of the line, on every frame in memory.
+/// A line measured over time measures every frame in memory.
 #[test]
-fn a_line_over_time_keeps_its_samples() {
+fn a_line_over_time_measures_every_frame() {
     let dir = testutil::fixture_dir("headless_kymograph");
     let pngs = testutil::write_png_run(&dir, 4, 64, 48);
     let inputs = vec![cli::Input::Sequence {
@@ -3187,16 +3183,11 @@ fn a_line_over_time_keeps_its_samples() {
         assert!(from.elapsed() < Duration::from_secs(10), "measure stalled");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let cols = app.kymo_columns(0, 0, len);
-    assert!(cols
-        .iter()
-        .all(|c| c.as_ref().is_some_and(|c| c.len() == 51)));
 }
 
-/// The Probe panel that opened by itself on a new line closes when that
-/// line is removed; one opened by hand stays.
+/// A new line doesn't open the Probe panel; an open one shows it.
 #[test]
-fn an_auto_opened_probe_goes_with_its_line() {
+fn a_new_line_does_not_open_the_probe_panel() {
     use super::rail::Tool;
     let dir = testutil::fixture_dir("headless_probe_auto");
     let pngs = testutil::write_png_run(&dir, 1, 640, 480);
@@ -3238,16 +3229,14 @@ fn an_auto_opened_probe_goes_with_its_line() {
     screen.pass(&mut app, |_, _| {});
     assert!(!app.probe.show);
     draw(&mut app);
-    assert!(app.probe.show, "a new line opens the panel");
-    app.line_profile = None;
-    screen.pass(&mut app, |_, _| {});
-    assert!(!app.probe.show, "and its removal closes it");
+    assert!(!app.probe.show, "a new line leaves the panel closed");
 
-    app.open_probe(ProbeKind::Line, ProbeTab::Frame);
+    app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
     draw(&mut app);
+    assert_eq!(app.probe.kind, ProbeKind::Line, "an open panel shows it");
     app.line_profile = None;
     screen.pass(&mut app, |_, _| {});
-    assert!(app.probe.show, "opened by hand, it stays");
+    assert!(app.probe.show, "and stays when it goes");
 }
 
 /// Where windows were docked comes back with the config: sides in order, the

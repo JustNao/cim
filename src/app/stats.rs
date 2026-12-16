@@ -16,8 +16,6 @@ use crate::media::{FrameData, PixelsKey, Zone};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     Zone,
-    /// The Pipette's probe following the cursor (`pipette.rs`).
-    Probe,
     ZoneHist,
     Hist,
     Bits,
@@ -32,7 +30,6 @@ pub(super) type ZoneHistKey = (u64, PixelsKey, (u32, u32, usize));
 
 pub(super) enum Job {
     Zone(Arc<FrameData>, Zone, ZoneKey),
-    Probe(Arc<FrameData>, Zone, ZoneKey),
     ZoneHist(Arc<FrameData>, Zone, ZoneAxis, ZoneHistKey),
     Hist(Arc<FrameData>),
     Bits(Arc<FrameData>),
@@ -40,7 +37,6 @@ pub(super) enum Job {
 
 pub(super) enum Done {
     Zone(ZoneKey, Option<ZoneStats>),
-    Probe(ZoneKey, Option<ZoneStats>),
     ZoneHist(ZoneHistKey, Vec<u64>),
     Hist(u64, Option<Arc<LevelHist>>),
     Bits(u64, Option<u16>),
@@ -51,7 +47,6 @@ pub(super) enum Done {
 pub(super) fn run(job: Job) -> Done {
     crate::cpu::install(|| match job {
         Job::Zone(f, zone, key) => Done::Zone(key, f.zone_stats(&zone)),
-        Job::Probe(f, zone, key) => Done::Probe(key, f.zone_stats(&zone)),
         Job::ZoneHist(f, zone, axis, key) => Done::ZoneHist(key, f.zone_hist(&zone, &axis)),
         Job::Hist(f) => Done::Hist(f.uid(), f.level_histogram().map(Arc::new)),
         Job::Bits(f) => Done::Bits(f.uid(), f.bits_used()),
@@ -67,7 +62,6 @@ impl CimApp {
             };
             match done {
                 Done::Zone(key, data) => p.stats = Some(RegionStatsCache { key, data }),
-                Done::Probe(key, data) => p.probe = Some(RegionStatsCache { key, data }),
                 Done::ZoneHist(key, bins) => p.zone_hist = Some(ZoneHistCache { key, bins }),
                 Done::Hist(key, data) => {
                     p.hist = Some(HistCache {

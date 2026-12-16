@@ -1,20 +1,19 @@
-//! The **Pipette**: the rail's tool for reading one pixel, or a small square
-//! of them, across every media — and the **Pixel** window it opens.
+//! The **Pipette**: the rail's tool for pinning a pixel, or a small square
+//! of them, read across every media in the Probe panel.
 //!
-//! It adds no statistic of its own. Its *probe* is a square of `size` pixels
-//! round a centre pixel, read in one of two ways:
+//! It adds no statistic of its own: a click (or the Pin pixel shortcut, with
+//! any tool) makes the probe the **stats zone** itself — a new pixel probe —
+//! so the Probe panel's Frame and Over time tabs read it; a pixel's profile
+//! over time is Over time on a 1 × 1 zone. Under the pointer, a square shows
+//! what a click would pin.
 //!
-//! - **Cursor**: the probe follows the pointer, a live readout (each pane's
-//!   statistics of it, computed off the UI thread like the zone chip's, under
-//!   [`stats::Kind::Probe`]). It changes nothing else.
-//! - **Pinned**: a click (or the Pin pixel shortcut, with any tool) makes the
-//!   probe the **stats zone** itself, so the zone chips, Zone statistics and
-//!   Measure all read it — a pixel's profile over time is Measure on a 1 × 1
-//!   zone.
+//! A pin is an *image* pixel ([`Pipette::pin`]): its zone holds the pixels
+//! round it (`media::Zone::block`) whatever angle a frame is shown at, so it
+//! stays on its pixel while a sequence's DAI rotation varies.
 //!
-//! The window shows the centre (typed values pin there), the size (a slider to
-//! [`SLIDER_MAX`], a field past it; Alt + wheel over an image steps it) and a
-//! table of each media's value; Ctrl+C copies that table as tab-separated
+//! The panel shows the centre (typed values move the pin), the size (a slider
+//! to [`SLIDER_MAX`], a field past it; Alt + wheel over an image steps it) and
+//! a table of each media's value; Ctrl+C copies that table as tab-separated
 //! rows.
 
 use super::canvas::{media_table, media_table_hovered, MediaColumns, MediaRow};
@@ -30,24 +29,12 @@ pub(super) const SLIDER_MAX: u32 = 64;
 /// Wheel travel, in points, per size step (egui's line: one wheel notch).
 const WHEEL_STEP: f32 = 40.0;
 
-/// What the probe reads.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Follow {
-    /// The pixels under the pointer, live.
-    #[default]
-    Cursor,
-    /// The stats zone.
-    Pinned,
-}
-
 /// The Pipette's state (`CimApp::pipette`).
 pub(super) struct Pipette {
-    pub follow: Follow,
     /// The probe's side, in image pixels.
     pub size: u32,
-    /// The pixel the cursor probe last read, kept while the pointer is off the
-    /// images (on the window, say) so the readout stays up.
-    pub last: Option<[i64; 2]>,
+    /// The pin: the stats zone it was set as, and its image pixel.
+    pub pin: Option<(Rect, [i64; 2])>,
     /// Wheel travel not yet turned into a size step.
     wheel: f32,
 }
@@ -55,9 +42,8 @@ pub(super) struct Pipette {
 impl Default for Pipette {
     fn default() -> Self {
         Self {
-            follow: Follow::Cursor,
             size: 1,
-            last: None,
+            pin: None,
             wheel: 0.0,
         }
     }
@@ -77,8 +63,7 @@ fn clamp_size(n: i64) -> u32 {
 impl CimApp {
     /// The stats-zone rectangle — in pane `idx`'s *unrotated view frame*, like
     /// every zone — of the `n` × `n` probe round image pixel `px`: centred on
-    /// where the pane shows that pixel's centre, so on a turned pane the zone
-    /// holds the pixel whose centre it outlines (`media::Zone`).
+    /// where the pane shows that pixel's centre.
     pub(super) fn probe_rect(&self, idx: usize, px: [i64; 2], n: u32) -> Rect {
         let [w, h] = self.disp_size(idx);
         let pivot = Pos2::new(w as f32 / 2.0, h as f32 / 2.0);
@@ -96,6 +81,7 @@ impl CimApp {
     /// The image pixel at the centre of zone `rect` as pane `idx` shows it —
     /// the inverse of [`probe_rect`](Self::probe_rect) for a probe's zone, the
     /// pixel nearest the middle for any other.
+    #[cfg(test)]
     pub(super) fn probe_centre(&self, idx: usize, rect: Rect) -> [i64; 2] {
         let [w, h] = self.disp_size(idx);
         let pivot = Pos2::new(w as f32 / 2.0, h as f32 / 2.0);
@@ -110,31 +96,26 @@ impl CimApp {
         (!self.panes.is_empty()).then(|| self.current.min(self.panes.len() - 1))
     }
 
-    /// The pinned probe: the stats zone's centre pixel and size, when it is a
-    /// square (`None` size for a zone drawn some other shape).
-    fn pinned(&self) -> Option<([i64; 2], Option<u32>)> {
-        let reg = self.edit_shown(canvas::EditTarget::Stats)?;
-        let idx = self.probe_pane()?;
-        let (w, h) = (reg.width().round(), reg.height().round());
-        let square = (w == h && (reg.width() - w).abs() < 1e-3).then_some(w.max(1.0) as u32);
-        Some((self.probe_centre(idx, reg), square))
+    /// The image pixel pinned as zone `rect`: the pin's, or a kept pixel
+    /// probe's. `None` for a zone drawn by hand (or one reshaped since).
+    pub(in crate::app) fn pin_of(&self, rect: Rect) -> Option<[i64; 2]> {
+        if let Some((r, px)) = self.pipette.pin {
+            if r == rect {
+                return Some(px);
+            }
+        }
+        self.probes.items.iter().find_map(|k| match k.shape {
+            probes::Shape::Pixel(r, px) if r == rect => Some(px),
+            _ => None,
+        })
     }
 
-    /// Whether `rect` is the probe's own square on pane `idx` — the pinned
-    /// zone while it is a square, or the cursor probe's — which a scan takes
-    /// as whole image pixels (`media::Zone::block`) rather than the ones
-    /// under a rectangle square to the screen.
-    pub(in crate::app) fn is_probe_zone(&self, idx: usize, rect: Rect) -> bool {
-        match self.pipette.follow {
-            Follow::Pinned => {
-                self.pinned().is_some_and(|(_, n)| n.is_some())
-                    && self.edit_shown(canvas::EditTarget::Stats) == Some(rect)
-            }
-            Follow::Cursor => self
-                .pipette
-                .last
-                .is_some_and(|px| self.probe_rect(idx, px, self.pipette.size) == rect),
-        }
+    /// The pinned probe: the stats zone's pixel and size, when the zone is a
+    /// pin.
+    pub(super) fn pinned(&self) -> Option<([i64; 2], u32)> {
+        let reg = self.edit_shown(canvas::EditTarget::Stats)?;
+        let px = self.pin_of(reg)?;
+        Some((px, reg.width().round().max(1.0) as u32))
     }
 
     /// Pin the probe round image pixel `px` of pane `idx`: it becomes the
@@ -143,7 +124,7 @@ impl CimApp {
     /// statistics up until the new ones land, as a zone drag does.
     pub(super) fn pin_pixel(&mut self, idx: usize, px: [i64; 2], new: bool) {
         let rect = self.probe_rect(idx, px, self.pipette.size);
-        self.pipette.follow = Follow::Pinned;
+        self.pipette.pin = Some((rect, px));
         if new {
             self.probes.expect_zone(true);
             self.zone_zoom = Default::default();
@@ -157,6 +138,7 @@ impl CimApp {
             self.move_stats_region(rect);
         } else {
             self.zone_zoom = Default::default(); // a new zone, other values
+            self.probes.expect_zone(true);
             self.set_stats_region(Some(rect));
         }
     }
@@ -187,18 +169,17 @@ impl CimApp {
         }
     }
 
-    /// Set the probe's size; a pinned probe keeps its centre.
+    /// Set the probe's size; a pin keeps its pixel.
     pub(super) fn resize_probe(&mut self, n: u32) {
         let n = n.max(1);
         if n == self.pipette.size {
             return;
         }
         self.pipette.size = n;
-        if self.pipette.follow == Follow::Pinned {
-            if let (Some((centre, _)), Some(idx)) = (self.pinned(), self.probe_pane()) {
-                let rect = self.probe_rect(idx, centre, n);
-                self.move_stats_region(rect);
-            }
+        if let (Some((px, _)), Some(idx)) = (self.pinned(), self.probe_pane()) {
+            let rect = self.probe_rect(idx, px, n);
+            self.pipette.pin = Some((rect, px));
+            self.move_stats_region(rect);
         }
     }
 
@@ -220,42 +201,9 @@ impl CimApp {
         self.resize_probe(clamp_size(n));
     }
 
-    /// The probe following the cursor, when it does: the pixel it reads.
-    pub(super) fn cursor_probe(&mut self) -> Option<[i64; 2]> {
-        if self.tool != Tool::Pipette || self.pipette.follow != Follow::Cursor {
-            return None;
-        }
-        let over = self
-            .cursor_pane
-            .filter(|&i| i < self.panes.len() && !self.is_surface(i));
-        if let (Some(_), Some(c)) = (over, self.cursor_img) {
-            self.pipette.last = Some([c.x.floor() as i64, c.y.floor() as i64]);
-        }
-        self.pipette.last
-    }
-
-    /// Pane `idx`'s statistics of the cursor probe round `px`, asked of the
-    /// stats worker when the probe moves (the last ones stay up meanwhile).
-    fn ensure_probe_stats(&mut self, idx: usize, px: [i64; 2]) {
-        let f = self.frame_disp(idx);
-        let Some(frame) = self.panes[idx].media.resident(f) else {
-            return;
-        };
-        let rect = self.probe_rect(idx, px, self.pipette.size);
-        let zone = self.zone_at(idx, rect, f);
-        let key = (frame.uid(), zone.pixels_key(frame.size));
-        if self.panes[idx].probe.as_ref().map(|s| s.key) == Some(key) {
-            return;
-        }
-        let hash = stats::hash_of(&key);
-        self.ask_stats(idx, stats::Kind::Probe, hash, || {
-            stats::Job::Probe(frame, zone, key)
-        });
-    }
-
-    /// The cursor probe's outline on pane `idx`: an orange square (the
-    /// probes' colour) where the cursor square is, as wide as the probe. Not on another pane for a 1-pixel probe,
-    /// whose cursor square already marks it.
+    /// Under the pointer with the Pipette, on pane `idx`: the square a click
+    /// would pin, in the probes' orange. Not on another pane for a 1-pixel
+    /// probe, whose cursor square already marks it.
     pub(super) fn draw_probe(
         &self,
         painter: &egui::Painter,
@@ -264,7 +212,6 @@ impl CimApp {
         clip: Rect,
     ) {
         if self.tool != Tool::Pipette
-            || self.pipette.follow != Follow::Cursor
             || self.is_surface(idx)
             || (self.pipette.size == 1 && self.cursor_pane != Some(idx))
         {
@@ -309,38 +256,21 @@ impl CimApp {
             .collect()
     }
 
-    /// Each read media's statistics of the probe on its shown frame (`None`
-    /// while not landed, or off its frame), and the probe's centre.
+    /// Each read media's statistics of the pin on its shown frame (`None`
+    /// while not landed, or off its frame), and the pin's pixel.
     fn probe_values(&mut self) -> (Option<[i64; 2]>, Vec<Reading>) {
-        let panes = self.probed_panes();
-        match self.pipette.follow {
-            Follow::Cursor => {
-                let Some(px) = self.cursor_probe() else {
-                    return (None, Vec::new());
-                };
-                let rows = panes
-                    .into_iter()
-                    .map(|i| {
-                        self.ensure_probe_stats(i, px);
-                        (i, self.panes[i].probe.as_ref().and_then(|s| s.data))
-                    })
-                    .collect();
-                (Some(px), rows)
-            }
-            Follow::Pinned => {
-                let Some((centre, _)) = self.pinned() else {
-                    return (None, Vec::new());
-                };
-                let rows = panes
-                    .into_iter()
-                    .map(|i| {
-                        self.ensure_region_stats(i);
-                        (i, self.panes[i].stats.as_ref().and_then(|s| s.data))
-                    })
-                    .collect();
-                (Some(centre), rows)
-            }
-        }
+        let Some((centre, _)) = self.pinned() else {
+            return (None, Vec::new());
+        };
+        let rows = self
+            .probed_panes()
+            .into_iter()
+            .map(|i| {
+                self.ensure_region_stats(i);
+                (i, self.panes[i].stats.as_ref().and_then(|s| s.data))
+            })
+            .collect();
+        (Some(centre), rows)
     }
 
     /// Ctrl+C with the Pipette: the probe's values as tab-separated rows, a
@@ -375,31 +305,21 @@ impl CimApp {
         ctx.copy_text(out);
     }
 
-    /// The probe reads one pixel.
+    /// The pin reads one pixel.
     pub(super) fn probe_is_single(&self) -> bool {
-        match self.pipette.follow {
-            Follow::Cursor => self.pipette.size == 1,
-            Follow::Pinned => self.pinned().is_some_and(|(_, n)| n == Some(1)),
-        }
+        self.pinned().is_some_and(|(_, n)| n == 1)
     }
 
-    /// The probe's extent as `W×H` (a pinned zone may be any shape).
+    /// The pin's extent as `W×H`.
     fn probe_size_label(&self) -> String {
-        let reg = self.edit_shown(canvas::EditTarget::Stats);
-        match (self.pipette.follow, reg) {
-            (Follow::Pinned, Some(r)) => {
-                format!("{}x{}", r.width().round() as i64, r.height().round() as i64)
-            }
-            _ => format!("{0}x{0}", self.pipette.size),
-        }
+        let n = self.pinned().map_or(self.pipette.size, |(_, n)| n);
+        format!("{n}x{n}")
     }
 
-    /// The Probe panel's rows for a pixel: Follow, the centre (typed values
-    /// pin there) and the size.
+    /// The Probe panel's rows for a pixel: the centre (typed values move the
+    /// pin) and the size.
     pub(super) fn pipette_controls(&mut self, ui: &mut egui::Ui) {
-        let centre = self.probe_centre_now();
-        let pinned_shape = self.pinned().map(|(_, n)| n);
-        let zone_open = self.stats_region.is_some();
+        let centre = self.pinned().map(|(c, _)| c);
         let max_side = self
             .probe_pane()
             .map(|i| {
@@ -407,23 +327,12 @@ impl CimApp {
                 w.max(h).max(1) as i64
             })
             .unwrap_or(SLIDER_MAX as i64);
-        let mut follow = self.pipette.follow;
         let mut size = self.pipette.size as i64;
         let mut typed: Option<[i64; 2]> = None;
         egui::Grid::new("pipette_grid")
             .num_columns(2)
             .spacing(Vec2::new(10.0, 6.0))
             .show(ui, |ui| {
-                ui.label(egui::RichText::new(t!("pipette.follow")).color(MUTED));
-                ui.horizontal(|ui| {
-                    let opts = [
-                        (Follow::Cursor, t!("pipette.cursor").into_owned()),
-                        (Follow::Pinned, t!("pipette.pinned").into_owned()),
-                    ];
-                    segmented(ui, &mut follow, &opts);
-                });
-                ui.end_row();
-
                 ui.label(egui::RichText::new(t!("pipette.centre")).color(MUTED));
                 ui.horizontal(|ui| {
                     let [mut x, mut y] = centre.unwrap_or([0, 0]);
@@ -458,48 +367,19 @@ impl CimApp {
                 });
                 ui.end_row();
             });
-        if follow == Follow::Pinned && zone_open && pinned_shape == Some(None) {
-            ui.label(
-                egui::RichText::new(t!("pipette.not_square"))
-                    .size(11.0)
-                    .color(MUTED),
-            );
-        }
-        if follow != self.pipette.follow {
-            // Pinning from the panel pins what the cursor probe last read.
-            match (follow, self.pipette.last, self.probe_pane()) {
-                (Follow::Pinned, Some(px), Some(idx)) if self.stats_region.is_none() => {
-                    self.pin_pixel(idx, px, true)
-                }
-                _ => self.pipette.follow = follow,
-            }
-        }
         self.resize_probe(clamp_size(size));
         if let (Some(px), Some(idx)) = (typed, self.probe_pane()) {
             self.pin_pixel(idx, px, false);
         }
     }
 
-    /// The probe's centre as the panel shows it: the pin's, or the pixel the
-    /// cursor probe last read.
-    fn probe_centre_now(&self) -> Option<[i64; 2]> {
-        match self.pipette.follow {
-            Follow::Cursor => self.pipette.last,
-            Follow::Pinned => self.pinned().map(|(c, _)| c),
-        }
-    }
-
-    /// The Probe panel's **Frame** tab on a pixel (or an unpinned square):
-    /// each media's value on one value axis, and the table of values, Δ to the
-    /// selected media (a square: μ / σ / min / max).
+    /// The Probe panel's **Frame** tab on a pin of one pixel: each media's
+    /// value on one value axis, and the table of values, Δ to the selected
+    /// media.
     pub(super) fn pixel_frame_body(&mut self, ui: &mut egui::Ui) {
         let (centre, values) = self.probe_values();
         if centre.is_none() {
-            let hint = match self.pipette.follow {
-                Follow::Cursor => t!("pipette.empty_cursor"),
-                Follow::Pinned => t!("pipette.empty_pinned"),
-            };
-            ui.label(egui::RichText::new(hint).color(MUTED));
+            ui.label(egui::RichText::new(t!("pipette.empty_pinned")).color(MUTED));
             return;
         }
         let single = self.probe_is_single();

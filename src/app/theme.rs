@@ -96,6 +96,9 @@ pub(in crate::app) const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 /// The amber of a warning note (an incomplete range, a cache too small).
 pub(in crate::app) const WARN: Color32 = Color32::from_rgb(240, 180, 90);
 
+/// A menu item that deletes something (a probe's Remove).
+pub(in crate::app) const DANGER: Color32 = Color32::from_rgb(0xe6, 0x78, 0x78);
+
 /// A plot's background and its grid lines (histograms, comparison plots).
 pub(in crate::app) const PLOT_BG: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
 pub(in crate::app) const PLOT_GRID: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);

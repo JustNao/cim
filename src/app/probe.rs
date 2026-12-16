@@ -56,21 +56,10 @@ pub(super) struct Probe {
     pub tab: ProbeTab,
     /// The tool last pass, to follow a change of tool.
     last_tool: Tool,
-    /// A fresh line was being drawn last pass: its release opens the panel.
+    /// A fresh line was being drawn last pass: its release shows it.
     drawing_line: bool,
-    /// The panel opened by itself on a new line: removing the line closes it
-    /// again. Opening it any other way, or leaving the line, forgets that.
-    auto_line: bool,
     /// Its OS window (`native_window`), where real windows exist.
     window: native_window::NativeWindow,
-}
-
-impl Probe {
-    /// The panel was opened (or closed) by hand: a line's removal no longer
-    /// closes it.
-    pub(super) fn forget_auto(&mut self) {
-        self.auto_line = false;
-    }
 }
 
 /// The window's first width, and the least it can be narrowed to.
@@ -85,8 +74,8 @@ const ROW_H: f32 = 20.0;
 
 impl CimApp {
     /// Show the panel on `kind` and `tab`.
+    #[cfg(test)]
     pub(super) fn open_probe(&mut self, kind: ProbeKind, tab: ProbeTab) {
-        self.probe.auto_line = false;
         self.probe.show = true;
         self.probe.kind = kind;
         self.probe.tab = tab;
@@ -94,7 +83,7 @@ impl CimApp {
 
     /// Follow what happened since last pass: a new tool shows its kind (the
     /// Pipette opens the panel, as its readout lives there), and a fresh
-    /// line's release opens the panel on it.
+    /// line's release shows it in the panel, if open (it doesn't open it).
     pub(super) fn track_probe(&mut self) {
         if self.tool != self.probe.last_tool {
             self.probe.last_tool = self.tool;
@@ -103,33 +92,24 @@ impl CimApp {
                 // The list's selection follows: the active probe of that kind
                 // (the cursor's readout for the Pipette's cursor).
                 self.probes.selected = match kind {
-                    ProbeKind::Pixel if self.pipette.follow == pipette::Follow::Cursor => None,
+                    ProbeKind::Pixel => self.probes.zone.filter(|&n| {
+                        self.probes
+                            .get(n)
+                            .is_some_and(|k| k.shape.kind() == ProbeKind::Pixel)
+                    }),
                     ProbeKind::Line => self.probes.line,
                     _ => self.probes.zone,
                 };
             }
             if self.tool == Tool::Pipette {
                 self.probe.show = true;
-                self.probe.auto_line = false;
             }
         }
         let drawing = matches!(self.line_sel.grab, Some(LineGrab::New(_)));
-        if self.probe.drawing_line && !drawing && self.line_profile.is_some() && !self.probe.show {
-            self.open_probe(ProbeKind::Line, self.probe.tab);
-            self.probe.auto_line = true;
-        } else if self.probe.drawing_line && !drawing && self.line_profile.is_some() {
-            // Already open: show the new line, and leave it open after.
+        if self.probe.drawing_line && !drawing && self.line_profile.is_some() {
             self.probe.kind = ProbeKind::Line;
         }
         self.probe.drawing_line = drawing;
-        if !self.probe.show || self.probe.kind != ProbeKind::Line {
-            self.probe.auto_line = false;
-        }
-        // The line it opened for is gone: so is the panel.
-        if self.probe.auto_line && !drawing && self.line_profile.is_none() {
-            self.probe.show = false;
-            self.probe.auto_line = false;
-        }
         // A plot zoom is for the probe it was made on.
         if !self.probe.show || self.probe.kind != ProbeKind::Line || drawing {
             self.line_zoom = Default::default();
@@ -201,7 +181,18 @@ impl CimApp {
     /// The panel: the probe list, then the probe it shows — side by side
     /// when the panel is wide (docked at the bottom), the list on top when it
     /// is tall (on a side, or floating).
+    ///
+    /// In a scroll area filling the window: the graphs size themselves to the
+    /// height it shows, and past their least height the rest scrolls into
+    /// view rather than being cut off at the window's bottom.
     fn probe_body(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("probe_body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.probe_body_in(ui));
+    }
+
+    fn probe_body_in(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
         let size = ui.available_size();
         if size.x >= WIDE_AT && size.x > size.y * 1.4 {
@@ -263,9 +254,7 @@ impl CimApp {
     /// A pinned probe of more than one pixel is a zone: its Frame tab shows
     /// the zone's histogram.
     fn pixel_histogram(&self) -> bool {
-        self.pipette.follow == pipette::Follow::Pinned
-            && self.stats_region.is_some()
-            && !self.probe_is_single()
+        self.pinned().is_some_and(|(_, n)| n > 1)
     }
 
     /// The tab's options, laid right to left at the tab row's end.
@@ -282,16 +271,9 @@ impl CimApp {
             // The graph of every probe has its options over it.
             ProbeTab::Time if !self.kept_sources().is_empty() => {}
             ProbeTab::Time => {
-                let kymo = kind == ProbeKind::Line
-                    && self.measure.line_view == measure::LineView::Kymograph;
-                if !kymo {
-                    self.measure.whole_button(ui);
-                    if !(kind == ProbeKind::Pixel && self.probe_is_single()) {
-                        self.measure.metric_buttons(ui);
-                    }
-                }
-                if kind == ProbeKind::Line {
-                    self.measure.line_view_buttons(ui);
+                self.measure.whole_button(ui);
+                if !(kind == ProbeKind::Pixel && self.probe_is_single()) {
+                    self.measure.metric_buttons(ui);
                 }
             }
         }
@@ -327,14 +309,12 @@ impl CimApp {
         }
     }
 
-    /// The probe list: the Pipette's cursor (with that tool), then every
-    /// probe kept — a click makes one the active probe, a right-click offers
+    /// The probe list: every probe kept — a click makes one the active probe, a right-click offers
     /// Rename, Hide, Remove — and **Clear all**.
     fn probe_list(&mut self, ui: &mut egui::Ui) {
         let w = ui.available_width();
         let ids: Vec<u32> = self.probes.items.iter().map(|k| k.n).collect();
-        let cursor = self.tool == Tool::Pipette;
-        if ids.is_empty() && !cursor {
+        if ids.is_empty() {
             ui.label(egui::RichText::new(t!("probe.empty")).color(MUTED));
             return;
         }
@@ -344,20 +324,6 @@ impl CimApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let w = w - 2.0;
-                if cursor {
-                    let on = self.pipette.follow == pipette::Follow::Cursor;
-                    let place = self
-                        .pipette
-                        .last
-                        .map(|[x, y]| format!("({x}, {y})"))
-                        .unwrap_or_default();
-                    let resp = self.probe_row(ui, w, None, &t!("probe.cursor"), &place, on);
-                    if resp.clicked() {
-                        self.pipette.follow = pipette::Follow::Cursor;
-                        self.probes.selected = None;
-                        self.probe.kind = ProbeKind::Pixel;
-                    }
-                }
                 let max_h = ROW_H * 8.0;
                 egui::ScrollArea::vertical()
                     .max_height(max_h)
@@ -411,9 +377,8 @@ impl CimApp {
             self.activate_probe(n);
         }
         resp.context_menu(|ui| {
-            if self.probe_menu_items(ui, n) {
-                ui.close();
-            }
+            ui.set_min_width(probes::MENU_W);
+            self.probe_menu_items(ui, n);
         });
     }
 
@@ -421,13 +386,7 @@ impl CimApp {
     /// line's length.
     fn probe_place(&self, shape: &probes::Shape) -> String {
         match *shape {
-            probes::Shape::Pixel(r) => match self.probe_pane() {
-                Some(idx) => {
-                    let [x, y] = self.probe_centre(idx, r);
-                    format!("({x}, {y})")
-                }
-                None => String::new(),
-            },
+            probes::Shape::Pixel(_, [x, y]) => format!("({x}, {y})"),
             probes::Shape::Zone(r) => format!(
                 "{} \u{d7} {}",
                 (r.max.x.ceil() - r.min.x.floor()) as i64,

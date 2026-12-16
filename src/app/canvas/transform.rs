@@ -97,8 +97,8 @@ impl CimApp {
             dai.to_radians(),
         );
         // A probe's square holds whole image pixels, turned with the image.
-        if self.is_probe_zone(idx, rect) {
-            media::Zone::block(rect, orient)
+        if let Some(px) = self.pin_of(rect) {
+            media::Zone::block(rect, orient, px)
         } else {
             media::Zone::new(rect, orient)
         }

@@ -20,9 +20,9 @@ pub type PixelsKey = (Option<(usize, usize, usize, usize)>, Option<[u32; 6]>);
 pub struct Zone {
     pub rect: Rect,
     pub orient: Orient,
-    /// A probe's square ([`Zone::block`]): whole image pixels, not the ones
-    /// whose centre falls under the rectangle.
-    pub block: bool,
+    /// A pinned pixel's square ([`Zone::block`]): whole image pixels round
+    /// this one, not the ones whose centre falls under the rectangle.
+    pub block: Option<[i64; 2]>,
 }
 
 impl Zone {
@@ -35,17 +35,18 @@ impl Zone {
         Self {
             rect,
             orient,
-            block: false,
+            block: None,
         }
     }
 
-    /// A probe's `n` × `m` square (the pinned pixel, the cursor probe): the
-    /// image pixels of that size round the one the pane shows at the
-    /// rectangle's centre pixel — square to the *image*, so on a turned pane
-    /// it holds exactly `n` × `m` pixels and its outline sits on their edges.
-    pub fn block(rect: Rect, orient: Orient) -> Self {
+    /// A pinned pixel's `n` × `m` square (`rect`'s size, rounded): the image
+    /// pixels of that size round image pixel `px` — square to the *image*,
+    /// so on a turned pane it holds exactly `n` × `m` pixels and its outline
+    /// sits on their edges, and anchored to `px` whatever angle a frame is
+    /// shown at (the DAI's varies along a sequence).
+    pub fn block(rect: Rect, orient: Orient, px: [i64; 2]) -> Self {
         Self {
-            block: true,
+            block: Some(px),
             ..Self::new(rect, orient)
         }
     }
@@ -59,7 +60,7 @@ impl Zone {
     /// Whether the zone is a plain pixel rectangle (no turn, no mirror, or a
     /// probe's block).
     pub fn is_plain(&self) -> bool {
-        self.block || self.orient.is_identity()
+        self.block.is_some() || self.orient.is_identity()
     }
 
     /// Hashable identity (for cache keys and render signatures).
@@ -73,7 +74,7 @@ impl Zone {
             self.orient.theta.to_bits(),
             self.orient.flip[0] as u32
                 | (self.orient.flip[1] as u32) << 1
-                | (self.block as u32) << 2,
+                | (self.block.is_some() as u32) << 2,
         ]
     }
 
@@ -105,8 +106,8 @@ impl Zone {
     /// rectangle touches (as ever); turned, the pixels whose centre is inside.
     pub fn bounds(&self, size: [usize; 2]) -> Option<(usize, usize, usize, usize)> {
         let (w, h) = (size[0], size[1]);
-        if self.block {
-            let [x0, y0, x1, y1] = self.block_pixels(size);
+        if let Some(px) = self.block {
+            let [x0, y0, x1, y1] = self.block_pixels(px);
             let clamp = |v: i64, n: usize| v.clamp(0, n as i64) as usize;
             let (x0, x1) = (clamp(x0, w), clamp(x1, w));
             let (y0, y1) = (clamp(y0, h), clamp(y1, h));
@@ -129,20 +130,13 @@ impl Zone {
         (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
     }
 
-    /// A block's pixels `[x0, x1) × [y0, y1)`, unclipped: its centre pixel is
-    /// the one under the rectangle's (an even side's extra pixel after it,
-    /// as the probe places it), taken back through the orientation.
-    fn block_pixels(&self, size: [usize; 2]) -> [i64; 4] {
+    /// A block's pixels `[x0, x1) × [y0, y1)` round `px`, unclipped (an even
+    /// side's extra pixel after it, as the probe places it).
+    fn block_pixels(&self, px: [i64; 2]) -> [i64; 4] {
         let r = self.rect;
         let n = [r.width(), r.height()].map(|l| l.round().max(1.0) as i64);
         let before = n.map(|n| (n - 1) / 2);
-        let c = Pos2::new(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
-        let mid = r.min + eframe::egui::vec2(before[0] as f32 + 0.5, before[1] as f32 + 0.5);
-        let p = self.orient.inverse().map(mid, c);
-        let (x, y) = (
-            p.x.floor() as i64 - before[0],
-            p.y.floor() as i64 - before[1],
-        );
+        let (x, y) = (px[0] - before[0], px[1] - before[1]);
         [x, y, x + n[0], y + n[1]]
     }
 
@@ -402,7 +396,7 @@ mod tests {
             let o = Orient::compose([false, false], theta, 0.0);
             let shown = o.apply(Pos2::new(10.5, 7.5), c);
             let rect = Rect::from_min_size(shown - Vec2::splat(1.5), Vec2::splat(3.0));
-            let z = Zone::block(rect, o);
+            let z = Zone::block(rect, o, [10, 7]);
             assert_eq!(z.bounds(size), Some((9, 6, 12, 9)), "theta {theta}");
             assert_eq!(pixels(&z, size).len(), 9);
             assert_eq!(z.outline(size).len(), 4);
@@ -410,6 +404,9 @@ mod tests {
         let o = Orient::compose([false, false], 0.4, 0.0);
         let shown = o.apply(Pos2::new(0.5, 0.5), c);
         let rect = Rect::from_min_size(shown - Vec2::splat(1.5), Vec2::splat(3.0));
-        assert_eq!(Zone::block(rect, o).bounds(size), Some((0, 0, 2, 2)));
+        assert_eq!(
+            Zone::block(rect, o, [0, 0]).bounds(size),
+            Some((0, 0, 2, 2))
+        );
     }
 }

@@ -2402,9 +2402,12 @@ its parent unless that is docked) — and, with none open, clears the zone and t
 crop's selection has the key, nor mid-drag), and so does a plain left **click** (egui's
 `clicked`: no drag, no long hold) off both of them while the rail's Zone or Line tool is
 picked (`tool_click`). A plain right-click (a near-zero right-drag) **on** the zone opens its
-**menu** (`app/probes.rs`, `open_probe_menu` → `draw_probe_menu`, an `Area` on the foreground
-order closed by a click elsewhere or Escape, which then does nothing else): **LUT over this
-zone** and **Remove zone**; off the zone it does nothing (it used to clear the zone). The pane's
+**menu** (`app/probes.rs`, `open_probe_menu` → `draw_probe_menu`: egui's own menu popup,
+`egui::Popup` of `PopupKind::Menu` at the click, items the menu's width, closed by a pick, a click
+elsewhere or Escape, which then does nothing else): **LUT over this zone**, then the zone's
+probe's items (the list's own, below); off the zone it does nothing (it used to clear the zone).
+A right press shows no rubber band until it has moved `MIN_DRAG_PX`, and the zone stays drawn
+under a new one being dragged out (it becomes a kept probe), so a right-click never blinks it. The pane's
 `hovered` for the zone and line inputs also counts the pointer over the zone's own move area
 (`contains_pointer` on the pane's layer), which covers the pane's response. Once drawn it is
 **edited like the export crop** (§10 — the shared `canvas/region_edit.rs`, `EditTarget::Stats`,
@@ -2506,11 +2509,13 @@ zone when turned. **The zone is drawn as those pixels** (`draw_zone_pixels`, `Zo
 the outline runs along their edges, turned with the image — a rectangle unturned, a staircase
 turned — with the rectangle actually dragged left as a faint guide (its handles sit on it);
 zoomed out below `MIN_STEP_ZOOM` (2 screen px per image px) the steps would blur, so a turned
-zone draws its rectangle alone. **A probe's square is whole image pixels** (`Zone::block`):
-the pinned zone while square and the cursor probe's (`is_probe_zone`, which `zone_at` asks)
-hold the `n` × `n` image pixels round the one shown at the square's centre pixel, square to
-the *image* — so a pin on a turned pane reads exactly its pixels, and its outline is a turned
-square on their edges (a hand-drawn square while pinned counts as the pin).
+zone draws its rectangle alone. **A pinned pixel's square is whole image pixels** (`Zone::block`,
+carrying the pixel): a zone that is a pin (`pin_of`: the Pipette's `pin`, or a kept pixel probe's
+`Shape::Pixel(rect, px)`, which `zone_at` asks) holds the `n` × `n` image pixels round *that image
+pixel*, square to the *image* — so a pin on a turned pane reads exactly its pixels, its outline is
+a turned square on their edges, and it stays on its pixel on every frame whatever that frame's DAI
+angle (it used to be re-derived from the screen square per frame, so it hopped between
+neighbours while a sequence with a varying DAI rotation played).
 
 **Intensity-profile line (shift + right-drag).** Holding **Shift** while right-dragging
 draws an editable **line** (`line_profile`, an image-space `{a, b}` like `stats_region`,
@@ -2520,9 +2525,8 @@ stats overlay) hit-tests the press: near an endpoint → drag it (`LineGrab::Sta
 near the body → move the whole line (`Body`), else start a fresh line (`New`);
 `region_input` returns early while Shift is held so the stats region doesn't grab the
 same button, and `line_input` starts nothing while a zone drag is going (Shift pressed
-after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom). The
-Probe panel's **Frame** tab on a line (`app/profile.rs::line_frame_body`) — the panel opens on
-it when a fresh line's drag is **released** (`track_probe`; not while it is drawn), and its
+after it began): one gesture makes a zone or a line, never both. The line and its endpoint handles paint in **amber** (`LINE_COL`). Beside its middle, on the screen-up side, a small label gives its **length in image pixels** (`|b − a|`, the x1 referential whatever the zoom), only while the pointer is on the line (within `LINE_HANDLE`) or it is held. With **Pan**, a left press on the line or within `LINE_HANDLE` of it grabs it like the zone's move area (`line_hit`: an end, or the whole line; the cursor turns to a grab hand), so it moves without Shift. A new line never opens the Probe panel (decided with the user); an open one shows it (`track_probe`). The
+Probe panel's **Frame** tab on a line (`app/profile.rs::line_frame_body`) — its
 **Clear line** button sits in the line's extent row — plots each **shown** media's
 pixel **intensity** (only `visible_indices` — a Hidden pane draws no curve and no
 legend entry; colour stays keyed on pane index so a media keeps its colour regardless
@@ -2561,8 +2565,7 @@ selection sets the width only, `centre_on` keeps a zoomed view on it), a drag th
 
 **Over time tab** (`app/measure.rs::time_body`, the Probe panel's second tab; the rail's
 **Probe** button toggles the panel). It measures the probe of the panel's kind (`time_source`,
-a `measure::Source`): the zone (or the whole frame with none), the Pipette's pixel or square
-(the pin, or a cursor probe's rect at `pipette.last`), or the line — each frame's samples along
+a `measure::Source`): the zone (or the whole frame with none), the Pipette's pin, or the line — each frame's samples along
 it (`Over::Line`, `profile::samples_on`, folded by `stats_of` into a `ZoneStats`), keyed by its
 ends (`ZoneKey::Line`). The metric's buttons sit beside the tabs (`Measure::metric_buttons`). The same `draw_line_plot` + `media_table`, but along the **shared
 timeline**: x = timeline frame `t` (`XAxis { unit: XUnit::Frame }` labels from 1, a
@@ -2584,32 +2587,27 @@ window cancels the queue. Masks and Surfaces are not measured.
 statistics, Line profile, Measure and Pixel windows, decided with the user). It starts with the
 **probe list** (below); the probe it shows (`ProbeKind`: Pixel, Zone, Line) is the selected one
 (`ProbeList::selected`, `sync_probes`), and the selection **follows the tool**
-(`track_probe`: picking the Pipette opens the panel on its cursor, the Zone and Line tools select
+(`track_probe`: picking the Pipette opens the panel on its active pin, the Zone and Line tools select
 the active zone / line, Pan leaves it). The list sits **beside** the rest when the panel is wide
 (`WIDE_AT`, and wider than tall: docked at the bottom), **above** it otherwise (`probe_body`),
-with no setting. Under the kind's own rows
-(the Pipette's Follow / centre / size, the zone's extent, the line's ends and Clear line), two
+with no setting. The whole body is in a vertical scroll area filling the window (`probe_body`): the
+graphs size to the height it shows and, past their least height, the rest scrolls rather than
+being cut at the window's bottom. Under the kind's own rows
+(the pin's centre / size, the zone's extent, the line's ends and Clear line), two
 tabs (`ProbeTab`) share one graph, the tab's options at the row's right (`tab_options`):
 **Frame** — a pixel's value per media on one value axis (`pipette::draw_value_axis`; a pinned
 square's is the zone histogram), the zone's histograms (Lin / Log), the line's profile — and
 **Over time** (below). The media table keeps one row per media, so many sequences add rows,
-never columns. Closing the panel with the Pipette picked puts Pan back. `Action::ToggleProbe` (default **J**) shows / hides it like the rail's button; `Action::ToolPan` (default **H**) picks Pan. A panel that a new line's release
-opened **by itself** (`Probe::auto_line`) closes again when that line is removed; opening it
-any other way (`open_probe`, the rail's button: `forget_auto`), or leaving the Line kind,
-drops that. On a line, Over time switches **Plot | Kymograph** (`measure::LineView`): the
-kymograph (`draw_kymograph`) is one band per media, frames across as on the timeline (the
-playhead in `PLAYHEAD_COL`), the position along the line down, every sample in grey on one
-scale shared by all media. Its columns are the worker's own samples (`MeasureDone` carries a
-line's `Arc<[f32]>`, kept in `Measured::samples`, read by `kymo_columns`), so it measures
-nothing on the UI thread; each pane's texture (`kymo_texture`) is rebuilt only when a column,
-the scale or the timeline changes. Hovering reads a sample and sets `line_hover`, so its place
-shows on the line in the panes; a click seeks. With the Pipette, the lens also draws the probe's orange square round its centre pixel
+never columns. Closing the panel with the Pipette picked puts Pan back. `Action::ToggleProbe` (default **J**) shows / hides it like the rail's button; `Action::ToolPan` (default **H**) picks Pan. (A line's
+kymograph was removed at the user's request.) The zone's Frame histograms hold the last whole set
+(`zone_plot_held`, with its axis) until every media's histogram for the next frame has landed, so
+playing never blanks the plot; the media tables' values are selectable labels. With the Pipette, the lens also draws the probe's orange square round its centre pixel
 (`paint_lens`, mapped through the pane's view frame like the pane's own `draw_probe`).
 
 **Kept probes** (`app/probes.rs`, design H of the *Multiple probes* canvas, decided with the
 user). **Every drawing is a new probe**: a zone drawn, a line drawn, a pixel pinned (a click with
-the Pipette, **K**, Ctrl + right-click) joins `CimApp::probes` (`ProbeList`), numbered from 1 and
-never renumbered. The stats zone and the profile line stay what every existing path reads: they
+the Pipette, **K**, Ctrl + right-click) joins `CimApp::probes` (`ProbeList`), numbered with the
+smallest number free (from 1 again once cleared), never renumbered while it lives. The stats zone and the profile line stay what every existing path reads: they
 are the list's **active** zone and line (`ProbeList::zone` / `line`), and `ProbeList::sync` (each
 `tick`, `sync_probes`) keeps the list in step with whatever changed them — a zone (line) where
 there was none, or one announced new by `expect_zone` / `expect_line` (from `finalize_region`, the
@@ -2623,10 +2621,13 @@ probe active (`activate_probe`: back into the stats zone or line), a right-click
 **An outline takes its graph line's style** (`probe_style`, also the active zone's and line's):
 under **Colour: Media** the pane's media colour and the probe's dash, under **Colour: Probe** the
 probe's colour (`probe_color`, an 8-colour palette of its own, only in that mode) and the media's
-dash (`Dash::nth` of the pane's place among the shown ones). The list (`probe_list`): the
-Pipette's **Cursor** row (with that tool), then one row per probe — tag, line sample, name, place
-— a click activates, a **right-click** offers **Rename… / Hide / Remove** only (`probe_menu_items`,
-the same items as a tag's menu; the zone's menu adds **LUT over this zone**); renaming edits the
+dash (`Dash::nth` of the pane's place among the shown ones; eight dashes before they repeat). A
+pin too small to see on screen gets a crosshair in that colour (`draw_zone_marker`). The list
+(`probe_list`): one row per probe — tag, line sample, name, place
+— a click activates, a **right-click** offers **Rename… / Hide / Remove** only (`probe_menu_items`, Remove in red
+`DANGER`; the same items, in the same egui menu, as a tag's; the zone's menu adds **LUT over this
+zone**); **Delete** or **Backspace** removes the selected probe (`handle_input`, not while a field
+or a menu has the key); renaming edits the
 row in place. **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
 measured. **Clear all** under it. No Keep / Ctrl + click (decided with the user). Hover is shared:
 a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
@@ -2635,42 +2636,38 @@ a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
 on **one graph, in raw values** (no Δ mode, decided with the user), through
 `canvas::draw_line_plot_styled` — `draw_line_plot` with a `LineStyle` per line (its `Dash`, the
 group it belongs to — the probe, selected / singled out / faded together — and a tooltip label).
-Over it, three captioned groups split by vertical rules (`time_options`): **Media** (All, or one),
-**Colour** (Media | Probe), **Statistic** (Mean / Std / Min / Max); a media key under the graph
-when several are measured. The measurements are keyed per probe: `Measure::series` and the
+Over it, two captioned groups split by a vertical rule (`time_options`): **Colour** (Media |
+Probe), **Statistic** (Mean / Std / Min / Max); every media is measured, with a legend under the
+graph (`media_key`) when there are several. The measurements are keyed per probe: `Measure::series` and the
 worker's keys carry a **slot** (the probe's number; 0 = the panel's own probe, which the tab
-still shows when no probe is kept — the cursor's, the whole frame). A click on a line activates
-its probe and seeks there. On a selected line, Plot | Kymograph still switches to its kymograph.
+still shows when no probe is kept — the whole frame). A click on a line activates its probe and
+seeks there.
 
 **Pipette** (`app/pipette.rs`, the rail's fourth tool, `Tool::Pipette`).
 It reads a **probe**: a square of `pipette.size` image pixels round a centre pixel (an even
 side's extra pixel goes after the centre, right and below: `before(n) = (n − 1) / 2`). It adds
-**no statistic of its own** — a pixel's profile over time is Measure on a 1 × 1 zone — and reads
-the probe one of two ways (`Follow`): **Cursor**, a live readout of the pixels under the pointer
-(each pane's `zone_stats` of it, off the UI thread on the stats worker as `stats::Kind::Probe`,
-cached in `Pane.probe` like `Pane.stats`; it changes nothing else, and keeps the last pixel read,
-`pipette.last`, while the pointer is off the images), or **Pinned**, where the probe **is the
-stats zone**: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
+**no statistic of its own** — a pixel's profile over time is Measure on a 1 × 1 zone. It only
+**pins** (its live Cursor mode was removed at the user's request; under the pointer a square shows
+what a click would pin, `draw_probe`): the pin **is the stats zone**, and `pipette.pin` keeps the
+zone and its image pixel: a left-click with the tool (`tool_click` → `pin_at_screen`; a left-drag still pans, as with
 Pan: `tool_drag_start` leaves it alone), a typed centre, or `Action::PinPixel` (default **K** — P is the loop's end — or **Ctrl + right-click**, caught in `region_input` before a zone can start; with any tool, at
 `cursor_img`) sets `stats_region` to `probe_rect`. So the Probe panel and the
 Local tone all read it unchanged. `probe_rect` centres the zone, in the pane's unrotated view
 frame like every zone, on where the pane shows the pixel's centre (`Orient::apply` about the image
 centre; unturned, rounded to whole pixels so a plain zone touches no neighbour), so on a turned or
-mirrored pane the zone holds that pixel (`media::Zone`'s centre rule); `probe_centre` is its
-inverse. Moving or resizing a pin goes through `move_stats_region`, which unlike
+mirrored pane the zone holds that pixel. Moving or resizing a pin goes through `move_stats_region`, which unlike
 `set_stats_region` keeps the panes' statistics up until the new ones land, as a zone drag does.
 **Size:** a slider to `SLIDER_MAX` (64) beside a field that takes any size up to the image;
 **Alt + wheel** over an image with the tool steps it a pixel per wheel line (`probe_wheel`,
 accumulating fine wheels), resizing a pin round its centre. With the tool, the zone's handles are
-off (`region_handles`): the Pipette moves it by pinning. Its rows in the panel (`pipette_controls`) are Follow (`segmented`), the centre
+off (`region_handles`): the Pipette moves it by pinning. Its rows in the panel (`pipette_controls`) are the centre
 (DragValues) and the size; its Frame tab (`pixel_frame_body`) has the value axis and the media
 table — value and Δ to the selected media for a 1-pixel probe (`MediaColumns<2>`: the table is
 generic over its column count), μ / σ / min / max otherwise. **Ctrl+C** with the tool (not while a text field
 has the key) copies the probe as tab-separated rows (`copy_probe`: media, x, y, then the value, or
-size, mean, std, min, max), integers whole and floats in full. Drawing: the cursor probe is a red
-square (`CURSOR_RED`, the cursor square's) on every pane, on the hovered one only for 1 px; a zone
-smaller than `MARKER_BELOW` on screen gets a **orange crosshair** round it (`draw_zone_marker`), so
-a pin stays findable zoomed out. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
+size, mean, std, min, max), integers whole and floats in full. Drawing: a zone
+smaller than `MARKER_BELOW` on screen gets a crosshair round it in its outline's colour
+(`draw_zone_marker`), so a pin stays findable zoomed out. **Over time** on a 1 × 1 probe (`one_pixel`) is headed
 `Pixel (x, y)`, plots the value (Mean, whatever metric is picked) and hides the metric buttons.
 
 **Compute panes.** A *generated* pane whose image is derived from other panes. The

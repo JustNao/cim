@@ -22,8 +22,9 @@ use super::*;
 /// the line's image space).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Shape {
-    /// A pinned pixel (or the Pipette's square round it): a zone.
-    Pixel(Rect),
+    /// A pinned pixel (or the Pipette's square round it): its zone, and
+    /// the image pixel it is round.
+    Pixel(Rect, [i64; 2]),
     /// A zone drawn by hand.
     Zone(Rect),
     Line(LineProfile),
@@ -32,7 +33,7 @@ pub(super) enum Shape {
 impl Shape {
     pub(super) fn kind(self) -> probe::ProbeKind {
         match self {
-            Shape::Pixel(_) => probe::ProbeKind::Pixel,
+            Shape::Pixel(..) => probe::ProbeKind::Pixel,
             Shape::Zone(_) => probe::ProbeKind::Zone,
             Shape::Line(_) => probe::ProbeKind::Line,
         }
@@ -42,8 +43,8 @@ impl Shape {
 /// One kept probe.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Kept {
-    /// Its number: its tag, and what names it until renamed. Never reused
-    /// while the list lives.
+    /// Its number: its tag, and what names it until renamed. A new probe
+    /// takes the smallest number free.
     pub n: u32,
     pub shape: Shape,
     pub name: Option<String>,
@@ -61,28 +62,47 @@ pub(super) enum ColourBy {
     Probe,
 }
 
-/// A line's dash: the four a graph tells lines apart by.
+/// A line's dash: the eight a graph tells lines apart by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Dash {
     Solid,
     Dashed,
     Dotted,
     Long,
+    Chain,
+    LongDashDot,
+    Morse,
+    Sparse,
 }
 
 impl Dash {
+    const ALL: [Dash; 8] = [
+        Dash::Solid,
+        Dash::Dashed,
+        Dash::Dotted,
+        Dash::Long,
+        Dash::Chain,
+        Dash::LongDashDot,
+        Dash::Morse,
+        Dash::Sparse,
+    ];
+
     /// The `k`-th dash, repeating.
     pub(super) fn nth(k: usize) -> Self {
-        [Dash::Solid, Dash::Dashed, Dash::Dotted, Dash::Long][k % 4]
+        Self::ALL[k % Self::ALL.len()]
     }
 
-    /// Its (dash, gap) lengths, `None` for solid.
-    fn pattern(self) -> Option<(f32, f32)> {
+    /// Its dash lengths and the gaps after each, `None` for solid.
+    fn pattern(self) -> Option<(&'static [f32], &'static [f32])> {
         match self {
             Dash::Solid => None,
-            Dash::Dashed => Some((6.0, 4.0)),
-            Dash::Dotted => Some((1.5, 3.0)),
-            Dash::Long => Some((12.0, 4.0)),
+            Dash::Dashed => Some((&[6.0], &[4.0])),
+            Dash::Dotted => Some((&[1.5], &[3.0])),
+            Dash::Long => Some((&[12.0], &[4.0])),
+            Dash::Chain => Some((&[8.0, 1.5], &[3.0, 3.0])),
+            Dash::LongDashDot => Some((&[14.0, 1.5], &[3.0, 3.0])),
+            Dash::Morse => Some((&[8.0, 1.5, 1.5], &[3.0, 3.0, 3.0])),
+            Dash::Sparse => Some((&[3.0], &[7.0])),
         }
     }
 }
@@ -91,7 +111,6 @@ impl Dash {
 #[derive(Default)]
 pub(super) struct ProbeList {
     pub items: Vec<Kept>,
-    next: u32,
     /// The probe the stats zone is, and the one the line is.
     pub zone: Option<u32>,
     pub line: Option<u32>,
@@ -131,8 +150,9 @@ impl ProbeList {
     }
 
     fn add(&mut self, shape: Shape) -> u32 {
-        self.next += 1;
-        let n = self.next;
+        let n = (1..)
+            .find(|n| self.get(*n).is_none())
+            .expect("a free number");
         self.items.push(Kept {
             n,
             shape,
@@ -145,22 +165,30 @@ impl ProbeList {
 
     /// Take the stats zone and the line as they are now into the list: a
     /// zone (line) where there was none, or one expected new, is a new probe;
-    /// one changed is the active probe edited; one gone removes it.
-    pub(super) fn sync(&mut self, zone: Option<Rect>, line: Option<LineProfile>) {
+    /// one changed is the active probe edited; one gone removes it. `pin` is
+    /// the Pipette's pin (its zone and pixel): a zone that is it is a pixel
+    /// probe, and a pixel probe reshaped otherwise becomes a zone.
+    pub(super) fn sync(
+        &mut self,
+        zone: Option<Rect>,
+        line: Option<LineProfile>,
+        pin: Option<(Rect, [i64; 2])>,
+    ) {
         let fresh = self.new_zone.take();
+        let pinned = |r: Rect| pin.filter(|(p, _)| *p == r).map(|(_, px)| px);
         match (self.zone, zone) {
             (Some(n), Some(r)) if fresh.is_none() && self.get(n).is_some() => {
                 let k = self.get_mut(n).expect("active");
-                k.shape = match k.shape {
-                    Shape::Pixel(_) => Shape::Pixel(r),
+                k.shape = match (k.shape, pinned(r)) {
+                    (Shape::Pixel(old, _), _) if old == r => k.shape,
+                    (Shape::Pixel(..), Some(px)) => Shape::Pixel(r, px),
                     _ => Shape::Zone(r),
                 };
             }
             (_, Some(r)) => {
-                let shape = if fresh == Some(true) {
-                    Shape::Pixel(r)
-                } else {
-                    Shape::Zone(r)
+                let shape = match pinned(r) {
+                    Some(px) if fresh == Some(true) => Shape::Pixel(r, px),
+                    _ => Shape::Zone(r),
                 };
                 self.zone = Some(self.add(shape));
             }
@@ -213,7 +241,7 @@ impl ProbeList {
         match self.get(n) {
             Some(k) => {
                 let kind = match k.shape {
-                    Shape::Pixel(_) => t!("probe.pixel"),
+                    Shape::Pixel(..) => t!("probe.pixel"),
                     Shape::Zone(_) => t!("probe.zone"),
                     Shape::Line(_) => t!("probe.line"),
                 };
@@ -234,12 +262,14 @@ pub(super) enum MenuOn {
 }
 
 /// An open probe menu: where, and about what.
+#[derive(Clone, Copy)]
 pub(super) struct ProbeMenu {
     at: Pos2,
     on: MenuOn,
-    /// Opened this pass: the click that opened it doesn't close it.
-    fresh: bool,
 }
+
+/// A probe menu's least width.
+pub(super) const MENU_W: f32 = 150.0;
 
 /// The tag's text size and padding.
 const TAG_FONT: f32 = 11.0;
@@ -282,7 +312,9 @@ pub(super) fn add_dashed(
             painter.add(egui::Shape::line(pts, stroke));
         }
         Some((d, g)) => {
-            painter.extend(egui::Shape::dashed_line(&pts, stroke, d, g));
+            painter.extend(egui::Shape::dashed_line_with_offset(
+                &pts, stroke, d, g, 0.0,
+            ));
         }
     }
 }
@@ -292,7 +324,7 @@ impl CimApp {
     /// hover (from `tick`).
     pub(super) fn sync_probes(&mut self) {
         let (zone, line) = (self.stats_region, self.line_profile);
-        self.probes.sync(zone, line);
+        self.probes.sync(zone, line, self.pipette.pin);
         self.probes.hovered = self.probes.hover_now.take();
         if let Some(n) = self.probes.selected {
             if let Some(k) = self.probes.get(n) {
@@ -329,14 +361,15 @@ impl CimApp {
             return;
         }
         match k.shape {
-            Shape::Pixel(r) | Shape::Zone(r) => {
+            Shape::Pixel(r, _) | Shape::Zone(r) => {
                 if self.probes.zone != Some(n) {
                     self.probes.zone = Some(n);
                     self.zone_zoom = Default::default();
                     self.set_stats_region(Some(r));
                 }
-                if matches!(k.shape, Shape::Pixel(_)) {
-                    self.pipette.follow = pipette::Follow::Pinned;
+                if let Shape::Pixel(r, px) = k.shape {
+                    self.pipette.pin = Some((r, px));
+                    self.pipette.size = r.width().round().max(1.0) as u32;
                 }
             }
             Shape::Line(l) => {
@@ -354,7 +387,8 @@ impl CimApp {
         if self.probes.line == Some(n) {
             self.line_profile = None;
         }
-        self.probes.sync(self.stats_region, self.line_profile);
+        self.probes
+            .sync(self.stats_region, self.line_profile, self.pipette.pin);
         self.probes.remove(n);
     }
 
@@ -382,7 +416,7 @@ impl CimApp {
             self.set_stats_region(None);
         }
         self.line_profile = None;
-        self.probes.sync(None, None);
+        self.probes.sync(None, None, None);
         self.probes.items.clear();
         self.probes.selected = None;
     }
@@ -394,13 +428,12 @@ impl CimApp {
         self.probe.show = true;
     }
 
-    /// A probe's menu items: Rename, Hide / Show, Remove. True when one was
-    /// picked.
-    pub(super) fn probe_menu_items(&mut self, ui: &mut egui::Ui, n: u32) -> bool {
+    /// A probe's menu items: Rename, Hide / Show, Remove (in red). The same
+    /// in every menu of it: its row in the list, its tag, the zone.
+    pub(super) fn probe_menu_items(&mut self, ui: &mut egui::Ui, n: u32) {
         let hidden = self.probes.get(n).is_some_and(|k| k.hidden);
         if ui.button(t!("probe.rename")).clicked() {
             self.rename_probe(n);
-            return true;
         }
         let hide = if hidden {
             t!("probe.show")
@@ -409,54 +442,51 @@ impl CimApp {
         };
         if ui.button(hide).clicked() {
             self.set_probe_hidden(n, !hidden);
-            return true;
         }
-        if ui.button(t!("probe.remove")).clicked() {
+        let remove = egui::RichText::new(t!("probe.remove")).color(DANGER);
+        if ui.button(remove).clicked() {
             self.remove_probe(n);
-            return true;
         }
-        false
     }
 
     /// Open the menu on `on` at screen point `at`.
     pub(super) fn open_probe_menu(&mut self, at: Pos2, on: MenuOn) {
-        self.probe_menu = Some(ProbeMenu {
-            at,
-            on,
-            fresh: true,
-        });
+        self.probe_menu = Some(ProbeMenu { at, on });
     }
 
-    /// The open probe menu, over everything; a click elsewhere or Escape
-    /// closes it.
+    /// The open probe menu, over everything: egui's own menu (items the
+    /// menu's width, closed by a pick, a click elsewhere or Escape), as the
+    /// list's rows open it.
     pub(super) fn draw_probe_menu(&mut self, ctx: &egui::Context) {
-        let Some(menu) = self.probe_menu.as_mut() else {
+        let Some(ProbeMenu { at, on }) = self.probe_menu else {
             return;
         };
-        let fresh = std::mem::take(&mut menu.fresh);
-        let (at, on) = (menu.at, menu.on);
-        let mut close = false;
-        let area = egui::Area::new(Id::unique("probe_menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(at)
-            .fade_in(false)
-            .show(ctx, |ui| {
-                egui::Frame::menu(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(150.0);
-                    match on {
-                        MenuOn::Zone => close = self.zone_menu(ui),
-                        MenuOn::Probe(n) => close = self.probe_menu_items(ui, n),
-                    }
-                })
-            });
-        let outside = ctx.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
-        if close || (!fresh && outside) || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        let id = Id::unique("probe_menu");
+        let mut open = true;
+        egui::Popup::new(
+            id,
+            ctx.clone(),
+            egui::PopupAnchor::Position(at),
+            egui::LayerId::new(egui::Order::Foreground, id),
+        )
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .open_bool(&mut open)
+        .show(|ui| {
+            ui.set_min_width(MENU_W);
+            match on {
+                MenuOn::Zone => self.zone_menu(ui),
+                MenuOn::Probe(n) => self.probe_menu_items(ui, n),
+            }
+        });
+        if !open {
             self.probe_menu = None;
         }
     }
 
-    /// The stats zone's menu; true when an item was picked.
-    fn zone_menu(&mut self, ui: &mut egui::Ui) -> bool {
+    /// The stats zone's menu: its LUT switch, then its probe's items.
+    fn zone_menu(&mut self, ui: &mut egui::Ui) {
         let idx = self.current.min(self.panes.len().saturating_sub(1));
         let scope_ok = self
             .panes
@@ -472,19 +502,16 @@ impl CimApp {
             .on_disabled_hover_text(t!("stats.lut_scope_off"));
         if r.changed() {
             self.apply_region_tone(local);
-            return true;
+            ui.close();
         }
+        ui.separator();
         match self.probes.zone {
-            Some(n) => {
-                ui.separator();
-                self.probe_menu_items(ui, n)
-            }
+            Some(n) => self.probe_menu_items(ui, n),
             None => {
-                if ui.button(t!("zone.remove")).clicked() {
+                let remove = egui::RichText::new(t!("zone.remove")).color(DANGER);
+                if ui.button(remove).clicked() {
                     self.set_stats_region(None);
-                    return true;
                 }
-                false
             }
         }
     }
@@ -519,7 +546,7 @@ impl CimApp {
             // Where its tag hangs: above a zone's top-left corner, beside a
             // line's start.
             let anchor = match k.shape {
-                Shape::Pixel(r) | Shape::Zone(r) => {
+                Shape::Pixel(r, _) | Shape::Zone(r) => {
                     let s = Rect::from_two_pos(
                         v.img_to_screen(r.min.to_vec2(), coord_area),
                         v.img_to_screen(r.max.to_vec2(), coord_area),
@@ -533,6 +560,7 @@ impl CimApp {
                             s.left_bottom(),
                         ];
                         add_dashed(&painter, pts, true, Stroke::new(w, col), dash);
+                        canvas::draw_zone_marker(&painter, s, col);
                     }
                     s.left_top() - Vec2::new(0.0, 2.0)
                 }
@@ -625,33 +653,35 @@ mod tests {
     #[test]
     fn the_list_follows_the_zone_and_the_line() {
         let mut p = ProbeList::default();
-        p.sync(Some(r(0.0)), None);
+        p.sync(Some(r(0.0)), None, None);
         assert_eq!(p.items.len(), 1);
         assert_eq!(p.zone, Some(1));
-        p.sync(Some(r(5.0)), None);
+        p.sync(Some(r(5.0)), None, None);
         assert_eq!(p.items.len(), 1, "an edit");
         assert_eq!(p.items[0].shape, Shape::Zone(r(5.0)));
         p.expect_zone(true);
-        p.sync(Some(r(20.0)), None);
+        p.sync(Some(r(20.0)), None, Some((r(20.0), [25, 25])));
         assert_eq!(p.items.len(), 2, "a new pin");
         assert_eq!(p.zone, Some(2));
-        assert_eq!(p.items[1].shape, Shape::Pixel(r(20.0)));
+        assert_eq!(p.items[1].shape, Shape::Pixel(r(20.0), [25, 25]));
         assert_eq!(p.items[0].shape, Shape::Zone(r(5.0)), "the old one stays");
         let l = LineProfile {
             a: Pos2::ZERO,
             b: Pos2::new(3.0, 4.0),
         };
-        p.sync(Some(r(20.0)), Some(l));
+        p.sync(Some(r(20.0)), Some(l), None);
         assert_eq!((p.items.len(), p.line), (3, Some(3)));
-        p.sync(None, Some(l));
+        p.sync(None, Some(l), None);
         assert_eq!(p.items.len(), 2, "the zone cleared");
         assert_eq!(p.zone, None);
         assert_eq!(p.items.iter().map(|k| k.n).collect::<Vec<_>>(), [1, 3]);
-        p.sync(Some(r(1.0)), Some(l));
-        assert_eq!(
-            p.items.last().map(|k| k.n),
-            Some(4),
-            "numbers are not reused"
-        );
+        p.sync(Some(r(1.0)), Some(l), None);
+        assert_eq!(p.zone, Some(2), "the smallest number free");
+        p.remove(1);
+        p.remove(2);
+        p.remove(3);
+        p.sync(None, None, None);
+        p.sync(Some(r(1.0)), None, None);
+        assert_eq!(p.zone, Some(1), "from 1 again once cleared");
     }
 }

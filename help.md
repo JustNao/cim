@@ -82,10 +82,10 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 ## Probe window
 
-- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row or a tag to show it; right-click: **Rename**, **Hide**, **Remove**.
-- **Frame**: the shown probe's values in this frame. **Over time**: every probe in raw values, one graph — pick the **Media** (all or one), the **Colour** (by media or by probe) and the **Statistic**. An outline on the image is drawn like its line.
-- Pipette **Cursor** reads under the mouse; **Pinned** reads a clicked pixel (a new probe).
-- Opened by a new line, it closes again when the line goes.
+- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row or a tag to show it; right-click: **Rename**, **Hide**, **Remove**. **Delete** / **Backspace** removes the selected one. A new probe takes the smallest free number.
+- **Frame**: the shown probe's values in this frame. **Over time**: every probe in raw values, one graph — pick the **Colour** (by media or by probe) and the **Statistic**; a legend names the media. An outline on the image is drawn like its line.
+- The Pipette pins the pixel clicked (a new probe); a pin stays on its image pixel on every frame.
+- With Pan, drag a line (or near it) to move it; its length shows while the pointer is on it.
 - Table: hover a row to pick out its curve, click it to make it the Δ reference.
 
 ## DAI window

@@ -382,7 +382,6 @@ impl CimApp {
         let hint = self.hover_for(Action::ToggleProbe, &t!("rail.measure_hover"));
         if rail_button(ui, RailIcon::Measure, self.probe.show, &name, &hint) {
             self.probe.show = !self.probe.show;
-            self.probe.forget_auto();
         }
         let hint = self.hover_for(Action::ToggleLens, &t!("rail.lens_hover"));
         if rail_button(

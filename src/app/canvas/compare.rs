@@ -192,18 +192,28 @@ fn table_row<const N: usize>(
         galley,
         TABLE_TEXT,
     );
+    // The values can be selected and copied (a drag over them selects
+    // rather than clicking the row).
     for (k, (r, text)) in nums.iter().zip(&row.cells).enumerate() {
-        p.text(
-            Pos2::new(r.right(), r.center().y),
-            Align2::RIGHT_CENTER,
-            text,
-            FontId::monospace(12.0),
-            if k < cols.muted_from {
-                TABLE_TEXT
-            } else {
-                MUTED
-            },
-        );
+        let col = if k < cols.muted_from {
+            TABLE_TEXT
+        } else {
+            MUTED
+        };
+        let builder = egui::UiBuilder::new()
+            .max_rect(*r)
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        ui.scope_builder(builder, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .font(FontId::monospace(12.0))
+                        .color(col),
+                )
+                .selectable(true)
+                .wrap_mode(egui::TextWrapMode::Extend),
+            );
+        });
     }
     // A name cut to fit its column shows whole on hover.
     if elided {

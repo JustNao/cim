@@ -206,6 +206,9 @@ const SEQ_WARN_LIMIT: usize = 8;
 /// Screen-space grab radius (px) for the profile line's endpoints / body.
 const LINE_HANDLE: f32 = 8.0;
 
+/// The zone histograms last drawn whole: their axis, and each media's bins.
+type HeldZonePlot = (crate::histo::ZoneAxis, Vec<(usize, Vec<u64>)>);
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Grid,
@@ -1213,9 +1216,6 @@ struct Pane {
     stats: Option<RegionStatsCache>,
     /// Its zone histogram on the Zone statistics plot's axis (panel open only).
     zone_hist: Option<ZoneHistCache>,
-    /// Statistics of the Pipette's probe under the cursor (`pipette.rs`),
-    /// cached like `stats`.
-    probe: Option<RegionStatsCache>,
     /// Cached histogram for this pane's current frame (Transformations popup).
     /// Per pane so multiple open popups don't thrash one shared cache.
     hist: Option<HistCache>,
@@ -1482,6 +1482,10 @@ pub struct CimApp {
     /// Its x-axis zoom, back to the whole axis when it closes or a new zone is
     /// drawn.
     zone_zoom: plot_zoom::PlotZoom,
+    /// The zone histograms last drawn whole, and the axis they are binned
+    /// on: drawn while the next frame's are computed (playing), so the plot
+    /// never blanks between two frames.
+    zone_plot_held: Option<HeldZonePlot>,
     /// Right-drag statistics region, in IMAGE space (like `export_region`), so
     /// the same crop and its per-pane stats replicate across every pane. `None`
     /// = no region selected.
@@ -1881,6 +1885,7 @@ impl CimApp {
             probes: Default::default(),
             zone_log: false,
             zone_zoom: Default::default(),
+            zone_plot_held: None,
             stats_region: None,
             stats_edit: RegionEdit::default(),
             stats_gen: 0,

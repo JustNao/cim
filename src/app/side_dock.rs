@@ -540,10 +540,7 @@ impl CimApp {
             PanelKind::ViewCmd => self.show_viewcmd = false,
             PanelKind::Help => self.show_help = false,
             PanelKind::Dai => self.dai_panel.show = false,
-            PanelKind::Probe => {
-                self.probe.show = false;
-                self.probe.forget_auto();
-            }
+            PanelKind::Probe => self.probe.show = false,
             PanelKind::Debug => self.show_debug = false,
         }
     }

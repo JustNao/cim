@@ -107,9 +107,15 @@ impl CimApp {
         }
         // The line's length in image pixels (the x1 referential, whatever the
         // zoom), beside its middle on the side away from the line.
+        // Only while the pointer is on it here, or it is being drawn or moved.
         let len = (lp.b - lp.a).length();
         let d = sb - sa;
-        if d.length() > 1.0 {
+        let on_it = ui
+            .ctx()
+            .pointer_hover_pos()
+            .is_some_and(|p| clip.contains(p) && dist_to_segment(p, sa, sb) <= LINE_HANDLE);
+        let held = self.line_sel.grab.is_some() && self.line_sel.pane == Some(idx);
+        if d.length() > 1.0 && (on_it || held) {
             let font = egui::FontId::proportional(11.0);
             let galley = painter.layout_no_wrap(format!("{len:.1} px"), font, LINE_COL);
             // The normal that points up the screen, so the label sits above a
@@ -156,6 +162,34 @@ impl CimApp {
         if self.export.selecting {
             return;
         }
+        // With Pan, a left press on the line (or near it) grabs it as the
+        // zone's own move area does: an end, or the whole line.
+        let grab_left = self.tool == Tool::Pan
+            && self.line_sel.grab.is_none()
+            && hovered
+            && ctx.input(|i| i.pointer.primary_pressed() && !i.modifiers.ctrl && !i.modifiers.alt);
+        let pan_grab = if grab_left {
+            ctx.input(|i| i.pointer.press_origin())
+                .filter(|p| hit_rect.contains(*p))
+                .and_then(|p| Some(p).zip(self.line_hit(idx, coord_area, p)))
+        } else {
+            None
+        };
+        if self.tool == Tool::Pan && self.line_sel.grab.is_none() {
+            let over = ctx.pointer_hover_pos().filter(|p| hit_rect.contains(*p));
+            if hovered && over.is_some_and(|p| self.line_hit(idx, coord_area, p).is_some()) {
+                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+        }
+        if let Some((p, grab)) = pan_grab {
+            let img = self.rot_screen_to_img(idx, p, coord_area).to_pos2();
+            self.line_sel.button = PointerButton::Primary;
+            self.line_sel.grab = Some(grab);
+            self.line_sel.pane = Some(idx);
+            self.line_sel.area = coord_area;
+            self.line_sel.last = Some(img);
+            return;
+        }
         let left = self.tool_start.filter(|_| self.tool == Tool::Line);
         if self.line_sel.grab.is_none() {
             self.line_sel.button = match left {
@@ -183,22 +217,9 @@ impl CimApp {
                 let img = self.rot_screen_to_img(idx, p, coord_area).to_pos2();
                 // Grab an existing endpoint / body when the press lands on it,
                 // otherwise start a fresh line anchored here.
-                let grab = match self.line_profile {
-                    Some(lp) => {
-                        let sa = self.rot_img_to_screen(idx, lp.a.to_vec2(), coord_area);
-                        let sb = self.rot_img_to_screen(idx, lp.b.to_vec2(), coord_area);
-                        if (p - sa).length() <= LINE_HANDLE {
-                            LineGrab::Start
-                        } else if (p - sb).length() <= LINE_HANDLE {
-                            LineGrab::End
-                        } else if dist_to_segment(p, sa, sb) <= LINE_HANDLE {
-                            LineGrab::Body
-                        } else {
-                            LineGrab::New(img)
-                        }
-                    }
-                    None => LineGrab::New(img),
-                };
+                let grab = self
+                    .line_hit(idx, coord_area, p)
+                    .unwrap_or(LineGrab::New(img));
                 if let LineGrab::New(anchor) = grab {
                     self.probes.expect_line(); // a drawing is a new probe
                     self.line_profile = Some(LineProfile { a: anchor, b: img });
@@ -231,6 +252,23 @@ impl CimApp {
                 self.line_sel.last = Some(img);
             }
             _ => {}
+        }
+    }
+
+    /// What a press at screen point `p` of pane `idx` grabs of the line: an
+    /// end, or the whole line (within [`LINE_HANDLE`] of it).
+    fn line_hit(&self, idx: usize, coord_area: Rect, p: Pos2) -> Option<LineGrab> {
+        let lp = self.line_profile?;
+        let sa = self.rot_img_to_screen(idx, lp.a.to_vec2(), coord_area);
+        let sb = self.rot_img_to_screen(idx, lp.b.to_vec2(), coord_area);
+        if (p - sa).length() <= LINE_HANDLE {
+            Some(LineGrab::Start)
+        } else if (p - sb).length() <= LINE_HANDLE {
+            Some(LineGrab::End)
+        } else if dist_to_segment(p, sa, sb) <= LINE_HANDLE {
+            Some(LineGrab::Body)
+        } else {
+            None
         }
     }
 

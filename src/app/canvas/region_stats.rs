@@ -52,18 +52,22 @@ impl CimApp {
     ) {
         self.region_input(ctx, idx, coord_area, clip_rect, hovered);
 
-        // While actively selecting on this pane, show only the rubber band.
+        // While a new zone is dragged out on this pane, its rubber band over
+        // the zone there is (which stays: a drawing is a new probe). A press
+        // that hasn't moved yet may be a right-click: it shows nothing.
+        let selecting = self.region_sel.pane.is_some();
         if self.region_sel.pane == Some(idx) {
             if let (Some(s), Some(n)) = (self.region_sel.start, self.region_sel.now) {
-                let r = Rect::from_two_pos(s, n).intersect(clip_rect);
-                ui.painter_at(clip_rect).rect_stroke(
-                    r,
-                    0.0,
-                    Stroke::new(1.5_f32, REGION_COL),
-                    egui::StrokeKind::Middle,
-                );
+                if (s - n).length() >= MIN_DRAG_PX {
+                    let r = Rect::from_two_pos(s, n).intersect(clip_rect);
+                    ui.painter_at(clip_rect).rect_stroke(
+                        r,
+                        0.0,
+                        Stroke::new(1.5_f32, REGION_COL),
+                        egui::StrokeKind::Middle,
+                    );
+                }
             }
-            return;
         }
 
         let Some(reg) = self.edit_shown(EditTarget::Stats) else {
@@ -92,11 +96,14 @@ impl CimApp {
         );
         // Too small to see (a pinned pixel, zoomed out): a crosshair marks it.
         if full.width() < MARKER_BELOW || full.height() < MARKER_BELOW {
-            draw_zone_marker(&ui.painter_at(clip_rect), full);
+            // Too small to see: a crosshair marks it.
+            draw_zone_marker(&ui.painter_at(clip_rect), full, self.zone_style(idx).0);
         } else if self.panes[idx].region_tone {
             draw_brackets(&ui.painter_at(clip_rect), full, self.zone_style(idx).0);
         }
-        self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
+        if !selecting {
+            self.region_edit(ui, EditTarget::Stats, idx, coord_area, clip_rect, full);
+        }
     }
 
     /// The zone's outline on pane `idx`: the edges of the very pixels its
@@ -390,6 +397,23 @@ impl CimApp {
                 }
             }
         }
+        // Until every media's histogram on this axis has landed (the next
+        // frame's, playing), the last whole set stays up.
+        let (axis, series) = match (&axis, &self.zone_plot_held) {
+            (Some(a), _) if !ready.is_empty() && series.len() == ready.len() => {
+                self.zone_plot_held = Some((*a, series.clone()));
+                (axis, series)
+            }
+            (_, Some((a, held))) if !ready.is_empty() => {
+                let held = held
+                    .iter()
+                    .filter(|(i, _)| ready.iter().any(|(r, _)| r == i))
+                    .cloned()
+                    .collect();
+                (Some(*a), held)
+            }
+            _ => (axis, series),
+        };
         let table: Vec<MediaRow> = rows
             .iter()
             .map(|r| {
@@ -505,7 +529,12 @@ fn draw_brackets(painter: &egui::Painter, full: Rect, col: Color32) {
     }
 }
 
-fn draw_zone_marker(painter: &egui::Painter, full: Rect) {
+/// A crosshair round a zone too small to see on screen (`full`), in `col`
+/// (its pane's media colour, or its probe's).
+pub(in crate::app) fn draw_zone_marker(painter: &egui::Painter, full: Rect, col: Color32) {
+    if full.width() >= MARKER_BELOW && full.height() >= MARKER_BELOW {
+        return;
+    }
     let c = full.center();
     let gap = full.width().max(full.height()) / 2.0 + 3.0;
     let reach = gap + MARKER_ARM;
@@ -516,7 +545,7 @@ fn draw_zone_marker(painter: &egui::Painter, full: Rect) {
         Vec2::new(1.0, 0.0),
     ];
     let dark = Color32::from_black_alpha(160);
-    for (w, col) in [(3.5_f32, dark), (1.5_f32, REGION_COL)] {
+    for (w, col) in [(3.5_f32, dark), (1.5_f32, col)] {
         for d in arms {
             painter.line_segment([c + d * gap, c + d * reach], Stroke::new(w, col));
         }

@@ -194,7 +194,6 @@ impl CimApp {
             Action::ToolPan => self.tool = super::rail::Tool::Pan,
             Action::ToggleProbe => {
                 self.probe.show = !self.probe.show;
-                self.probe.forget_auto();
             }
             Action::SelectMedia(i) if i < n => {
                 self.focus_media(i);
@@ -468,6 +467,19 @@ impl CimApp {
             && !self.close_floating()
         {
             self.clear_shapes();
+        }
+
+        // Delete or Backspace removes the selected probe (not while a field
+        // or a popup has the key).
+        if !typing
+            && !egui::Popup::is_any_open(ctx)
+            && self.probe_menu.is_none()
+            && self.probes.renaming.is_none()
+            && ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+        {
+            if let Some(n) = self.probes.selected {
+                self.remove_probe(n);
+            }
         }
 
         // Ctrl+C with the Pipette copies its values (not while a field has

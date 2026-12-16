@@ -407,14 +407,11 @@ measure.pixel: "Pixel (%{x}, %{y})"
 measure.line: "Ligne, %{len} px de long"
 probe.title: Sonde
 probe.empty: "Aucune sonde : tracez une zone ou une ligne, ou épinglez un pixel"
-probe.cursor: Curseur
 probe.clear_all: Tout effacer
 probe.rename: Renommer…
 probe.show: Afficher
 probe.hide: Masquer
 probe.remove: Supprimer
-probe.all_media: Tous
-probe.opt_media: Média
 probe.opt_colour: Couleur
 probe.opt_statistic: Statistique
 probe.by_media: Média
@@ -429,21 +426,13 @@ probe.no_line: "Pas de ligne : Maj + clic droit glissé sur une image, ou glisse
 probe.draw_zone: Tracer une zone pour voir son histogramme
 probe.draw_line: Tracer une ligne pour voir son profil
 probe.line_extent: "(%{x0}, %{y0}) à (%{x1}, %{y1}) · %{len} px"
-probe.plot: Courbe
-probe.kymograph: Kymographe
-measure.frame_n: "image %{frame}"
 pipette.delta: Δ
 # ---- Pipette : la fenêtre Pixel --------------------------------------------
-pipette.follow: Suivre
-pipette.cursor: Curseur
-pipette.pinned: Épinglé
 pipette.centre: Centre
 pipette.size: Taille
 pipette.size_hover: "Le côté de la sonde en pixels. Le curseur s'arrête à 64 ; saisir ici une taille plus grande. Alt + molette sur une image la change"
 pipette.value: valeur
-pipette.not_square: "La zone n'est pas carrée : une taille la rend carrée, autour de son centre"
-pipette.empty_cursor: Pointer une image pour lire ses pixels
-pipette.empty_pinned: Cliquer une image pour épingler un pixel
+pipette.empty_pinned: Cliquer une image avec la Pipette pour épingler un pixel
 pipette.copy_hint: "Ctrl+C copie le centre et la valeur de chaque média, en lignes séparées par des tabulations"
 
 # ---- panneaux de calcul ----------------------------------------------------

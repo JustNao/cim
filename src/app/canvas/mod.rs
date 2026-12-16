@@ -11,7 +11,6 @@ pub(in crate::app) use compare::{
 mod compute_ui;
 mod hist_lut;
 mod lens;
-pub(in crate::app) use hist_lut::paint_series_tip;
 pub(crate) use hist_lut::LutState;
 pub(in crate::app) use lens::LENS_DEFAULT;
 mod line_profile;
@@ -41,6 +40,7 @@ mod surface_ui;
 mod transform;
 
 pub(in crate::app) use region_edit::EditTarget;
+pub(in crate::app) use region_stats::draw_zone_marker;
 pub(in crate::app) use transform::*;
 
 use super::*;
