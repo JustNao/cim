@@ -45,7 +45,9 @@ impl CimApp {
     fn commit_edit(&mut self, t: EditTarget, r: Rect) {
         match t {
             EditTarget::Export => self.export.region = Some(r),
-            EditTarget::Stats => self.set_stats_region(Some(r)),
+            // The statistics shown stay up until the moved zone's land: the
+            // Probe panel's graph doesn't blank for an update on release.
+            EditTarget::Stats => self.move_stats_region(r),
         }
     }
 

@@ -349,6 +349,25 @@ impl CimApp {
         }
     }
 
+    /// Probe `k`'s shape as it is shown now: the active zone's live edit
+    /// (a move or a resize being dragged), the line as it is being drawn —
+    /// so its tag follows the drag rather than jumping on release.
+    pub(super) fn live_shape(&self, k: &Kept) -> Shape {
+        match k.shape {
+            Shape::Zone(_) | Shape::Pixel(..) if self.probes.zone == Some(k.n) => {
+                match (k.shape, self.edit_shown(canvas::EditTarget::Stats)) {
+                    (Shape::Pixel(_, px), Some(r)) => Shape::Pixel(r, px),
+                    (_, Some(r)) => Shape::Zone(r),
+                    (shape, None) => shape,
+                }
+            }
+            Shape::Line(_) if self.probes.line == Some(k.n) => {
+                self.line_profile.map_or(k.shape, Shape::Line)
+            }
+            shape => shape,
+        }
+    }
+
     /// Make probe `n` the active one of its kind (the zone or the line) and
     /// the panel's.
     pub(super) fn activate_probe(&mut self, n: u32) {
@@ -537,7 +556,10 @@ impl CimApp {
             .items
             .iter()
             .filter(|k| !k.hidden)
-            .cloned()
+            .map(|k| Kept {
+                shape: self.live_shape(k),
+                ..k.clone()
+            })
             .collect();
         for k in items {
             let (col, dash) = self.probe_style(k.n, idx);
