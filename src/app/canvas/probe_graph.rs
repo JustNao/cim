@@ -141,6 +141,12 @@ impl CimApp {
         }
     }
 
+    /// Pane `idx`'s name in the legend: its index (as the pane's header and
+    /// the value axis's dots give it), then its name.
+    pub(in crate::app) fn legend_name(&self, idx: usize) -> String {
+        format!("{}  {}", idx + 1, self.pane_name(idx))
+    }
+
     /// Pane `idx` shows a mask (no statistics of its own: no row).
     fn shows_mask(&self, idx: usize) -> bool {
         let p = &self.panes[idx];
@@ -246,7 +252,7 @@ impl CimApp {
             .iter()
             .map(|&(i, z)| MediaRow {
                 idx: i,
-                name: self.pane_name(i),
+                name: self.legend_name(i),
                 color: media_color(i),
                 cells: [
                     z.flatten()
@@ -398,7 +404,7 @@ impl CimApp {
                 let selected = Some(i) == reference;
                 MediaRow {
                     idx: i,
-                    name: self.pane_name(i),
+                    name: self.legend_name(i),
                     color: media_color(i),
                     cells: zone_cells(z.flatten(), selected, ref_stats),
                     selected,
@@ -493,7 +499,7 @@ impl CimApp {
                     .is_some_and(|f| !f.is_float());
                 MediaRow {
                     idx: *i,
-                    name: self.pane_name(*i),
+                    name: self.legend_name(*i),
                     color: media_color(*i),
                     cells: line_cells(vals, integer),
                     selected: *i == self.current,

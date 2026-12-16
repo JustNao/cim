@@ -123,6 +123,10 @@ pub(super) struct ProbeList {
     pub colour_by: ColourBy,
     /// The row being renamed, and its text.
     pub renaming: Option<(u32, String)>,
+    /// The rename field has had the keyboard: losing it now ends the rename
+    /// (before, it is still being given it — the click on a menu's Rename,
+    /// in another window maybe, must not end it).
+    pub rename_held: bool,
     /// The next zone set is a new probe (`Some(true)`: a pinned pixel), not an
     /// edit of the active one.
     new_zone: Option<bool>,
@@ -507,6 +511,7 @@ impl CimApp {
     pub(super) fn rename_probe(&mut self, n: u32) {
         let text = self.probes.label(n);
         self.probes.renaming = Some((n, text));
+        self.probes.rename_held = false;
         self.probe.show = true;
     }
 

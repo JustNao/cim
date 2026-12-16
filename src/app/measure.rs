@@ -535,7 +535,7 @@ impl CimApp {
                     && (*single || matches!(self.measure.metric, Metric::Min | Metric::Max));
                 MediaRow {
                     idx: *i,
-                    name: self.pane_name(*i),
+                    name: self.legend_name(*i),
                     color: media_color(*i),
                     cells: line_cells(vals, integer),
                     selected: *i == self.current,

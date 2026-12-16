@@ -2645,7 +2645,11 @@ renames, a **right-click** offers **Rename… / Hide / Remove** only (`probe_men
 **LUT over this zone**); **Delete** or **Backspace** removes the selected probe (`handle_input`,
 not while a field or a menu has the key), and so does Escape; a removal selects and activates
 the last probe left (`remove_probe`). Renaming edits the row in place, the old name selected
-whole. A tag (and the hit test) follows a zone or line being dragged (`live_shape`). **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
+whole; the field asks for the keyboard (and its window's, `ViewportCommand::Focus`, as Rename
+may be picked on the images while the panel is an OS window) until it has it
+(`ProbeList::rename_held`), and only losing it after that ends the rename. The list is laid out
+like the legend (rows on the panel, no frame); a row's fill is painted under its buttons. The
+legend names each media with its index (`legend_name`). A tag (and the hit test) follows a zone or line being dragged (`live_shape`). **Hide** keeps the probe but makes it neither the zone nor the line, nor drawn, nor
 measured. **Clear all** under it. No Keep / Ctrl + click (decided with the user). Hover is shared:
 a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
 

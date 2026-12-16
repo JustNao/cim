@@ -75,8 +75,9 @@ const PROBE_MIN_W: f32 = 340.0;
 const WIDE_AT: f32 = 760.0;
 /// The list's width beside the graph.
 const LIST_W: f32 = 290.0;
-/// A row of the list.
-const ROW_H: f32 = 20.0;
+/// A row of the list, and the space between two (the legend's).
+const ROW_H: f32 = 22.0;
+const ROW_GAP: f32 = 2.0;
 /// The most rows the list shows before it scrolls, above the graph.
 const LIST_ROWS: f32 = 8.0;
 /// The room between the two columns of the wide layout.
@@ -419,24 +420,21 @@ impl CimApp {
             ui.label(egui::RichText::new(t!("probe.empty")).color(MUTED));
             return;
         }
-        egui::Frame::new()
-            .fill(PLOT_BG)
-            .stroke(Stroke::new(1.0_f32, CHROME_BORDER))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let w = w - 2.0;
-                // Clear all and the spacing under the list.
-                let max_h = (max_h - 34.0).max(ROW_H * 2.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("probe_list")
-                    .max_height(max_h)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for n in ids {
-                            self.probe_list_row(ui, w, n);
-                        }
-                    });
-            });
+        // Laid out like the legend's media list: rows on the panel itself.
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = ROW_GAP;
+            // Clear all and the spacing under the list.
+            let max_h = (max_h - 34.0).max(ROW_H * 2.0);
+            egui::ScrollArea::vertical()
+                .id_salt("probe_list")
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for n in ids {
+                        self.probe_list_row(ui, w, n);
+                    }
+                });
+        });
         if ui.button(t!("probe.clear_all")).clicked() {
             self.clear_probes();
         }
@@ -453,11 +451,18 @@ impl CimApp {
                     .desired_width(w - 8.0)
                     .show(ui);
                 let resp = out.response.response.clone();
-                let asking = !resp.has_focus() && !resp.lost_focus();
-                if asking {
+                let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+                if !resp.has_focus() && !self.probes.rename_held {
+                    // Until it has the keyboard, ask for it — and for its
+                    // window's, when Rename was picked in another one (a
+                    // tag's menu on the images, this panel being an OS
+                    // window).
                     resp.request_focus();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
-                if asking || resp.gained_focus() {
+                if resp.has_focus() && !self.probes.rename_held {
+                    self.probes.rename_held = true;
+                    // The old name selected whole, so typing replaces it.
                     let end = text.chars().count();
                     out.state
                         .cursor
@@ -467,15 +472,14 @@ impl CimApp {
                         )));
                     out.state.store(ui.ctx(), id);
                 }
-                let escaped = ui.input(|i| i.key_pressed(Key::Escape));
-                if resp.lost_focus() {
+                if self.probes.rename_held && !resp.has_focus() {
                     if !escaped {
                         let text = text.trim().to_owned();
                         let default = self.probes.default_label(n);
                         let name = (!text.is_empty() && text != default).then_some(text);
                         self.probes.set_name(n, name);
                     }
-                } else {
+                } else if !escaped {
                     self.probes.renaming = Some((m, text));
                 }
                 return;
@@ -534,6 +538,13 @@ impl CimApp {
         selected: bool,
     ) -> ListRow {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
+        // The fill first, under the buttons.
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 0.0, ROW_SELECTED_FILL);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 0.0, Color32::from_gray(0x2e));
+        }
         // The buttons at its right end, over the row.
         let button = |ui: &mut egui::Ui, right: f32, icon: Icon, hover: String| {
             let r = Rect::from_min_size(
@@ -558,12 +569,6 @@ impl CimApp {
             (Icon::Eye, t!("probe.hide"))
         };
         let eye = button(ui, cross.rect.left(), eye_icon, eye_hover.into_owned());
-        let painter = ui.painter_at(rect);
-        if selected {
-            painter.rect_filled(rect, 0.0, ROW_SELECTED_FILL);
-        } else if resp.hovered() {
-            painter.rect_filled(rect, 0.0, Color32::from_gray(0x2e));
-        }
         let dim = k.hidden;
         let ink = if dim { MUTED } else { TEXT_DEFAULT };
         let mut x = rect.left() + 6.0;
