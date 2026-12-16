@@ -1,0 +1,177 @@
+# cim — Annotations, plugins and agent display (§19) — design & roadmap
+
+> Part of the architecture reference split out of `AGENTS.md`. This file is
+> both the **design** decided with the user (Dec 2026) and the **roadmap** for
+> the work still to do, so another session can pick it up. Keep the "Status"
+> lines current as phases land.
+
+---
+
+## 19. Goals
+
+Two wishes that share one core:
+
+1. **Plugins.** Let people use cim for needs outside its image-comparison
+   philosophy without touching cim's foundations for each one: first an
+   **object-detection annotation** viewer (boxes, oriented or not; points of
+   interest, optionally with a vector), later pixel processing (new tones / LUT
+   kinds).
+2. **An agent can show things.** An agent (Claude, via a CLI or MCP) opens cim
+   on images / sequences and adds marks for the user: zones, distances, points,
+   arrows, crosses, text.
+
+The common core is the **annotation layer** (*calque*): a declarative list of
+geometric items in **image coordinates**, per frame, that **cim draws itself**.
+Plugins and agents never draw: they *supply data*. Reasons:
+
+- Rust has **no stable ABI**: a separately built library cannot exchange `Vec`,
+  `String` or egui types with cim; only plain C, WASM or another process can.
+- The **export parity rule** (§10): whatever is on screen must come out the same
+  in the export. cim can redraw data; it could not replay a plugin's own drawing.
+
+## 19.1 The annotation layer (core, in cim)
+
+- **Item**: a shape + `class` + `score` + `object` id (tracking across frames)
+  + every other column of its row as metadata (shown on hover, nothing to
+  configure).
+- **Shapes** (v1): `Box { cx, cy, w, h, angle }` (oriented when `angle ≠ 0`;
+  radians internally, clockwise on screen since image y points down) and
+  `Point { x, y, vector: Option<(dx, dy)> }` (the vector drawn as an arrow, with
+  a display scale). Later: polyline / distance, polygon, text, cross / arrow
+  markers for the agent. **Instance segmentation is set aside** (user, Dec 2026);
+  when it comes, a mask is a label image beside the csv (pixel = object id),
+  drawn as a raster layer, not RLE.
+- **Layer**: one source file (or folder) attached to a pane: items per frame,
+  plus items valid on every frame. A pane may carry several layers (ground
+  truth, prediction A…).
+- **Drawing**: vector, at screen resolution, through the same image→screen
+  maps as the probes (`rot_img_to_screen`, so rotation, Grid / Single / A/B
+  work); colour per class from a categorical palette (`theme.rs`); the class
+  (and score) drawn as a tag on the box; hover hit-test → tooltip with the
+  metadata.
+- **Not the raster overlay.** The existing `OverlaySpec` (another media's
+  pixels tinted over a pane) stays as it is. At most, later, the UI may list it
+  with the annotation layers in one "Layers" list (one show/hide, one order).
+  Probes stay separate too (measurement tools tied to statistics); the layer
+  reuses their drawing primitives (dashes, tags).
+
+## 19.2 Reading annotations: csv first, mapping in `proprietary.yaml`
+
+The user's annotations are **csv**, in two layouts:
+
+- **one csv per image**, one row per detection — matched to its image by name
+  (same stem; the folder given with `--annotations`);
+- **one csv per sequence**, with a **frame index** column and an **object id**
+  column tracking an object through the sequence.
+
+JSON comes later, for the agent (19.4); both fill the same model.
+
+Columns are named through a new `annotations:` section of `proprietary.yaml`
+(§12.2) — the real names stay out of the source. Two levels:
+
+1. **Simple fields**: a list of column names tried in order, the first present
+   in the header wins (exactly like `dai.csv_rotation`).
+2. **Geometry**: a list of **forms**; a form is a coherent set of columns and is
+   used only when **all** its required columns are present; the first complete
+   form wins, decided **once per file from its header**, not per row (no mixing
+   one convention's `cx` with another's `w`). Boxes and points are looked for
+   separately, so one file may hold both.
+
+The yaml reader (`dai::yaml_entries`) has no lists of mappings, so forms are
+**named mappings**, tried in file order; a form's kind is its `form:` key, or
+its name when that is a kind:
+
+```yaml
+annotations:
+  frame:  [frameIndex, frame]       # sequence csv: frame column (0-based)
+  frame_base: 0                     # 1 when the files count frames from 1
+  object: [trackId, objectId]
+  class:  [className, label]
+  score:  [confidence, score]
+  box:
+    center_size:                    # cx, cy, w, h (+ angle → oriented)
+      cx: [boxCenterX, cx]
+      cy: [boxCenterY, cy]
+      w:  [boxWidth, w]
+      h:  [boxHeight, h]
+      angle: [boxAngle]             # optional
+      angle_unit: deg               # deg (default) | rad
+    corners:                        # x1, y1, x2, y2
+      x1: [xmin]
+      y1: [ymin]
+      x2: [xmax]
+      y2: [ymax]
+  point:
+    xy:
+      x: [poiX]
+      y: [poiY]
+      dx: [vx]                      # optional vector, as dx/dy …
+      dy: [vy]
+      angle: [direction]            # … or angle/norm
+      norm: [speed]
+      angle_unit: rad
+```
+
+**Built-in forms** (public names — `cx/cy/w/h/angle`, `x_center…`, `xmin…`,
+`x/y`, `dx/dy`…) ship in the code, after the yaml's, so a generic build reads
+common files with no configuration. Separator detected (`;` like the DAI, `,`,
+tab); a decimal comma is read when the separator is `;`.
+
+## 19.3 Plugins
+
+- **Data plugins (annotations, metadata)** — most needs are covered **without
+  code**: a format is a yaml description (19.2), as portable as the binary.
+  When code is needed: **WASM through `wasmi`** (pure Rust, no C toolchain, same
+  spirit as `hayro-jpeg2000`): one `.wasm` runs unchanged on Windows and Linux,
+  sandboxed — a crashing plugin doesn't take cim down. Python only later, as an
+  external process speaking the same JSON protocol as the agent (19.4).
+- **Plugin folder**: `plugins/<name>/plugin.json` beside the executable (name,
+  API version, kind, entry); listed at startup, enabled one by one in Settings
+  (persisted in the config).
+- **Pixel plugins (new tones / LUT kinds)** — later, the heavy part: generalise
+  the existing C ABI (`imageproc.rs`, `INTEGRATION_CPP.md`) with a
+  `cim_plugin_info()` describing the operator. Costly because operators are a
+  fixed set today (`imageproc::Op`, `ContrastMode::is_operator`, `--tone`,
+  profiles, `op_params`).
+
+## 19.4 The agent
+
+Same layer, three steps:
+
+1. **File + CLI** — the agent writes an annotation file and runs
+   `cim seq.tif --annotations a.csv --frame 12 --zoom …`; with the auto-reload
+   watcher (§9, `watcher.rs`) cim re-reads the file when the agent rewrites it.
+2. **Control channel** — a local named pipe / socket taking JSON messages:
+   open media, go to a frame, set the view, add / remove items, **capture a
+   still** (so the agent sees what it shows).
+3. **MCP server** (`cim --mcp`, stdio) exposing that channel as tools.
+
+Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
+symbols policy (§18) is about cim's chrome; these are data.
+
+## 19.5 One sequence, N annotation sets
+
+Comparing **annotations** rather than images: the same sequence in N panes,
+each with its own layer. Today opening a file N times costs **N readers and N
+caches** (decode pools keyed `(pane id, file)`, §5; frames held per `Media`).
+Plan: a **mirror pane** — no media of its own, it shows a source pane's frames
+(Compute panes already read another pane's frames) with its own layers. CLI:
+`--annotations` repeatable with `N=PATH`, and a `--pane-per-layer` form opening
+one mirror per file. Sharing readers / caches per file for every pane is the
+general fix, harder (offsets, reload, start page are per pane) — later.
+
+## 19.6 Roadmap
+
+| Phase | Content | Status |
+|---|---|---|
+| 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **in progress** |
+| 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | todo |
+| 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | todo |
+| 4 | Auto-reload of annotation files (watcher) | todo |
+| 5 | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
+| 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |
+| 7 | Agent: JSON format, more shapes (polyline, polygon, text, markers) | todo |
+| 8 | Control channel, then MCP | todo |
+| 9 | Plugin folder + WASM data plugins | todo |
+| 10 | Pixel plugins (generalised C ABI) | todo |
+| — | Raster layer / instance masks; one "Layers" list with the overlay | set aside |
