@@ -3426,7 +3426,7 @@ fn a_window_held_with_ctrl_hides_and_docks() {
     assert!(app.panel_hidden(PanelKind::Settings));
     assert_eq!(app.side_drag.and_then(|d| d.target), Some((Side::Right, 0)));
 
-    // Ctrl released: back under the pointer, as grabbed.
+    // Ctrl released: back centred on the pointer, its title bar under it.
     screen.mods.set(egui::Modifiers::NONE);
     // High enough that the screen's edge doesn't push it back.
     let free = Pos2::new(700.0, 200.0);
@@ -3437,11 +3437,13 @@ fn a_window_held_with_ctrl_hides_and_docks() {
     let mut shown = None;
     screen.pass(&mut app, |_, ctx| shown = ctx.memory(|m| m.area_rect(win)));
     let shown = shown.expect("shown again");
-    let grabbed = grab - settings.min;
+    let title = super::side_dock::title_grab(&screen.ctx, shown.width()).y;
     assert!(
-        (shown.min - (free - grabbed)).length() < 2.0,
-        "{shown:?} under {free:?} grabbed at {grabbed:?}"
+        (shown.center().x - free.x).abs() < 2.0 && (shown.min.y + title - free.y).abs() < 2.0,
+        "{shown:?} under {free:?}, title at {title}"
     );
+    // On the title bar indeed: its middle, as the window lays it out.
+    assert!(title > 8.0 && title < 24.0, "{title}");
 
     // Ctrl again, and released on the right: docked; the panes ease.
     screen.mods.set(egui::Modifiers::CTRL);
