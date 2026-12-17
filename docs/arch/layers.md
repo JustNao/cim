@@ -316,7 +316,7 @@ Same layer, three steps:
 
 **Where it runs** (decided with the user, Dec 2026). Several users share one server,
 each with **one cim** — though a user may forget one is open, or an agent start
-another, so a second launch must find the first. The agent works **in a container**
+another, so an agent must find the cim already there. The agent works **in a container**
 on that server, which holds cim, runs as the user's uid and gets the user's display;
 the data it reads and writes is in the container, at paths the host doesn't have.
 
@@ -334,21 +334,23 @@ the data it reads and writes is in the container, at paths the host doesn't have
   owner alone (the default one is not relied on). A container has its own `/tmp` and
   its own host name, so its endpoint is apart from the host's even if `/tmp` were
   mounted in; two users never meet.
-- **The endpoint is the lock, and a second launch hands over.** A cim started while
-  the endpoint answers sends it its files (opened there, its window raised) and
-  exits — the user who forgot one, the agent's `launch` a second time. `--new` forces
-  a cim of its own (no channel); a headless `--export` never hands over nor takes the
-  lock. An endpoint left by a crash (nothing answers) is removed and taken.
+- **The endpoint is the lock; only an agent reuses a cim.** A cim launched by hand
+  always opens a new one and never changes the one there (user, Dec 2026): started
+  while the endpoint answers, it runs **without the channel**, said on its status
+  line. A headless `--export` never takes it. An endpoint left by a crash (nothing
+  answers) is removed and taken.
 - **`cim --mcp` is a stdio bridge**, started by the MCP client (in the container),
   one per agent session: it connects to the endpoint — starting cim and waiting for
-  it when none answers — and relays tools to messages.
+  it when none answers — and relays tools to messages. So an agent, or a second
+  session, finds the cim already there rather than starting another.
 - **Two sessions on one cim** keep their layers apart by name: the bridge gives each
   session's layers a name of its own, so one `set_layer` never replaces the other's.
 - **Layers travel inline**: `set_layer` carries the JSON groups (§19.2.6 / 19.2.7),
   no file. Only `open` sends paths — the cim's own, as it runs where the agent does.
 - Tools: `open`, `goto_frame`, `set_view`, `set_layer`, `capture` (a PNG of the
-  view). Windows' named pipes are not in `std`: the pure-Rust `interprocess` crate
-  (both kinds), or the Win32 calls in `app/platform/`.
+  view). The agent runs on Linux, but the channel works on Windows too (the user's
+  own tests): the pure-Rust `interprocess` crate gives both kinds of endpoint, since
+  Windows' named pipes are not in `std`.
 
 Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
 symbols policy (§18) is about cim's chrome; these are data. A `text` mark is drawn in
