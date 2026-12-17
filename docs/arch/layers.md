@@ -186,6 +186,11 @@ tab); a decimal comma is read when the separator is `;`.
   drawn) is hovered, drawn thick, and drawn last (`layer_shapes`; guarded by
   `only_the_top_item_under_the_pointer_is_highlighted`).
 - **Ctrl+A** (`Action::ToggleLayers`) shows / hides the window.
+- **Colour by layer** (`ColourBy::Layer`, `--layer-colour layer`): each item takes
+  the colour of its layer's place in the pane's list (`Display::colour_key(item,
+  rank)`; hidden layers keep their place, so a colour never moves), shown as a
+  swatch by each file in the window — ground truth and an algorithm's output told
+  apart on one image.
 
 ## 19.2.3 In the export (phase 3)
 

@@ -2083,7 +2083,7 @@ mod tests {
             "--layer-vector-scale",
             "4",
             "--layer-colour",
-            "object",
+            "layer",
             "--layer-ontology",
             "onto.csv",
             "--layer-mapping",
@@ -2095,7 +2095,7 @@ mod tests {
         assert_eq!(view.layer_hidden_classes, ["big car", ""]);
         assert_eq!(view.layer_min_score, Some(0.5));
         assert_eq!(view.layer_vector_scale, Some(4.0));
-        assert_eq!(view.layer_colour, Some(crate::layers::ColourBy::Object));
+        assert_eq!(view.layer_colour, Some(crate::layers::ColourBy::Layer));
         assert_eq!(view.layer_ontology, Some(PathBuf::from("onto.csv")));
         assert_eq!(view.layer_mapping, Some(PathBuf::from("groups.csv")));
         assert_eq!(view.layer_classes, Some(crate::layers::ClassSet::Group));

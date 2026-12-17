@@ -177,12 +177,13 @@ impl Item {
 
     /// Which colour the item takes, stable across files and panes: by its
     /// class in `set` (else its object id), or by its object id (else its
-    /// class) — a number is its own index, a name hashed.
+    /// class) — a number is its own index, a name hashed. (By layer, the item
+    /// can't tell: [`Display::colour_key`] knows the layer.)
     pub fn colour_key(&self, by: ColourBy, set: ClassSet) -> u64 {
         let class = self.label(set);
         let object = self.object.as_deref();
         let (first, then) = match by {
-            ColourBy::Class => (class, object),
+            ColourBy::Class | ColourBy::Layer => (class, object),
             ColourBy::Object => (object, class),
         };
         key_of(first.or(then).unwrap_or(""))
@@ -398,6 +399,9 @@ pub enum ColourBy {
     #[default]
     Class,
     Object,
+    /// By the layer the item is in (its place in the pane's list): ground
+    /// truth and an algorithm's output told apart on one image.
+    Layer,
 }
 
 impl ColourBy {
@@ -406,6 +410,7 @@ impl ColourBy {
         match self {
             ColourBy::Class => "class",
             ColourBy::Object => "object",
+            ColourBy::Layer => "layer",
         }
     }
 
@@ -413,6 +418,7 @@ impl ColourBy {
         match s.trim() {
             "class" => Some(ColourBy::Class),
             "object" => Some(ColourBy::Object),
+            "layer" => Some(ColourBy::Layer),
             _ => None,
         }
     }
@@ -451,9 +457,13 @@ impl Display {
             && item.score.is_none_or(|s| s >= self.min_score)
     }
 
-    /// `item`'s colour key, as this display colours it.
-    pub fn colour_key(&self, item: &Item) -> u64 {
-        item.colour_key(self.colour, self.classes)
+    /// `item`'s colour key, as this display colours it; `rank` is its
+    /// layer's place in its pane's list.
+    pub fn colour_key(&self, item: &Item, rank: usize) -> u64 {
+        match self.colour {
+            ColourBy::Layer => rank as u64,
+            by => item.colour_key(by, self.classes),
+        }
     }
 }
 

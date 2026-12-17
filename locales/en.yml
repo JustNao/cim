@@ -971,7 +971,7 @@ cli.help: |
                                  without a class)
           --layer-min-score <F>    Hide the items scored below F
           --layer-vector-scale <F> Draw the points' vectors F times their length
-          --layer-colour <class|object>  What the items' colours follow
+          --layer-colour <class|object|layer>  What the items' colours follow
           --layer-ontology <PATH>  csv naming the class ids (id, name)
           --layer-mapping <PATH>   csv grouping the classes (id, group)
           --layer-classes <id|name|group>  Which class the items go by
@@ -1041,6 +1041,7 @@ layers.add_folder_hover: "Add a folder of per-image csv to %{name} (each csv goe
 layers.colour: Colour
 layers.by_class: Class
 layers.by_object: Object
+layers.by_layer: Layer
 layers.min_score: Min. score
 layers.min_score_hover: Items scored below are hidden; items without a score always show
 layers.vector_scale: Vectors

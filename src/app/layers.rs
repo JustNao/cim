@@ -139,7 +139,7 @@ impl CimApp {
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
         let (shapes, hovered) = layer_shapes(
-            shown_layers(p).map(|l| (&**l, self.layer_entry(idx, frame, l))),
+            shown_layers(p).map(|(k, l)| (&**l, self.layer_entry(idx, frame, l), k)),
             frame,
             stem.as_deref(),
             &self.layer_view,
@@ -198,7 +198,8 @@ impl CimApp {
         if self.is_surface(idx) {
             return None;
         }
-        let layers: Vec<Arc<crate::layers::Layer>> = shown_layers(p).cloned().collect();
+        let layers: Vec<(usize, Arc<crate::layers::Layer>)> =
+            shown_layers(p).map(|(k, l)| (k, Arc::clone(l))).collect();
         if layers.is_empty() {
             return None;
         }
@@ -209,7 +210,7 @@ impl CimApp {
         let mut tags: HashMap<String, Arc<egui::Galley>> = HashMap::new();
         for item in layers
             .iter()
-            .flat_map(|l| l.every_item())
+            .flat_map(|(_, l)| l.every_item())
             .filter(|it| d.keeps(it))
         {
             if let Some(text) = item.tag(&fields, d.classes) {
@@ -220,7 +221,7 @@ impl CimApp {
         }
         let frames = p.media.frame_count();
         // The image each frame shows, where a folder of per-image csv binds.
-        let stems: Vec<Option<String>> = if layers.iter().any(|l| !l.by_stem.is_empty()) {
+        let stems: Vec<Option<String>> = if layers.iter().any(|(_, l)| !l.by_stem.is_empty()) {
             (0..frames).map(|f| self.layer_stem(idx, f)).collect()
         } else {
             Vec::new()
@@ -228,7 +229,7 @@ impl CimApp {
         // Each frame's entry, per layer list (an empty track otherwise).
         let entries: Vec<Vec<Option<(usize, usize)>>> = layers
             .iter()
-            .map(|l| match l.listed() {
+            .map(|(_, l)| match l.listed() {
                 true => (0..frames).map(|f| self.layer_entry(idx, f, l)).collect(),
                 false => Vec::new(),
             })
@@ -239,7 +240,10 @@ impl CimApp {
             let stem = stems.get(frame).and_then(|s| s.as_deref());
             let at = |track: &Vec<Option<(usize, usize)>>| track.get(frame).copied().flatten();
             layer_shapes(
-                layers.iter().zip(&entries).map(|(l, e)| (&**l, at(e))),
+                layers
+                    .iter()
+                    .zip(&entries)
+                    .map(|((k, l), e)| (&**l, at(e), *k)),
                 frame,
                 stem,
                 &d,
@@ -254,14 +258,15 @@ impl CimApp {
     }
 }
 
-/// Pane `p`'s layers that are shown (`layers` follows `layer_files` in order: a
-/// layer per file read).
-fn shown_layers(p: &Pane) -> impl Iterator<Item = &Arc<crate::layers::Layer>> {
+/// Pane `p`'s layers that are shown, each with its place in the pane's list
+/// (`layers` follows `layer_files` in order: a layer per file read).
+fn shown_layers(p: &Pane) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>)> {
     p.layers
         .iter()
         .zip(&p.layer_files)
-        .filter(|(_, path)| !p.layer_hidden.contains(*path))
-        .map(|(layer, _)| layer)
+        .enumerate()
+        .filter(|(_, (_, path))| !p.layer_hidden.contains(*path))
+        .map(|(rank, (layer, _))| (rank, layer))
 }
 
 /// The tags' font.
@@ -274,7 +279,8 @@ fn tag_font() -> FontId {
 const TAG_INK: Color32 = Color32::PLACEHOLDER;
 
 /// The shapes of `layers`' items on `frame` (whose image has stem `stem`, and
-/// which is the given frame of an entry of each layer that is a list) that
+/// which is the given frame of an entry of each layer that is a list; each
+/// layer with its place in the pane's list) that
 /// `d` keeps — boxes, points and their vectors, each with its tag (`fields`)
 /// — with `to_screen` mapping an image point and `clip` the rect they are seen
 /// in; and the item under `pointer`: the **top** one where several overlap
@@ -283,7 +289,7 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 /// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layer_shapes<'a>(
-    layers: impl Iterator<Item = (&'a crate::layers::Layer, Option<(usize, usize)>)>,
+    layers: impl Iterator<Item = (&'a crate::layers::Layer, Option<(usize, usize)>, usize)>,
     frame: usize,
     stem: Option<&str>,
     d: &crate::layers::Display,
@@ -293,11 +299,12 @@ pub(super) fn layer_shapes<'a>(
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
 ) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
-    // Each item kept, with its outline (a box's corners, or a point) on screen.
-    let items: Vec<(&crate::layers::Item, Vec<Pos2>)> = layers
-        .flat_map(|(layer, entry)| layer.items(frame, stem, entry))
-        .filter(|it| d.keeps(it))
-        .map(|it| {
+    // Each item kept, with its layer's place and its outline (a box's
+    // corners, or a point) on screen.
+    let items: Vec<(&crate::layers::Item, usize, Vec<Pos2>)> = layers
+        .flat_map(|(layer, entry, rank)| layer.items(frame, stem, entry).map(move |it| (it, rank)))
+        .filter(|(it, _)| d.keeps(it))
+        .map(|(it, rank)| {
             let pts = match it.shape {
                 crate::layers::Shape::Box { .. } => {
                     let corners = it.shape.corners().unwrap_or_default();
@@ -305,7 +312,7 @@ pub(super) fn layer_shapes<'a>(
                 }
                 crate::layers::Shape::Point { x, y, .. } => vec![to_screen(x, y)],
             };
-            (it, pts)
+            (it, rank, pts)
         })
         .collect();
     let hit = |pts: &[Pos2], q: Pos2| match pts {
@@ -315,13 +322,13 @@ pub(super) fn layer_shapes<'a>(
             crate::layers::in_convex(&quad, [q.x, q.y])
         }
     };
-    let top = pointer.and_then(|q| items.iter().rposition(|(_, pts)| hit(pts, q)));
+    let top = pointer.and_then(|q| items.iter().rposition(|(_, _, pts)| hit(pts, q)));
     let mut out = Vec::new();
     let order = (0..items.len()).filter(|&k| Some(k) != top).chain(top);
     for k in order {
-        let (item, pts) = &items[k];
+        let (item, rank, pts) = &items[k];
         let lit = Some(k) == top;
-        let col = theme::layer_color(d.colour_key(item));
+        let col = theme::layer_color(d.colour_key(item, *rank));
         let stroke = Stroke::new(if lit { 2.5 } else { 1.5 }, col);
         let anchor = match item.shape {
             crate::layers::Shape::Box { .. } => {
@@ -443,6 +450,7 @@ impl CimApp {
     /// Every pane's layers, then the buttons adding one to the selected pane.
     fn layer_files_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(caption(t!("layers.files")));
+        let by_layer = self.layer_view.colour == ColourBy::Layer;
         let mut remove: Option<(usize, usize)> = None;
         for i in 0..self.panes.len() {
             if self.panes[i].layer_files.is_empty() {
@@ -468,6 +476,12 @@ impl CimApp {
                         } else {
                             p.layer_hidden.insert(path.clone());
                         }
+                    }
+                    // Coloured by layer: the colour this one's items take.
+                    if by_layer {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(r, 0.0, theme::layer_color(k as u64));
                     }
                     let name = path
                         .file_name()
@@ -627,6 +641,7 @@ impl CimApp {
                     &[
                         (ColourBy::Class, t!("layers.by_class").into_owned()),
                         (ColourBy::Object, t!("layers.by_object").into_owned()),
+                        (ColourBy::Layer, t!("layers.by_layer").into_owned()),
                     ],
                 );
                 ui.end_row();
@@ -761,7 +776,7 @@ mod tests {
         };
         let shapes_at = |q: Pos2| {
             layer_shapes(
-                [(&layer, None)].into_iter(),
+                [(&layer, None, 0)].into_iter(),
                 0,
                 None,
                 &Display::default(),
@@ -789,5 +804,51 @@ mod tests {
         assert_eq!(widths(&shapes).iter().filter(|&&w| w > 2.0).count(), 1);
         let (shapes, hovered) = shapes_at(Pos2::new(90.0, 90.0));
         assert!(hovered.is_none() && widths(&shapes).iter().all(|&w| w < 2.0));
+    }
+
+    /// Coloured by layer, the same class takes each layer's colour — by the
+    /// layer's place in the pane's list, hidden ones counted.
+    #[test]
+    fn by_layer_each_layer_takes_its_own_colour() {
+        let layer = |text: &str| Layer {
+            all: read_csv(text, &Schema::builtin())
+                .unwrap()
+                .into_iter()
+                .map(|(_, it)| it)
+                .collect(),
+            ..Default::default()
+        };
+        let (gt, pred) = (
+            layer("class,cx,cy,w,h\ncar,5,5,2,2\n"),
+            layer("class,cx,cy,w,h\ncar,6,6,2,2\n"),
+        );
+        let colours = |d: &Display| -> Vec<Color32> {
+            let (shapes, _) = layer_shapes(
+                [(&gt, None, 0), (&pred, None, 2)].into_iter(),
+                0,
+                None,
+                d,
+                &TagFields::default(),
+                &|x, y| Pos2::new(x, y),
+                Rect::EVERYTHING,
+                None,
+                &|_| None,
+            );
+            shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Path(p) => match p.stroke.color {
+                        egui::epaint::ColorMode::Solid(c) => Some(c),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut d = Display::default();
+        let by_class = colours(&d);
+        assert_eq!(by_class[0], by_class[1], "one class, one colour");
+        d.colour = ColourBy::Layer;
+        assert_eq!(colours(&d), [theme::layer_color(0), theme::layer_color(2)]);
     }
 }

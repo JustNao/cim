@@ -98,7 +98,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 ## Layers window
 
 - Boxes and points drawn over the media — annotations, an algorithm's output, an agent's marks — read from csv files (`--layer`, or **Add csv…** / **Add folder…** for the selected media; a folder holds one csv per image, by name; a `.txt` list of csv goes with the media's `.txt` list line by line, in order, whatever the names). Hover an item on the image to see its whole row.
-- Each layer's eye shows / hides it, its cross removes it. **Colour** by class or by object id; **Min. score** hides low scores (items without a score stay); **Vectors** scales the points' arrows.
+- Each layer's eye shows / hides it, its cross removes it. **Colour** by class, object id or layer (each file its own colour: ground truth and predictions told apart on one image); **Min. score** hides low scores (items without a score stay); **Vectors** scales the points' arrows.
 - **Ontology** names the class ids, **Mapping** groups the classes (a csv each: id and name, or class and group); **Class by** picks Id, Name or Group.
 - **Tag**: what the label on each item shows — class, score, object id, and any other column of the csv (kept between sessions).
 - Hovering shows the item on top only, with its row (without the coordinates). **Ctrl+A** opens / closes the window.

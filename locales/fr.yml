@@ -1003,7 +1003,7 @@ cli.help: |
                                  éléments sans classe)
           --layer-min-score <F>    Masquer les éléments de score inférieur à F
           --layer-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
-          --layer-colour <class|object>  Ce que suivent les couleurs des éléments
+          --layer-colour <class|object|layer>  Ce que suivent les couleurs des éléments
           --layer-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
           --layer-mapping <CHEMIN>   csv regroupant les classes (id, groupe)
           --layer-classes <id|name|group>  La classe que suivent les éléments
@@ -1077,6 +1077,7 @@ layers.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque
 layers.colour: Couleur
 layers.by_class: Classe
 layers.by_object: Objet
+layers.by_layer: Calque
 layers.min_score: Score min.
 layers.min_score_hover: Les éléments de score inférieur sont masqués ; ceux sans score restent affichés
 layers.vector_scale: Vecteurs
