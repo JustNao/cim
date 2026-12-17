@@ -314,6 +314,31 @@ Same layer, three steps:
    still** (so the agent sees what it shows).
 3. **MCP server** (`cim --mcp`, stdio) exposing that channel as tools.
 
+**Where it runs** (decided with the user, Dec 2026). Several users run cim on one
+shared server, **one cim per user**, and nothing may collide:
+
+- **No TCP port.** A port is shared by every user of the machine: a fixed one
+  collides, a random one can't be written in an MCP client's configuration, and any
+  local user could reach it. Hence no MCP over HTTP served by cim.
+- **One endpoint per user, at a fixed name**, private by the system's permissions
+  rather than a token: on Linux a Unix socket `$XDG_RUNTIME_DIR/cim/cim.sock` (else
+  `/tmp/cim-<uid>/cim.sock`, the folder 0700); on Windows a named pipe
+  `\\.\pipe\cim-<user>` with an access list for its owner alone (the default one
+  is not relied on). Two users never meet; nothing to list or pick.
+- **The endpoint is the lock.** A cim started while a live one holds it runs without
+  the channel and says so on the status line; one left by a crash (nothing answers)
+  is removed and taken.
+- **`cim --mcp` is a stdio bridge**, started by the MCP client, one per agent
+  session: it connects to the user's endpoint — starting cim and waiting for it when
+  none runs — and relays tools to messages. An agent on another machine runs it
+  over ssh (`ssh server cim --mcp`): nothing listens on the network.
+- **Two sessions on one cim** keep their layers apart by name: the bridge gives each
+  session's layers a name of its own, so one `set_layer` never replaces the other's.
+- Tools: `open`, `goto_frame`, `set_view`, `set_layer` (the JSON groups of §19.2.6 /
+  19.2.7), `capture` (a PNG of the view). Windows' named pipes are not in `std`:
+  the pure-Rust `interprocess` crate (both kinds), or the Win32 calls in
+  `app/platform/`.
+
 Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
 symbols policy (§18) is about cim's chrome; these are data. A `text` mark is drawn in
 the UI fonts as they are (§19.2.7), so **the MCP's tool descriptions (phase 8) tell the
@@ -414,7 +439,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 6 | Replicas: `-r` / `--replicate [X]`, frames decoded once (19.5) | **done** (Dec 2026) |
 | 7a | JSON annotation documents: groups as layers, polygons (WKT), skeletons, labels (19.2.6) | **done** (Dec 2026) |
 | 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.2.7) | **done** (Dec 2026) |
-| 8 | Control channel, then MCP | todo |
+| 8 | Control channel (a per-user socket / pipe), then MCP (`cim --mcp`, a stdio bridge to it) (19.4) | todo |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |
 | — | Raster layer / instance masks; one "Layers" list with the overlay | set aside |
