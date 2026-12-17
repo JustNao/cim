@@ -1646,6 +1646,132 @@ fn an_agents_marks_draw_hover_and_export() {
     assert_ne!(px(&with, x, y), px(&without, x, y), "the text");
 }
 
+/// An agent's requests over the channel (§19.4), answered by the app pass
+/// by pass: `open` adds a pane (then replaces them), `set_view` sets the
+/// layout, `set_layer` holds a JSON document as `agent:<name>` (and removes
+/// it), `capture` is a PNG of the view with the layer in it — and the view
+/// command never names the in-memory layer. Unix: the endpoint is a socket
+/// file of the test's own.
+#[cfg(unix)]
+#[test]
+fn an_agent_drives_cim_over_the_channel() {
+    use crate::channel::{self, Opened};
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_channel");
+    let (da, db) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&da).unwrap();
+    std::fs::create_dir_all(&db).unwrap();
+    let a = testutil::write_png_run(&da, 1, 64, 48).remove(0);
+    let b = testutil::write_png_run(&db, 1, 64, 48).remove(0);
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let inputs = vec![cli::Input::Single(a.clone())];
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let ep = channel::Endpoint {
+        path: dir.join("run").join("cim-test.sock"),
+    };
+    let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
+        panic!("the channel opens");
+    };
+    app.channel = Some(server);
+
+    // Ask from another thread, as the bridge would, passing frames meanwhile.
+    let ask = |app: &mut CimApp, req: serde_json::Value| {
+        let ep = ep.clone();
+        let asked = std::thread::spawn(move || channel::request(&ep, &req).unwrap());
+        let from = Instant::now();
+        while !asked.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(20), "no answer");
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let answer = asked.join().unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer
+    };
+    let decode = |b64: &str| {
+        let val = |c: u8| match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            _ => 63,
+        };
+        let digits: Vec<u8> = b64.bytes().filter(|&c| c != b'=').map(val).collect();
+        let mut out = Vec::new();
+        for c in digits.chunks(4) {
+            let n = c.iter().fold(0u32, |n, &d| n << 6 | d as u32) << (6 * (4 - c.len()));
+            out.extend(&[(n >> 16) as u8, (n >> 8) as u8, n as u8][..c.len() - 1]);
+        }
+        image::load_from_memory(&out).unwrap().to_rgba8()
+    };
+
+    let opened = ask(
+        &mut app,
+        json!({"op": "open", "args": [b.display().to_string()]}),
+    );
+    assert_eq!(opened["panes"], json!([1]));
+    let state = ask(&mut app, json!({"op": "state"}));
+    assert_eq!(state["panes"].as_array().unwrap().len(), 2);
+    assert_eq!(state["panes"][1]["size"], json!([64, 48]));
+
+    ask(
+        &mut app,
+        json!({"op": "set_view", "args": ["--mode", "single", "--pane", "0"]}),
+    );
+    assert!(app.mode == Mode::Single && app.current == 0);
+
+    let doc = json!({"annotations": [{"class_id": 3, "data": {"type": "circle", "coordinates": [32, 24, 12]}}]});
+    let set = ask(
+        &mut app,
+        json!({"op": "set_layer", "pane": 0, "name": "marks", "doc": doc}),
+    );
+    assert_eq!(set["layer"], "agent:marks");
+    let col = theme::layer_color(3).to_array();
+    let marked = |img: &image::RgbaImage| {
+        img.pixels()
+            .filter(|p| (0..3).all(|c| (p[c] as i32 - col[c] as i32).abs() <= 24))
+            .count()
+    };
+    let shot = ask(&mut app, json!({"op": "capture", "height": 240}));
+    assert_eq!(shot["height"], 240);
+    let with = decode(shot["png"].as_str().unwrap());
+    assert_eq!(with.height(), 240);
+    assert_eq!(app.panes[0].layers[0].len(), 1, "the layer landed first");
+    assert!(
+        !app.view_command().contains("agent:"),
+        "{}",
+        app.view_command()
+    );
+
+    ask(
+        &mut app,
+        json!({"op": "set_layer", "pane": 0, "name": "marks", "doc": null}),
+    );
+    assert!(app.panes[0].layer_files.is_empty());
+    let shot = ask(&mut app, json!({"op": "capture", "height": 240}));
+    let without = decode(shot["png"].as_str().unwrap());
+    assert!(
+        marked(&with) > marked(&without) + 50,
+        "the circle is in the capture: {} vs {}",
+        marked(&with),
+        marked(&without)
+    );
+
+    let replaced = ask(
+        &mut app,
+        json!({"op": "open", "args": [a.display().to_string()], "replace": true}),
+    );
+    assert_eq!(replaced["panes"], json!([0]));
+    assert_eq!(app.panes.len(), 1);
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

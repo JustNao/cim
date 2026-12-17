@@ -1139,16 +1139,31 @@ fn is_json(p: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
+/// Check an agent's JSON annotation document (§19.4) before it is held: it
+/// reads, its items counted.
+pub fn check_json(text: &str) -> Result<usize, String> {
+    json::read_json(text, &schema(), None).map(|doc| doc.items.len())
+}
+
+/// What an agent's layer path starts with (`agent:<name>`, §19.4): a JSON
+/// document sent over the channel, held in memory with its pane — not a file.
+pub const INLINE: &str = "agent:";
+
+/// Whether `path` names an agent's in-memory layer ([`INLINE`]).
+pub fn is_inline(path: &Path) -> bool {
+    path.to_str().is_some_and(|s| s.starts_with(INLINE))
+}
+
 /// A layer path and the JSON annotation group it names, if any:
 /// `doc.json#model` is group `model` of `doc.json` — unless a file is really
-/// named so.
+/// named so. An agent's layer (`agent:<name>#model`) is never a file.
 pub fn split_group(path: &Path) -> (PathBuf, Option<String>) {
     if path.exists() {
         return (path.to_path_buf(), None);
     }
     let s = path.to_string_lossy();
     match s.rsplit_once('#') {
-        Some((file, group)) if Path::new(file).is_file() => {
+        Some((file, group)) if Path::new(file).is_file() || is_inline(Path::new(file)) => {
             (PathBuf::from(file), Some(group.to_string()))
         }
         _ => (path.to_path_buf(), None),
@@ -1166,12 +1181,21 @@ struct Read {
 }
 
 /// Read annotation file `path` (a JSON document — only its group `group`
-/// when one is named — else a csv).
-fn read_file(path: &Path, schema: &Schema, group: Option<&str>) -> Result<Read, String> {
-    let text = std::fs::read(path)
-        .map(|b| crate::dai::decode_text(&b))
-        .map_err(|e| e.to_string())?;
-    if is_json(path) {
+/// when one is named — else a csv), or `inline`, an agent's JSON document,
+/// in its place.
+fn read_file(
+    path: &Path,
+    schema: &Schema,
+    group: Option<&str>,
+    inline: Option<&str>,
+) -> Result<Read, String> {
+    let text = match inline {
+        Some(text) => text.to_string(),
+        None => std::fs::read(path)
+            .map(|b| crate::dai::decode_text(&b))
+            .map_err(|e| e.to_string())?,
+    };
+    if inline.is_some() || is_json(path) {
         let doc = json::read_json(&text, schema, group)?;
         return Ok(Read {
             items: doc.items,
@@ -1186,14 +1210,21 @@ fn read_file(path: &Path, schema: &Schema, group: Option<&str>) -> Result<Read, 
 }
 
 /// Read `path` — a csv or a JSON document (one group of it: `doc.json#group`),
-/// or a folder of per-image ones — into a layer. Never
-/// fails: what couldn't be read is in `errors`.
-pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &ClassTables) -> Layer {
+/// or a folder of per-image ones — into a layer; `inline` is an agent's
+/// document, read in place of the file (§19.4). Never fails: what couldn't be
+/// read is in `errors`.
+pub fn load(
+    path: &Path,
+    schema: &Schema,
+    media: Option<&[usize]>,
+    classes: &ClassTables,
+    inline: Option<&str>,
+) -> Layer {
     let (path, group) = split_group(path);
     let path = path.as_path();
     // A `.txt` / `.lst` that isn't itself a table of annotations is a list of
     // them, a line per media entry (§19.5.1).
-    if !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
+    if inline.is_none() && !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
         if let Ok(text) = std::fs::read(path).map(|b| crate::dai::decode_text(&b)) {
             if read_csv(&text, schema).is_err() {
                 return load_list(path, &text, schema, media, classes);
@@ -1224,7 +1255,7 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &Cla
     };
     let per_image = path.is_dir();
     for f in files {
-        let read = match read_file(&f, schema, group.as_deref()) {
+        let read = match read_file(&f, schema, group.as_deref(), inline) {
             Ok(read) => read,
             Err(e) => {
                 layer.errors.push(format!("{}: {e}", f.display()));
@@ -1269,7 +1300,7 @@ fn load_list(
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
     for f in crate::cli::list_lines(text, &base) {
         let mut entry = Entry::default();
-        match read_file(&f, schema, None) {
+        match read_file(&f, schema, None, None) {
             Ok(read) => {
                 layer.skipped += read.skipped;
                 for (frame, item) in read.items {
@@ -1360,6 +1391,8 @@ pub struct Job {
     pub media: Option<String>,
     /// The ontology and mapping the classes are read through.
     pub classes: ClassFiles,
+    /// An agent's documents, by layer path less its group (`agent:<name>`).
+    pub inline: HashMap<PathBuf, Arc<str>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1504,7 +1537,10 @@ pub fn loader(ctx: eframe::egui::Context) -> crate::worker::KeyedWorker<Job, Don
         let mut layers: Vec<Layer> = job
             .paths
             .iter()
-            .map(|p| load(p, &schema, media.as_deref(), &classes))
+            .map(|p| {
+                let inline = job.inline.get(&split_group(p).0).map(|t| &**t);
+                load(p, &schema, media.as_deref(), &classes, inline)
+            })
             .collect();
         // The tables' own errors, once (on the first layer).
         if let Some(first) = layers.first_mut() {
@@ -1679,7 +1715,13 @@ layers:
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("img_0001.csv"), "cx,cy,w,h\n1,1,2,2\n").unwrap();
         std::fs::write(dir.join("Img_0002.CSV"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
-        let layer = load(&dir, &Schema::builtin(), None, &ClassTables::default());
+        let layer = load(
+            &dir,
+            &Schema::builtin(),
+            None,
+            &ClassTables::default(),
+            None,
+        );
         assert!(layer.errors.is_empty(), "{:?}", layer.errors);
         assert_eq!(layer.items(5, Some("IMG_0002"), None).count(), 2);
         assert_eq!(layer.items(0, Some("img_0001"), None).count(), 1);
@@ -1706,6 +1748,7 @@ layers:
             &Schema::builtin(),
             Some(&[2, 0, 3]),
             &ClassTables::default(),
+            None,
         );
         assert_eq!(layer.entries.len(), 3);
         assert_eq!(layer.errors.len(), 1, "the missing csv: {:?}", layer.errors);
@@ -1727,10 +1770,17 @@ layers:
             &Schema::builtin(),
             Some(&[1, 1]),
             &ClassTables::default(),
+            None,
         );
         assert_eq!(other.errors.len(), 2, "{:?}", other.errors);
         assert_eq!(other.entry_of(1), Some((1, 1)));
-        let own = load(&list, &Schema::builtin(), None, &ClassTables::default());
+        let own = load(
+            &list,
+            &Schema::builtin(),
+            None,
+            &ClassTables::default(),
+            None,
+        );
         assert_eq!(own.entry_of(7), Some((7, 7)));
 
         // A `.txt` that is a table of annotations still reads as one.
@@ -1741,6 +1791,7 @@ layers:
             &Schema::builtin(),
             Some(&[1]),
             &ClassTables::default(),
+            None,
         );
         assert!(!t.listed() && t.all.len() == 1, "{:?}", t.errors);
     }
@@ -1794,7 +1845,7 @@ layers:
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.csv");
         std::fs::write(&f, "class,x,y,dx,dy\ncar,1,1,1,0\ncar,2,2,,\nbus,3,3,,\n").unwrap();
-        let layer = load(&f, &Schema::builtin(), None, &ClassTables::default());
+        let layer = load(&f, &Schema::builtin(), None, &ClassTables::default(), None);
         let want: BTreeMap<String, usize> = [("bus".into(), 1), ("car".into(), 2)].into();
         assert_eq!(layer.classes[ClassSet::Id as usize], want);
         assert!(layer.vectors && !layer.scored);
@@ -1832,7 +1883,7 @@ layers:
             "class_id,cx,cy,w,h\n3.0,1,1,2,2\n4,1,1,2,2\n5,1,1,2,2\n9,1,1,2,2\n",
         )
         .unwrap();
-        let layer = load(&f, &schema, None, &tables);
+        let layer = load(&f, &schema, None, &tables, None);
         let labels = |set| -> Vec<&str> { layer.all.iter().map(|it| it.class_name(set)).collect() };
         assert_eq!(labels(ClassSet::Id), ["3.0", "4", "5", "9"]);
         assert_eq!(labels(ClassSet::Name), ["car", "bus", "bike", "9"]);
@@ -1890,5 +1941,31 @@ layers:
         let c = b.corners().unwrap();
         // The right end of a horizontal segment goes down (y grows) a quarter turn on.
         assert!(c[1][0].abs() < 1e-6 && (c[1][1] - 1.0).abs() < 1e-6);
+    }
+
+    /// An agent's document, held in memory (`agent:<name>`), reads as a
+    /// file would — one group of it when the path names one — and never
+    /// touches the disk.
+    #[test]
+    fn an_agents_layer_reads_from_memory() {
+        let doc = r#"{"annotation_groups": [
+          {"group_id": "a", "annotations": [{"data": {"type": "cross", "coordinates": [1, 2]}}]},
+          {"group_id": "b", "annotations": [
+            {"data": {"type": "circle", "coordinates": [5, 5, 2]}},
+            {"data": {"type": "arrow", "coordinates": [0, 0, 3, 4]}}]}]}"#;
+        let path = Path::new("agent:marks#b");
+        assert!(is_inline(path));
+        assert_eq!(
+            split_group(path),
+            (PathBuf::from("agent:marks"), Some("b".into()))
+        );
+        let none = ClassTables::default();
+        let layer = load(path, &Schema::builtin(), None, &none, Some(doc));
+        assert!(layer.errors.is_empty(), "{:?}", layer.errors);
+        assert_eq!(layer.all.len(), 2, "group b alone");
+        assert_eq!(layer.groups, ["a", "b"]);
+        let bad = load(path, &Schema::builtin(), None, &none, Some("{"));
+        assert_eq!(bad.errors.len(), 1);
+        assert!(!is_inline(Path::new("/data/agent:x.csv")));
     }
 }

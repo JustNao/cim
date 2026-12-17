@@ -18,6 +18,9 @@ pub struct Preload {
     /// How many inputs this open was given — a startup open of a non-empty
     /// command line that ends with no pane quits the app (`poll_opening`).
     pub(super) inputs: usize,
+    /// An agent's `open` (§19.4): answered once its panes exist, its errors
+    /// told to the agent rather than in a popup.
+    pub(super) reply: Option<crate::channel::Reply>,
 }
 
 /// Loaded items in input order, and each failed input's error.
@@ -42,6 +45,7 @@ impl Preload {
             thread,
             waker,
             inputs: n_inputs,
+            reply: None,
         }
     }
 
@@ -630,14 +634,23 @@ impl CimApp {
         }
         // Layer files, per pane in layer order: one `--layer PATH`
         // per file every media has (in the same place), then per pane the rest.
-        let media: Vec<&Pane> = self
+        // An agent's layers live in memory: nothing a replay could read.
+        let all: Vec<Vec<&PathBuf>> = self
             .panes
             .iter()
-            .filter(|p| !matches!(p.source, Source::Computed))
+            .map(|p| {
+                p.layer_files
+                    .iter()
+                    .filter(|f| !crate::layers::is_inline(f))
+                    .collect()
+            })
             .collect();
-        let shared = media
+        let shared = self
+            .panes
             .iter()
-            .map(|p| p.layer_files.as_slice())
+            .zip(&all)
+            .filter(|(p, _)| !matches!(p.source, Source::Computed))
+            .map(|(_, files)| files.as_slice())
             .reduce(|a, b| &a[..a.iter().zip(b).take_while(|(x, y)| x == y).count()])
             .unwrap_or_default();
         for path in shared {
@@ -649,7 +662,7 @@ impl CimApp {
             } else {
                 shared.len()
             };
-            for path in p.layer_files.iter().skip(skip) {
+            for path in all[i].iter().skip(skip) {
                 let arg = format!("{i}={}", path.display());
                 parts.push(format!("--layer {}", quote_arg(&arg)));
             }
@@ -657,8 +670,8 @@ impl CimApp {
         // Hidden layers, by their place in the pane's list, then how the
         // layers are shown — only what differs from the default.
         for (i, p) in self.panes.iter().enumerate() {
-            for (k, path) in p.layer_files.iter().enumerate() {
-                if p.layer_hidden.contains(path) {
+            for (k, path) in all[i].iter().enumerate() {
+                if p.layer_hidden.contains(*path) {
                     parts.push(format!("--layer-off {i}={k}"));
                 }
             }
@@ -937,10 +950,25 @@ impl CimApp {
     /// Add the panes of finished background opens, in the order they started.
     pub(super) fn poll_opening(&mut self) {
         while self.opening.front().is_some_and(|p| p.thread.is_finished()) {
-            let loaded = self.opening.pop_front().expect("checked above").join();
+            let mut preload = self.opening.pop_front().expect("checked above");
+            let reply = preload.reply.take();
+            let loaded = preload.join();
             // The startup open is the first to land (opens are drained oldest
             // first); it is the only one that can end the app.
             let startup = std::mem::take(&mut self.startup_open);
+            if let Some(reply) = reply {
+                let base = self.panes.len();
+                self.gate_open(loaded.items);
+                let added: Vec<usize> = (base..self.panes.len()).collect();
+                if added.is_empty() && self.pending_open.is_some() {
+                    reply.fail("waiting for the user to confirm opening that many sequences");
+                } else if added.is_empty() {
+                    reply.fail(loaded.errors.join("; "));
+                } else {
+                    reply.ok(serde_json::json!({"panes": added, "errors": loaded.errors}));
+                }
+                continue;
+            }
             if let Some(e) = loaded.errors.into_iter().last() {
                 self.error_popup = Some(e);
             }
@@ -1096,6 +1124,7 @@ impl CimApp {
             layer_files: Vec::new(),
             layers: Vec::new(),
             layer_hidden: Default::default(),
+            layer_inline: HashMap::new(),
             layer_watch: Watch::default(),
             mirror_of: None,
             dai_rotate: true,

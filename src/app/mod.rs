@@ -12,6 +12,7 @@
 //!
 //! All shared types and free helpers live here so every sibling can reach them.
 
+mod agent;
 mod canvas;
 mod compute;
 mod dai;
@@ -1214,6 +1215,9 @@ struct Pane {
     /// The files of `layer_files` whose layer is hidden (the Layers
     /// panel's eye).
     layer_hidden: std::collections::BTreeSet<PathBuf>,
+    /// An agent's layers' JSON documents (`agent:<name>` in `layer_files`,
+    /// sent over the channel, §19.4), by path less its group.
+    layer_inline: HashMap<PathBuf, std::sync::Arc<str>>,
     /// The Transformations panel's **with DAI** toggle: add the DAI's camera
     /// rotation (per frame) to the display rotation. On by default; only shown
     /// — and only effective — when the DAI carries one. Per pane, not part of
@@ -1749,6 +1753,8 @@ pub struct CimApp {
     /// The agent's control channel while this cim holds the user's endpoint
     /// (§19.4); opened by [`Self::new`], so never on a headless run.
     channel: Option<crate::channel::Server>,
+    /// The agent's requests still waiting (`app/agent.rs`).
+    agent: agent::Agent,
 }
 
 impl CimApp {
@@ -1786,7 +1792,7 @@ impl CimApp {
         }
         // The agent's channel: this cim listens unless another of the user's
         // holds it — a cim launched by hand never changes the one there.
-        match crate::channel::listen() {
+        match crate::channel::listen(Some(cc.egui_ctx.clone())) {
             crate::channel::Opened::Listening(server) => app.channel = Some(server),
             crate::channel::Opened::Taken => app.status.set(t!(
                 "status.channel_taken",
@@ -2014,6 +2020,7 @@ impl CimApp {
             cloaked_hwnd: None,
             headless: false,
             channel: None,
+            agent: Default::default(),
         };
         app.restore_docks();
         // The view applies once the panes exist (`commit_open`).
@@ -3007,6 +3014,7 @@ impl CimApp {
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
         self.pump_layers(); // install layers read
+        self.drain_channel(ctx); // an agent's requests (§19.4)
         self.refresh_dai_filter(); // before anything steps the timeline
         self.sync_probes();
         self.handle_input(ctx);

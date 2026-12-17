@@ -46,10 +46,18 @@ impl CimApp {
             Source::Sequence { token, .. } => Some(token.clone()),
             _ => None,
         };
+        // An agent's documents no layer names any more are dropped.
+        let named: BTreeSet<PathBuf> = p
+            .layer_files
+            .iter()
+            .map(|f| crate::layers::split_group(f).0)
+            .collect();
+        p.layer_inline.retain(|k, _| named.contains(k));
         let job = crate::layers::Job {
             paths: p.layer_files.clone(),
             media,
             classes: self.layer_classes.clone(),
+            inline: p.layer_inline.clone(),
         };
         self.work.layers.request(p.id, job);
     }
@@ -58,7 +66,12 @@ impl CimApp {
     /// tables every pane reads through.
     fn layer_watch_paths(&self, i: usize) -> Vec<PathBuf> {
         let c = &self.layer_classes;
-        let mut paths = self.panes[i].layer_files.clone();
+        let mut paths: Vec<PathBuf> = self.panes[i]
+            .layer_files
+            .iter()
+            .filter(|f| !crate::layers::is_inline(f))
+            .cloned()
+            .collect();
         paths.extend(c.ontology.iter().chain(&c.mapping).cloned());
         paths
     }

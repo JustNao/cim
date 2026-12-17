@@ -456,6 +456,22 @@ pub fn parse(args: Vec<String>) -> Cli {
     Cli::Run { inputs, view }
 }
 
+/// Read `args` as a command line's media and view flags, without its
+/// program, help or completion: what an agent's `open` and `set_view` send
+/// (§19.4), read exactly as a launch reads them.
+pub fn parse_args(args: &[String]) -> (Vec<Input>, ViewState) {
+    let (mut inputs, mut view) = (Vec::new(), ViewState::default());
+    let mut i = 0;
+    while i < args.len() {
+        if !parse_flag(args, &mut i, &mut view) {
+            expand_arg(&expand_tilde(&args[i]).to_string_lossy(), &mut inputs);
+        }
+        i += 1;
+    }
+    replicate(&mut inputs, &mut view);
+    (inputs, view)
+}
+
 /// Apply `-r` / `--replicate` (`view.replicate`): the **last** media input is
 /// shown in more panes, replicas (`Input::Mirror`) appended after the inputs.
 /// With a count X, in X panes in all, the layers going where they say. With

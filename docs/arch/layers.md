@@ -353,8 +353,35 @@ the data it reads and writes is in the container, at paths the host doesn't have
   newline-delimited JSON (`{"op": …}` → `{"ok": …}`); `channel::request` is the
   client side. Guarded by `channel::tests` (lock, modes 0700 / 0600, a stale socket
   taken back, a linked folder refused).
-- Tools: `open`, `goto_frame`, `set_view`, `set_layer`, `capture` (a PNG of the
-  view). The agent runs on Linux, but the channel works on Windows too (the user's
+- **The requests** (8b), answered on the UI thread by `CimApp::drain_channel`
+  (`app/agent.rs`) through the app's own paths; one JSON object a line, each answer
+  `{"ok": true, …}` or `{"ok": false, "error": …}` (protocol text, English, not
+  localised):
+
+  | `op` | Takes | Does / answers |
+  |---|---|---|
+  | `hello` | — | `version`, `pid` (answered by the channel thread) |
+  | `state` | — | `panes` (index, name, frames, size, layers), `mode`, `current`, `frame`, `opening` |
+  | `open` | `args` (a command line's media and view flags, `cli::parse_args`), `replace` | a background open (`Preload.reply`), answered once its panes exist: `panes` (their indices), `errors` — told the agent, no popup |
+  | `goto_frame` | `frame` | the command line's `--frame` |
+  | `set_view` | `args` (view flags only) | `apply_view_state`, as Import settings |
+  | `set_layer` | `name`, `doc` (a JSON document or group, §19.2.6 / 19.2.7; `null` removes), `pane` (else every media) | the layer `agent:<name>`, in place of the one so named (its place and eye kept) |
+  | `capture` | `height` (else the view's, 64 to 4096) | `png` (base64), `width`, `height`, `frame` |
+
+- **An agent's layer lives in memory** (`Pane.layer_inline`, by `agent:<name>`;
+  `layers::is_inline`): the document is checked on the channel's thread
+  (`layers::check_json`) and read by the layers' worker like a file
+  (`layers::load`'s `inline`), so classes, the group split (`agent:<name>#group`),
+  the Layers window and the export all work unchanged. Not watched, and left out of
+  the view command (`--layer`, `--layer-off`): a replay has nothing to read.
+- **`capture` is the export's composition** of the view (§10's parity rule: what the
+  agent sees is what an export gives), the export panel's own mode, crop and height
+  left as they were: the plan is built on the UI thread, composed and PNG-encoded on a
+  thread of its own. It waits while an open, a layer read or a seek is still going, so
+  a capture after `open` or `set_layer` shows them.
+- Guarded by `channel::tests::the_app_answers_its_requests`,
+  `layers::tests::an_agents_layer_reads_from_memory` and
+  `headless::an_agent_drives_cim_over_the_channel`. The agent runs on Linux, but the channel works on Windows too (the user's
   own tests): the pure-Rust `interprocess` crate gives both kinds of endpoint, since
   Windows' named pipes are not in `std`.
 
@@ -459,7 +486,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 7a | JSON annotation documents: groups as layers, polygons (WKT), skeletons, labels (19.2.6) | **done** (Dec 2026) |
 | 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.2.7) | **done** (Dec 2026) |
 | 8a | The endpoint (`channel.rs`): per user and host, private, the lock, a crashed cim's taken back; `hello` | **done** (Dec 2026) |
-| 8b | The messages: `open`, `goto_frame`, `set_view`, `set_layer`, `capture` | todo |
+| 8b | The messages: `state`, `open`, `goto_frame`, `set_view`, `set_layer`, `capture` | **done** (Dec 2026) |
 | 8c | `cim --mcp`: the stdio bridge, starting cim when none answers | todo |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |

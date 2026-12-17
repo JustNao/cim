@@ -172,7 +172,8 @@ src/
                  (sign_paths / FileWatcher, §9) — file I/O off the paint path.
   channel.rs     The agent's control channel (§19.4): the user's private endpoint
                  (a Unix socket by host name, a Windows pipe), held as the lock,
-                 taken back from a crashed cim; newline JSON requests.
+                 taken back from a crashed cim; newline JSON requests, handed
+                 to the UI thread (Request / Reply).
   worker.rs      KeyedWorker: one thread answering keyed requests (a pane id,
                  or pane + job), newest wins (generation-stamped), urgent jobs
                  to the front, cancelled / superseded queued jobs never run —
@@ -218,6 +219,9 @@ src/
                  RegionSel/LineSel/PaneTex/Watch/Deferred), consts, new(),
                  per-pane state resolution, the update loop (tick / draw_modals /
                  apply_deferred).
+    agent.rs     An agent's channel requests (§19.4): open / state / set_view /
+                 set_layer (an in-memory `agent:` layer) / capture (the export's
+                 composition, off-thread, once the view settled).
     lifecycle.rs Open (Preload: background, parallel) / add / remove / reload
                  media; view-state replay + "View cmd".
     workers.rs   Workers: the background pools + their in-flight bookkeeping,

@@ -12,11 +12,16 @@
 //!   without the channel (a cim launched by hand never changes the one there);
 //!   one left by a crash — a socket file nothing answers on — is taken over.
 //!
-//! The listener runs on a thread of its own, a thread per connection.
+//! The listener runs on a thread of its own, a thread per connection. A
+//! request the app must act on goes to the UI thread as a [`Request`]
+//! (`CimApp::drain_channel`), the connection waiting for its answer; what
+//! needs no app state (`hello`, checking a layer's JSON) is answered here.
 
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use interprocess::local_socket::{prelude::*, ListenerOptions, Stream};
 use serde_json::{json, Value as Json};
@@ -166,11 +171,60 @@ pub enum Opened {
     Failed(String),
 }
 
+/// The requests the app answers, as the agent's tools name them.
+pub const OPS: &[&str] = &[
+    "state",
+    "open",
+    "goto_frame",
+    "set_view",
+    "set_layer",
+    "capture",
+];
+
+/// How long a connection waits for the app's answer: an `open` waits for its
+/// media to load, a `capture` for its frame to decode.
+const ANSWER_WAIT: Duration = Duration::from_secs(600);
+
+/// Where a request's answer goes back to its connection.
+pub struct Reply(mpsc::Sender<Json>);
+
+impl Reply {
+    /// Answer with `fields` (an object) and `"ok": true`.
+    pub fn ok(self, mut fields: Json) {
+        if !fields.is_object() {
+            fields = json!({});
+        }
+        fields["ok"] = json!(true);
+        let _ = self.0.send(fields);
+    }
+    /// Answer that the request failed, and why.
+    pub fn fail(self, message: impl Into<String>) {
+        let _ = self.0.send(error(message.into()));
+    }
+}
+
+/// A request for the app: its op (one of [`OPS`]), the whole request, and
+/// where to answer.
+pub struct Request {
+    pub op: String,
+    pub body: Json,
+    pub reply: Reply,
+}
+
 /// The listening side, while this cim holds the endpoint.
 pub struct Server {
+    /// The requests waiting for the UI thread.
+    requests: mpsc::Receiver<Request>,
     // Read by `drop` on Unix only: a Windows pipe goes with its process.
     #[cfg_attr(windows, allow(dead_code))]
     endpoint: Endpoint,
+}
+
+impl Server {
+    /// The requests that came in since last asked.
+    pub fn requests(&self) -> impl Iterator<Item = Request> + '_ {
+        self.requests.try_iter()
+    }
 }
 
 impl Drop for Server {
@@ -188,14 +242,14 @@ pub fn answers(endpoint: &Endpoint) -> bool {
     endpoint.name().and_then(Stream::connect).is_ok()
 }
 
-/// Listen at this user's endpoint.
-pub fn listen() -> Opened {
-    listen_at(Endpoint::for_user())
+/// Listen at this user's endpoint; `wake` is repainted when a request comes.
+pub fn listen(wake: Option<eframe::egui::Context>) -> Opened {
+    listen_at(Endpoint::for_user(), wake)
 }
 
 /// Listen at `endpoint`: take it, or find it held, or take it back from a
 /// crashed cim.
-pub fn listen_at(endpoint: Endpoint) -> Opened {
+pub fn listen_at(endpoint: Endpoint, wake: Option<eframe::egui::Context>) -> Opened {
     #[cfg(unix)]
     if let Err(e) = endpoint.prepare() {
         return Opened::Failed(e.to_string());
@@ -241,23 +295,25 @@ pub fn listen_at(endpoint: Endpoint) -> Opened {
         }
         Err(e) => return Opened::Failed(e.to_string()),
     };
+    let (tx, requests) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("cim-channel".into())
         .spawn(move || {
             for conn in listener.incoming().filter_map(Result::ok) {
+                let (tx, wake) = (tx.clone(), wake.clone());
                 let _ = std::thread::Builder::new()
                     .name("cim-channel-conn".into())
-                    .spawn(move || serve(conn));
+                    .spawn(move || serve(conn, &tx, wake.as_ref()));
             }
         });
     match spawned {
-        Ok(_) => Opened::Listening(Server { endpoint }),
+        Ok(_) => Opened::Listening(Server { requests, endpoint }),
         Err(e) => Opened::Failed(e.to_string()),
     }
 }
 
 /// Answer one connection's requests, a line each, until it closes.
-fn serve(conn: Stream) {
+fn serve(conn: Stream, app: &mpsc::Sender<Request>, wake: Option<&eframe::egui::Context>) {
     let mut reader = BufReader::new(&conn);
     let mut line = String::new();
     loop {
@@ -270,7 +326,7 @@ fn serve(conn: Stream) {
             continue;
         }
         let answer = match serde_json::from_str::<Json>(&line) {
-            Ok(req) => handle(&req),
+            Ok(req) => handle(req, app, wake),
             Err(e) => error(format!("not JSON: {e}")),
         };
         let mut out = answer.to_string();
@@ -286,18 +342,85 @@ fn error(message: String) -> Json {
     json!({"ok": false, "error": message})
 }
 
-/// The answer to request `req` (`{"op": …}`).
-fn handle(req: &Json) -> Json {
-    match req.get("op").and_then(Json::as_str) {
-        Some("hello") => json!({
-            "ok": true,
-            "app": "cim",
-            "version": env!("CARGO_PKG_VERSION"),
-            "pid": std::process::id(),
-        }),
-        Some(op) => error(format!("unknown op {op:?}")),
-        None => error("no op".into()),
+/// The answer to request `req` (`{"op": …}`): here, or the app's.
+fn handle(
+    mut req: Json,
+    app: &mpsc::Sender<Request>,
+    wake: Option<&eframe::egui::Context>,
+) -> Json {
+    let op = match req.get("op").and_then(Json::as_str) {
+        Some("hello") => {
+            return json!({
+                "ok": true,
+                "app": "cim",
+                "version": env!("CARGO_PKG_VERSION"),
+                "pid": std::process::id(),
+            })
+        }
+        Some(op) if OPS.contains(&op) => op.to_string(),
+        Some(op) => return error(format!("unknown op {op:?}")),
+        None => return error("no op".into()),
+    };
+    if op == "set_layer" {
+        if let Err(e) = check_layer(&mut req) {
+            return error(e);
+        }
     }
+    let (tx, rx) = mpsc::channel();
+    let sent = app.send(Request {
+        op,
+        body: req,
+        reply: Reply(tx),
+    });
+    if sent.is_err() {
+        return error("cim is closing".into());
+    }
+    if let Some(ctx) = wake {
+        ctx.request_repaint();
+    }
+    rx.recv_timeout(ANSWER_WAIT)
+        .unwrap_or_else(|_| error("cim did not answer".into()))
+}
+
+/// Check a `set_layer` request here, off the UI thread: a name (no `#`,
+/// which names a group), and a JSON annotation document that reads — or
+/// none, `null`, to remove the layer. The document is kept as text
+/// (`"text"`), as the app holds it.
+fn check_layer(req: &mut Json) -> Result<(), String> {
+    let name = req.get("name").and_then(Json::as_str).unwrap_or_default();
+    if name.trim().is_empty() || name.contains('#') {
+        return Err("set_layer needs a name, without '#'".into());
+    }
+    let text = match req.get("doc") {
+        None | Some(Json::Null) => return Ok(()),
+        Some(Json::String(s)) => s.clone(),
+        Some(doc) => doc.to_string(),
+    };
+    crate::layers::check_json(&text)?;
+    req["text"] = json!(text);
+    Ok(())
+}
+
+/// `bytes` in standard base64 (with padding): how a capture's PNG travels.
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for k in 0..4 {
+            if k <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Send `req` to the cim at `endpoint` and read its answer — what the bridge
@@ -349,7 +472,7 @@ mod tests {
     #[test]
     fn one_cim_holds_the_endpoint_and_answers_on_it() {
         let ep = endpoint("channel_lock");
-        let Opened::Listening(server) = listen_at(ep.clone()) else {
+        let Opened::Listening(server) = listen_at(ep.clone(), None) else {
             panic!("the first cim listens");
         };
         let dir = ep.path.parent().unwrap();
@@ -364,7 +487,7 @@ mod tests {
         assert_eq!(unknown["ok"], false);
 
         assert!(
-            matches!(listen_at(ep.clone()), Opened::Taken),
+            matches!(listen_at(ep.clone(), None), Opened::Taken),
             "a second cim runs without the channel"
         );
         assert!(answers(&ep), "and the first still answers");
@@ -380,7 +503,7 @@ mod tests {
         // A socket file nothing listens on any more, as a crash leaves it.
         drop(std::os::unix::net::UnixListener::bind(&ep.path).unwrap());
         assert!(ep.path.exists() && !answers(&ep));
-        let Opened::Listening(_server) = listen_at(ep.clone()) else {
+        let Opened::Listening(_server) = listen_at(ep.clone(), None) else {
             panic!("the stale socket is taken over");
         };
         assert_eq!(request(&ep, &json!({"op": "hello"})).unwrap()["ok"], true);
@@ -393,6 +516,57 @@ mod tests {
         let real = dir.with_file_name("elsewhere");
         std::fs::create_dir_all(&real).unwrap();
         std::os::unix::fs::symlink(&real, dir).unwrap();
-        assert!(matches!(listen_at(ep), Opened::Failed(_)), "a link");
+        assert!(matches!(listen_at(ep, None), Opened::Failed(_)), "a link");
+    }
+
+    #[test]
+    fn base64_pads_as_the_standard_does() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[255, 254, 253]), "//79");
+    }
+
+    /// A request for the app reaches it, the connection waiting for its
+    /// answer; a bad layer is refused before it gets there.
+    #[test]
+    fn the_app_answers_its_requests() {
+        let ep = endpoint("channel_requests");
+        let Opened::Listening(server) = listen_at(ep.clone(), None) else {
+            panic!("listening");
+        };
+        let asked = std::thread::spawn({
+            let ep = ep.clone();
+            move || request(&ep, &json!({"op": "goto_frame", "frame": 3})).unwrap()
+        });
+        let req = loop {
+            if let Some(r) = server.requests().next() {
+                break r;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(req.op, "goto_frame");
+        assert_eq!(req.body["frame"], 3);
+        req.reply.ok(json!({"frame": 3}));
+        let answer = asked.join().unwrap();
+        assert_eq!(
+            (answer["ok"].clone(), answer["frame"].clone()),
+            (json!(true), json!(3))
+        );
+
+        let bad = request(
+            &ep,
+            &json!({"op": "set_layer", "name": "m", "doc": {"x": 1}}),
+        )
+        .unwrap();
+        assert_eq!(bad["ok"], false, "{bad}");
+        let unnamed = request(&ep, &json!({"op": "set_layer", "doc": null})).unwrap();
+        assert_eq!(unnamed["ok"], false);
+        assert!(
+            server.requests().next().is_none(),
+            "neither reached the app"
+        );
     }
 }
