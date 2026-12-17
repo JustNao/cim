@@ -106,7 +106,7 @@ impl CimApp {
 
         // Painted after the input, with the view and divider it left: the
         // images then move with the pointer on the same frame as everything
-        // drawn over them (annotations, probes), not a frame behind.
+        // drawn over them (layers, probes), not a frame behind.
         let split_x = img.min.x + self.ab_split.clamp(0.02, 0.98) * img.width();
         let left = Rect::from_min_max(img.min, Pos2::new(split_x, img.max.y));
         let right = Rect::from_min_max(Pos2::new(split_x, img.min.y), img.max);
@@ -156,8 +156,8 @@ impl CimApp {
         self.region_overlay_for_pane(ui, ctx, b, img, right, ab_hover);
         self.line_overlay_for_pane(ui, ctx, a, img, left, ab_hover);
         self.line_overlay_for_pane(ui, ctx, b, img, right, ab_hover);
-        self.draw_annotations(ui, a, img, left, ab_hover);
-        self.draw_annotations(ui, b, img, right, ab_hover);
+        self.draw_layers(ui, a, img, left, ab_hover);
+        self.draw_layers(ui, b, img, right, ab_hover);
         self.draw_kept_probes(ui, a, img, left);
         self.draw_kept_probes(ui, b, img, right);
     }

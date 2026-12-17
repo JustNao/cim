@@ -529,7 +529,7 @@ impl CimApp {
             PanelKind::Help => self.show_help = true,
             PanelKind::Dai => self.dai_panel.show = true,
             PanelKind::Probe => self.probe.show = true,
-            PanelKind::Layers => self.show_annot = true,
+            PanelKind::Layers => self.show_layers = true,
             PanelKind::Debug => self.show_debug = crate::debug::enabled(),
         }
     }
@@ -554,7 +554,7 @@ impl CimApp {
             PanelKind::Help => self.show_help = false,
             PanelKind::Dai => self.dai_panel.show = false,
             PanelKind::Probe => self.probe.show = false,
-            PanelKind::Layers => self.show_annot = false,
+            PanelKind::Layers => self.show_layers = false,
             PanelKind::Debug => self.show_debug = false,
         }
     }

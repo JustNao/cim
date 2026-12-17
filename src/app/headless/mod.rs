@@ -252,8 +252,8 @@ impl CimApp {
             && self.surfaces_settled()
             // The DAI rotation is part of the view being exported.
             && self.panes.iter().all(|p| !self.work.dai.in_flight(p.id))
-            // As are the annotation layers (§19).
-            && self.panes.iter().all(|p| !self.work.annot.in_flight(p.id))
+            // As are the layers (§19).
+            && self.panes.iter().all(|p| !self.work.layers.in_flight(p.id))
             && (0..self.panes.len()).all(|i| !self.catching_up(i))
             && self
                 .export_participants()

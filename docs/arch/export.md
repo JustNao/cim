@@ -242,8 +242,8 @@ none — it is written uncompressed and has no frame rate. `save_image` takes th
   layout/name when the panel opens). `export_command_replays_to_the_same_pixels`
   (§16) pins the round trip.
 - **Layers** (§19, `layers.md` 19.2.3) are drawn like the view draws them:
-  the app's own shapes (`annot_shapes`), snapshotted per pane as an `AnnotDraw`
-  and redrawn for each exported frame by `ExportPlan::draw_annotations`, after the
+  the app's own shapes (`layer_shapes`), snapshotted per pane as an `LayerDraw`
+  and redrawn for each exported frame by `ExportPlan::draw_layers`, after the
   resample and before the names — tessellated and rasterised (`raster::layer`) at the
   output's pixels per composition unit, over the image.
 - **Media names burnt into the output ("Add names").** The panel's toggle

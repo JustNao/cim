@@ -165,25 +165,25 @@ pub struct ViewState {
     /// Layer files (`--layer [N=]PATH`, repeatable, §19): the pane
     /// they are for, `None` for every media; a csv or a folder of per-image
     /// csv. A pane may take several, read in order as layers.
-    pub annot_files: Vec<(Option<usize>, PathBuf)>,
+    pub layer_files: Vec<(Option<usize>, PathBuf)>,
     /// Hidden layers (`--layer-off N=K`, repeatable): pane N's
     /// K-th layer, counting its `--layer` in order.
-    pub annot_off: Vec<(usize, usize)>,
+    pub layer_off: Vec<(usize, usize)>,
     /// Hidden classes (`--layer-hide-class NAME`, repeatable — a
     /// name is free text; `""` for the items without a class).
-    pub annot_hidden_classes: Vec<String>,
+    pub layer_hidden_classes: Vec<String>,
     /// `--layer-min-score F`: items scored under F are hidden.
-    pub annot_min_score: Option<f64>,
+    pub layer_min_score: Option<f64>,
     /// `--layer-vector-scale F`: points' vectors drawn F times their length.
-    pub annot_vector_scale: Option<f32>,
+    pub layer_vector_scale: Option<f32>,
     /// `--layer-colour class|object`.
-    pub annot_colour: Option<crate::annot::ColourBy>,
+    pub layer_colour: Option<crate::layers::ColourBy>,
     /// `--layer-ontology PATH` / `--layer-mapping PATH`: the classes' names
     /// and groups (§19.2.4).
-    pub annot_ontology: Option<PathBuf>,
-    pub annot_mapping: Option<PathBuf>,
+    pub layer_ontology: Option<PathBuf>,
+    pub layer_mapping: Option<PathBuf>,
     /// `--layer-classes id|name|group`: which class the items go by.
-    pub annot_classes: Option<crate::annot::ClassSet>,
+    pub layer_classes: Option<crate::layers::ClassSet>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
     pub dai_columns: Vec<String>,
@@ -563,61 +563,60 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             *i += 1;
         }
-        // Layers (§19); the `--annotations` / `--annot-*` names of the first
-        // builds still read.
-        "--layer" | "--annotations" => {
+        // Layers (§19).
+        "--layer" => {
             // As `--dai`: `N=PATH` for pane N, else a path for every media.
             if let Some(arg) = next(*i) {
                 let pane = arg
                     .split_once('=')
                     .and_then(|(n, p)| Some((n.trim().parse().ok()?, p)));
-                view.annot_files.push(match pane {
+                view.layer_files.push(match pane {
                     Some((n, path)) => (Some(n), PathBuf::from(path)),
                     None => (None, PathBuf::from(arg)),
                 });
             }
             *i += 1;
         }
-        "--layer-off" | "--annot-off" => {
+        "--layer-off" => {
             if let Some((n, k)) = next(*i).and_then(|s| s.split_once('=')) {
                 if let (Ok(n), Ok(k)) = (n.trim().parse(), k.trim().parse()) {
-                    view.annot_off.push((n, k));
+                    view.layer_off.push((n, k));
                 }
             }
             *i += 1;
         }
-        "--layer-hide-class" | "--annot-hide-class" => {
+        "--layer-hide-class" => {
             if let Some(name) = next(*i) {
-                view.annot_hidden_classes.push(name.to_string());
+                view.layer_hidden_classes.push(name.to_string());
             }
             *i += 1;
         }
-        "--layer-min-score" | "--annot-min-score" => {
-            view.annot_min_score = next(*i)
+        "--layer-min-score" => {
+            view.layer_min_score = next(*i)
                 .and_then(|s| s.trim().parse().ok())
                 .filter(|v: &f64| v.is_finite());
             *i += 1;
         }
-        "--layer-vector-scale" | "--annot-vector-scale" => {
-            view.annot_vector_scale = next(*i)
+        "--layer-vector-scale" => {
+            view.layer_vector_scale = next(*i)
                 .and_then(|s| s.trim().parse().ok())
                 .filter(|v: &f32| v.is_finite() && *v > 0.0);
             *i += 1;
         }
-        "--layer-colour" | "--annot-colour" => {
-            view.annot_colour = next(*i).and_then(crate::annot::ColourBy::parse);
+        "--layer-colour" => {
+            view.layer_colour = next(*i).and_then(crate::layers::ColourBy::parse);
             *i += 1;
         }
-        "--layer-ontology" | "--annot-ontology" => {
-            view.annot_ontology = next(*i).map(PathBuf::from);
+        "--layer-ontology" => {
+            view.layer_ontology = next(*i).map(PathBuf::from);
             *i += 1;
         }
-        "--layer-mapping" | "--annot-mapping" => {
-            view.annot_mapping = next(*i).map(PathBuf::from);
+        "--layer-mapping" => {
+            view.layer_mapping = next(*i).map(PathBuf::from);
             *i += 1;
         }
-        "--layer-classes" | "--annot-classes" => {
-            view.annot_classes = next(*i).and_then(crate::annot::ClassSet::parse);
+        "--layer-classes" => {
+            view.layer_classes = next(*i).and_then(crate::layers::ClassSet::parse);
             *i += 1;
         }
         "--dai-column" => {
@@ -1295,7 +1294,7 @@ fn list_entries(text: &str, base: &Path) -> Vec<Vec<PathBuf>> {
 
 /// The paths a list's lines name, in order: blank lines and `#` comments
 /// skipped, surrounding quotes dropped, `~` expanded and relative paths taken
-/// from `base` — as the media's lists read them, and the annotations' list
+/// from `base` — as the media's lists read them, and the layers' list
 /// whose lines go with them by rank (§19.5.1).
 pub fn list_lines<'a>(text: &'a str, base: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
     text.lines().filter_map(move |line| {
@@ -1315,7 +1314,7 @@ pub fn list_lines<'a>(text: &'a str, base: &'a Path) -> impl Iterator<Item = Pat
 
 /// How many of a list-opened pane's files each line of its list `token` gave
 /// (videos left out: they open as panes of their own), or `None` when `token`
-/// isn't a list that can be read — what an annotation list binds by rank.
+/// isn't a list that can be read — what a layer list binds by rank.
 pub fn list_entry_sizes(token: &str) -> Option<Vec<usize>> {
     let path = Path::new(token);
     let entries = if token == "-" {
@@ -2070,14 +2069,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_annotation_display() {
+    fn parses_layer_display() {
         let (_, view) = run_args(&[
             "a.tif",
-            "--annot-off",
+            "--layer-off",
             "0=1",
             "--layer-hide-class",
             "big car",
-            "--annot-hide-class",
+            "--layer-hide-class",
             "",
             "--layer-min-score",
             "0.5",
@@ -2092,21 +2091,21 @@ mod tests {
             "--layer-classes",
             "group",
         ]);
-        assert_eq!(view.annot_off, [(0, 1)]);
-        assert_eq!(view.annot_hidden_classes, ["big car", ""]);
-        assert_eq!(view.annot_min_score, Some(0.5));
-        assert_eq!(view.annot_vector_scale, Some(4.0));
-        assert_eq!(view.annot_colour, Some(crate::annot::ColourBy::Object));
-        assert_eq!(view.annot_ontology, Some(PathBuf::from("onto.csv")));
-        assert_eq!(view.annot_mapping, Some(PathBuf::from("groups.csv")));
-        assert_eq!(view.annot_classes, Some(crate::annot::ClassSet::Group));
+        assert_eq!(view.layer_off, [(0, 1)]);
+        assert_eq!(view.layer_hidden_classes, ["big car", ""]);
+        assert_eq!(view.layer_min_score, Some(0.5));
+        assert_eq!(view.layer_vector_scale, Some(4.0));
+        assert_eq!(view.layer_colour, Some(crate::layers::ColourBy::Object));
+        assert_eq!(view.layer_ontology, Some(PathBuf::from("onto.csv")));
+        assert_eq!(view.layer_mapping, Some(PathBuf::from("groups.csv")));
+        assert_eq!(view.layer_classes, Some(crate::layers::ClassSet::Group));
     }
 
     #[test]
-    fn parses_annotation_files() {
-        let (_, view) = run("a.tif b.tif --layer gt --annotations 1=pred/b=2.csv");
+    fn parses_layer_files() {
+        let (_, view) = run("a.tif b.tif --layer gt --layer 1=pred/b=2.csv");
         assert_eq!(
-            view.annot_files,
+            view.layer_files,
             [
                 (None, PathBuf::from("gt")),
                 (Some(1), PathBuf::from("pred/b=2.csv"))

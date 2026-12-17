@@ -423,7 +423,7 @@ fn split_csv_line(line: &str) -> Vec<String> {
 }
 
 /// Split one line on `sep`, honouring double quotes (`""` is a literal quote
-/// inside a quoted cell). Also the annotation reader's (`annot`, §19).
+/// inside a quoted cell). Also the layer reader's (`layers`, §19).
 pub fn split_csv(line: &str, sep: char) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();

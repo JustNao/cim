@@ -12,12 +12,12 @@
 //!
 //! All shared types and free helpers live here so every sibling can reach them.
 
-mod annot;
 mod canvas;
 mod compute;
 mod dai;
 mod dai_filter;
 mod dai_panel;
+mod layers;
 mod lifecycle;
 mod measure;
 mod native_window;
@@ -1194,14 +1194,14 @@ struct Pane {
     /// A DAI file the user named for this media (`--dai N=PATH`), read instead
     /// of looking for one by name. Kept across reloads.
     dai_file: Option<PathBuf>,
-    /// Annotation files named for this media (`--annotations [N=]PATH`, §19),
-    /// read in order into `annot`.
-    annot_files: Vec<PathBuf>,
-    /// The annotation layers read from `annot_files` (`CimApp::pump_annot`).
-    annot: crate::annot::Done,
-    /// The files of `annot_files` whose layer is hidden (the Layers
+    /// Layer files named for this media (`--layer [N=]PATH`, §19),
+    /// read in order into `layers`.
+    layer_files: Vec<PathBuf>,
+    /// The layers read from `layer_files` (`CimApp::pump_layers`).
+    layers: crate::layers::Done,
+    /// The files of `layer_files` whose layer is hidden (the Layers
     /// panel's eye).
-    annot_hidden: std::collections::BTreeSet<PathBuf>,
+    layer_hidden: std::collections::BTreeSet<PathBuf>,
     /// The Transformations panel's **with DAI** toggle: add the DAI's camera
     /// rotation (per frame) to the display rotation. On by default; only shown
     /// — and only effective — when the DAI carries one. Per pane, not part of
@@ -1422,12 +1422,12 @@ pub struct CimApp {
     /// files at the current view, for copying / sharing.
     show_viewcmd: bool,
     viewcmd: ViewCmdOpts,
-    /// The Layers window (§19, `draw_annot_panel`), and how every
+    /// The Layers window (§19, `draw_layers_panel`), and how every
     /// pane's layers are shown.
-    show_annot: bool,
-    annot_view: crate::annot::Display,
+    show_layers: bool,
+    layer_view: crate::layers::Display,
     /// The ontology and mapping every pane's classes are read through (§19).
-    annot_classes: crate::annot::ClassFiles,
+    layer_classes: crate::layers::ClassFiles,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
     /// The panels moved into the view, each with its place among the
@@ -1875,9 +1875,9 @@ impl CimApp {
             show_transform: false,
             show_viewcmd: false,
             viewcmd: ViewCmdOpts::default(),
-            show_annot: false,
-            annot_view: crate::annot::Display::default(),
-            annot_classes: Default::default(),
+            show_layers: false,
+            layer_view: crate::layers::Display::default(),
+            layer_classes: Default::default(),
             show_help: false,
             docked: Vec::new(),
             panel_drag: None,
@@ -2978,7 +2978,7 @@ impl CimApp {
         self.pump_stats();
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
-        self.pump_annot(); // install annotation layers read
+        self.pump_layers(); // install layers read
         self.refresh_dai_filter(); // before anything steps the timeline
         self.sync_probes();
         self.handle_input(ctx);
@@ -3286,8 +3286,8 @@ impl CimApp {
         if self.dai_panel.show {
             self.draw_dai_panel(ctx);
         }
-        if self.show_annot {
-            self.draw_annot_panel(ctx);
+        if self.show_layers {
+            self.draw_layers_panel(ctx);
         }
         if self.show_debug {
             self.draw_debug(ctx);

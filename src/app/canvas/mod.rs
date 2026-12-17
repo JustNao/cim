@@ -746,7 +746,7 @@ impl CimApp {
 
         // The image is painted after the input, with the view it left: it then
         // moves with the pointer on the same frame as what is drawn over it
-        // (annotations, probes, the zone), not a frame behind.
+        // (layers, probes, the zone), not a frame behind.
         // Textures were staged/committed by `refresh_textures` before drawing; here
         // we just blit the committed one (falling back to a not-yet-committed frame
         // on the very first paint so a pane isn't blank while its siblings load).
@@ -785,7 +785,7 @@ impl CimApp {
                         == Some(ui.layer_id()));
             self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
             self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
-            self.draw_annotations(ui, idx, img_area, img_area, here);
+            self.draw_layers(ui, idx, img_area, img_area, here);
             self.draw_kept_probes(ui, idx, img_area, img_area);
         }
 

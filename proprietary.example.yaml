@@ -16,8 +16,7 @@ dai:
     - camera_roll
 
 layers:
-  # Layer csv columns (--layer, docs/arch/layers.md §19.2; the section's first
-  # name, annotations:, still reads):
+  # Layer csv columns (--layer, docs/arch/layers.md §19.2):
   # a list of names per field, the first in the header wins; then geometry
   # forms, tried in order, each used only when all its columns are present.
   # The public names (cx/cy/w/h/angle, xmin…, x/y/dx/dy…) are tried after these.
@@ -46,7 +45,7 @@ layers:
       y: [poiY]
       dx: [poiVx]              # a vector as dx/dy, or as angle/norm
       dy: [poiVy]
-  # The class tables (--annot-ontology / --annot-mapping, §19.2.4): the
+  # The class tables (--layer-ontology / --layer-mapping, §19.2.4): the
   # ontology names each class id, the mapping groups the classes (by id, else
   # by name). Headerless files are read as their first two columns.
   ontology:

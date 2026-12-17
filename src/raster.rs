@@ -72,7 +72,7 @@ pub fn rasterize(
 /// [`rasterize`] over a **transparent** `w × h` layer, at `k` pixels per
 /// point across and down: each pixel's premultiplied RGBA (0..=255), for the
 /// caller to lay over an image of its own — how the export burns the
-/// annotations in (§19), over pixels it has already composed.
+/// layers in (§19), over pixels it has already composed.
 pub fn layer(
     prims: &[ClippedPrimitive],
     tex: &ColorImage,

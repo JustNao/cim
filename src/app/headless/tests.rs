@@ -970,12 +970,12 @@ fn dai_pins_and_filter_round_trip_through_the_view_command() {
     assert!(got.dai_filter.conds.is_empty(), "{cmd}");
 }
 
-/// Annotation files named on the command line are read on the worker into
+/// Layer files named on the command line are read on the worker into
 /// their panes — every media's, then pane N's — the frame shown picks a
 /// sequence csv's rows, and the view command replays the same layers.
 #[test]
-fn annotations_load_and_round_trip_through_the_view_command() {
-    let dir = testutil::fixture_dir("annot_cmd");
+fn layers_load_and_round_trip_through_the_view_command() {
+    let dir = testutil::fixture_dir("layer_cmd");
     let a = dir.join("a.tif");
     let b = dir.join("b.tif");
     testutil::write_multipage_tiff_u16(&a, &[[16, 8]; 2]);
@@ -998,15 +998,15 @@ fn annotations_load_and_round_trip_through_the_view_command() {
         app
     };
     let view = cli::ViewState {
-        annot_files: vec![(None, gt.clone()), (Some(1), pred.clone())],
+        layer_files: vec![(None, gt.clone()), (Some(1), pred.clone())],
         ..Default::default()
     };
     let mut live = open(view);
-    assert_eq!(live.panes[0].annot_files, std::slice::from_ref(&gt));
-    assert_eq!(live.panes[1].annot_files, [gt.clone(), pred.clone()]);
+    assert_eq!(live.panes[0].layer_files, std::slice::from_ref(&gt));
+    assert_eq!(live.panes[1].layer_files, [gt.clone(), pred.clone()]);
     let count = |app: &CimApp, i: usize, frame: usize| -> usize {
         app.panes[i]
-            .annot
+            .layers
             .iter()
             .map(|l| l.items(frame, None, None).count())
             .sum()
@@ -1017,63 +1017,62 @@ fn annotations_load_and_round_trip_through_the_view_command() {
 
     // How they are shown replays too: a hidden layer, hidden classes (one
     // the items without a class), the score, the vectors, the colours.
-    live.panes[1].annot_hidden.insert(pred.clone());
+    live.panes[1].layer_hidden.insert(pred.clone());
     let onto = dir.join("onto.csv");
     let groups = dir.join("my groups.csv");
     std::fs::write(&onto, "id,name\n1,car\n").unwrap();
     std::fs::write(&groups, "id,group\n1,vehicle\n").unwrap();
-    live.set_annot_classes(crate::annot::ClassFiles {
+    live.set_layer_classes(crate::layers::ClassFiles {
         ontology: Some(onto),
         mapping: Some(groups),
     });
-    assert_eq!(live.annot_view.classes, crate::annot::ClassSet::Group);
-    live.annot_view = crate::annot::Display {
+    assert_eq!(live.layer_view.classes, crate::layers::ClassSet::Group);
+    live.layer_view = crate::layers::Display {
         hidden: ["bus \"x\"".to_string(), String::new()].into(),
         min_score: 0.25,
         vector_scale: 3.5,
-        colour: crate::annot::ColourBy::Object,
-        classes: crate::annot::ClassSet::Name,
+        colour: crate::layers::ColourBy::Object,
+        classes: crate::layers::ClassSet::Name,
     };
     let cmd = live.view_command();
-    // Written under the feature's name (the first ones still read).
     assert!(
         cmd.contains("--layer ") && cmd.contains("--layer-off "),
         "{cmd}"
     );
-    assert!(!cmd.contains("--annot"), "{cmd}");
+    assert!(!cmd.contains("--layers"), "{cmd}");
     let args = cli::split_command(&cmd).into_iter().skip(1).collect();
     let cli::Cli::Run { view, .. } = cli::parse(args) else {
         panic!("the command parses: {cmd}");
     };
     let replay = open(view);
-    assert_eq!(replay.annot_view, live.annot_view, "{cmd}");
-    assert_eq!(replay.annot_classes, live.annot_classes, "{cmd}");
+    assert_eq!(replay.layer_view, live.layer_view, "{cmd}");
+    assert_eq!(replay.layer_classes, live.layer_classes, "{cmd}");
     assert_eq!(
-        replay.panes[1].annot_hidden, live.panes[1].annot_hidden,
+        replay.panes[1].layer_hidden, live.panes[1].layer_hidden,
         "{cmd}"
     );
-    assert!(replay.panes[0].annot_hidden.is_empty(), "{cmd}");
+    assert!(replay.panes[0].layer_hidden.is_empty(), "{cmd}");
     for i in 0..2 {
         assert_eq!(
-            replay.panes[i].annot_files, live.panes[i].annot_files,
+            replay.panes[i].layer_files, live.panes[i].layer_files,
             "{cmd}"
         );
         assert_eq!(
-            replay.panes[i].annot.len(),
-            live.panes[i].annot.len(),
+            replay.panes[i].layers.len(),
+            live.panes[i].layers.len(),
             "{cmd}"
         );
     }
 }
 
-/// The export draws a pane's annotations where the view does (§10's parity
+/// The export draws a pane's layers where the view does (§10's parity
 /// rule, §19): what the layer adds to an exported still is the outline of
 /// the frame's box — mapped by the view's own `rot_img_to_screen`, turned
 /// or not — in its class colour, and its tag above it; the next frame
 /// exports its own box, and a hidden class exports nothing.
 #[test]
-fn annotations_export_where_the_view_draws_them() {
-    let dir = testutil::fixture_dir("annot_export");
+fn layers_export_where_the_view_draws_them() {
+    let dir = testutil::fixture_dir("layer_export");
     let a = dir.join("a.tif");
     testutil::write_multipage_tiff_u16(&a, &[[96, 64]; 2]);
     let gt = dir.join("gt.csv");
@@ -1084,7 +1083,7 @@ fn annotations_export_where_the_view_draws_them() {
     .unwrap();
     let screen = Screen::new(DEFAULT_CANVAS, 1.0);
     let view = cli::ViewState {
-        annot_files: vec![(None, gt.clone())],
+        layer_files: vec![(None, gt.clone())],
         ..Default::default()
     };
     let inputs = vec![cli::Input::Single(a.clone())];
@@ -1092,10 +1091,10 @@ fn annotations_export_where_the_view_draws_them() {
         CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
-    assert_eq!(app.panes[0].annot.len(), 1);
+    assert_eq!(app.panes[0].layers.len(), 1);
     app.export.mode = Mode::Single;
     app.export.out_height = 512;
-    let col = theme::annot_color(7);
+    let col = theme::layer_color(7);
 
     // The still at timeline frame `t`: its pixels, and where the view puts
     // image point `p` in it.
@@ -1112,9 +1111,9 @@ fn annotations_export_where_the_view_draws_them() {
     };
     let check = |app: &mut CimApp, t: usize, [cx, cy, bw, bh]: [f32; 4]| {
         let (w, h, region, with) = export(app, t);
-        app.panes[0].annot_hidden.insert(gt.clone());
+        app.panes[0].layer_hidden.insert(gt.clone());
         let (_, _, _, without) = export(app, t);
-        app.panes[0].annot_hidden.clear();
+        app.panes[0].layer_hidden.clear();
         let k = h as f32 / region.height();
         let to_out = |x: f32, y: f32| {
             let s = app.rot_img_to_screen(0, Vec2::new(x, y), app.last_area);
@@ -1170,21 +1169,21 @@ fn annotations_export_where_the_view_draws_them() {
     assert!(screen.prepare(&mut app, false));
 
     // A hidden class exports as no layer at all.
-    app.annot_view.hidden.insert("7".into());
+    app.layer_view.hidden.insert("7".into());
     let (_, _, _, none) = export(&mut app, 0);
-    app.panes[0].annot_hidden.insert(gt.clone());
+    app.panes[0].layer_hidden.insert(gt.clone());
     let (_, _, _, bare) = export(&mut app, 0);
     assert!(none == bare && none != f0);
 }
 
-/// Media from a `.txt` list and their annotations from another, bound by
-/// rank, whatever the names (§19.5.1): line `k` of the annotation list goes
+/// Media from a `.txt` list and their layers from another, bound by
+/// rank, whatever the names (§19.5.1): line `k` of the layer list goes
 /// with line `k` of the media list — a two-page then a three-page TIFF here —
 /// its frame column counting from that entry's first frame; and the export
 /// draws what the view finds there.
 #[test]
-fn an_annotation_list_follows_the_media_list_by_rank() {
-    let dir = testutil::fixture_dir("annot_lists");
+fn a_layer_list_follows_the_media_list_by_rank() {
+    let dir = testutil::fixture_dir("layer_lists");
     testutil::write_multipage_tiff_u16(&dir.join("a.tif"), &[[32, 24]; 2]);
     testutil::write_multipage_tiff_u16(&dir.join("b.tif"), &[[32, 24]; 3]);
     let media = dir.join("input.txt");
@@ -1195,12 +1194,12 @@ fn an_annotation_list_follows_the_media_list_by_rank() {
         "frame,cx,cy,w,h\n0,8,8,6,6\n2,8,8,6,6\n2,20,12,6,6\n",
     )
     .unwrap();
-    let annots = dir.join("annotations.txt");
-    std::fs::write(&annots, "det_x.csv\ndet_y.csv\n").unwrap();
+    let list = dir.join("detections.txt");
+    std::fs::write(&list, "det_x.csv\ndet_y.csv\n").unwrap();
 
     let screen = Screen::new(DEFAULT_CANVAS, 1.0);
     let view = cli::ViewState {
-        annot_files: vec![(None, annots.clone())],
+        layer_files: vec![(None, list.clone())],
         ..Default::default()
     };
     let inputs = cli::inputs_for_path(media.clone());
@@ -1218,10 +1217,10 @@ fn an_annotation_list_follows_the_media_list_by_rank() {
         screen.pass(&mut app, |_, _| {});
         std::thread::sleep(Duration::from_millis(2));
     }
-    let layer = app.panes[0].annot[0].clone();
+    let layer = app.panes[0].layers[0].clone();
     assert!(layer.errors.is_empty(), "{:?}", layer.errors);
     let counts: Vec<usize> = (0..5)
-        .map(|f| layer.items(f, None, app.annot_entry(0, f, &layer)).count())
+        .map(|f| layer.items(f, None, app.layer_entry(0, f, &layer)).count())
         .collect();
     assert_eq!(counts, [0, 1, 1, 0, 2]);
 
@@ -1238,22 +1237,22 @@ fn an_annotation_list_follows_the_media_list_by_rank() {
         out.unwrap()
     };
     let with = export(&mut app);
-    app.panes[0].annot_hidden.insert(annots.clone());
+    app.panes[0].layer_hidden.insert(list.clone());
     assert!(with != export(&mut app));
 }
 
-/// A drag moves the image and its annotations together, on the same frame:
+/// A drag moves the image and its layers together, on the same frame:
 /// the image is painted with the view the frame's input left, as the marks
 /// over it are (it was painted before the pan, a frame behind them).
 #[test]
-fn a_dragged_image_and_its_annotations_move_together() {
-    let dir = testutil::fixture_dir("annot_drag");
+fn a_dragged_image_and_its_layers_move_together() {
+    let dir = testutil::fixture_dir("layer_drag");
     let pngs = testutil::write_png_run(&dir, 1, 96, 64);
     let gt = dir.join("gt.csv");
     std::fs::write(&gt, "cx,cy,w,h\n20,20,10,10\n").unwrap();
     let screen = Screen::new(DEFAULT_CANVAS, 1.0);
     let view = cli::ViewState {
-        annot_files: vec![(None, gt)],
+        layer_files: vec![(None, gt)],
         ..Default::default()
     };
     let inputs = vec![cli::Input::Single(pngs[0].clone())];
@@ -2866,13 +2865,13 @@ fn the_transform_panel_does_not_grow() {
     );
 }
 
-/// The Annotations window holds its width over its layers, options and
+/// The Layers window holds its width over its layers, options and
 /// classes (§14).
 #[test]
-fn the_annotations_panel_does_not_grow() {
-    let dir = testutil::fixture_dir("headless_annot_width");
+fn the_layers_window_does_not_grow() {
+    let dir = testutil::fixture_dir("headless_layers_width");
     let pngs = testutil::write_png_run(&dir, 1, 96, 64);
-    let csv = dir.join("a fairly long annotation file name for the panel.csv");
+    let csv = dir.join("a fairly long layer file name for the panel.csv");
     std::fs::write(
         &csv,
         "class,score,x,y,dx,dy,a rather long note column\ncar,0.9,4,4,1,0,n\npedestrian crossing,0.3,8,8,0,1,m\n",
@@ -2880,7 +2879,7 @@ fn the_annotations_panel_does_not_grow() {
     .unwrap();
     let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
     let view = cli::ViewState {
-        annot_files: vec![(None, csv)],
+        layer_files: vec![(None, csv)],
         ..Default::default()
     };
     let mut app = CimApp::with_context(
@@ -2891,16 +2890,16 @@ fn the_annotations_panel_does_not_grow() {
     );
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
-    assert_eq!(app.panes[0].annot[0].classes[0].len(), 2);
+    assert_eq!(app.panes[0].layers[0].classes[0].len(), 2);
     // A mapping too: the class set, the files' rows.
     let groups = dir.join("groups with a long name.csv");
     std::fs::write(&groups, "car,vehicle\n").unwrap();
-    app.set_annot_classes(crate::annot::ClassFiles {
+    app.set_layer_classes(crate::layers::ClassFiles {
         ontology: None,
         mapping: Some(groups),
     });
-    app.show_annot = true;
-    let id = egui::Id::unique(super::annot::ANNOT_WINDOW);
+    app.show_layers = true;
+    let id = egui::Id::unique(super::layers::LAYERS_WINDOW);
     let mut widths = Vec::new();
     for _ in 0..40 {
         screen.pass(&mut app, |_, ctx| {

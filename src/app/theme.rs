@@ -78,10 +78,10 @@ pub(in crate::app) fn media_color(i: usize) -> Color32 {
     MEDIA_PALETTE[i % MEDIA_PALETTE.len()]
 }
 
-/// Annotation items' colours (§19), by class — else object id —
-/// ([`crate::annot::Item::colour_key`]): twelve, bright enough to read over
+/// Layer items' colours (§19), by class — else object id —
+/// ([`crate::layers::Item::colour_key`]): twelve, bright enough to read over
 /// any image, kept apart from the probes' orange.
-pub(in crate::app) const ANNOT_PALETTE: [Color32; 12] = [
+pub(in crate::app) const LAYER_PALETTE: [Color32; 12] = [
     Color32::from_rgb(0x00, 0xe5, 0xff), // cyan
     Color32::from_rgb(0xff, 0x40, 0x81), // pink
     Color32::from_rgb(0x76, 0xff, 0x03), // green
@@ -96,9 +96,9 @@ pub(in crate::app) const ANNOT_PALETTE: [Color32; 12] = [
     Color32::from_rgb(0xff, 0x80, 0xab), // rose
 ];
 
-/// The colour of an annotation item of colour key `key`.
-pub(in crate::app) fn annot_color(key: u64) -> Color32 {
-    ANNOT_PALETTE[(key % ANNOT_PALETTE.len() as u64) as usize]
+/// The colour of a layer item of colour key `key`.
+pub(in crate::app) fn layer_color(key: u64) -> Color32 {
+    LAYER_PALETTE[(key % LAYER_PALETTE.len() as u64) as usize]
 }
 
 /// Colour of the editable intensity-profile line (shift + right-drag) and its

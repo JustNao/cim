@@ -18,9 +18,9 @@ under the cursor.
 **The image is painted after the pane's input** (`draw_pane`, `draw_ab`): the
 pan / zoom / divider of this frame's input are applied first, then the image and
 everything over it are painted with the view they left. Painted before, the image
-lagged a frame behind what is drawn after the input (annotations, kept probes, the
+lagged a frame behind what is drawn after the input (layers, kept probes, the
 zone) while dragging. `ui.interact` paints nothing, so the paint order is unchanged.
-Guarded by `headless::a_dragged_image_and_its_annotations_move_together`.
+Guarded by `headless::a_dragged_image_and_its_layers_move_together`.
 
 **Live drag-to-reorder** (the pane grid, the panels docked in the view, the Media manager rows,
 the DAI lanes; the motion in `util.rs`, the look and the grid's slot picker in `reorder.rs` — use

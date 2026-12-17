@@ -7,9 +7,9 @@
 
 **Naming** (user, Dec 2026): the feature is **Layers** (*Calques*) — what it shows is
 not only annotations but algorithm outputs and, over MCP, an agent's marks. The UI,
-the command line (`--layer`, `--layer-*`) and `proprietary.yaml`'s `layers:` section
-use the name; the first names (`--layer`, `--annot-*`, `annotations:`) still
-read. The code keeps `annot` (`annot.rs`, `app/annot.rs`, `Pane.annot*`): internal.
+the command line (`--layer`, `--layer-*`), `proprietary.yaml`'s `layers:` section and
+the code (`layers.rs`, `app/layers.rs`, `Pane.layers` / `layer_*`) all use the name;
+the first one (`annotations`) was dropped without aliases while the work was early.
 
 ---
 
@@ -26,7 +26,7 @@ Two wishes that share one core:
    on images / sequences and adds marks for the user: zones, distances, points,
    arrows, crosses, text.
 
-The common core is the **annotation layer** (*calque*): a declarative list of
+The common core is the **layer** (*calque*): a declarative list of
 geometric items in **image coordinates**, per frame, that **cim draws itself**.
 Plugins and agents never draw: they *supply data*. Reasons:
 
@@ -35,7 +35,7 @@ Plugins and agents never draw: they *supply data*. Reasons:
 - The **export parity rule** (§10): whatever is on screen must come out the same
   in the export. cim can redraw data; it could not replay a plugin's own drawing.
 
-## 19.1 The annotation layer (core, in cim)
+## 19.1 The layer (core, in cim)
 
 - **Item**: a shape + `class` + `score` + `object` id (tracking across frames)
   + every other column of its row as metadata (shown on hover, nothing to
@@ -125,34 +125,34 @@ tab); a decimal comma is read when the separator is `;`.
 
 ## 19.2.1 In the app (phase 1)
 
-- `Pane.annot_files` (the paths named, in layer order) and `Pane.annot` (the
-  layers read). `CimApp::request_annot` (`app/annot.rs`) sends the paths to the
-  `Workers::annot` `KeyedWorker` (`annot::loader`), on open from the command line
-  and on reload; `pump_annot` installs what lands, a file that failed noted on the
+- `Pane.layer_files` (the paths named, in layer order) and `Pane.layers` (the
+  layers read). `CimApp::request_layers` (`app/layers.rs`) sends the paths to the
+  `Workers::layers` `KeyedWorker` (`layers::loader`), on open from the command line
+  and on reload; `pump_layers` installs what lands, a file that failed noted on the
   status line. The headless settle waits for it (`headless_settled`).
-- `draw_annotations` runs beside `draw_kept_probes` (Single / Grid and both A/B
+- `draw_layers` runs beside `draw_kept_probes` (Single / Grid and both A/B
   sides), before them so probes stay on top: the frame shown (`frame_disp`) picks
   a sequence csv's rows, the image file's stem (`Media::local_file`, else the
-  pane's file) a folder's per-image csv. Colour `theme::annot_color` of
+  pane's file) a folder's per-image csv. Colour `theme::layer_color` of
   `Item::colour_key`; boxes as closed outlines, points as circles, vectors as
-  arrows (scale 1); the hovered item (`annot::in_convex` on the screen corners,
+  arrows (scale 1); the hovered item (`layers::in_convex` on the screen corners,
   or within `POINT_HIT` of a point) drawn thicker and its csv row shown in a
   tooltip. Not on a Surface pane.
 - `--layer` is the view command's (`view_command`); guarded by
-  `headless::annotations_load_and_round_trip_through_the_view_command`.
+  `headless::layers_load_and_round_trip_through_the_view_command`.
 
 ## 19.2.2 The Layers window (phase 2)
 
-- `PanelKind::Layers` (`app/annot.rs`, `draw_annot_panel`; a rail button
+- `PanelKind::Layers` (`app/layers.rs`, `draw_layers_panel`; a rail button
   shown whenever media is open, as the panel is where a layer is added without
-  the command line). Layers by pane: an eye (`Pane.annot_hidden`, by path, so
+  the command line). Layers by pane: an eye (`Pane.layer_hidden`, by path, so
   removing a layer never shifts another's state), the item count, errors (hover:
   which), a cross removing it; **Add csv… / Add folder…** for the selected pane
-  (`rfd`, `add_annot`).
-- `CimApp.annot_view: annot::Display` — one for every pane: hidden classes
+  (`rfd`, `add_layer`).
+- `CimApp.layer_view: layers::Display` — one for every pane: hidden classes
   (`""` = items without one), `min_score` (an unscored item always shows),
   `vector_scale`, `colour: ColourBy` (class else object, or object else class;
-  `annot::key_of`). `Display::keeps` is the filter `draw_annotations` applies.
+  `layers::key_of`). `Display::keeps` is the filter `draw_layers` applies.
 - What the panel lists is summed once per layer at load (`Layer::summarise`:
   classes and counts, `scored`, `vectors`), never per frame.
 - View command: `--layer-off N=K` (K = place in the pane's list),
@@ -162,49 +162,49 @@ tab); a decimal comma is read when the separator is `;`.
 
 ## 19.2.4 Classes, tags, hover (Dec 2026)
 
-- **Ontology and mapping** (`annot::ClassFiles`, `CimApp.annot_classes`, for every
+- **Ontology and mapping** (`layers::ClassFiles`, `CimApp.layer_classes`, for every
   pane; `--layer-ontology`, `--layer-mapping`, the panel's **Choose…**): the
   ontology names each class id, the mapping groups the classes (by id, else by
   name) — another set of classes: custom groups. Each a csv whose columns the
   `Schema` names (`ontology.id` / `ontology.name`, `mapping.from` / `mapping.to` in
   `proprietary.yaml`, then public names), or two headerless columns
-  (`annot::read_table`); ids compare as written, a whole number plainly (`3.0` is
-  `3`, `class_key`). Read on the annotation worker with the layers
+  (`layers::read_table`); ids compare as written, a whole number plainly (`3.0` is
+  `3`, `class_key`). Read on the layers' worker with the layers
   (`Job.classes` → `ClassTables`), applied at load (`Item.name`, `Item.group`); a
-  change re-reads every pane's layers (`set_annot_classes`).
-- **Class set** (`annot::ClassSet`, `Display.classes`, `--layer-classes`): the
+  change re-reads every pane's layers (`set_layer_classes`).
+- **Class set** (`layers::ClassSet`, `Display.classes`, `--layer-classes`): the
   class the items go by — tag, filter, colours, the panel's list — the csv's
   **Id**, its **Name**, or its **Group**, each falling back on the one before.
   Summed per set at load (`Layer.classes[set]`). A new mapping switches to Group,
   a new ontology from Id to Name.
-- **Tag fields** (`annot::TagFields`, `Config.annot_tag`, the user's, kept across
+- **Tag fields** (`layers::TagFields`, `Config.layer_tag`, the user's, kept across
   runs; not in the view command): class, object id (`#7`), score, then the cells
   of columns read as nothing else (`Role::Other`, `Layer.columns`), in that order.
 - **Hover**: the columns placing the shape (`Role::Geometry`: box and point
   coordinates, angle, vector) are left out of the tooltip (`Row::pairs`), the
   name and group are added. Where items overlap only the **top** one (the last
-  drawn) is hovered, drawn thick, and drawn last (`annot_shapes`; guarded by
+  drawn) is hovered, drawn thick, and drawn last (`layer_shapes`; guarded by
   `only_the_top_item_under_the_pointer_is_highlighted`).
 - **Ctrl+A** (`Action::ToggleLayers`) shows / hides the window.
 
 ## 19.2.3 In the export (phase 3)
 
-- One drawing for both: `annot_shapes` (`app/annot.rs`) builds the shapes of a
+- One drawing for both: `layer_shapes` (`app/layers.rs`) builds the shapes of a
   frame's items — outlines, circles, arrows, tags — and the view paints them
-  (`draw_annotations`, adding the hover) while the export rasterises them.
-- `CimApp::export_annot` snapshots a pane's shown layers and `annot_view` into an
-  `export::AnnotDraw` (`ExportPane.annot`), laying out on the UI thread the tag of
+  (`draw_layers`, adding the hover) while the export rasterises them.
+- `CimApp::export_layers` snapshots a pane's shown layers and `layer_view` into an
+  `export::LayerDraw` (`ExportPane.layers`), laying out on the UI thread the tag of
   every item the filter keeps (a class and a two-digit score make few); the plan
-  then takes the font atlas holding their glyphs (`ExportPlan.annot_tex`).
-- `ExportPlan::draw_annotations`, after the resample and before the names: per
+  then takes the font atlas holding their glyphs (`ExportPlan.layer_tex`).
+- `ExportPlan::draw_layers`, after the resample and before the names: per
   pane, the frame it decoded (`raw_idx`, so a video follows the layer frame by
   frame), mapped image → view → cell as `compose` samples, inverted
-  (`annot_cells`: a packed grid cell's `place − content`), clipped to the pane's
+  (`layer_cells`: a packed grid cell's `place − content`), clipped to the pane's
   cell; tessellated (`epaint::Tessellator`) and rasterised (`raster::layer`, over
   the pixels they reach, `raster::reach`) at the output's pixels per composition
   unit, so a 1.5-point line is as thick against the image as on screen; laid over
   the image premultiplied, opaque where drawn. 8 or 16 bits alike.
-- Guarded by `headless::annotations_export_where_the_view_draws_them` (edges at the
+- Guarded by `headless::layers_export_where_the_view_draws_them` (edges at the
   view's own `rot_img_to_screen`, turned and flipped too; the next frame's box; a
   hidden class exports nothing).
 
@@ -264,26 +264,26 @@ first entry of `input.txt` takes the annotations of the first entry of
 
 **Done** (Dec 2026):
 
-- An annotation path that is a list file (`cli::is_list`) and not itself a table
-  of annotations (`read_csv` finds no columns) is an **annotation list**
-  (`annot::load_list`): one csv per line (`cli::list_lines`, the media lists' own
+- A layer path that is a list file (`cli::is_list`) and not itself a table
+  of annotations (`read_csv` finds no columns) is a **layer list**
+  (`layers::load_list`): one csv per line (`cli::list_lines`, the media lists' own
   line reader: relative to its folder, blanks and `#` skipped, quotes dropped),
-  each read into an `annot::Entry` — by its frame column, else on every frame of
+  each read into an `layers::Entry` — by its frame column, else on every frame of
   the entry.
 - The pane's list is re-read on the worker (`Job.media`, its token;
   `cli::list_entry_sizes`: how many of the pane's files each line gave — a folder
   or a token gives several, a video none) into `Layer.entry_files`, each entry's
   first file. A frame finds its file (`Media::file_index`), the entry holding it
   (`Layer::entry_of`), and its frame within the entry from the entry's first frame
-  (`Media::file_start`) — `CimApp::annot_entry`; the export takes it per frame
+  (`Media::file_start`) — `CimApp::layer_entry`; the export takes it per frame
   too. A pane not opened from a list counts each file as an entry (a folder's
   images, alphabetically).
 - Line counts that differ are reported (the layer's errors, so the status line
   and the panel), the extra lines left without annotations — nothing is shifted.
   A line whose csv can't be read is an error and an empty entry, keeping the rank.
 - The **Add csv…** dialog takes a `.txt` / `.lst` too.
-- Guarded by `annot::tests::an_annotation_list_binds_its_lines_by_rank` and
-  `headless::an_annotation_list_follows_the_media_list_by_rank` (two multi-page
+- Guarded by `layers::tests::a_layer_list_binds_its_lines_by_rank` and
+  `headless::a_layer_list_follows_the_media_list_by_rank` (two multi-page
   TIFFs listed, their detections listed under other names).
 
 ## 19.6 Roadmap
@@ -293,7 +293,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 1 | Model, csv reader + yaml mapping, `--layer [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
 | 2 | Layers window: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | **done** (Dec 2026) |
-| 4 | Auto-reload of annotation files (watcher) | todo |
+| 4 | Auto-reload of layer files (watcher) | todo |
 | 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |
 | 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
 | 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |

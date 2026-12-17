@@ -49,7 +49,7 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   each pane's own; §19), `--layer-off N=K`, `--layer-hide-class NAME`,
   `--layer-min-score F`, `--layer-vector-scale F`, `--layer-colour class|object`,
   `--layer-ontology PATH`, `--layer-mapping PATH`, `--layer-classes id|name|group` (the
-  Layers window's state; the first names `--annotations` / `--annot-*` still read, §19.2.2, §19.2.4), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
+  Layers window's state, §19.2.2, §19.2.4), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
 parameters that differ from the library default, `OP` = `lut_alpha` / `boost` / `details`;
 or, from a named preset, `N=OP[PRESET]` alone or `N=OP[PRESET]:KEY=v` with only the
 parameters changed from it — `op_params::Spec`, `CimApp::op_preset_base`; the library

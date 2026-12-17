@@ -153,7 +153,7 @@ src/
   proprietary.rs Names kept out of the source (§12.2): DAI rotation columns and
                  the operators' names / libraries / symbols, from a git-ignored
                  proprietary.yaml — embedded at build, or read beside the exe.
-  annot.rs       Layers (§19): Item / Shape (boxes, oriented or not; points
+  layers.rs      Layers (§19): Item / Shape (boxes, oriented or not; points
                  with a vector), Layer (per frame / per image stem / every frame /
                  per line of a .txt list, by rank),
                  the column Schema (proprietary.yaml's `layers:` then public
@@ -221,10 +221,10 @@ src/
                  frame; levels 1–2 built off-thread by build_surface on
                  the Compute worker); surface_hover (the probe as the shared
                  cursor).
-    annot.rs     A pane's layers (§19): request / install off-thread,
-                 annot_shapes (the one drawing of a frame's items, tags included)
-                 painted by draw_annotations (+ hover tooltip) and snapshotted for
-                 the export (export_annot), and the Layers window (files,
+    layers.rs     A pane's layers (§19): request / install off-thread,
+                 layer_shapes (the one drawing of a frame's items, tags included)
+                 painted by draw_layers (+ hover tooltip) and snapshotted for
+                 the export (export_layers), and the Layers window (files,
                  colour / score / vectors, classes).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).

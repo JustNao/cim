@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod annot;
 mod app;
 mod cli;
 mod cpu;
@@ -13,6 +12,7 @@ mod fft;
 mod gpu;
 mod histo;
 mod imageproc;
+mod layers;
 mod media;
 mod offsets;
 mod op_params;

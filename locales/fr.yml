@@ -797,12 +797,12 @@ status.op_preset_unknown: "Aucun préréglage %{op} nommé %{name} : ses paramè
 status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
-status.annot_read_failed: "Impossible de lire le calque %{err}"
-status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section layers de proprietary.yaml)
-status.annot_empty_folder: aucun fichier csv dans ce dossier
-status.annot_empty_list: cette liste ne nomme aucun fichier de calque
-status.annot_no_table: aucune colonne à lire (un en-tête nommant l'identifiant et son nom ou son groupe, ou deux colonnes)
-status.annot_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans éléments"
+status.layer_read_failed: "Impossible de lire le calque %{err}"
+status.layer_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section layers de proprietary.yaml)
+status.layer_empty_folder: aucun fichier csv dans ce dossier
+status.layer_empty_list: cette liste ne nomme aucun fichier de calque
+status.layer_no_table: aucune colonne à lire (un en-tête nommant l'identifiant et son nom ou son groupe, ou deux colonnes)
+status.layer_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans éléments"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés
@@ -1062,42 +1062,42 @@ cli.help: |
       PowerShell   cim --completions powershell | Out-String | Invoke-Expression
 
 # ---- Layers window (§19) ----
-annot.title: Calques
-annot.layers: Fichiers
-annot.show: Afficher
-annot.hide: Masquer
-annot.remove: Retirer ce calque
-annot.items: "%{n} éléments"
-annot.errors: "%{n} erreurs"
-annot.reading: Lecture…
-annot.add_file: Ajouter un csv…
-annot.add_folder: Ajouter un dossier…
-annot.add_hover: "Ajouter un csv de boîtes / points à %{name}, ou une liste .txt de csv (un par ligne de la liste des médias, dans l'ordre)"
-annot.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
-annot.colour: Couleur
-annot.by_class: Classe
-annot.by_object: Objet
-annot.min_score: Score min.
-annot.min_score_hover: Les éléments de score inférieur sont masqués ; ceux sans score restent affichés
-annot.vector_scale: Vecteurs
-annot.classes: Classes
-annot.all: Toutes
-annot.none: Aucune
-annot.no_class: (sans classe)
-annot.ontology: Ontologie
-annot.ontology_hover: "Un csv nommant les identifiants de classe : une colonne identifiant et une colonne nom (ou deux colonnes)"
-annot.mapping: Correspondance
-annot.mapping_hover: "Un csv regroupant les classes : une colonne classe (identifiant ou nom) et une colonne groupe (ou deux colonnes)"
-annot.choose: Choisir…
-annot.clear: Retirer
-annot.no_file: aucune
-annot.class_by: Classe par
-annot.class_id: Id
-annot.class_name: Nom
-annot.class_group: Groupe
-annot.tag: Étiquette
-annot.tag_class: Classe
-annot.tag_score: Score
-annot.tag_object: Id d'objet
-annot.name: nom
-annot.group: groupe
+layers.title: Calques
+layers.files: Fichiers
+layers.show: Afficher
+layers.hide: Masquer
+layers.remove: Retirer ce calque
+layers.items: "%{n} éléments"
+layers.errors: "%{n} erreurs"
+layers.reading: Lecture…
+layers.add_file: Ajouter un csv…
+layers.add_folder: Ajouter un dossier…
+layers.add_hover: "Ajouter un csv de boîtes / points à %{name}, ou une liste .txt de csv (un par ligne de la liste des médias, dans l'ordre)"
+layers.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
+layers.colour: Couleur
+layers.by_class: Classe
+layers.by_object: Objet
+layers.min_score: Score min.
+layers.min_score_hover: Les éléments de score inférieur sont masqués ; ceux sans score restent affichés
+layers.vector_scale: Vecteurs
+layers.classes: Classes
+layers.all: Toutes
+layers.none: Aucune
+layers.no_class: (sans classe)
+layers.ontology: Ontologie
+layers.ontology_hover: "Un csv nommant les identifiants de classe : une colonne identifiant et une colonne nom (ou deux colonnes)"
+layers.mapping: Correspondance
+layers.mapping_hover: "Un csv regroupant les classes : une colonne classe (identifiant ou nom) et une colonne groupe (ou deux colonnes)"
+layers.choose: Choisir…
+layers.clear: Retirer
+layers.no_file: aucune
+layers.class_by: Classe par
+layers.class_id: Id
+layers.class_name: Nom
+layers.class_group: Groupe
+layers.tag: Étiquette
+layers.tag_class: Classe
+layers.tag_score: Score
+layers.tag_object: Id d'objet
+layers.name: nom
+layers.group: groupe

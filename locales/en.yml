@@ -777,12 +777,12 @@ status.op_preset_unknown: "No %{op} preset named %{name}: its parameters apply o
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
 status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
-status.annot_read_failed: "Could not read layer %{err}"
-status.annot_no_columns: No box or point columns found (see proprietary.yaml's layers section)
-status.annot_empty_folder: no csv file in this folder
-status.annot_empty_list: this list names no layer file
-status.annot_no_table: no column to read (a header naming the id and its name or group, or two columns)
-status.annot_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without items"
+status.layer_read_failed: "Could not read layer %{err}"
+status.layer_no_columns: No box or point columns found (see proprietary.yaml's layers section)
+status.layer_empty_folder: no csv file in this folder
+status.layer_empty_list: this list names no layer file
+status.layer_no_table: no column to read (a header naming the id and its name or group, or two columns)
+status.layer_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without items"
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_saved: Settings saved
@@ -1026,42 +1026,42 @@ cli.help: |
       PowerShell   cim --completions powershell | Out-String | Invoke-Expression
 
 # ---- Layers window (§19) ----
-annot.title: Layers
-annot.layers: Files
-annot.show: Show
-annot.hide: Hide
-annot.remove: Remove this layer
-annot.items: "%{n} items"
-annot.errors: "%{n} errors"
-annot.reading: Reading…
-annot.add_file: Add csv…
-annot.add_folder: Add folder…
-annot.add_hover: "Add a csv of boxes / points to %{name}, or a .txt list of csv (one per line of the media list, in order)"
-annot.add_folder_hover: "Add a folder of per-image csv to %{name} (each csv goes with the image of the same name)"
-annot.colour: Colour
-annot.by_class: Class
-annot.by_object: Object
-annot.min_score: Min. score
-annot.min_score_hover: Items scored below are hidden; items without a score always show
-annot.vector_scale: Vectors
-annot.classes: Classes
-annot.all: All
-annot.none: None
-annot.no_class: (no class)
-annot.ontology: Ontology
-annot.ontology_hover: "A csv naming the class ids: an id column and a name column (or two columns)"
-annot.mapping: Mapping
-annot.mapping_hover: "A csv grouping the classes: a class (id or name) column and a group column (or two columns)"
-annot.choose: Choose…
-annot.clear: Remove
-annot.no_file: none
-annot.class_by: Class by
-annot.class_id: Id
-annot.class_name: Name
-annot.class_group: Group
-annot.tag: Tag
-annot.tag_class: Class
-annot.tag_score: Score
-annot.tag_object: Object id
-annot.name: name
-annot.group: group
+layers.title: Layers
+layers.files: Files
+layers.show: Show
+layers.hide: Hide
+layers.remove: Remove this layer
+layers.items: "%{n} items"
+layers.errors: "%{n} errors"
+layers.reading: Reading…
+layers.add_file: Add csv…
+layers.add_folder: Add folder…
+layers.add_hover: "Add a csv of boxes / points to %{name}, or a .txt list of csv (one per line of the media list, in order)"
+layers.add_folder_hover: "Add a folder of per-image csv to %{name} (each csv goes with the image of the same name)"
+layers.colour: Colour
+layers.by_class: Class
+layers.by_object: Object
+layers.min_score: Min. score
+layers.min_score_hover: Items scored below are hidden; items without a score always show
+layers.vector_scale: Vectors
+layers.classes: Classes
+layers.all: All
+layers.none: None
+layers.no_class: (no class)
+layers.ontology: Ontology
+layers.ontology_hover: "A csv naming the class ids: an id column and a name column (or two columns)"
+layers.mapping: Mapping
+layers.mapping_hover: "A csv grouping the classes: a class (id or name) column and a group column (or two columns)"
+layers.choose: Choose…
+layers.clear: Remove
+layers.no_file: none
+layers.class_by: Class by
+layers.class_id: Id
+layers.class_name: Name
+layers.class_group: Group
+layers.tag: Tag
+layers.tag_class: Class
+layers.tag_score: Score
+layers.tag_object: Object id
+layers.name: name
+layers.group: group

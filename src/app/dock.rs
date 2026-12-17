@@ -202,7 +202,7 @@ impl CimApp {
             PanelKind::Help => self.show_help,
             PanelKind::Dai => self.dai_panel.show,
             PanelKind::Probe => self.probe.show,
-            PanelKind::Layers => self.show_annot,
+            PanelKind::Layers => self.show_layers,
             PanelKind::Debug => self.show_debug,
         }
     }

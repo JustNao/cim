@@ -497,7 +497,7 @@ impl Default for Keybindings {
         set(Action::ToggleManager, key(Key::Q));
         set(Action::ToggleVis, key(Key::V));
         set(Action::ToggleDai, key(Key::Z));
-        // A for annotations; plain A is the chrome's.
+        // A for layers; plain A is the chrome's.
         set(Action::ToggleLayers, ctrl(Key::A));
         set(Action::ToggleExport, key(Key::E));
         set(Action::ToggleViewCmd, ctrl(Key::E));
@@ -881,9 +881,9 @@ pub struct Config {
     /// The export panel's output settings, kept across runs.
     #[serde(default)]
     pub export: ExportSettings,
-    /// What the annotations' tags show on the image (§19).
+    /// What the layers' tags show on the image (§19).
     #[serde(default)]
-    pub annot_tag: crate::annot::TagFields,
+    pub layer_tag: crate::layers::TagFields,
     /// Whether the LUT editor (docked beside the Transformations panel) is
     /// open — kept across runs.
     #[serde(default)]
@@ -1059,7 +1059,7 @@ impl Default for Config {
             gpu_operators: true,
             hardware_accel: false,
             export: ExportSettings::default(),
-            annot_tag: Default::default(),
+            layer_tag: Default::default(),
             lut_editor: false,
             rail_pinned: true,
             step: default_step(),

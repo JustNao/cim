@@ -423,8 +423,8 @@ impl CimApp {
         if !self.panes.is_empty() {
             let name = t!("rail.layers");
             let hint = self.hover_for(Action::ToggleLayers, &t!("rail.layers_hover"));
-            if rail_button(ui, RailIcon::Layers, self.show_annot, &name, &hint) {
-                self.show_annot = !self.show_annot;
+            if rail_button(ui, RailIcon::Layers, self.show_layers, &name, &hint) {
+                self.show_layers = !self.show_layers;
             }
         }
 

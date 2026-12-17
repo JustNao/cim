@@ -180,46 +180,46 @@ impl CimApp {
         }
         // The ontology and mapping the classes are read through, before any
         // layer is asked for (a change re-reads those already there).
-        if vs.annot_ontology.is_some() || vs.annot_mapping.is_some() {
-            let mut files = self.annot_classes.clone();
-            files.ontology = vs.annot_ontology.clone().or(files.ontology);
-            files.mapping = vs.annot_mapping.clone().or(files.mapping);
-            self.set_annot_classes(files);
+        if vs.layer_ontology.is_some() || vs.layer_mapping.is_some() {
+            let mut files = self.layer_classes.clone();
+            files.ontology = vs.layer_ontology.clone().or(files.ontology);
+            files.mapping = vs.layer_mapping.clone().or(files.mapping);
+            self.set_layer_classes(files);
         }
         // Layer files: `--layer PATH` adds a layer to every media,
         // `--layer N=PATH` to pane N, in the order given.
-        if !vs.annot_files.is_empty() {
-            for (pane, path) in &vs.annot_files {
+        if !vs.layer_files.is_empty() {
+            for (pane, path) in &vs.layer_files {
                 for i in 0..self.panes.len() {
                     let media = !matches!(self.panes[i].source, Source::Computed);
                     if *pane == Some(i) || (pane.is_none() && media) {
-                        self.panes[i].annot_files.push(path.clone());
+                        self.panes[i].layer_files.push(path.clone());
                     }
                 }
             }
             for i in 0..self.panes.len() {
-                self.request_annot(i);
+                self.request_layers(i);
             }
         }
-        for &(i, k) in &vs.annot_off {
+        for &(i, k) in &vs.layer_off {
             if let Some(p) = self.panes.get_mut(i) {
-                if let Some(path) = p.annot_files.get(k).cloned() {
-                    p.annot_hidden.insert(path);
+                if let Some(path) = p.layer_files.get(k).cloned() {
+                    p.layer_hidden.insert(path);
                 }
             }
         }
-        let d = &mut self.annot_view;
-        d.hidden.extend(vs.annot_hidden_classes.iter().cloned());
-        if let Some(v) = vs.annot_min_score {
+        let d = &mut self.layer_view;
+        d.hidden.extend(vs.layer_hidden_classes.iter().cloned());
+        if let Some(v) = vs.layer_min_score {
             d.min_score = v;
         }
-        if let Some(v) = vs.annot_vector_scale {
+        if let Some(v) = vs.layer_vector_scale {
             d.vector_scale = v;
         }
-        if let Some(v) = vs.annot_colour {
+        if let Some(v) = vs.layer_colour {
             d.colour = v;
         }
-        if let Some(v) = vs.annot_classes {
+        if let Some(v) = vs.layer_classes {
             d.classes = v;
         }
         // The DAI window's pinned columns, and the filter's conditions on
@@ -604,7 +604,7 @@ impl CimApp {
             .collect();
         let shared = media
             .iter()
-            .map(|p| p.annot_files.as_slice())
+            .map(|p| p.layer_files.as_slice())
             .reduce(|a, b| &a[..a.iter().zip(b).take_while(|(x, y)| x == y).count()])
             .unwrap_or_default();
         for path in shared {
@@ -616,7 +616,7 @@ impl CimApp {
             } else {
                 shared.len()
             };
-            for path in p.annot_files.iter().skip(skip) {
+            for path in p.layer_files.iter().skip(skip) {
                 let arg = format!("{i}={}", path.display());
                 parts.push(format!("--layer {}", quote_arg(&arg)));
             }
@@ -624,15 +624,15 @@ impl CimApp {
         // Hidden layers, by their place in the pane's list, then how the
         // layers are shown — only what differs from the default.
         for (i, p) in self.panes.iter().enumerate() {
-            for (k, path) in p.annot_files.iter().enumerate() {
-                if p.annot_hidden.contains(path) {
+            for (k, path) in p.layer_files.iter().enumerate() {
+                if p.layer_hidden.contains(path) {
                     parts.push(format!("--layer-off {i}={k}"));
                 }
             }
         }
-        if self.panes.iter().any(|p| !p.annot_files.is_empty()) {
-            let d = &self.annot_view;
-            let def = crate::annot::Display::default();
+        if self.panes.iter().any(|p| !p.layer_files.is_empty()) {
+            let d = &self.layer_view;
+            let def = crate::layers::Display::default();
             for name in &d.hidden {
                 parts.push(format!(
                     "--layer-hide-class \"{}\"",
@@ -648,7 +648,7 @@ impl CimApp {
             if d.colour != def.colour {
                 parts.push(format!("--layer-colour {}", d.colour.token()));
             }
-            let files = &self.annot_classes;
+            let files = &self.layer_classes;
             if let Some(path) = &files.ontology {
                 parts.push(format!("--layer-ontology {}", quote_path(path)));
             }
@@ -1045,9 +1045,9 @@ impl CimApp {
             flip: [false; 2],
             dai: None,
             dai_file: None,
-            annot_files: Vec::new(),
-            annot: Vec::new(),
-            annot_hidden: Default::default(),
+            layer_files: Vec::new(),
+            layers: Vec::new(),
+            layer_hidden: Default::default(),
             dai_rotate: true,
             dai_column: None,
             overlay_tex: None,
@@ -1322,9 +1322,9 @@ impl CimApp {
                 // scan still in flight against the old contents.
                 self.request_offset_scan(i);
                 // The DAI may have changed with the files (or the folder's
-                // listing); look again. The annotations too.
+                // listing); look again. The layers too.
                 self.request_dai(i);
-                self.request_annot(i);
+                self.request_layers(i);
             }
             Err(e) => self.panes[i].error = Some(t!("error.reload_failed", err = e).into_owned()),
         }

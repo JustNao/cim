@@ -82,7 +82,7 @@ pub fn in_convex(pts: &[[f32; 2]], p: [f32; 2]) -> bool {
     sign != 0.0
 }
 
-/// What a column of an annotation csv was read as.
+/// What a column of an layer csv was read as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// Places the shape (a box's or a point's coordinates, an angle, a vector).
@@ -203,7 +203,7 @@ pub enum ClassSet {
 impl ClassSet {
     pub const ALL: [ClassSet; 3] = [ClassSet::Id, ClassSet::Name, ClassSet::Group];
 
-    /// Its view-command token (`--annot-classes`).
+    /// Its view-command token (`--layer-classes`).
     pub fn token(self) -> &'static str {
         match self {
             ClassSet::Id => "id",
@@ -252,7 +252,7 @@ pub fn key_of(key: &str) -> u64 {
     })
 }
 
-/// What one `--annotations` path gave.
+/// What one `--layer` path gave.
 #[derive(Debug, Default)]
 pub struct Layer {
     /// Items on every frame (a csv without a frame column).
@@ -262,7 +262,7 @@ pub struct Layer {
     /// Items by the lowercased stem of the image they belong to (a folder of
     /// per-image csv: `img_0012.csv` annotates `img_0012.tif`).
     pub by_stem: HashMap<String, Vec<Item>>,
-    /// An annotation **list**'s lines (§19.5.1), by rank: the items of the
+    /// A layer **list**'s lines (§19.5.1), by rank: the items of the
     /// media entry of the same rank. Empty for a csv or a folder.
     pub entries: Vec<Entry>,
     /// The first of the pane's files each media entry holds, then their
@@ -283,7 +283,7 @@ pub struct Layer {
     pub columns: BTreeSet<String>,
 }
 
-/// One line of an annotation list: its csv's items, by frame **within** the
+/// One line of a layer list: its csv's items, by frame **within** the
 /// media entry of the same rank (the csv's frame column), or on all its frames.
 #[derive(Debug, Default)]
 pub struct Entry {
@@ -328,7 +328,7 @@ impl Layer {
             )
     }
 
-    /// Whether the layer is an annotation list, bound by entry.
+    /// Whether the layer is a layer list, bound by entry.
     pub fn listed(&self) -> bool {
         !self.entries.is_empty()
     }
@@ -401,7 +401,7 @@ pub enum ColourBy {
 }
 
 impl ColourBy {
-    /// Its view-command token (`--annot-colour`).
+    /// Its view-command token (`--layer-colour`).
     pub fn token(self) -> &'static str {
         match self {
             ColourBy::Class => "class",
@@ -420,7 +420,7 @@ impl ColourBy {
 
 /// How the layers are shown, the same over every pane: which classes are
 /// hidden, the least score shown, the vectors' scale and what the colours
-/// follow. Set in the Annotations panel, replayed by the view command.
+/// follow. Set in the Layers window, replayed by the view command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
     pub hidden: BTreeSet<String>,
@@ -614,8 +614,8 @@ impl Schema {
         }
     }
 
-    /// The `annotations:` section of `proprietary.yaml` (keys without the
-    /// `annotations.` prefix, in file order). Forms are named mappings — the
+    /// The `layers:` section of `proprietary.yaml` (keys without the
+    /// `layers.` prefix, in file order). Forms are named mappings — the
     /// yaml subset has no lists of mappings — tried in file order; a form's
     /// kind is its `form:` key, else its name. Unknown keys are ignored.
     pub fn from_yaml(entries: &[(String, YamlEntry)]) -> Schema {
@@ -943,7 +943,7 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
             cols.any_shape().then_some((n, sep, header, cols))
         });
     let Some((at, sep, header, cols)) = found else {
-        return Err(rust_i18n::t!("status.annot_no_columns").into_owned());
+        return Err(rust_i18n::t!("status.layer_no_columns").into_owned());
     };
     let fields: Arc<[String]> = header.iter().map(|h| h.trim().to_string()).collect();
     let roles: Arc<[Role]> = cols.roles(fields.len()).into();
@@ -1083,7 +1083,7 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &Cla
             layer.errors.push(format!(
                 "{}: {}",
                 path.display(),
-                rust_i18n::t!("status.annot_empty_folder")
+                rust_i18n::t!("status.layer_empty_folder")
             ));
         }
         v
@@ -1119,7 +1119,7 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &Cla
     layer
 }
 
-/// An annotation list (`text`, read from `path`): each line a csv, bound by
+/// A layer list (`text`, read from `path`): each line a csv, bound by
 /// rank to the media entry of the same rank — the line's frame column counting
 /// from the entry's first frame. `media` is how many of the pane's files each
 /// of its list's lines gave, when it came from one; a count that differs from
@@ -1155,7 +1155,7 @@ fn load_list(
         layer.errors.push(format!(
             "{}: {}",
             path.display(),
-            rust_i18n::t!("status.annot_empty_list")
+            rust_i18n::t!("status.layer_empty_list")
         ));
     }
     if let Some(sizes) = media {
@@ -1164,7 +1164,7 @@ fn load_list(
                 "{}: {}",
                 path.display(),
                 rust_i18n::t!(
-                    "status.annot_list_mismatch",
+                    "status.layer_list_mismatch",
                     n = layer.entries.len(),
                     m = sizes.len()
                 )
@@ -1185,10 +1185,10 @@ fn load_list(
     layer
 }
 
-/// A pane's annotation files to read.
+/// A pane's layer files to read.
 pub struct Job {
     pub paths: Vec<PathBuf>,
-    /// The list the pane was opened from (its token), if any: an annotation
+    /// The list the pane was opened from (its token), if any: a layer
     /// list binds to its lines.
     pub media: Option<String>,
     /// The ontology and mapping the classes are read through.
@@ -1307,7 +1307,7 @@ pub fn read_table(
             let sep = lines
                 .first()
                 .and_then(|l| separator(l))
-                .ok_or_else(|| rust_i18n::t!("status.annot_no_table").into_owned())?;
+                .ok_or_else(|| rust_i18n::t!("status.layer_no_table").into_owned())?;
             (0, sep, [0, 1])
         }
     };
@@ -1328,7 +1328,7 @@ pub fn read_table(
 /// The layers read, one per path, in order.
 pub type Done = Vec<Arc<Layer>>;
 
-/// The worker the app reads annotation files on.
+/// The worker the app reads layer files on.
 pub fn loader(ctx: eframe::egui::Context) -> crate::worker::KeyedWorker<Job, Done> {
     crate::worker::KeyedWorker::new(ctx, |job: Job| {
         let schema = schema();
@@ -1495,11 +1495,6 @@ layers:
         let t = read_table("superCat,catId\nanimal,7\n", &s.mapping_from, &s.mapping_to).unwrap();
         assert_eq!(t.get("7").map(|v| &**v), Some("animal"));
 
-        // The section's first name still reads.
-        let old =
-            crate::proprietary::Proprietary::parse("annotations:\n  class: [kind]\n").unwrap();
-        assert_eq!(Schema::from_yaml(&old.layers).class, vec!["kind"]);
-
         let s = s.then(Schema::builtin());
         let items = read_csv(
             "frameIndex;className;bcX;bcY;bW;bH;bA\n1;truck;5;5;2;2;0,5\n",
@@ -1513,7 +1508,7 @@ layers:
 
     #[test]
     fn a_folder_binds_each_csv_to_its_image_by_stem() {
-        let dir = crate::testutil::fixture_dir("annot_folder");
+        let dir = crate::testutil::fixture_dir("layer_folder");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("img_0001.csv"), "cx,cy,w,h\n1,1,2,2\n").unwrap();
         std::fs::write(dir.join("Img_0002.CSV"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
@@ -1524,15 +1519,15 @@ layers:
         assert_eq!(layer.items(0, Some("other"), None).count(), 0);
     }
 
-    /// An annotation list binds its lines by rank, not by name: line `k` to
+    /// A layer list binds its lines by rank, not by name: line `k` to
     /// the media entry `k`, its frame column counting within that entry.
     #[test]
-    fn an_annotation_list_binds_its_lines_by_rank() {
-        let dir = crate::testutil::fixture_dir("annot_list");
+    fn a_layer_list_binds_its_lines_by_rank() {
+        let dir = crate::testutil::fixture_dir("layer_list");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("first.csv"), "frame,cx,cy,w,h\n1,1,1,2,2\n").unwrap();
         std::fs::write(dir.join("second.csv"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
-        let list = dir.join("annotations.txt");
+        let list = dir.join("detections.txt");
         std::fs::write(
             &list,
             "# detections\nfirst.csv\n\n\"second.csv\"\nmissing.csv\n",
@@ -1618,7 +1613,7 @@ layers:
 
     #[test]
     fn a_layer_sums_up_its_classes_scores_and_vectors() {
-        let dir = crate::testutil::fixture_dir("annot_summary");
+        let dir = crate::testutil::fixture_dir("layer_summary");
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.csv");
         std::fs::write(&f, "class,x,y,dx,dy\ncar,1,1,1,0\ncar,2,2,,\nbus,3,3,,\n").unwrap();
@@ -1641,7 +1636,7 @@ layers:
     /// columns are found by name or, headerless, taken as the first two.
     #[test]
     fn an_ontology_names_classes_and_a_mapping_groups_them() {
-        let dir = crate::testutil::fixture_dir("annot_ontology");
+        let dir = crate::testutil::fixture_dir("layer_ontology");
         std::fs::create_dir_all(&dir).unwrap();
         let onto = dir.join("onto.csv");
         std::fs::write(&onto, "# classes\nname;class_id\ncar;3\nbus;4\nbike;5\n").unwrap();

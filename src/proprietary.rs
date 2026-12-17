@@ -4,7 +4,7 @@
 //! - the DAI **rotation column** names (csv) and keys (yaml) — [`crate::dai`];
 //! - the three proprietary **operators**' display names, library file names and
 //!   C symbol prefixes — [`crate::imageproc`];
-//! - the **annotation** column names (§19) — [`crate::annot`].
+//! - the **layer** column names (§19) — [`crate::layers`].
 //!
 //! Two places supply it, the first found winning:
 //!
@@ -59,9 +59,8 @@ pub struct Proprietary {
     pub lut_alpha: Operator,
     pub boost: Operator,
     pub details: Operator,
-    /// The `layers:` section (§19; `annotations:`, its first name, still
-    /// read), keys without that prefix, in file order — read into a schema by
-    /// `annot::Schema::from_yaml`.
+    /// The `layers:` section (§19), keys without their `layers.` prefix, in
+    /// file order — read into a schema by `layers::Schema::from_yaml`.
     pub layers: Vec<(String, YamlEntry)>,
 }
 
@@ -86,9 +85,9 @@ impl Proprietary {
             match key.as_str() {
                 "dai.csv_rotation" => p.csv_rotation = list(),
                 "dai.yaml_rotation" => p.yaml_rotation = list(),
-                _ if key.starts_with("layers.") || key.starts_with("annotations.") => {
-                    let (_, k) = key.split_once('.').unwrap_or_default();
-                    p.layers.push((k.to_string(), entry.clone()));
+                _ if key.starts_with("layers.") => {
+                    let k = key["layers.".len()..].to_string();
+                    p.layers.push((k, entry.clone()));
                 }
                 _ => {
                     let Some((op, field)) = key
