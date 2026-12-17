@@ -1225,6 +1225,68 @@ fn an_annotation_list_follows_the_media_list_by_rank() {
     assert!(with != export(&mut app));
 }
 
+/// A drag moves the image and its annotations together, on the same frame:
+/// the image is painted with the view the frame's input left, as the marks
+/// over it are (it was painted before the pan, a frame behind them).
+#[test]
+fn a_dragged_image_and_its_annotations_move_together() {
+    let dir = testutil::fixture_dir("annot_drag");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let gt = dir.join("gt.csv");
+    std::fs::write(&gt, "cx,cy,w,h\n20,20,10,10\n").unwrap();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        annot_files: vec![(None, gt)],
+        ..Default::default()
+    };
+    let inputs = vec![cli::Input::Single(pngs[0].clone())];
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.export.show = false;
+    app.show_chrome = false;
+    screen.pass(&mut app, |_, _| {});
+    // The image's rect (its textured mesh) and the box's first corner.
+    let marks = |shapes: &[egui::epaint::ClippedShape]| {
+        let mut image = None;
+        let mut corner = None;
+        for c in shapes {
+            match &c.shape {
+                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                    image.get_or_insert(m.calc_bounds());
+                }
+                egui::Shape::Path(p) if p.closed && p.points.len() == 4 => {
+                    corner.get_or_insert(p.points[0]);
+                }
+                _ => {}
+            }
+        }
+        (image.expect("the image"), corner.expect("the box"))
+    };
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let a = app.last_area.center();
+    let (img0, box0) =
+        marks(&screen.pass_shapes(&mut app, vec![egui::Event::PointerMoved(a)], |_, _| {}));
+    screen.pass_with(&mut app, vec![button(a, true)], |_, _| {});
+    for step in 1..=3 {
+        let p = a + Vec2::new(25.0, 15.0) * step as f32;
+        let (img, corner) =
+            marks(&screen.pass_shapes(&mut app, vec![egui::Event::PointerMoved(p)], |_, _| {}));
+        assert!(img.min != img0.min, "step {step}: the image moved");
+        let (was, now) = (box0 - img0.min, corner - img.min);
+        assert!(
+            (was - now).length() < 0.01,
+            "step {step}: the box kept its place on the image ({was:?} vs {now:?})"
+        );
+    }
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

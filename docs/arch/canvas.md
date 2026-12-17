@@ -15,6 +15,13 @@
 `slot_a`/`slot_b` at `ab_split` (draggable divider), pan/zoom acting on the side
 under the cursor.
 
+**The image is painted after the pane's input** (`draw_pane`, `draw_ab`): the
+pan / zoom / divider of this frame's input are applied first, then the image and
+everything over it are painted with the view they left. Painted before, the image
+lagged a frame behind what is drawn after the input (annotations, kept probes, the
+zone) while dragging. `ui.interact` paints nothing, so the paint order is unchanged.
+Guarded by `headless::a_dragged_image_and_its_annotations_move_together`.
+
 **Live drag-to-reorder** (the pane grid, the panels docked in the view, the Media manager rows,
 the DAI lanes; the motion in `util.rs`, the look and the grid's slot picker in `reorder.rs` — use
 `reorder::paint_open_slot` / `paint_held_outline` for a new one, so all of them look alike). While an item is held everything is drawn as if it were already dropped:

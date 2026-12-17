@@ -129,6 +129,16 @@ impl Screen {
         events: Vec<egui::Event>,
         then: impl FnOnce(&mut CimApp, &egui::Context),
     ) {
+        self.pass_shapes(app, events, then);
+    }
+
+    /// [`Screen::pass_with`], handing back what the pass painted.
+    fn pass_shapes(
+        &self,
+        app: &mut CimApp,
+        events: Vec<egui::Event>,
+        then: impl FnOnce(&mut CimApp, &egui::Context),
+    ) -> Vec<egui::epaint::ClippedShape> {
         let mut events = events;
         events.insert(0, egui::Event::ModifiersChanged(self.mods.get()));
         let mut raw = egui::RawInput {
@@ -153,15 +163,14 @@ impl Screen {
         // Nothing is painted, so the pass's texture uploads are dropped on
         // purpose: egui debug-asserts that a `TexturesDelta` is never dropped
         // unapplied unless it was cleared.
-        self.ctx
-            .run_ui(raw, |ui| {
-                app.frame(ui);
-                if let Some(then) = then.take() {
-                    then(app, ui.ctx());
-                }
-            })
-            .textures_delta
-            .clear();
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            app.frame(ui);
+            if let Some(then) = then.take() {
+                then(app, ui.ctx());
+            }
+        });
+        out.textures_delta.clear();
+        out.shapes
     }
 
     /// Drive `app` until it is ready to export: its inputs open (the command's

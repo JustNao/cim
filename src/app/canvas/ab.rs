@@ -45,37 +45,6 @@ impl CimApp {
             }
         }
 
-        // Both sides share the full image area as their coordinate frame; the
-        // clip rect only narrows which half is visible. Recording the shared
-        // area (not the half) keeps each side's adaptive region covering the
-        // whole wipe, so dragging the divider never uncovers an unrendered strip.
-        self.panes[a].cell = img;
-        self.panes[b].cell = img;
-        self.draw_ab_side(ui, a, ta, oa, img, left, true, top_in);
-        self.draw_ab_side(ui, b, tb, ob, img, right, false, top_in);
-        self.draw_pane_error(ui, a, left);
-        self.draw_pane_error(ui, b, right);
-
-        // Divider line + grab handle.
-        let full = self.bleed(img);
-        let p = ui.painter_at(full);
-        p.line_segment(
-            [
-                Pos2::new(split_x, full.min.y),
-                Pos2::new(split_x, full.max.y),
-            ],
-            Stroke::new(2.0_f32, Color32::from_gray(240)),
-        );
-        let knob = Pos2::new(split_x, img.center().y);
-        p.circle_filled(knob, 9.0, Color32::from_gray(240));
-        p.text(
-            knob,
-            Align2::CENTER_CENTER,
-            "↔",
-            FontId::proportional(12.0),
-            Color32::from_gray(30),
-        );
-
         // Interaction: divider drag, else pan/zoom the side under the cursor.
         let sense = if self.export.selecting {
             Sense::hover()
@@ -134,6 +103,43 @@ impl CimApp {
                 }
             }
         }
+
+        // Painted after the input, with the view and divider it left: the
+        // images then move with the pointer on the same frame as everything
+        // drawn over them (annotations, probes), not a frame behind.
+        let split_x = img.min.x + self.ab_split.clamp(0.02, 0.98) * img.width();
+        let left = Rect::from_min_max(img.min, Pos2::new(split_x, img.max.y));
+        let right = Rect::from_min_max(Pos2::new(split_x, img.min.y), img.max);
+        // Both sides share the full image area as their coordinate frame; the
+        // clip rect only narrows which half is visible. Recording the shared
+        // area (not the half) keeps each side's adaptive region covering the
+        // whole wipe, so dragging the divider never uncovers an unrendered strip.
+        self.panes[a].cell = img;
+        self.panes[b].cell = img;
+        self.draw_ab_side(ui, a, ta, oa, img, left, true, top_in);
+        self.draw_ab_side(ui, b, tb, ob, img, right, false, top_in);
+        self.draw_pane_error(ui, a, left);
+        self.draw_pane_error(ui, b, right);
+
+        // Divider line + grab handle.
+        let full = self.bleed(img);
+        let p = ui.painter_at(full);
+        p.line_segment(
+            [
+                Pos2::new(split_x, full.min.y),
+                Pos2::new(split_x, full.max.y),
+            ],
+            Stroke::new(2.0_f32, Color32::from_gray(240)),
+        );
+        let knob = Pos2::new(split_x, img.center().y);
+        p.circle_filled(knob, 9.0, Color32::from_gray(240));
+        p.text(
+            knob,
+            Align2::CENTER_CENTER,
+            "↔",
+            FontId::proportional(12.0),
+            Color32::from_gray(30),
+        );
 
         // Footer: shared cursor position with both sides' native values. Chrome
         // — hidden in the image-only view along with the corner labels; the

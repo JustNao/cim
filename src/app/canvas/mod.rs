@@ -629,32 +629,6 @@ impl CimApp {
             return;
         }
 
-        // Textures were staged/committed by `refresh_textures` before drawing; here
-        // we just blit the committed one (falling back to a not-yet-committed frame
-        // on the very first paint so a pane isn't blank while its siblings load).
-        let tex = self.pane_texture(idx);
-        let overlay = self.prepare_overlay(ctx, idx);
-        let painter = ui.painter_at(self.bleed(img_area));
-        painter.rect_filled(painter.clip_rect(), 0.0, self.pane_bg());
-        if let Some(id) = tex {
-            let v = *self.view_ref(idx);
-            let rect = v.image_rect(self.disp_size(idx), img_area);
-            let orient = self.pane_orient(idx);
-            paint_rotated(&painter, id, rect, orient);
-            // The sharp adaptive viewport region, over the (possibly capped)
-            // base; the overlay stays on top of both.
-            self.paint_region(&painter, idx, img_area, rect.center(), orient);
-            // The mask overlay shares the base image's rect (1:1 in image space).
-            if let Some(ov) = overlay {
-                paint_rotated(&painter, ov, rect, orient);
-            }
-        }
-        // Replicate the shared cursor here (also on the hovered pane, marking the
-        // exact pixel under the cursor).
-        self.draw_cursor_dot(&painter, idx, img_area, img_area);
-        self.draw_probe(&painter, idx, img_area, img_area);
-        self.draw_pane_error(ui, idx, img_area);
-
         // Interaction: left-drag pans and the wheel zooms — allowed even while
         // choosing an export crop, so the user can move around the image first
         // (the crop itself is a right-drag, handled in `region_overlay`).
@@ -769,6 +743,35 @@ impl CimApp {
             self.current = idx;
             self.tool_click(ctx, &resp, idx, img_area);
         }
+
+        // The image is painted after the input, with the view it left: it then
+        // moves with the pointer on the same frame as what is drawn over it
+        // (annotations, probes, the zone), not a frame behind.
+        // Textures were staged/committed by `refresh_textures` before drawing; here
+        // we just blit the committed one (falling back to a not-yet-committed frame
+        // on the very first paint so a pane isn't blank while its siblings load).
+        let tex = self.pane_texture(idx);
+        let overlay = self.prepare_overlay(ctx, idx);
+        let painter = ui.painter_at(self.bleed(img_area));
+        painter.rect_filled(painter.clip_rect(), 0.0, self.pane_bg());
+        if let Some(id) = tex {
+            let v = *self.view_ref(idx);
+            let rect = v.image_rect(self.disp_size(idx), img_area);
+            let orient = self.pane_orient(idx);
+            paint_rotated(&painter, id, rect, orient);
+            // The sharp adaptive viewport region, over the (possibly capped)
+            // base; the overlay stays on top of both.
+            self.paint_region(&painter, idx, img_area, rect.center(), orient);
+            // The mask overlay shares the base image's rect (1:1 in image space).
+            if let Some(ov) = overlay {
+                paint_rotated(&painter, ov, rect, orient);
+            }
+        }
+        // Replicate the shared cursor here (also on the hovered pane, marking the
+        // exact pixel under the cursor).
+        self.draw_cursor_dot(&painter, idx, img_area, img_area);
+        self.draw_probe(&painter, idx, img_area, img_area);
+        self.draw_pane_error(ui, idx, img_area);
 
         // Right-drag statistics region (selection + outline + stats panel) — not
         // while a crop selection owns the right button, nor on a Compute pane
