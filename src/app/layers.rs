@@ -1,8 +1,9 @@
 //! A pane's layers (§19, [`crate::layers`]): reading the files named
 //! for it off the UI thread, installing what lands, and drawing the items of
 //! the frame on screen over the image — boxes (oriented or not), points and
-//! their vectors, a class tag on each — with the hovered item's whole csv row
-//! in a tooltip.
+//! their vectors, polygons, an agent's lines, arrows, crosses, circles and
+//! texts, a class tag on each — with the hovered item's whole csv row in a
+//! tooltip.
 
 use super::*;
 use crate::layers::ColourBy;
@@ -18,8 +19,10 @@ const POINT_R: f32 = 3.5;
 const POINT_HIT: f32 = 6.0;
 /// A skeleton node's mark radius (screen points).
 const NODE_R: f32 = 2.5;
-/// The arrow head's length on a point's vector (screen points).
+/// The arrow head's length on a point's vector or an arrow (screen points).
 const ARROW_HEAD: f32 = 7.0;
+/// A cross mark's half-size (screen points).
+const CROSS_R: f32 = 5.0;
 
 impl CimApp {
     /// Read pane `i`'s layer files (`Pane.layer_files`) on the worker; the
@@ -288,7 +291,12 @@ impl CimApp {
             .flat_map(|(_, l)| l.every_item())
             .filter(|it| d.keeps(it))
         {
-            if let Some(text) = item.tag(&fields, d.classes) {
+            // The tag, and a text mark's text, laid out alike.
+            let mark = match &item.shape {
+                crate::layers::Shape::Text { text, .. } => Some(text.to_string()),
+                _ => None,
+            };
+            for text in item.tag(&fields, d.classes).into_iter().chain(mark) {
                 tags.entry(text).or_insert_with_key(|text| {
                     painter.layout_no_wrap(text.clone(), tag_font(), TAG_INK)
                 });
@@ -418,6 +426,22 @@ pub(super) fn layer_shapes<'a>(
                 Shape::Polygon { rings } => Outline::Rings(rings.iter().map(|r| map(r)).collect()),
                 Shape::Points { pts } => Outline::Dots(map(pts)),
                 Shape::Label => Outline::Label,
+                Shape::Line { parts } => Outline::Lines(parts.iter().map(|p| map(p)).collect()),
+                Shape::Arrow { from, to } => {
+                    Outline::Arrow([to_screen(from[0], from[1]), to_screen(to[0], to[1])])
+                }
+                Shape::Cross { x, y } => Outline::Cross(to_screen(*x, *y)),
+                Shape::Circle { cx, cy, r } => {
+                    // The map turns and scales alike in x and y: a circle
+                    // stays one, its radius scaled.
+                    let c = to_screen(*cx, *cy);
+                    Outline::Circle(c, c.distance(to_screen(cx + r, *cy)))
+                }
+                Shape::Text { x, y, text } => {
+                    let at = to_screen(*x, *y);
+                    let rect = layout(text.to_string()).map(|g| (tag_rect(at, g.size()), g));
+                    Outline::Text(at, rect)
+                }
             };
             (it, rank, outline)
         })
@@ -432,6 +456,16 @@ pub(super) fn layer_shapes<'a>(
         }
         Outline::Dots(pts) => pts.iter().any(|p| q.distance(*p) <= POINT_HIT),
         Outline::Label => false,
+        Outline::Lines(parts) => parts
+            .iter()
+            .any(|p| crate::layers::path_distance(&xy(p), [q.x, q.y]) <= POINT_HIT),
+        Outline::Arrow(p) => crate::layers::path_distance(&xy(p), [q.x, q.y]) <= POINT_HIT,
+        Outline::Cross(at) => q.distance(*at) <= POINT_HIT.max(CROSS_R),
+        Outline::Circle(c, r) => q.distance(*c) <= r.max(POINT_HIT),
+        Outline::Text(at, rect) => match rect {
+            Some((rect, _)) => rect.contains(q),
+            None => q.distance(*at) <= POINT_HIT,
+        },
     };
     let top = pointer.and_then(|q| items.iter().rposition(|(_, _, o)| hit(o, q)));
     let mut out = Vec::new();
@@ -464,7 +498,8 @@ pub(super) fn layer_shapes<'a>(
                 } = item.shape
                 {
                     let s = d.vector_scale;
-                    arrow(&mut out, *at, to_screen(x + s * dx, y + s * dy), col);
+                    let to = to_screen(x + s * dx, y + s * dy);
+                    arrow(&mut out, *at, to, Stroke::new(1.5, col));
                 }
                 *at + Vec2::new(POINT_R, -POINT_R)
             }
@@ -486,6 +521,35 @@ pub(super) fn layer_shapes<'a>(
                     .map_or(0.0, |g| g.size().y + 2.0 * TAG_PAD.y);
                 corner + Vec2::new(0.0, labels_y)
             }
+            Outline::Lines(parts) => {
+                for p in parts {
+                    out.push(egui::Shape::line(p.clone(), stroke));
+                }
+                highest(&mut parts.iter().flatten().copied())
+            }
+            Outline::Arrow(p) => {
+                arrow(&mut out, p[0], p[1], stroke);
+                highest(&mut p.iter().copied())
+            }
+            Outline::Cross(at) => {
+                for (a, b) in [(-1.0, -1.0), (-1.0, 1.0)] {
+                    let v = Vec2::new(a, b) * CROSS_R;
+                    out.push(egui::Shape::line_segment([*at + v, *at - v], stroke));
+                }
+                *at + Vec2::new(CROSS_R, -CROSS_R)
+            }
+            Outline::Circle(c, r) => {
+                out.push(egui::Shape::circle_stroke(*c, *r, stroke));
+                *c - Vec2::new(0.0, *r)
+            }
+            Outline::Text(at, text) => match text {
+                // The text as a tag of its own; the item's tag above it.
+                Some((rect, g)) => {
+                    tag(&mut out, *at, g.clone(), col, lit, clip);
+                    rect.left_top()
+                }
+                None => *at,
+            },
         };
         if let Some(galley) = galley {
             tag(&mut out, anchor, galley, col, lit, clip);
@@ -506,11 +570,20 @@ enum Outline {
     Dots(Vec<Pos2>),
     /// A label of the whole image: its tag alone, in the image's corner.
     Label,
+    /// Open polylines.
+    Lines(Vec<Vec<Pos2>>),
+    /// An arrow's tail and head.
+    Arrow([Pos2; 2]),
+    /// A cross's centre.
+    Cross(Pos2),
+    /// A circle's centre and radius.
+    Circle(Pos2, f32),
+    /// A text's anchor and, once laid out, its box and galley.
+    Text(Pos2, Option<(Rect, Arc<egui::Galley>)>),
 }
 
-/// An arrow from `a` to `b` (a point's vector), its head at `b`.
-fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, col: Color32) {
-    let stroke = Stroke::new(1.5, col);
+/// An arrow from `a` to `b` (a point's vector, an arrow mark), its head at `b`.
+fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke) {
     out.push(egui::Shape::line_segment([a, b], stroke));
     let d = b - a;
     if d.length() < 1.0 {
@@ -522,6 +595,14 @@ fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, col: Color32) {
         let wing = Vec2::new(back.x * c - back.y * s, back.x * s + back.y * c);
         out.push(egui::Shape::line_segment([b, b + wing], stroke));
     }
+}
+
+/// The box of a tag of text size `size`, its bottom-left at `anchor`.
+fn tag_rect(anchor: Pos2, size: Vec2) -> Rect {
+    Rect::from_min_size(
+        anchor - Vec2::new(0.0, size.y + 2.0 * TAG_PAD.y),
+        size + 2.0 * TAG_PAD,
+    )
 }
 
 /// An item's tag (`galley`, laid out uncoloured), its bottom-left at
@@ -536,10 +617,7 @@ fn tag(
     clip: Rect,
 ) {
     let ink = if lit { Color32::from_gray(17) } else { col };
-    let rect = Rect::from_min_size(
-        anchor - Vec2::new(0.0, galley.size().y + 2.0 * TAG_PAD.y),
-        galley.size() + 2.0 * TAG_PAD,
-    );
+    let rect = tag_rect(anchor, galley.size());
     if !clip.intersects(rect) {
         return;
     }

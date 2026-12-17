@@ -2,7 +2,8 @@
 //! an annotator or a tool, holding its annotations flat (an image:
 //! `annotations`) or by frame (a video: `frames`, each a `frame_index` and its
 //! `annotations`). An annotation is a geometry (`data.type`: `bbox`, `obbox`,
-//! `polygon` as WKT, `keypoint`, `skeleton`, `classification`), a `class_id`
+//! `polygon` as WKT, `keypoint`, `skeleton`, `classification` — and cim's own
+//! marks for an agent, `line`, `arrow`, `cross`, `circle`, `text`), a `class_id`
 //! (named by the ontology), a `track_id` (the object id) and free
 //! `attributes` (on hover, offered for the tag; a score among them is the
 //! item's score). Issues and time segments are counted, not drawn.
@@ -47,6 +48,18 @@ fn numbers(v: Option<&Json>) -> Option<Vec<f32>> {
 /// holes alike (they are told apart by even-odd). A `Z`/`M` value after `x y`
 /// is ignored. `None` when no ring has three points.
 pub fn parse_wkt(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
+    wkt_lists(text, 3)
+}
+
+/// The parts of a WKT `LINESTRING` or `MULTILINESTRING`, read as
+/// [`parse_wkt`] reads rings; `None` when no part has two points.
+pub fn parse_wkt_lines(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
+    wkt_lists(text, 2)
+}
+
+/// Every innermost parenthesised list of `x y` pairs in `text` holding at
+/// least `min` of them.
+fn wkt_lists(text: &str, min: usize) -> Option<Vec<Vec<[f32; 2]>>> {
     let mut rings = Vec::new();
     let mut start = None;
     for (i, c) in text.char_indices() {
@@ -62,7 +75,7 @@ pub fn parse_wkt(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
                         })
                         .collect();
                     match ring {
-                        Some(r) if r.len() >= 3 => rings.push(r),
+                        Some(r) if r.len() >= min => rings.push(r),
                         _ => {}
                     }
                 }
@@ -71,6 +84,13 @@ pub fn parse_wkt(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
         }
     }
     (!rings.is_empty()).then_some(rings)
+}
+
+/// The length of the polyline `pts`.
+fn path_length(pts: &[[f32; 2]]) -> f32 {
+    pts.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
 }
 
 /// The shape of an annotation's `data`; `None` for what isn't drawn.
@@ -117,6 +137,48 @@ fn shape(data: &Json) -> Option<Shape> {
             (!pts.is_empty()).then_some(Shape::Points { pts })
         }
         "classification" => Some(Shape::Label),
+        // cim's own marks (an agent's, §19.4).
+        "line" => {
+            let parts = match data.get("coordinates")? {
+                Json::String(wkt) => parse_wkt_lines(wkt)?,
+                // Leniently, a flat `[x1, y1, x2, y2, …]` too.
+                _ => {
+                    let n = coords()?;
+                    let pts: Vec<[f32; 2]> = n.as_chunks::<2>().0.to_vec();
+                    if pts.len() < 2 {
+                        return None;
+                    }
+                    vec![pts]
+                }
+            };
+            Some(Shape::Line { parts })
+        }
+        "arrow" => match coords()?.as_slice() {
+            &[x1, y1, x2, y2, ..] => Some(Shape::Arrow {
+                from: [x1, y1],
+                to: [x2, y2],
+            }),
+            _ => None,
+        },
+        "cross" => match coords()?.as_slice() {
+            &[x, y, ..] => Some(Shape::Cross { x, y }),
+            _ => None,
+        },
+        "circle" => match coords()?.as_slice() {
+            &[cx, cy, r, ..] if r >= 0.0 => Some(Shape::Circle { cx, cy, r }),
+            _ => None,
+        },
+        "text" => match coords()?.as_slice() {
+            &[x, y, ..] => {
+                let text = data.get("text")?.as_str()?;
+                (!text.is_empty()).then(|| Shape::Text {
+                    x,
+                    y,
+                    text: Arc::from(text),
+                })
+            }
+            _ => None,
+        },
         // Issues and time segments: not drawn.
         _ => None,
     }
@@ -153,6 +215,15 @@ fn item(a: &Json, group: &str, schema: &Schema) -> Option<Item> {
     push("class_id", Role::Class, class.clone().unwrap_or_default());
     if let Some(o) = &object {
         push("track_id", Role::Object, o.clone());
+    }
+    // A line's or an arrow's length (image pixels): what a distance reads as.
+    let length = match &shape {
+        Shape::Line { parts } => Some(parts.iter().map(|p| path_length(p)).sum::<f32>()),
+        Shape::Arrow { from, to } => Some(path_length(&[*from, *to])),
+        _ => None,
+    };
+    if let Some(l) = length {
+        push("length", Role::Other, format!("{l:.1}"));
     }
     for key in ["keypoint_id", "skeleton_id"] {
         if let Some(v) = text(data.get(key)) {
@@ -343,6 +414,60 @@ mod tests {
         assert_eq!(doc.items[1].1.object.as_deref(), Some("7"));
         assert_eq!(doc.skipped, 1, "a time segment isn't drawn");
         assert!(read_json("{}", &Schema::builtin(), None).is_err());
+    }
+
+    /// cim's own marks (an agent's): each read, a line and an arrow with
+    /// their length; malformed ones skipped, not failing the document.
+    #[test]
+    fn an_agents_marks_are_read() {
+        let text = r#"{"annotations": [
+          {"class_id": "a", "data": {"type": "line", "coordinates": "LINESTRING (0 0, 3 4, 3 10)"}},
+          {"data": {"type": "line", "coordinates": "MULTILINESTRING ((0 0, 1 0), (5 5, 5 7))"}},
+          {"data": {"type": "line", "coordinates": [1, 1, 4, 5]}},
+          {"data": {"type": "arrow", "coordinates": [1, 2, 4, 6]}},
+          {"data": {"type": "cross", "coordinates": [7, 8]}},
+          {"data": {"type": "circle", "coordinates": [5, 5, 2.5]}},
+          {"data": {"type": "text", "coordinates": [3, 4], "text": "look here"}},
+          {"data": {"type": "line", "coordinates": "LINESTRING (0 0)"}},
+          {"data": {"type": "line", "coordinates": [1, 1]}},
+          {"data": {"type": "arrow", "coordinates": [1, 2, 4]}},
+          {"data": {"type": "circle", "coordinates": [5, 5, -1]}},
+          {"data": {"type": "text", "coordinates": [3, 4]}},
+          {"data": {"type": "text", "coordinates": [3, 4], "text": ""}}
+        ]}"#;
+        let doc = read_json(text, &Schema::builtin(), None).unwrap();
+        assert_eq!(doc.skipped, 6, "the malformed marks");
+        let it = |k: usize| &doc.items[k].1;
+        assert_eq!(
+            it(0).shape,
+            Shape::Line {
+                parts: vec![vec![[0.0, 0.0], [3.0, 4.0], [3.0, 10.0]]]
+            }
+        );
+        assert_eq!(it(0).row.get("length"), Some("11.0"));
+        assert_eq!(it(0).class.as_deref(), Some("a"));
+        assert!(matches!(&it(1).shape, Shape::Line { parts } if parts.len() == 2));
+        assert_eq!(it(1).row.get("length"), Some("3.0"), "both parts");
+        assert_eq!(it(2).row.get("length"), Some("5.0"), "a flat array");
+        assert_eq!(
+            it(3).shape,
+            Shape::Arrow {
+                from: [1.0, 2.0],
+                to: [4.0, 6.0]
+            }
+        );
+        assert_eq!(it(3).row.get("length"), Some("5.0"));
+        assert_eq!(it(4).shape, Shape::Cross { x: 7.0, y: 8.0 });
+        assert_eq!(
+            it(5).shape,
+            Shape::Circle {
+                cx: 5.0,
+                cy: 5.0,
+                r: 2.5
+            }
+        );
+        assert!(matches!(&it(6).shape, Shape::Text { text, .. } if &**text == "look here"));
+        assert!(it(4).row.get("length").is_none());
     }
 
     #[test]

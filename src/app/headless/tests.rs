@@ -1524,6 +1524,128 @@ fn a_json_documents_groups_open_as_layers() {
     assert!(replay.panes[0].layer_hidden.contains(&model), "{cmd}");
 }
 
+/// An agent's marks (§19.4) — a line, an arrow, a cross, a circle, a text —
+/// drawn from a JSON layer, a line hovered along its stroke only, and each
+/// exported where the view draws it (§10).
+#[test]
+fn an_agents_marks_draw_hover_and_export() {
+    let dir = testutil::fixture_dir("layer_marks");
+    let pngs = testutil::write_png_run(&dir, 1, 128, 96);
+    let doc = dir.join("marks.json");
+    std::fs::write(
+        &doc,
+        r#"{"annotations": [
+          {"class_id": 3, "data": {"type": "line", "coordinates": "LINESTRING (10 80, 40 80)"}},
+          {"class_id": 3, "data": {"type": "arrow", "coordinates": [60, 10, 60, 40]}},
+          {"class_id": 3, "data": {"type": "cross", "coordinates": [100, 20]}},
+          {"class_id": 3, "data": {"type": "circle", "coordinates": [25, 25, 8]}},
+          {"class_id": 3, "data": {"type": "text", "coordinates": [70, 90], "text": "here"}}]}"#,
+    )
+    .unwrap();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        layer_files: vec![(None, doc.clone())],
+        ..Default::default()
+    };
+    let inputs = vec![cli::Input::Single(pngs[0].clone())];
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    assert_eq!(app.panes[0].layers[0].len(), 5);
+    // No tag: the text mark's own box is then the only one drawn.
+    app.config.layer_tag = crate::layers::TagFields {
+        class: false,
+        score: false,
+        object: false,
+        columns: Vec::new(),
+    };
+    app.export.show = false;
+    let col = theme::layer_color(3);
+    let at =
+        |x: f32, y: f32, app: &CimApp| app.rot_img_to_screen(0, Vec2::new(x, y), app.last_area);
+
+    // Over the line it is hovered (drawn thick); beside it, not.
+    for (x, y, hovered) in [(25.0, 80.0, true), (25.0, 70.0, false)] {
+        let p = at(x, y, &app);
+        screen.pass_with(&mut app, vec![egui::Event::PointerMoved(p)], |_, _| {});
+        let shapes = screen.pass_shapes(&mut app, vec![], |_, _| {});
+        let thick = shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Path(path) => {
+                !path.closed
+                    && path.stroke.width > 2.0
+                    && path.stroke.color == egui::epaint::ColorMode::Solid(col)
+            }
+            _ => false,
+        });
+        assert_eq!(thick, hovered, "at ({x}, {y})");
+    }
+    screen.pass_with(
+        &mut app,
+        vec![egui::Event::PointerMoved(Pos2::ZERO)],
+        |_, _| {},
+    );
+
+    // Exported: each mark's colour where the view puts it, nothing between.
+    app.export.mode = Mode::Single;
+    app.export.out_height = 512;
+    let export = |app: &mut CimApp| {
+        let mut out = None;
+        screen.pass(app, |app, ctx| {
+            let mut plan = app.build_export_plan(ctx).expect("an export plan");
+            plan.total = 1;
+            let px = plan.compose(0);
+            out = Some((plan.out_w, plan.out_h, plan.region, px));
+        });
+        out.unwrap()
+    };
+    let (w, h, region, with) = export(&mut app);
+    app.panes[0].layer_hidden.insert(doc.clone());
+    let (_, _, _, without) = export(&mut app);
+    let k = h as f32 / region.height();
+    let to_out = |x: f32, y: f32| (at(x, y, &app) - region.min) * k;
+    let px = |buf: &[u8], x: i32, y: i32| {
+        let i = (y as usize * w + x as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2]]
+    };
+    let near = |c: [u8; 3]| {
+        c.iter()
+            .zip(col.to_array())
+            .all(|(&a, b)| (a as i32 - b as i32).abs() <= 24)
+    };
+    let around = |x: f32, y: f32, f: &dyn Fn(i32, i32) -> bool| {
+        let o = to_out(x, y);
+        (-2..=2).any(|dy| {
+            (-2..=2).any(|dx| {
+                let (x, y) = (o.x as i32 + dx, o.y as i32 + dy);
+                x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && f(x, y)
+            })
+        })
+    };
+    for (x, y, what) in [
+        (25.0, 80.0, "the line"),
+        (60.0, 25.0, "the arrow's shaft"),
+        (100.0, 20.0, "the cross"),
+        (25.0, 17.0, "the circle's top"),
+        (33.0, 25.0, "the circle's right"),
+    ] {
+        assert!(
+            around(x, y, &|x, y| near(px(&with, x, y))),
+            "{what} at ({x}, {y})"
+        );
+    }
+    for (x, y) in [(25.0, 25.0), (25.0, 45.0), (45.0, 40.0)] {
+        let o = to_out(x, y);
+        let (x, y) = (o.x as i32, o.y as i32);
+        assert_eq!(px(&with, x, y), px(&without, x, y), "({x}, {y})");
+    }
+    // The text's box, its bottom-left at its anchor: a few screen points
+    // above and right of it.
+    let o = to_out(70.0, 90.0) + Vec2::new(4.0, -4.0) * k;
+    let (x, y) = (o.x as i32, o.y as i32);
+    assert_ne!(px(&with, x, y), px(&without, x, y), "the text");
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

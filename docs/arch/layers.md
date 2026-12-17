@@ -235,6 +235,35 @@ a line of a `.txt` list):
   a document with neither `annotation_groups` nor `annotations` / `frames` fails.
 - Guarded by `layers::json::tests` and `headless::a_json_documents_groups_open_as_layers`.
 
+## 19.2.7 An agent's marks (phase 7b)
+
+cim-only `data.type`s in the same documents (§19.4), read by `layers/json.rs`, ignored
+by other tools; a malformed one (too few numbers, a one-point line, a negative
+radius, an empty text) is skipped like an unknown type:
+
+| `type` | `coordinates` | Shape |
+|---|---|---|
+| `line` | WKT `LINESTRING` / `MULTILINESTRING`, or a flat `[x1, y1, x2, y2, …]` | `Shape::Line { parts }`: open polylines |
+| `arrow` | `[x1, y1, x2, y2]`, head at the second point | `Shape::Arrow` |
+| `cross` | `[x, y]` | `Shape::Cross` |
+| `circle` | `[cx, cy, r]`, `r` in image pixels (scales with the zoom) | `Shape::Circle` |
+| `text` | `[x, y]`, the text's bottom-left, with the string in `data.text` | `Shape::Text` |
+
+- A line's or an arrow's **length** (image pixels, all parts summed) is a `length`
+  cell of its row: on hover, and offered for the tag (§19.2.4) — a distance reads as one.
+- Drawn by `layer_shapes` like every item (class colour, tag, thicker when hovered;
+  the export rasterises the same shapes, §19.2.3). A cross has a fixed screen size
+  (`CROSS_R`), as a point's mark; a text is drawn as a tag of its own (`tag_rect`),
+  the item's tag above it, and the export lays its string out with the tags
+  (`export_layers`). Hover: within `POINT_HIT` of a line's or an arrow's segments
+  (`layers::path_distance`), inside a circle's disc, on a text's box.
+- A text is data, drawn in the UI fonts as they are: a character they lack shows as a
+  box. The agent is told so (19.4) rather than cim shipping more fonts.
+- No style yet: an agent picks colours through `class_id` (or colour by layer). An
+  optional `style: {color, width}` is left for phase 8.
+- Guarded by `layers::json::tests::an_agents_marks_are_read` and
+  `headless::an_agents_marks_draw_hover_and_export`.
+
 ## 19.2.3 In the export (phase 3)
 
 - One drawing for both: `layer_shapes` (`app/layers.rs`) builds the shapes of a
@@ -286,7 +315,10 @@ Same layer, three steps:
 3. **MCP server** (`cim --mcp`, stdio) exposing that channel as tools.
 
 Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
-symbols policy (§18) is about cim's chrome; these are data.
+symbols policy (§18) is about cim's chrome; these are data. A `text` mark is drawn in
+the UI fonts as they are (§19.2.7), so **the MCP's tool descriptions (phase 8) tell the
+agent to keep to plain text** — no symbols, emoji or other scripts the fonts may lack —
+instead of cim shipping fonts for them (user, Dec 2026).
 
 **The JSON document (§19.2.6) is the agent's format too** (decided Dec 2026): what
 an agent writes to a file (step 1) or sends over the channel (step 2) is an
@@ -296,8 +328,8 @@ and the agent. Its geometries already cover zones (bbox, obbox, polygon), points
 and labels; the agent's own marks extend `data.type` with cim-only types, read
 the same way and ignored by other tools: `line` (a WKT `LINESTRING`: a distance,
 a path), `arrow` (two points), `cross` (a point), `text` (a point and a string),
-`circle` (a centre and a radius). A channel message then names its target and
-carries groups, e.g. `{"op": "set_layer", "pane": 0, "layer": "agent", "group":
+`circle` (a centre and a radius) — read since phase 7b (§19.2.7). A channel
+message then names its target and carries groups, e.g. `{"op": "set_layer", "pane": 0, "layer": "agent", "group":
 {…}}` — replacing that layer's items, an empty group clearing it.
 
 ## 19.5 One sequence, N annotation sets
@@ -381,7 +413,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
 | 6 | Replicas: `-r` / `--replicate [X]`, frames decoded once (19.5) | **done** (Dec 2026) |
 | 7a | JSON annotation documents: groups as layers, polygons (WKT), skeletons, labels (19.2.6) | **done** (Dec 2026) |
-| 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.4) | todo |
+| 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.2.7) | **done** (Dec 2026) |
 | 8 | Control channel, then MCP | todo |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |

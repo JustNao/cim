@@ -161,7 +161,8 @@ src/
                  names), the csv reader, the class tables and the loader worker.
     json.rs      JSON annotation documents (annotation groups, image or video
                  frames, bbox / obbox / WKT polygon / keypoint / skeleton /
-                 classification) and the WKT ring reader.
+                 classification; an agent's line / arrow / cross / circle /
+                 text) and the WKT ring and line readers.
   dai.rs         Auxiliary per-image information (DAI, §9.1): the csv / yaml found
                  beside a media's files — name matching, the typed Table/Value model,
                  file→row Binding, and the DaiLoader worker thread.

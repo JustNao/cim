@@ -50,6 +50,16 @@ pub enum Shape {
     /// A label of the whole image or frame (a classification): no geometry,
     /// its tag drawn in the image's corner.
     Label,
+    /// An open polyline — or several (a MULTILINESTRING): a distance, a path.
+    Line { parts: Vec<Vec<[f32; 2]>> },
+    /// An arrow from `from` to `to`, its head at `to`.
+    Arrow { from: [f32; 2], to: [f32; 2] },
+    /// A cross marking a point.
+    Cross { x: f32, y: f32 },
+    /// A circle by its centre and radius (image pixels).
+    Circle { cx: f32, cy: f32, r: f32 },
+    /// A text, its bottom-left corner at `(x, y)`.
+    Text { x: f32, y: f32, text: Arc<str> },
 }
 
 impl Shape {
@@ -90,6 +100,29 @@ pub fn in_rings(rings: &[Vec<[f32; 2]>], p: [f32; 2]) -> bool {
         }
     }
     inside
+}
+
+/// How far `p` lies from the polyline `pts` (a single point: from it) —
+/// mapped to the screen, for the hover of a line or an arrow.
+pub fn path_distance(pts: &[[f32; 2]], p: [f32; 2]) -> f32 {
+    let seg = |a: [f32; 2], b: [f32; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+    };
+    match pts {
+        [] => f32::INFINITY,
+        [a] => seg(*a, *a),
+        _ => pts
+            .windows(2)
+            .map(|w| seg(w[0], w[1]))
+            .fold(f32::INFINITY, f32::min),
+    }
 }
 
 /// Whether `p` lies inside the convex polygon `pts` (either winding) — a
@@ -1727,6 +1760,16 @@ layers:
         assert!(!in_convex(&c, [13.0, 10.0])); // inside the unturned box only
         c.reverse();
         assert!(in_convex(&c, [12.0, 12.0]));
+    }
+
+    #[test]
+    fn a_path_is_as_far_as_its_nearest_segment() {
+        let l = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        assert_eq!(path_distance(&l, [5.0, 3.0]), 3.0);
+        assert_eq!(path_distance(&l, [13.0, 5.0]), 3.0, "the second segment");
+        assert_eq!(path_distance(&l, [-3.0, -4.0]), 5.0, "past an end");
+        assert_eq!(path_distance(&[[1.0, 1.0]], [4.0, 5.0]), 5.0);
+        assert!(path_distance(&[], [0.0, 0.0]).is_infinite());
     }
 
     #[test]
