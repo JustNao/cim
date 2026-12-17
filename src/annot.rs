@@ -160,6 +160,13 @@ pub struct Layer {
     /// Items by the lowercased stem of the image they belong to (a folder of
     /// per-image csv: `img_0012.csv` annotates `img_0012.tif`).
     pub by_stem: HashMap<String, Vec<Item>>,
+    /// An annotation **list**'s lines (§19.5.1), by rank: the items of the
+    /// media entry of the same rank. Empty for a csv or a folder.
+    pub entries: Vec<Entry>,
+    /// The first of the pane's files each media entry holds, then their
+    /// total, when the pane was opened from a list (one line may give a
+    /// sequence, or nothing); empty when each file is an entry of its own.
+    pub entry_files: Vec<usize>,
     /// Files that could not be read, as `path: why`.
     pub errors: Vec<String>,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
@@ -169,14 +176,36 @@ pub struct Layer {
     pub vectors: bool,
 }
 
+/// One line of an annotation list: its csv's items, by frame **within** the
+/// media entry of the same rank (the csv's frame column), or on all its frames.
+#[derive(Debug, Default)]
+pub struct Entry {
+    pub all: Vec<Item>,
+    pub by_frame: HashMap<usize, Vec<Item>>,
+}
+
 impl Layer {
-    /// The items on frame `frame`, whose image file has stem `stem`.
-    pub fn items<'a>(&'a self, frame: usize, stem: Option<&str>) -> impl Iterator<Item = &'a Item> {
+    /// The items on frame `frame`, whose image file has stem `stem` and which
+    /// is frame `f` of media entry `k` (`entry`: `Some((k, f))`, see
+    /// [`Layer::entry_of`]).
+    pub fn items<'a>(
+        &'a self,
+        frame: usize,
+        stem: Option<&str>,
+        entry: Option<(usize, usize)>,
+    ) -> impl Iterator<Item = &'a Item> {
         let by_stem = stem.and_then(|s| self.by_stem.get(&s.to_lowercase()));
+        let entry = entry.and_then(|(k, f)| Some((self.entries.get(k)?, f)));
+        let (e_all, e_frame) = match entry {
+            Some((e, f)) => (Some(&e.all), e.by_frame.get(&f)),
+            None => (None, None),
+        };
         self.all
             .iter()
             .chain(self.by_frame.get(&frame).into_iter().flatten())
             .chain(by_stem.into_iter().flatten())
+            .chain(e_all.into_iter().flatten())
+            .chain(e_frame.into_iter().flatten())
     }
 
     /// Every item of the layer, whatever frame or image it is on.
@@ -185,6 +214,34 @@ impl Layer {
             .iter()
             .chain(self.by_frame.values().flatten())
             .chain(self.by_stem.values().flatten())
+            .chain(
+                self.entries
+                    .iter()
+                    .flat_map(|e| e.all.iter().chain(e.by_frame.values().flatten())),
+            )
+    }
+
+    /// Whether the layer is an annotation list, bound by entry.
+    pub fn listed(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    /// Which media entry the pane's file of rank `file` belongs to, and the
+    /// rank of that entry's first file: `(k, first)`. Each file is an entry of
+    /// its own unless the pane came from a list (`entry_files`); `None` past
+    /// the last entry.
+    pub fn entry_of(&self, file: usize) -> Option<(usize, usize)> {
+        let Some(&total) = self.entry_files.last() else {
+            return Some((file, file));
+        };
+        if file >= total {
+            return None;
+        }
+        let starts = &self.entry_files[..self.entry_files.len() - 1];
+        // The last entry starting at or before `file` (an empty one starts
+        // where the next does, and is passed over).
+        let k = starts.partition_point(|&s| s <= file).checked_sub(1)?;
+        Some((k, starts[k]))
     }
 
     /// Fill the summary the panel reads, once the items are in.
@@ -807,7 +864,16 @@ fn is_csv(p: &Path) -> bool {
 
 /// Read `path` — a csv, or a folder of per-image csv — into a layer. Never
 /// fails: what couldn't be read is in `errors`.
-pub fn load(path: &Path, schema: &Schema) -> Layer {
+pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>) -> Layer {
+    // A `.txt` / `.lst` that isn't itself a table of annotations is a list of
+    // them, a line per media entry (§19.5.1).
+    if !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
+        if let Ok(text) = std::fs::read(path).map(|b| crate::dai::decode_text(&b)) {
+            if read_csv(&text, schema).is_err() {
+                return load_list(path, &text, schema, media);
+            }
+        }
+    }
     let mut layer = Layer::default();
     let files: Vec<PathBuf> = if path.is_dir() {
         let mut v: Vec<PathBuf> = std::fs::read_dir(path)
@@ -858,9 +924,71 @@ pub fn load(path: &Path, schema: &Schema) -> Layer {
     layer
 }
 
+/// An annotation list (`text`, read from `path`): each line a csv, bound by
+/// rank to the media entry of the same rank — the line's frame column counting
+/// from the entry's first frame. `media` is how many of the pane's files each
+/// of its list's lines gave, when it came from one; a count that differs from
+/// the list's is reported, and nothing is shifted.
+fn load_list(path: &Path, text: &str, schema: &Schema, media: Option<&[usize]>) -> Layer {
+    let mut layer = Layer::default();
+    let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    for f in crate::cli::list_lines(text, &base) {
+        let mut entry = Entry::default();
+        let read = std::fs::read(&f)
+            .map_err(|e| e.to_string())
+            .and_then(|b| read_csv(&crate::dai::decode_text(&b), schema));
+        match read {
+            Ok(items) => {
+                for (frame, item) in items {
+                    match frame {
+                        Some(n) => entry.by_frame.entry(n).or_default().push(item),
+                        None => entry.all.push(item),
+                    }
+                }
+            }
+            Err(e) => layer.errors.push(format!("{}: {e}", f.display())),
+        }
+        layer.entries.push(entry);
+    }
+    if layer.entries.is_empty() {
+        layer.errors.push(format!(
+            "{}: {}",
+            path.display(),
+            rust_i18n::t!("status.annot_empty_list")
+        ));
+    }
+    if let Some(sizes) = media {
+        if sizes.len() != layer.entries.len() {
+            layer.errors.push(format!(
+                "{}: {}",
+                path.display(),
+                rust_i18n::t!(
+                    "status.annot_list_mismatch",
+                    n = layer.entries.len(),
+                    m = sizes.len()
+                )
+            ));
+        }
+        let mut at = 0;
+        layer.entry_files = sizes
+            .iter()
+            .map(|&n| {
+                at += n;
+                at - n
+            })
+            .chain(std::iter::once(sizes.iter().sum()))
+            .collect();
+    }
+    layer.summarise();
+    layer
+}
+
 /// A pane's annotation files to read.
 pub struct Job {
     pub paths: Vec<PathBuf>,
+    /// The list the pane was opened from (its token), if any: an annotation
+    /// list binds to its lines.
+    pub media: Option<String>,
 }
 
 /// The layers read, one per path, in order.
@@ -870,9 +998,10 @@ pub type Done = Vec<Arc<Layer>>;
 pub fn loader(ctx: eframe::egui::Context) -> crate::worker::KeyedWorker<Job, Done> {
     crate::worker::KeyedWorker::new(ctx, |job: Job| {
         let schema = schema();
+        let media = job.media.as_deref().and_then(crate::cli::list_entry_sizes);
         job.paths
             .iter()
-            .map(|p| Arc::new(load(p, &schema)))
+            .map(|p| Arc::new(load(p, &schema, media.as_deref())))
             .collect()
     })
 }
@@ -1026,11 +1155,55 @@ annotations:
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("img_0001.csv"), "cx,cy,w,h\n1,1,2,2\n").unwrap();
         std::fs::write(dir.join("Img_0002.CSV"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
-        let layer = load(&dir, &Schema::builtin());
+        let layer = load(&dir, &Schema::builtin(), None);
         assert!(layer.errors.is_empty(), "{:?}", layer.errors);
-        assert_eq!(layer.items(5, Some("IMG_0002")).count(), 2);
-        assert_eq!(layer.items(0, Some("img_0001")).count(), 1);
-        assert_eq!(layer.items(0, Some("other")).count(), 0);
+        assert_eq!(layer.items(5, Some("IMG_0002"), None).count(), 2);
+        assert_eq!(layer.items(0, Some("img_0001"), None).count(), 1);
+        assert_eq!(layer.items(0, Some("other"), None).count(), 0);
+    }
+
+    /// An annotation list binds its lines by rank, not by name: line `k` to
+    /// the media entry `k`, its frame column counting within that entry.
+    #[test]
+    fn an_annotation_list_binds_its_lines_by_rank() {
+        let dir = crate::testutil::fixture_dir("annot_list");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("first.csv"), "frame,cx,cy,w,h\n1,1,1,2,2\n").unwrap();
+        std::fs::write(dir.join("second.csv"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
+        let list = dir.join("annotations.txt");
+        std::fs::write(
+            &list,
+            "# detections\nfirst.csv\n\n\"second.csv\"\nmissing.csv\n",
+        )
+        .unwrap();
+        // The media list's lines gave 2 files, none (a video), 3.
+        let layer = load(&list, &Schema::builtin(), Some(&[2, 0, 3]));
+        assert_eq!(layer.entries.len(), 3);
+        assert_eq!(layer.errors.len(), 1, "the missing csv: {:?}", layer.errors);
+        assert_eq!(layer.entry_files, [0, 2, 2, 5]);
+        assert_eq!(layer.entry_of(0), Some((0, 0)));
+        assert_eq!(layer.entry_of(1), Some((0, 0)));
+        assert_eq!(layer.entry_of(2), Some((2, 2)), "past the empty entry");
+        assert_eq!(layer.entry_of(4), Some((2, 2)));
+        assert_eq!(layer.entry_of(5), None);
+        assert_eq!(layer.items(0, None, Some((0, 1))).count(), 1);
+        assert_eq!(layer.items(0, None, Some((0, 0))).count(), 0);
+        assert_eq!(layer.items(9, None, Some((1, 4))).count(), 2);
+        assert_eq!(layer.classes.values().sum::<usize>(), 3);
+
+        // A media list of another length is reported, nothing shifted; and
+        // without one, each file is an entry.
+        let other = load(&list, &Schema::builtin(), Some(&[1, 1]));
+        assert_eq!(other.errors.len(), 2, "{:?}", other.errors);
+        assert_eq!(other.entry_of(1), Some((1, 1)));
+        let own = load(&list, &Schema::builtin(), None);
+        assert_eq!(own.entry_of(7), Some((7, 7)));
+
+        // A `.txt` that is a table of annotations still reads as one.
+        let table = dir.join("table.txt");
+        std::fs::write(&table, "cx,cy,w,h\n1,1,2,2\n").unwrap();
+        let t = load(&table, &Schema::builtin(), Some(&[1]));
+        assert!(!t.listed() && t.all.len() == 1, "{:?}", t.errors);
     }
 
     #[test]
@@ -1072,7 +1245,7 @@ annotations:
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.csv");
         std::fs::write(&f, "class,x,y,dx,dy\ncar,1,1,1,0\ncar,2,2,,\nbus,3,3,,\n").unwrap();
-        let layer = load(&f, &Schema::builtin());
+        let layer = load(&f, &Schema::builtin(), None);
         let want: BTreeMap<String, usize> = [("bus".into(), 1), ("car".into(), 2)].into();
         assert_eq!(layer.classes, want);
         assert!(layer.vectors && !layer.scored);

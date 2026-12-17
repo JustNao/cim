@@ -1008,7 +1008,7 @@ fn annotations_load_and_round_trip_through_the_view_command() {
         app.panes[i]
             .annot
             .iter()
-            .map(|l| l.items(frame, None).count())
+            .map(|l| l.items(frame, None, None).count())
             .sum()
     };
     assert_eq!(count(&live, 0, 0), 1);
@@ -1158,6 +1158,71 @@ fn annotations_export_where_the_view_draws_them() {
     app.panes[0].annot_hidden.insert(gt.clone());
     let (_, _, _, bare) = export(&mut app, 0);
     assert!(none == bare && none != f0);
+}
+
+/// Media from a `.txt` list and their annotations from another, bound by
+/// rank, whatever the names (§19.5.1): line `k` of the annotation list goes
+/// with line `k` of the media list — a two-page then a three-page TIFF here —
+/// its frame column counting from that entry's first frame; and the export
+/// draws what the view finds there.
+#[test]
+fn an_annotation_list_follows_the_media_list_by_rank() {
+    let dir = testutil::fixture_dir("annot_lists");
+    testutil::write_multipage_tiff_u16(&dir.join("a.tif"), &[[32, 24]; 2]);
+    testutil::write_multipage_tiff_u16(&dir.join("b.tif"), &[[32, 24]; 3]);
+    let media = dir.join("input.txt");
+    std::fs::write(&media, "a.tif\nb.tif\n").unwrap();
+    std::fs::write(dir.join("det_x.csv"), "frame,cx,cy,w,h\n1,8,8,6,6\n").unwrap();
+    std::fs::write(
+        dir.join("det_y.csv"),
+        "frame,cx,cy,w,h\n0,8,8,6,6\n2,8,8,6,6\n2,20,12,6,6\n",
+    )
+    .unwrap();
+    let annots = dir.join("annotations.txt");
+    std::fs::write(&annots, "det_x.csv\ndet_y.csv\n").unwrap();
+
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        annot_files: vec![(None, annots.clone())],
+        ..Default::default()
+    };
+    let inputs = cli::inputs_for_path(media.clone());
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.load_all();
+    let from = Instant::now();
+    while app.panes[0].media.frame_count() < 5 || !app.panes[0].media.at_end() {
+        assert!(
+            from.elapsed() < Duration::from_secs(10),
+            "the discovery stalled"
+        );
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let layer = app.panes[0].annot[0].clone();
+    assert!(layer.errors.is_empty(), "{:?}", layer.errors);
+    let counts: Vec<usize> = (0..5)
+        .map(|f| layer.items(f, None, app.annot_entry(0, f, &layer)).count())
+        .collect();
+    assert_eq!(counts, [0, 1, 1, 0, 2]);
+
+    // The export at frame 4 (b.tif's third page) draws its two boxes.
+    app.export.mode = Mode::Single;
+    let export = |app: &mut CimApp| {
+        let mut out = None;
+        screen.pass(app, |app, ctx| {
+            let mut plan = app.build_export_plan(ctx).expect("an export plan");
+            plan.start = 4;
+            plan.total = 1;
+            out = Some(plan.compose(0));
+        });
+        out.unwrap()
+    };
+    let with = export(&mut app);
+    app.panes[0].annot_hidden.insert(annots.clone());
+    assert!(with != export(&mut app));
 }
 
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,

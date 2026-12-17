@@ -609,6 +609,30 @@ impl Media {
         }
     }
 
+    /// The rank, in the media's file list, of the file frame `idx` is in: the
+    /// frame itself for a `FileSeq`, its file for a `ConcatSeq` (`None` while
+    /// undiscovered), `0` for one-file media; `None` for a generated one.
+    pub fn file_index(&self, idx: usize) -> Option<usize> {
+        match self {
+            Media::FileSeq(f) => (idx < f.paths.len()).then_some(idx),
+            Media::ConcatSeq(c) => c.map.get(idx).map(|&(file, _)| file),
+            Media::Computed(_) => None,
+            _ => Some(0),
+        }
+    }
+
+    /// The first frame of the file of rank `file` ([`Self::file_index`]'s
+    /// inverse), from what is already discovered.
+    pub fn file_start(&self, file: usize) -> Option<usize> {
+        match self {
+            Media::FileSeq(f) => (file < f.paths.len()).then_some(file),
+            // The map runs file-major, page-minor: sorted, so a binary search.
+            Media::ConcatSeq(c) => c.map.binary_search(&(file, 0)).ok(),
+            Media::Computed(_) => None,
+            _ => (file == 0).then_some(0),
+        }
+    }
+
     /// The inverse of [`Self::local_file`]: the global frame index showing `page`
     /// of `path`, or `None` when this media has no such frame **or hasn't
     /// discovered it yet**. Resolved from what is already known — the file list

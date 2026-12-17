@@ -43,7 +43,8 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   in degrees, `-180..180`), `--dai-rotate` (per-pane 1/0, add the DAI camera rotation —
   §9.1), `--dai [N=]PATH` (read pane N's — or, without `N=`, every media's — DAI from
   PATH; repeatable, §9.1), `--annotations [N=]PATH` (repeatable: one annotation layer —
-  a csv, or a folder of per-image csv — for pane N, or without `N=` for every media, in
+  a csv, a folder of per-image csv, or a `.txt` / `.lst` list of csv bound by rank to
+  the lines of the media's own list, §19.5.1 — for pane N, or without `N=` for every media, in
   order; the view command emits the layers every media shares first without `N=`, then
   each pane's own; §19), `--annot-off N=K`, `--annot-hide-class NAME`,
   `--annot-min-score F`, `--annot-vector-scale F`, `--annot-colour class|object` (the

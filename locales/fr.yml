@@ -799,6 +799,8 @@ status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} f
 status.annot_read_failed: "Impossible de lire les annotations %{err}"
 status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section annotations de proprietary.yaml)
 status.annot_empty_folder: aucun fichier csv dans ce dossier
+status.annot_empty_list: cette liste ne nomme aucun fichier d'annotations
+status.annot_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans annotations"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés
@@ -1065,7 +1067,7 @@ annot.errors: "%{n} erreurs"
 annot.reading: Lecture…
 annot.add_file: Ajouter un csv…
 annot.add_folder: Ajouter un dossier…
-annot.add_hover: "Ajouter un csv de boîtes / points à %{name}"
+annot.add_hover: "Ajouter un csv de boîtes / points à %{name}, ou une liste .txt de csv (un par ligne de la liste des médias, dans l'ordre)"
 annot.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
 annot.colour: Couleur
 annot.by_class: Classe

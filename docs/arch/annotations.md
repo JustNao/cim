@@ -222,27 +222,36 @@ general fix, harder (offsets, reload, start page are per pane) — later.
 
 A **very common use** (user, Dec 2026): the media are a `.txt` list file (§11:
 one entry per line — an image, a sequence token or a folder — concatenated into
-one pane), and an algorithm's detections come as a `.txt` too. The detections'
+one pane), and an algorithm's detections come as a `.txt` too — the same shape
+(confirmed by the user): one path per line, each a csv for the image or sequence of
+that line. The detections'
 names **need not match** the images', so the binding is **by position**: the
 first entry of `input.txt` takes the annotations of the first entry of
 `annotations.txt`, and so on — never by stem.
 
-Planned (phase 5):
+**Done** (Dec 2026):
 
-- An annotation path that is a list file (`LIST_EXTS`, the same reader as the
-  media's: relative to its folder, blanks and `#` skipped) gives one annotation
-  file per line, bound to the **entry** of the same rank in the pane's own list.
-- The pane keeps, from its list, the frame span of each entry (an entry may be a
-  sequence), so a frame finds its entry, and its frame **within** the entry: a
-  per-entry file with a frame column counts from the entry's first frame; one
-  without applies to every frame of its entry.
-- Lengths that differ are reported (status line and the layer's errors), the
-  extra entries left without annotations — never shifted.
-- To confirm with the user: whether `annotations.txt` is such a **list of files**
-  (assumed here), or a single detection file whose rows carry the entry's index;
-  and the columns of the algorithm's `.txt` (headerless: which position holds
-  what), which the headerless reader (positional columns in the `annotations:`
-  mapping) needs.
+- An annotation path that is a list file (`cli::is_list`) and not itself a table
+  of annotations (`read_csv` finds no columns) is an **annotation list**
+  (`annot::load_list`): one csv per line (`cli::list_lines`, the media lists' own
+  line reader: relative to its folder, blanks and `#` skipped, quotes dropped),
+  each read into an `annot::Entry` — by its frame column, else on every frame of
+  the entry.
+- The pane's list is re-read on the worker (`Job.media`, its token;
+  `cli::list_entry_sizes`: how many of the pane's files each line gave — a folder
+  or a token gives several, a video none) into `Layer.entry_files`, each entry's
+  first file. A frame finds its file (`Media::file_index`), the entry holding it
+  (`Layer::entry_of`), and its frame within the entry from the entry's first frame
+  (`Media::file_start`) — `CimApp::annot_entry`; the export takes it per frame
+  too. A pane not opened from a list counts each file as an entry (a folder's
+  images, alphabetically).
+- Line counts that differ are reported (the layer's errors, so the status line
+  and the panel), the extra lines left without annotations — nothing is shifted.
+  A line whose csv can't be read is an error and an empty entry, keeping the rank.
+- The **Add csv…** dialog takes a `.txt` / `.lst` too.
+- Guarded by `annot::tests::an_annotation_list_binds_its_lines_by_rank` and
+  `headless::an_annotation_list_follows_the_media_list_by_rank` (two multi-page
+  TIFFs listed, their detections listed under other names).
 
 ## 19.6 Roadmap
 
@@ -252,7 +261,8 @@ Planned (phase 5):
 | 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | **done** (Dec 2026) |
 | 4 | Auto-reload of annotation files (watcher) | todo |
-| 5 | Headerless formats (YOLO / MOT `.txt`: positional columns); a `.txt` list of annotation files matched **by order** to a `.txt` list of media (19.5.1) | todo |
+| 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |
+| 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
 | 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |
 | 7 | Agent: JSON format, more shapes (polyline, polygon, text, markers) | todo |
 | 8 | Control channel, then MCP | todo |

@@ -1212,7 +1212,7 @@ pub fn names_nothing(path: &Path) -> bool {
 const LIST_EXTS: &[&str] = &["txt", "lst"];
 
 /// Whether `name` is a list file by its extension ([`LIST_EXTS`]).
-fn is_list(name: &str) -> bool {
+pub fn is_list(name: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -1259,8 +1259,26 @@ fn stdin_list() -> &'static str {
 /// "Copy as path"), and relative paths taken from `base`. A line naming nothing that exists is kept as a
 /// path, so its frame reports the error rather than vanishing from the timeline.
 fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for line in text.lines() {
+    list_entries(text, base).into_iter().flatten().collect()
+}
+
+/// [`list_files`] by line: the files each entry of the list gave.
+fn list_entries(text: &str, base: &Path) -> Vec<Vec<PathBuf>> {
+    list_lines(text, base)
+        .map(|path| {
+            let mut out = Vec::new();
+            list_entry(path, &mut out);
+            out
+        })
+        .collect()
+}
+
+/// The paths a list's lines name, in order: blank lines and `#` comments
+/// skipped, surrounding quotes dropped, `~` expanded and relative paths taken
+/// from `base` — as the media's lists read them, and the annotations' list
+/// whose lines go with them by rank (§19.5.1).
+pub fn list_lines<'a>(text: &'a str, base: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+    text.lines().filter_map(move |line| {
         let line = line.trim();
         let line = line
             .strip_prefix('"')
@@ -1268,25 +1286,44 @@ fn list_files(text: &str, base: &Path) -> Vec<PathBuf> {
             .unwrap_or(line)
             .trim();
         if line.is_empty() || line.starts_with('#') {
-            continue;
+            return None;
         }
         // Nothing expands `~` inside a file but us.
-        let path = base.join(expand_tilde(line));
-        if path.is_dir() {
-            out.extend(list_dir_files(&path));
-        } else if path.exists() {
-            // A file cim can't open (`ls` lists `notes.md` beside the images)
-            // is skipped, as a folder skips it.
-            if is_loadable(&path.to_string_lossy()) {
-                out.push(path);
-            }
-        } else if let Some(files) = expand_sequence_token(&path.to_string_lossy()) {
-            out.extend(files);
-        } else {
+        Some(base.join(expand_tilde(line)))
+    })
+}
+
+/// How many of a list-opened pane's files each line of its list `token` gave
+/// (videos left out: they open as panes of their own), or `None` when `token`
+/// isn't a list that can be read — what an annotation list binds by rank.
+pub fn list_entry_sizes(token: &str) -> Option<Vec<usize>> {
+    let path = Path::new(token);
+    let entries = if token == "-" {
+        list_entries(stdin_list(), Path::new(""))
+    } else if is_list(token) && path.is_file() {
+        list_entries(&read_list(path).ok()?, &list_base(path))
+    } else {
+        return None;
+    };
+    let images = |e: &Vec<PathBuf>| e.iter().filter(|p| !is_video(&p.to_string_lossy())).count();
+    Some(entries.iter().map(images).collect())
+}
+
+/// The files one list line `path` names, appended to `out` (see [`list_files`]).
+fn list_entry(path: PathBuf, out: &mut Vec<PathBuf>) {
+    if path.is_dir() {
+        out.extend(list_dir_files(&path));
+    } else if path.exists() {
+        // A file cim can't open (`ls` lists `notes.md` beside the images)
+        // is skipped, as a folder skips it.
+        if is_loadable(&path.to_string_lossy()) {
             out.push(path);
         }
+    } else if let Some(files) = expand_sequence_token(&path.to_string_lossy()) {
+        out.extend(files);
+    } else {
+        out.push(path);
     }
-    out
 }
 
 /// Parse a `compute:<kind>:<srcs>` token into an `Input::Compute`, or `None`

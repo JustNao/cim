@@ -32,8 +32,14 @@ impl CimApp {
             self.work.annot.cancel(p.id);
             return;
         }
+        // A pane opened from a list: an annotation list binds to its lines.
+        let media = match &p.source {
+            Source::Sequence { token, .. } => Some(token.clone()),
+            _ => None,
+        };
         let job = crate::annot::Job {
             paths: p.annot_files.clone(),
+            media,
         };
         self.work.annot.request(p.id, job);
     }
@@ -66,6 +72,24 @@ impl CimApp {
         Some(path.file_stem()?.to_string_lossy().to_lowercase())
     }
 
+    /// Which entry of annotation list `layer` frame `frame` of pane `idx`
+    /// takes, and its frame within the entry's: `(k, f)` for
+    /// [`crate::annot::Layer::items`]. `None` for a layer that isn't a list,
+    /// or a frame past its entries.
+    pub(in crate::app) fn annot_entry(
+        &self,
+        idx: usize,
+        frame: usize,
+        layer: &crate::annot::Layer,
+    ) -> Option<(usize, usize)> {
+        if !layer.listed() {
+            return None;
+        }
+        let media = &self.panes[idx].media;
+        let (k, first) = layer.entry_of(media.file_index(frame)?)?;
+        Some((k, frame.checked_sub(media.file_start(first)?)?))
+    }
+
     /// Pane `idx`'s annotation items on the frame it shows (`coord_area`
     /// mapping it, drawn within `clip`), and — while the pointer is `here` —
     /// the tooltip of the item under it. Not on a Surface pane, whose pixels
@@ -92,7 +116,7 @@ impl CimApp {
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
         let (shapes, hovered) = annot_shapes(
-            shown_layers(p).map(|l| &**l),
+            shown_layers(p).map(|l| (&**l, self.annot_entry(idx, frame, l))),
             frame,
             stem.as_deref(),
             &self.annot_view,
@@ -156,20 +180,28 @@ impl CimApp {
                 });
             }
         }
+        let frames = p.media.frame_count();
         // The image each frame shows, where a folder of per-image csv binds.
         let stems: Vec<Option<String>> = if layers.iter().any(|l| !l.by_stem.is_empty()) {
-            (0..p.media.frame_count())
-                .map(|f| self.annot_stem(idx, f))
-                .collect()
+            (0..frames).map(|f| self.annot_stem(idx, f)).collect()
         } else {
             Vec::new()
         };
+        // Each frame's entry, per annotation list (an empty track otherwise).
+        let entries: Vec<Vec<Option<(usize, usize)>>> = layers
+            .iter()
+            .map(|l| match l.listed() {
+                true => (0..frames).map(|f| self.annot_entry(idx, f, l)).collect(),
+                false => Vec::new(),
+            })
+            .collect();
         Some(Box::new(move |frame, map, clip| {
             let to_screen = |x: f32, y: f32| map(Vec2::new(x, y));
             let layout = |text: String| tags.get(&text).cloned();
             let stem = stems.get(frame).and_then(|s| s.as_deref());
+            let at = |track: &Vec<Option<(usize, usize)>>| track.get(frame).copied().flatten();
             annot_shapes(
-                layers.iter().map(|l| &**l),
+                layers.iter().zip(&entries).map(|(l, e)| (&**l, at(e))),
                 frame,
                 stem,
                 &d,
@@ -202,7 +234,8 @@ fn tag_font() -> FontId {
 /// is drawn in (the shape's fallback colour fills it).
 const TAG_INK: Color32 = Color32::PLACEHOLDER;
 
-/// The shapes of `layers`' items on `frame` (whose image has stem `stem`) that
+/// The shapes of `layers`' items on `frame` (whose image has stem `stem`, and
+/// which is the given frame of an entry of each layer that is a list) that
 /// `d` keeps — boxes, points and their vectors, each with its tag — with
 /// `to_screen` mapping an image point and `clip` the rect they are seen in,
 /// and the item under `pointer`, drawn thicker. The one drawing of the
@@ -210,7 +243,7 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 /// `layout` lays a tag's text out (`None`: the tag isn't drawn).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn annot_shapes<'a>(
-    layers: impl Iterator<Item = &'a crate::annot::Layer>,
+    layers: impl Iterator<Item = (&'a crate::annot::Layer, Option<(usize, usize)>)>,
     frame: usize,
     stem: Option<&str>,
     d: &crate::annot::Display,
@@ -221,8 +254,8 @@ pub(super) fn annot_shapes<'a>(
 ) -> (Vec<egui::Shape>, Option<&'a crate::annot::Item>) {
     let mut out = Vec::new();
     let mut hovered = None;
-    for layer in layers {
-        for item in layer.items(frame, stem).filter(|it| d.keeps(it)) {
+    for (layer, entry) in layers {
+        for item in layer.items(frame, stem, entry).filter(|it| d.keeps(it)) {
             let col = theme::annot_color(item.colour_key(d.colour));
             let (anchor, hit) = match item.shape {
                 crate::annot::Shape::Box { .. } => {
@@ -442,7 +475,7 @@ impl CimApp {
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("csv", &["csv"])
+                    .add_filter("csv, txt", &["csv", "txt", "lst"])
                     .pick_file()
                 {
                     self.add_annot(cur, path);

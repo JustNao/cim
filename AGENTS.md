@@ -154,7 +154,8 @@ src/
                  the operators' names / libraries / symbols, from a git-ignored
                  proprietary.yaml — embedded at build, or read beside the exe.
   annot.rs       Annotations (§19): Item / Shape (boxes, oriented or not; points
-                 with a vector), Layer (per frame / per image stem / every frame),
+                 with a vector), Layer (per frame / per image stem / every frame /
+                 per line of a .txt list, by rank),
                  the column Schema (proprietary.yaml's `annotations:` then public
                  names), the csv reader and the loader worker. Pure, unit-tested.
   dai.rs         Auxiliary per-image information (DAI, §9.1): the csv / yaml found
