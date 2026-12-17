@@ -1,4 +1,4 @@
-//! A pane's annotation layers (§19, [`crate::annot`]): reading the files named
+//! A pane's layers (§19, [`crate::annot`]): reading the files named
 //! for it off the UI thread, installing what lands, and drawing the items of
 //! the frame on screen over the image — boxes (oriented or not), points and
 //! their vectors, a class tag on each — with the hovered item's whole csv row
@@ -395,9 +395,9 @@ fn tag(
     out.push(egui::Shape::galley(rect.min + TAG_PAD, galley, ink));
 }
 
-/// The Annotations window's id: its title changes with the language.
+/// The Layers window's id: its title changes with the language.
 pub(super) const ANNOT_WINDOW: &str = "cim_annotations_panel";
-/// The Annotations window's width when it first opens.
+/// The Layers window's width when it first opens.
 const PANEL_W: f32 = 320.0;
 /// The class list's height before it scrolls.
 const CLASSES_H: f32 = 240.0;
@@ -413,13 +413,13 @@ impl CimApp {
         }
     }
 
-    /// The **Annotations** window (§19): each pane's layers (show / hide,
+    /// The **Layers** window (§19): each pane's layers (show / hide,
     /// remove, add a file or folder to the selected pane), what the colours
     /// follow, the least score shown, the vectors' scale, and the classes —
     /// each shown or hidden over every pane.
     pub(super) fn draw_annot_panel(&mut self, ctx: &egui::Context) {
         let mut open = self.show_annot;
-        let mut dock = self.dock(ctx, PanelKind::Annotations, t!("annot.title"));
+        let mut dock = self.dock(ctx, PanelKind::Layers, t!("annot.title"));
         egui::Window::new(t!("annot.title"))
             .id(egui::Id::unique(ANNOT_WINDOW))
             .fade_in(false)

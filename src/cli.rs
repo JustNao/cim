@@ -162,27 +162,27 @@ pub struct ViewState {
     pub dai_files: Vec<(usize, PathBuf)>,
     /// One DAI file for every media (`--dai PATH`, no `N=`).
     pub dai_all: Option<PathBuf>,
-    /// Annotation files (`--annotations [N=]PATH`, repeatable, §19): the pane
+    /// Layer files (`--layer [N=]PATH`, repeatable, §19): the pane
     /// they are for, `None` for every media; a csv or a folder of per-image
     /// csv. A pane may take several, read in order as layers.
     pub annot_files: Vec<(Option<usize>, PathBuf)>,
-    /// Hidden annotation layers (`--annot-off N=K`, repeatable): pane N's
-    /// K-th layer, counting its `--annotations` in order.
+    /// Hidden layers (`--layer-off N=K`, repeatable): pane N's
+    /// K-th layer, counting its `--layer` in order.
     pub annot_off: Vec<(usize, usize)>,
-    /// Hidden annotation classes (`--annot-hide-class NAME`, repeatable — a
+    /// Hidden classes (`--layer-hide-class NAME`, repeatable — a
     /// name is free text; `""` for the items without a class).
     pub annot_hidden_classes: Vec<String>,
-    /// `--annot-min-score F`: items scored under F are hidden.
+    /// `--layer-min-score F`: items scored under F are hidden.
     pub annot_min_score: Option<f64>,
-    /// `--annot-vector-scale F`: points' vectors drawn F times their length.
+    /// `--layer-vector-scale F`: points' vectors drawn F times their length.
     pub annot_vector_scale: Option<f32>,
-    /// `--annot-colour class|object`.
+    /// `--layer-colour class|object`.
     pub annot_colour: Option<crate::annot::ColourBy>,
-    /// `--annot-ontology PATH` / `--annot-mapping PATH`: the classes' names
+    /// `--layer-ontology PATH` / `--layer-mapping PATH`: the classes' names
     /// and groups (§19.2.4).
     pub annot_ontology: Option<PathBuf>,
     pub annot_mapping: Option<PathBuf>,
-    /// `--annot-classes id|name|group`: which class the items go by.
+    /// `--layer-classes id|name|group`: which class the items go by.
     pub annot_classes: Option<crate::annot::ClassSet>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
@@ -563,7 +563,9 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             *i += 1;
         }
-        "--annotations" => {
+        // Layers (§19); the `--annotations` / `--annot-*` names of the first
+        // builds still read.
+        "--layer" | "--annotations" => {
             // As `--dai`: `N=PATH` for pane N, else a path for every media.
             if let Some(arg) = next(*i) {
                 let pane = arg
@@ -576,7 +578,7 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             *i += 1;
         }
-        "--annot-off" => {
+        "--layer-off" | "--annot-off" => {
             if let Some((n, k)) = next(*i).and_then(|s| s.split_once('=')) {
                 if let (Ok(n), Ok(k)) = (n.trim().parse(), k.trim().parse()) {
                     view.annot_off.push((n, k));
@@ -584,37 +586,37 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             *i += 1;
         }
-        "--annot-hide-class" => {
+        "--layer-hide-class" | "--annot-hide-class" => {
             if let Some(name) = next(*i) {
                 view.annot_hidden_classes.push(name.to_string());
             }
             *i += 1;
         }
-        "--annot-min-score" => {
+        "--layer-min-score" | "--annot-min-score" => {
             view.annot_min_score = next(*i)
                 .and_then(|s| s.trim().parse().ok())
                 .filter(|v: &f64| v.is_finite());
             *i += 1;
         }
-        "--annot-vector-scale" => {
+        "--layer-vector-scale" | "--annot-vector-scale" => {
             view.annot_vector_scale = next(*i)
                 .and_then(|s| s.trim().parse().ok())
                 .filter(|v: &f32| v.is_finite() && *v > 0.0);
             *i += 1;
         }
-        "--annot-colour" => {
+        "--layer-colour" | "--annot-colour" => {
             view.annot_colour = next(*i).and_then(crate::annot::ColourBy::parse);
             *i += 1;
         }
-        "--annot-ontology" => {
+        "--layer-ontology" | "--annot-ontology" => {
             view.annot_ontology = next(*i).map(PathBuf::from);
             *i += 1;
         }
-        "--annot-mapping" => {
+        "--layer-mapping" | "--annot-mapping" => {
             view.annot_mapping = next(*i).map(PathBuf::from);
             *i += 1;
         }
-        "--annot-classes" => {
+        "--layer-classes" | "--annot-classes" => {
             view.annot_classes = next(*i).and_then(crate::annot::ClassSet::parse);
             *i += 1;
         }
@@ -2073,21 +2075,21 @@ mod tests {
             "a.tif",
             "--annot-off",
             "0=1",
-            "--annot-hide-class",
+            "--layer-hide-class",
             "big car",
             "--annot-hide-class",
             "",
-            "--annot-min-score",
+            "--layer-min-score",
             "0.5",
-            "--annot-vector-scale",
+            "--layer-vector-scale",
             "4",
-            "--annot-colour",
+            "--layer-colour",
             "object",
-            "--annot-ontology",
+            "--layer-ontology",
             "onto.csv",
-            "--annot-mapping",
+            "--layer-mapping",
             "groups.csv",
-            "--annot-classes",
+            "--layer-classes",
             "group",
         ]);
         assert_eq!(view.annot_off, [(0, 1)]);
@@ -2102,7 +2104,7 @@ mod tests {
 
     #[test]
     fn parses_annotation_files() {
-        let (_, view) = run("a.tif b.tif --annotations gt --annotations 1=pred/b=2.csv");
+        let (_, view) = run("a.tif b.tif --layer gt --annotations 1=pred/b=2.csv");
         assert_eq!(
             view.annot_files,
             [

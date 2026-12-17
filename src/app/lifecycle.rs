@@ -186,8 +186,8 @@ impl CimApp {
             files.mapping = vs.annot_mapping.clone().or(files.mapping);
             self.set_annot_classes(files);
         }
-        // Annotation files: `--annotations PATH` adds a layer to every media,
-        // `--annotations N=PATH` to pane N, in the order given.
+        // Layer files: `--layer PATH` adds a layer to every media,
+        // `--layer N=PATH` to pane N, in the order given.
         if !vs.annot_files.is_empty() {
             for (pane, path) in &vs.annot_files {
                 for i in 0..self.panes.len() {
@@ -595,7 +595,7 @@ impl CimApp {
                 }
             }
         }
-        // Annotation files, per pane in layer order: one `--annotations PATH`
+        // Layer files, per pane in layer order: one `--layer PATH`
         // per file every media has (in the same place), then per pane the rest.
         let media: Vec<&Pane> = self
             .panes
@@ -608,7 +608,7 @@ impl CimApp {
             .reduce(|a, b| &a[..a.iter().zip(b).take_while(|(x, y)| x == y).count()])
             .unwrap_or_default();
         for path in shared {
-            parts.push(format!("--annotations {}", quote_path(path)));
+            parts.push(format!("--layer {}", quote_path(path)));
         }
         for (i, p) in self.panes.iter().enumerate() {
             let skip = if matches!(p.source, Source::Computed) {
@@ -618,7 +618,7 @@ impl CimApp {
             };
             for path in p.annot_files.iter().skip(skip) {
                 let arg = format!("{i}={}", path.display());
-                parts.push(format!("--annotations {}", quote_arg(&arg)));
+                parts.push(format!("--layer {}", quote_arg(&arg)));
             }
         }
         // Hidden layers, by their place in the pane's list, then how the
@@ -626,7 +626,7 @@ impl CimApp {
         for (i, p) in self.panes.iter().enumerate() {
             for (k, path) in p.annot_files.iter().enumerate() {
                 if p.annot_hidden.contains(path) {
-                    parts.push(format!("--annot-off {i}={k}"));
+                    parts.push(format!("--layer-off {i}={k}"));
                 }
             }
         }
@@ -635,29 +635,29 @@ impl CimApp {
             let def = crate::annot::Display::default();
             for name in &d.hidden {
                 parts.push(format!(
-                    "--annot-hide-class \"{}\"",
+                    "--layer-hide-class \"{}\"",
                     name.replace('"', "\\\"")
                 ));
             }
             if d.min_score != def.min_score {
-                parts.push(format!("--annot-min-score {}", d.min_score));
+                parts.push(format!("--layer-min-score {}", d.min_score));
             }
             if d.vector_scale != def.vector_scale {
-                parts.push(format!("--annot-vector-scale {}", d.vector_scale));
+                parts.push(format!("--layer-vector-scale {}", d.vector_scale));
             }
             if d.colour != def.colour {
-                parts.push(format!("--annot-colour {}", d.colour.token()));
+                parts.push(format!("--layer-colour {}", d.colour.token()));
             }
             let files = &self.annot_classes;
             if let Some(path) = &files.ontology {
-                parts.push(format!("--annot-ontology {}", quote_path(path)));
+                parts.push(format!("--layer-ontology {}", quote_path(path)));
             }
             if let Some(path) = &files.mapping {
-                parts.push(format!("--annot-mapping {}", quote_path(path)));
+                parts.push(format!("--layer-mapping {}", quote_path(path)));
             }
             // After the files: setting them moves the class set.
             if d.classes != def.classes || files.mapping.is_some() {
-                parts.push(format!("--annot-classes {}", d.classes.token()));
+                parts.push(format!("--layer-classes {}", d.classes.token()));
             }
         }
         // The DAI window's pinned columns in lane order (one flag each: a

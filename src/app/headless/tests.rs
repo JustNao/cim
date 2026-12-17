@@ -1035,6 +1035,12 @@ fn annotations_load_and_round_trip_through_the_view_command() {
         classes: crate::annot::ClassSet::Name,
     };
     let cmd = live.view_command();
+    // Written under the feature's name (the first ones still read).
+    assert!(
+        cmd.contains("--layer ") && cmd.contains("--layer-off "),
+        "{cmd}"
+    );
+    assert!(!cmd.contains("--annot"), "{cmd}");
     let args = cli::split_command(&cmd).into_iter().skip(1).collect();
     let cli::Cli::Run { view, .. } = cli::parse(args) else {
         panic!("the command parses: {cmd}");

@@ -1,12 +1,13 @@
-//! Annotations (§19, `docs/arch/annotations.md`): object-detection boxes and
-//! points of interest read from csv files, drawn over a pane by cim itself.
+//! Layers (§19, `docs/arch/layers.md`): boxes and points of interest — an
+//! annotation set, an algorithm's output, an agent's marks — read from csv
+//! files, drawn over a pane by cim itself.
 //!
 //! - **Model**: an [`Item`] is a [`Shape`] (a box, oriented or not, or a point
 //!   with an optional vector) plus its class, score, object id and the whole
-//!   row it came from (shown on hover). A [`Layer`] is what one `--annotations`
+//!   row it came from (shown on hover). A [`Layer`] is what one `--layer`
 //!   path gave: items per frame, per image file (a folder of per-image csv),
 //!   or for every frame.
-//! - **Columns** are named by a [`Schema`]: the `annotations:` section of
+//! - **Columns** are named by a [`Schema`]: the `layers:` section of
 //!   `proprietary.yaml` (§12.2) first, then the public names built in here.
 //!   A simple field (frame, class…) is a list of names, the first in the
 //!   header wins; a geometry is a list of **forms**, each a coherent set of
@@ -747,7 +748,7 @@ fn scalar(v: &Value) -> String {
 pub fn schema() -> Arc<Schema> {
     static SCHEMA: OnceLock<Arc<Schema>> = OnceLock::new();
     Arc::clone(SCHEMA.get_or_init(|| {
-        Arc::new(Schema::from_yaml(&crate::proprietary::get().annotations).then(Schema::builtin()))
+        Arc::new(Schema::from_yaml(&crate::proprietary::get().layers).then(Schema::builtin()))
     }))
 }
 
@@ -1447,7 +1448,7 @@ mod tests {
     #[test]
     fn the_yaml_names_forms_in_order_before_the_builtin_ones() {
         let yaml = "\
-annotations:
+layers:
   frame: [frameIndex]
   frame_base: 1
   class: [className]
@@ -1477,7 +1478,7 @@ annotations:
     to: [superCat]
 ";
         let p = crate::proprietary::Proprietary::parse(yaml).unwrap();
-        let s = Schema::from_yaml(&p.annotations);
+        let s = Schema::from_yaml(&p.layers);
         assert_eq!(s.frame, vec!["frameIndex"]);
         assert_eq!(s.frame_base, 1);
         assert_eq!(s.boxes.len(), 2);
@@ -1493,6 +1494,11 @@ annotations:
         assert_eq!(s.mapping_to, vec!["superCat"]);
         let t = read_table("superCat,catId\nanimal,7\n", &s.mapping_from, &s.mapping_to).unwrap();
         assert_eq!(t.get("7").map(|v| &**v), Some("animal"));
+
+        // The section's first name still reads.
+        let old =
+            crate::proprietary::Proprietary::parse("annotations:\n  class: [kind]\n").unwrap();
+        assert_eq!(Schema::from_yaml(&old.layers).class, vec!["kind"]);
 
         let s = s.then(Schema::builtin());
         let items = read_csv(

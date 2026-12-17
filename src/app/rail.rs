@@ -75,7 +75,7 @@ enum RailIcon {
     Measure,
     Lens,
     Dai,
-    Annotations,
+    Layers,
     Export,
     ViewCmd,
     Pin,
@@ -171,7 +171,7 @@ impl RailIcon {
                 &[(8.0, 4.0), (8.0, 16.0)],
             ],
             // A box with its tag on the top-left corner, as items are drawn.
-            RailIcon::Annotations => &[
+            RailIcon::Layers => &[
                 &[
                     (3.0, 8.0),
                     (17.0, 8.0),
@@ -421,9 +421,9 @@ impl CimApp {
         }
         // Always, with media open: the panel is where a layer is added.
         if !self.panes.is_empty() {
-            let name = t!("rail.annotations");
-            let hint = self.hover_for(Action::ToggleAnnotations, &t!("rail.annotations_hover"));
-            if rail_button(ui, RailIcon::Annotations, self.show_annot, &name, &hint) {
+            let name = t!("rail.layers");
+            let hint = self.hover_for(Action::ToggleLayers, &t!("rail.layers_hover"));
+            if rail_button(ui, RailIcon::Layers, self.show_annot, &name, &hint) {
                 self.show_annot = !self.show_annot;
             }
         }

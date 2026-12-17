@@ -241,7 +241,7 @@ none — it is written uncompressed and has no frame rate. `save_image` takes th
   without `--export` pre-fill the panel the same way (`Export.primed` keeps the
   layout/name when the panel opens). `export_command_replays_to_the_same_pixels`
   (§16) pins the round trip.
-- **Annotations** (§19, `annotations.md` 19.2.3) are drawn like the view draws them:
+- **Layers** (§19, `layers.md` 19.2.3) are drawn like the view draws them:
   the app's own shapes (`annot_shapes`), snapshotted per pane as an `AnnotDraw`
   and redrawn for each exported frame by `ExportPlan::draw_annotations`, after the
   resample and before the names — tessellated and rasterised (`raster::layer`) at the

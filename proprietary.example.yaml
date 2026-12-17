@@ -15,8 +15,9 @@ dai:
   yaml_rotation:
     - camera_roll
 
-annotations:
-  # Annotation csv columns (--annotations, docs/arch/annotations.md §19.2):
+layers:
+  # Layer csv columns (--layer, docs/arch/layers.md §19.2; the section's first
+  # name, annotations:, still reads):
   # a list of names per field, the first in the header wins; then geometry
   # forms, tried in order, each used only when all its columns are present.
   # The public names (cx/cy/w/h/angle, xmin…, x/y/dx/dy…) are tried after these.

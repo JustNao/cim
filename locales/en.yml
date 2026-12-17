@@ -45,8 +45,8 @@ rail.lens: Magnifying glass
 rail.lens_hover: "Magnify each image under the cursor (the wheel sets the factor)"
 rail.dai: DAI
 rail.dai_hover: Browse the auxiliary information (DAI) of the selected media
-rail.annotations: Annotations
-rail.annotations_hover: Boxes and points read from csv files, drawn over the media
+rail.layers: Layers
+rail.layers_hover: "Boxes and points drawn over the media: annotations, algorithm outputs, agents' marks"
 rail.export: Export
 rail.export_hover: Export the current view with ffmpeg
 rail.view_cmd: View cmd
@@ -746,7 +746,7 @@ action.toggle_settings: Toggle settings
 action.toggle_manager: Toggle media manager
 action.toggle_vis: Toggle transformations panel
 action.toggle_dai: Toggle DAI window
-action.toggle_annotations: Toggle Annotations window
+action.toggle_layers: Toggle Layers window
 action.toggle_export: Toggle export panel
 action.open_compute: Add a compute pane
 action.play_pause: Play / pause sequences
@@ -777,12 +777,12 @@ status.op_preset_unknown: "No %{op} preset named %{name}: its parameters apply o
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
 status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
-status.annot_read_failed: "Could not read annotations %{err}"
-status.annot_no_columns: No box or point columns found (see proprietary.yaml's annotations section)
+status.annot_read_failed: "Could not read layer %{err}"
+status.annot_no_columns: No box or point columns found (see proprietary.yaml's layers section)
 status.annot_empty_folder: no csv file in this folder
-status.annot_empty_list: this list names no annotation file
+status.annot_empty_list: this list names no layer file
 status.annot_no_table: no column to read (a header naming the id and its name or group, or two columns)
-status.annot_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without annotations"
+status.annot_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without items"
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
 status.settings_saved: Settings saved
@@ -961,19 +961,20 @@ cli.help: |
           --dai-filter <K=SPEC>    DAI filter on the K-th --dai-column (0-based):
                                  inside:LO:HI, outside:LO:HI (either limit may be
                                  empty), value:TEXT (repeat per value), text:TEXT
-          --annotations <[N=]PATH> Draw the boxes / points of the csv PATH (or of a
-                                 folder of per-image csv, by name) over pane N
-                                 (repeatable, one layer each); without N=, over
-                                 every media. Columns: proprietary.yaml
-          --annot-off <N=K>        Hide pane N's K-th annotation layer (0-based)
-          --annot-hide-class <NAME> Hide the annotation class NAME (repeatable;
-                                 "" for items without a class)
-          --annot-min-score <F>    Hide annotation items scored below F
-          --annot-vector-scale <F> Draw the points' vectors F times their length
-          --annot-colour <class|object>  What the annotation colours follow
-          --annot-ontology <PATH>  csv naming the annotation class ids (id, name)
-          --annot-mapping <PATH>   csv grouping the annotation classes (id, group)
-          --annot-classes <id|name|group>  Which class the annotations go by
+          --layer <[N=]PATH>       Draw the boxes / points of the csv PATH (or of a
+                                 folder of per-image csv, by name, or of a .txt
+                                 list of csv, by line) over pane N (repeatable,
+                                 one layer each); without N=, over every media.
+                                 Columns: proprietary.yaml
+          --layer-off <N=K>        Hide pane N's K-th layer (0-based)
+          --layer-hide-class <NAME> Hide the class NAME (repeatable; "" for items
+                                 without a class)
+          --layer-min-score <F>    Hide the items scored below F
+          --layer-vector-scale <F> Draw the points' vectors F times their length
+          --layer-colour <class|object>  What the items' colours follow
+          --layer-ontology <PATH>  csv naming the class ids (id, name)
+          --layer-mapping <PATH>   csv grouping the classes (id, group)
+          --layer-classes <id|name|group>  Which class the items go by
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
@@ -1024,9 +1025,9 @@ cli.help: |
       bash         eval "$(cim --completions bash)"
       PowerShell   cim --completions powershell | Out-String | Invoke-Expression
 
-# ---- Annotations window (§19) ----
-annot.title: Annotations
-annot.layers: Layers
+# ---- Layers window (§19) ----
+annot.title: Layers
+annot.layers: Files
 annot.show: Show
 annot.hide: Hide
 annot.remove: Remove this layer

@@ -1199,7 +1199,7 @@ struct Pane {
     annot_files: Vec<PathBuf>,
     /// The annotation layers read from `annot_files` (`CimApp::pump_annot`).
     annot: crate::annot::Done,
-    /// The files of `annot_files` whose layer is hidden (the Annotations
+    /// The files of `annot_files` whose layer is hidden (the Layers
     /// panel's eye).
     annot_hidden: std::collections::BTreeSet<PathBuf>,
     /// The Transformations panel's **with DAI** toggle: add the DAI's camera
@@ -1422,7 +1422,7 @@ pub struct CimApp {
     /// files at the current view, for copying / sharing.
     show_viewcmd: bool,
     viewcmd: ViewCmdOpts,
-    /// The Annotations window (§19, `draw_annot_panel`), and how every
+    /// The Layers window (§19, `draw_annot_panel`), and how every
     /// pane's layers are shown.
     show_annot: bool,
     annot_view: crate::annot::Display,

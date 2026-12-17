@@ -59,8 +59,8 @@ pub enum Action {
     ToggleVis,
     /// Show / hide the DAI window.
     ToggleDai,
-    /// Show / hide the Annotations window (§19).
-    ToggleAnnotations,
+    /// Show / hide the Layers window (§19).
+    ToggleLayers,
     ToggleExport,
     OpenCompute,
     PlayPause,
@@ -115,7 +115,7 @@ impl Action {
             Action::ToggleManager => "toggle_manager".into(),
             Action::ToggleVis => "toggle_vis".into(),
             Action::ToggleDai => "toggle_dai".into(),
-            Action::ToggleAnnotations => "toggle_annotations".into(),
+            Action::ToggleLayers => "toggle_layers".into(),
             Action::ToggleExport => "toggle_export".into(),
             Action::OpenCompute => "open_compute".into(),
             Action::PlayPause => "play_pause".into(),
@@ -160,7 +160,7 @@ impl Action {
             | Action::ToggleChrome => ActionGroup::Interface,
             Action::ToggleVis
             | Action::ToggleDai
-            | Action::ToggleAnnotations
+            | Action::ToggleLayers
             | Action::ToggleExport
             | Action::OpenCompute
             | Action::ToggleOverlay
@@ -218,7 +218,7 @@ impl Action {
             Action::ToggleManager,
             Action::ToggleVis,
             Action::ToggleDai,
-            Action::ToggleAnnotations,
+            Action::ToggleLayers,
             Action::ToggleExport,
             Action::OpenCompute,
             Action::PlayPause,
@@ -498,7 +498,7 @@ impl Default for Keybindings {
         set(Action::ToggleVis, key(Key::V));
         set(Action::ToggleDai, key(Key::Z));
         // A for annotations; plain A is the chrome's.
-        set(Action::ToggleAnnotations, ctrl(Key::A));
+        set(Action::ToggleLayers, ctrl(Key::A));
         set(Action::ToggleExport, key(Key::E));
         set(Action::ToggleViewCmd, ctrl(Key::E));
         set(Action::OpenCompute, key(Key::C));

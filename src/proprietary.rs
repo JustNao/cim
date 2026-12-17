@@ -59,9 +59,10 @@ pub struct Proprietary {
     pub lut_alpha: Operator,
     pub boost: Operator,
     pub details: Operator,
-    /// The `annotations:` section (§19), keys without their `annotations.`
-    /// prefix, in file order — read into a schema by `annot::Schema::from_yaml`.
-    pub annotations: Vec<(String, YamlEntry)>,
+    /// The `layers:` section (§19; `annotations:`, its first name, still
+    /// read), keys without that prefix, in file order — read into a schema by
+    /// `annot::Schema::from_yaml`.
+    pub layers: Vec<(String, YamlEntry)>,
 }
 
 impl Proprietary {
@@ -85,9 +86,9 @@ impl Proprietary {
             match key.as_str() {
                 "dai.csv_rotation" => p.csv_rotation = list(),
                 "dai.yaml_rotation" => p.yaml_rotation = list(),
-                _ if key.starts_with("annotations.") => {
-                    let k = key["annotations.".len()..].to_string();
-                    p.annotations.push((k, entry.clone()));
+                _ if key.starts_with("layers.") || key.starts_with("annotations.") => {
+                    let (_, k) = key.split_once('.').unwrap_or_default();
+                    p.layers.push((k.to_string(), entry.clone()));
                 }
                 _ => {
                     let Some((op, field)) = key

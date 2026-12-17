@@ -29,7 +29,7 @@ names the same text:
 | 15 | Performance notes, network mounts | `docs/arch/performance.md` |
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
-| 19 | Annotations (boxes / points from csv), plugins, agent display — design & roadmap | `docs/arch/annotations.md` |
+| 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks), plugins — design & roadmap | `docs/arch/layers.md` |
 
 ---
 
@@ -153,10 +153,10 @@ src/
   proprietary.rs Names kept out of the source (§12.2): DAI rotation columns and
                  the operators' names / libraries / symbols, from a git-ignored
                  proprietary.yaml — embedded at build, or read beside the exe.
-  annot.rs       Annotations (§19): Item / Shape (boxes, oriented or not; points
+  annot.rs       Layers (§19): Item / Shape (boxes, oriented or not; points
                  with a vector), Layer (per frame / per image stem / every frame /
                  per line of a .txt list, by rank),
-                 the column Schema (proprietary.yaml's `annotations:` then public
+                 the column Schema (proprietary.yaml's `layers:` then public
                  names), the csv reader and the loader worker. Pure, unit-tested.
   dai.rs         Auxiliary per-image information (DAI, §9.1): the csv / yaml found
                  beside a media's files — name matching, the typed Table/Value model,
@@ -200,7 +200,7 @@ src/
                  filled triangles, top-left rule, font-atlas texture, src-over
                  in paint order, banded over rayon) — how the export draws a
                  Surface pane from the shapes the pane paints (§10), and lays
-                 the annotations over the image (`layer`, transparent; §19).
+                 the layers over the image (`layer`, transparent; §19).
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
                  runs, bilevel-mask TIFF) so fixture-driven tests run anywhere.
   app/           The CimApp type (egui App), split by concern:
@@ -221,10 +221,10 @@ src/
                  frame; levels 1–2 built off-thread by build_surface on
                  the Compute worker); surface_hover (the probe as the shared
                  cursor).
-    annot.rs     A pane's annotation layers (§19): request / install off-thread,
+    annot.rs     A pane's layers (§19): request / install off-thread,
                  annot_shapes (the one drawing of a frame's items, tags included)
                  painted by draw_annotations (+ hover tooltip) and snapshotted for
-                 the export (export_annot), and the Annotations panel (layers,
+                 the export (export_annot), and the Layers window (files,
                  colour / score / vectors, classes).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).

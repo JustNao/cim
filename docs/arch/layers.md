@@ -1,9 +1,15 @@
-# cim — Annotations, plugins and agent display (§19) — design & roadmap
+# cim — Layers: annotations, algorithm outputs, agent marks; plugins (§19) — design & roadmap
 
 > Part of the architecture reference split out of `AGENTS.md`. This file is
 > both the **design** decided with the user (Dec 2026) and the **roadmap** for
 > the work still to do, so another session can pick it up. Keep the "Status"
 > lines current as phases land.
+
+**Naming** (user, Dec 2026): the feature is **Layers** (*Calques*) — what it shows is
+not only annotations but algorithm outputs and, over MCP, an agent's marks. The UI,
+the command line (`--layer`, `--layer-*`) and `proprietary.yaml`'s `layers:` section
+use the name; the first names (`--layer`, `--annot-*`, `annotations:`) still
+read. The code keeps `annot` (`annot.rs`, `app/annot.rs`, `Pane.annot*`): internal.
 
 ---
 
@@ -60,13 +66,13 @@ Plugins and agents never draw: they *supply data*. Reasons:
 The user's annotations are **csv**, in two layouts:
 
 - **one csv per image**, one row per detection — matched to its image by name
-  (same stem; the folder given with `--annotations`);
+  (same stem; the folder given with `--layer`);
 - **one csv per sequence**, with a **frame index** column and an **object id**
   column tracking an object through the sequence.
 
 JSON comes later, for the agent (19.4); both fill the same model.
 
-Columns are named through a new `annotations:` section of `proprietary.yaml`
+Columns are named through a `layers:` section of `proprietary.yaml`
 (§12.2) — the real names stay out of the source. Two levels:
 
 1. **Simple fields**: a list of column names tried in order, the first present
@@ -82,7 +88,7 @@ The yaml reader (`dai::yaml_entries`) has no lists of mappings, so forms are
 its name when that is a kind:
 
 ```yaml
-annotations:
+layers:
   frame:  [frameIndex, frame]       # sequence csv: frame column (0-based)
   frame_base: 0                     # 1 when the files count frames from 1
   object: [trackId, objectId]
@@ -132,12 +138,12 @@ tab); a decimal comma is read when the separator is `;`.
   arrows (scale 1); the hovered item (`annot::in_convex` on the screen corners,
   or within `POINT_HIT` of a point) drawn thicker and its csv row shown in a
   tooltip. Not on a Surface pane.
-- `--annotations` is the view command's (`view_command`); guarded by
+- `--layer` is the view command's (`view_command`); guarded by
   `headless::annotations_load_and_round_trip_through_the_view_command`.
 
-## 19.2.2 The Annotations panel (phase 2)
+## 19.2.2 The Layers window (phase 2)
 
-- `PanelKind::Annotations` (`app/annot.rs`, `draw_annot_panel`; a rail button
+- `PanelKind::Layers` (`app/annot.rs`, `draw_annot_panel`; a rail button
   shown whenever media is open, as the panel is where a layer is added without
   the command line). Layers by pane: an eye (`Pane.annot_hidden`, by path, so
   removing a layer never shifts another's state), the item count, errors (hover:
@@ -149,15 +155,15 @@ tab); a decimal comma is read when the separator is `;`.
   `annot::key_of`). `Display::keeps` is the filter `draw_annotations` applies.
 - What the panel lists is summed once per layer at load (`Layer::summarise`:
   classes and counts, `scored`, `vectors`), never per frame.
-- View command: `--annot-off N=K` (K = place in the pane's list),
-  `--annot-hide-class NAME`, `--annot-min-score`, `--annot-vector-scale`,
-  `--annot-colour`; only what differs from the default, and only while some
+- View command: `--layer-off N=K` (K = place in the pane's list),
+  `--layer-hide-class NAME`, `--layer-min-score`, `--layer-vector-scale`,
+  `--layer-colour`; only what differs from the default, and only while some
   pane has layers.
 
 ## 19.2.4 Classes, tags, hover (Dec 2026)
 
 - **Ontology and mapping** (`annot::ClassFiles`, `CimApp.annot_classes`, for every
-  pane; `--annot-ontology`, `--annot-mapping`, the panel's **Choose…**): the
+  pane; `--layer-ontology`, `--layer-mapping`, the panel's **Choose…**): the
   ontology names each class id, the mapping groups the classes (by id, else by
   name) — another set of classes: custom groups. Each a csv whose columns the
   `Schema` names (`ontology.id` / `ontology.name`, `mapping.from` / `mapping.to` in
@@ -166,7 +172,7 @@ tab); a decimal comma is read when the separator is `;`.
   `3`, `class_key`). Read on the annotation worker with the layers
   (`Job.classes` → `ClassTables`), applied at load (`Item.name`, `Item.group`); a
   change re-reads every pane's layers (`set_annot_classes`).
-- **Class set** (`annot::ClassSet`, `Display.classes`, `--annot-classes`): the
+- **Class set** (`annot::ClassSet`, `Display.classes`, `--layer-classes`): the
   class the items go by — tag, filter, colours, the panel's list — the csv's
   **Id**, its **Name**, or its **Group**, each falling back on the one before.
   Summed per set at load (`Layer.classes[set]`). A new mapping switches to Group,
@@ -179,7 +185,7 @@ tab); a decimal comma is read when the separator is `;`.
   name and group are added. Where items overlap only the **top** one (the last
   drawn) is hovered, drawn thick, and drawn last (`annot_shapes`; guarded by
   `only_the_top_item_under_the_pointer_is_highlighted`).
-- **Ctrl+A** (`Action::ToggleAnnotations`) shows / hides the window.
+- **Ctrl+A** (`Action::ToggleLayers`) shows / hides the window.
 
 ## 19.2.3 In the export (phase 3)
 
@@ -224,7 +230,7 @@ tab); a decimal comma is read when the separator is `;`.
 Same layer, three steps:
 
 1. **File + CLI** — the agent writes an annotation file and runs
-   `cim seq.tif --annotations a.csv --frame 12 --zoom …`; with the auto-reload
+   `cim seq.tif --layer a.csv --frame 12 --zoom …`; with the auto-reload
    watcher (§9, `watcher.rs`) cim re-reads the file when the agent rewrites it.
 2. **Control channel** — a local named pipe / socket taking JSON messages:
    open media, go to a frame, set the view, add / remove items, **capture a
@@ -241,7 +247,7 @@ each with its own layer. Today opening a file N times costs **N readers and N
 caches** (decode pools keyed `(pane id, file)`, §5; frames held per `Media`).
 Plan: a **mirror pane** — no media of its own, it shows a source pane's frames
 (Compute panes already read another pane's frames) with its own layers. CLI:
-`--annotations` repeatable with `N=PATH`, and a `--pane-per-layer` form opening
+`--layer` repeatable with `N=PATH`, and a `--pane-per-layer` form opening
 one mirror per file. Sharing readers / caches per file for every pane is the
 general fix, harder (offsets, reload, start page are per pane) — later.
 
@@ -284,8 +290,8 @@ first entry of `input.txt` takes the annotations of the first entry of
 
 | Phase | Content | Status |
 |---|---|---|
-| 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
-| 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
+| 1 | Model, csv reader + yaml mapping, `--layer [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
+| 2 | Layers window: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | **done** (Dec 2026) |
 | 4 | Auto-reload of annotation files (watcher) | todo |
 | 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |

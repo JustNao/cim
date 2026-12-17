@@ -44,8 +44,8 @@ rail.lens: Loupe
 rail.lens_hover: "Agrandir chaque image sous le curseur (la molette règle le facteur)"
 rail.dai: DAI
 rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
-rail.annotations: Annotations
-rail.annotations_hover: Boîtes et points lus dans des fichiers csv, dessinés sur les médias
+rail.layers: Calques
+rail.layers_hover: "Boîtes et points dessinés sur les médias : annotations, sorties d'algorithmes, marques des agents"
 rail.export: Export
 rail.export_hover: Exporter la vue courante avec ffmpeg
 rail.view_cmd: Commande
@@ -765,7 +765,7 @@ action.toggle_settings: Afficher / masquer les réglages
 action.toggle_manager: Afficher / masquer le gestionnaire de médias
 action.toggle_vis: Afficher / masquer le panneau Transformations
 action.toggle_dai: Afficher / masquer la fenêtre DAI
-action.toggle_annotations: Afficher / masquer la fenêtre Annotations
+action.toggle_layers: Afficher / masquer la fenêtre Calques
 action.toggle_export: Afficher / masquer le panneau d'export
 action.open_compute: Ajouter un panneau de calcul
 action.play_pause: Lecture / pause des séquences
@@ -797,12 +797,12 @@ status.op_preset_unknown: "Aucun préréglage %{op} nommé %{name} : ses paramè
 status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
-status.annot_read_failed: "Impossible de lire les annotations %{err}"
-status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section annotations de proprietary.yaml)
+status.annot_read_failed: "Impossible de lire le calque %{err}"
+status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section layers de proprietary.yaml)
 status.annot_empty_folder: aucun fichier csv dans ce dossier
-status.annot_empty_list: cette liste ne nomme aucun fichier d'annotations
+status.annot_empty_list: cette liste ne nomme aucun fichier de calque
 status.annot_no_table: aucune colonne à lire (un en-tête nommant l'identifiant et son nom ou son groupe, ou deux colonnes)
-status.annot_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans annotations"
+status.annot_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans éléments"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
 status.settings_saved: Paramètres enregistrés
@@ -993,20 +993,20 @@ cli.help: |
           --dai-filter <K=SPEC>    Filtre DAI sur la K-ième --dai-column (à partir de 0) :
                                  inside:BAS:HAUT, outside:BAS:HAUT (une limite peut
                                  être vide), value:TEXTE (une par valeur), text:TEXTE
-          --annotations <[N=]CHEMIN> Dessiner les boîtes / points du csv CHEMIN (ou
-                                 d'un dossier de csv par image, par nom) sur le
-                                 panneau N (répétable, un calque chacun) ; sans
-                                 N=, sur tous les médias. Colonnes : proprietary.yaml
-          --annot-off <N=K>        Masquer le K-ième calque d'annotations du
-                                 panneau N (à partir de 0)
-          --annot-hide-class <NOM> Masquer la classe d'annotations NOM (répétable ;
-                                 "" pour les éléments sans classe)
-          --annot-min-score <F>    Masquer les annotations de score inférieur à F
-          --annot-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
-          --annot-colour <class|object>  Ce que suivent les couleurs des annotations
-          --annot-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
-          --annot-mapping <CHEMIN>   csv regroupant les classes des annotations (id, groupe)
-          --annot-classes <id|name|group>  La classe que suivent les annotations
+          --layer <[N=]CHEMIN>     Dessiner les boîtes / points du csv CHEMIN (ou
+                                 d'un dossier de csv par image, par nom, ou d'une
+                                 liste .txt de csv, par ligne) sur le panneau N
+                                 (répétable, un calque chacun) ; sans N=, sur tous
+                                 les médias. Colonnes : proprietary.yaml
+          --layer-off <N=K>        Masquer le K-ième calque du panneau N (à partir de 0)
+          --layer-hide-class <NOM> Masquer la classe NOM (répétable ; "" pour les
+                                 éléments sans classe)
+          --layer-min-score <F>    Masquer les éléments de score inférieur à F
+          --layer-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
+          --layer-colour <class|object>  Ce que suivent les couleurs des éléments
+          --layer-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
+          --layer-mapping <CHEMIN>   csv regroupant les classes (id, groupe)
+          --layer-classes <id|name|group>  La classe que suivent les éléments
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
@@ -1061,9 +1061,9 @@ cli.help: |
       bash         eval "$(cim --completions bash)"
       PowerShell   cim --completions powershell | Out-String | Invoke-Expression
 
-# ---- Annotations window (§19) ----
-annot.title: Annotations
-annot.layers: Calques
+# ---- Layers window (§19) ----
+annot.title: Calques
+annot.layers: Fichiers
 annot.show: Afficher
 annot.hide: Masquer
 annot.remove: Retirer ce calque
