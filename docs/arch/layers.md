@@ -263,13 +263,36 @@ symbols policy (§18) is about cim's chrome; these are data.
 ## 19.5 One sequence, N annotation sets
 
 Comparing **annotations** rather than images: the same sequence in N panes,
-each with its own layer. Today opening a file N times costs **N readers and N
-caches** (decode pools keyed `(pane id, file)`, §5; frames held per `Media`).
-Plan: a **mirror pane** — no media of its own, it shows a source pane's frames
-(Compute panes already read another pane's frames) with its own layers. CLI:
-`--layer` repeatable with `N=PATH`, and a `--pane-per-layer` form opening
-one mirror per file. Sharing readers / caches per file for every pane is the
-general fix, harder (offsets, reload, start page are per pane) — later.
+each with its own layer. Opening a file N times costs **N readers and N
+caches** (decode pools keyed `(pane id, file)`, §5; frames held per `Media`), so
+the copies are **replicas** instead (phase 6, done Dec 2026):
+
+- **CLI**: `-r` / `--replicate [X]` (`cli::replicate`, after the parse): the
+  **last** media input is shown in more panes, `Input::Mirror(K)` appended after
+  the inputs. Without X, one pane per `--layer` given without `N=`, each such
+  layer going to one of them in order (instead of to every media); with X, X panes
+  in all, the layers going where they say. A replica is written back as a
+  `mirror:K` positional token (K: its media pane's index), so the view command
+  replays it.
+- **A replica is a pane of its own** — view, tone, layers, name — with media of
+  its own, opened again from the same input (`load_inputs`: a header and a first
+  frame), whose length it discovers itself (header probes, no pixels).
+  `Pane::mirror_of` is its media pane's id, wired in `commit_open`.
+- **Pixels are decoded once.** `request` for a replica (`decode_owner`: its media
+  pane open, at the same Scale) takes the frame from that pane — at once when it
+  holds it, else from its decode, which `pump_decoder` hands to every replica
+  within the length it knows (the same `Arc`). Only a frame its media pane can't
+  decode yet (the replica ahead of it, unsynced) is decoded for the replica.
+- **The cache budget counts a shared frame once** (`shared_bytes`, walked only past
+  the budget); evicting a frame from the media pane evicts the replicas' copies
+  too, but a replica showing it keeps it (then counted). A replica's own copy of a
+  shared frame frees nothing.
+- **Reload** reloads the group (`reload`: the media pane and its replicas;
+  `reload_all` each once), so all show the new contents.
+- The export decodes per pane, as for any pane (§10). Closing the media pane leaves
+  its replicas decoding for themselves.
+- Guarded by `cli::tests::replicate_spreads_the_layers_over_copies_of_the_last_media`
+  and `headless::a_replica_shares_its_media_panes_frames`.
 
 ## 19.5.1 A list of media, a list of annotations: matched by order
 
@@ -316,7 +339,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 4 | Auto-reload of layer files (watcher) | **done** (Dec 2026) |
 | 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |
 | 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
-| 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |
+| 6 | Replicas: `-r` / `--replicate [X]`, frames decoded once (19.5) | **done** (Dec 2026) |
 | 7 | Agent: JSON format, more shapes (polyline, polygon, text, markers) | todo |
 | 8 | Control channel, then MCP | todo |
 | 9 | Plugin folder + WASM data plugins | todo |

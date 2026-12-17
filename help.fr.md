@@ -103,6 +103,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - **Étiquette** : ce que montre l'étiquette de chaque élément — classe, score, identifiant d'objet, et toute autre colonne du csv (conservé d'une session à l'autre).
 - Le survol ne montre que l'élément du dessus, avec sa ligne (sans les coordonnées). **Ctrl+A** ouvre / ferme la fenêtre.
 - **Classes** : l'œil de chaque classe l'affiche / la masque sur tous les médias ; **Toutes** / **Aucune**.
+- `-r` en ligne de commande montre le dernier média une fois par calque (`cim seq.tif -r --layer gt.csv --layer pred.csv` : deux panneaux, un calque chacun), ou `-r 3` dans trois panneaux ; les images sont décodées une fois.
 - Un fichier de calque réécrit sur le disque (un algorithme relancé) est relu de lui-même.
 - Un export dessine les calques affichés, comme à l'écran, sur chaque image exportée.
 

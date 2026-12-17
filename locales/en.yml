@@ -858,6 +858,7 @@ error.save_extension: "unsupported format '.%{ext}' — use %{exts}"
 error.image_too_large: >-
   This image is %{w}×%{h}, larger than the %{limit}-pixel texture limit of this
   display. Zoom out to view it, or turn off the per-pane operators.
+error.mirror_of_compute: "a replica (mirror:K) can only show a media, not a Compute pane or another replica loop"
 error.jp2_read: "cannot read %{path}: %{err}"
 error.jp2_decode: "cannot decode the JPEG 2000 image %{path}: %{err}"
 error.jp2_color_space: >-
@@ -975,6 +976,9 @@ cli.help: |
           --layer-ontology <PATH>  csv naming the class ids (id, name)
           --layer-mapping <PATH>   csv grouping the classes (id, group)
           --layer-classes <id|name|group>  Which class the items go by
+          -r, --replicate [X]      Show the last media in one pane per --layer given
+                                 without N= (each layer in its own pane), or in
+                                 X panes in all; its frames decoded once
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane

@@ -1357,6 +1357,86 @@ fn rewritten_layer_files_are_read_again() {
     screen.clock.set(None);
 }
 
+/// `-r` shows one sequence in a pane per layer: each pane its own layer, the
+/// frames decoded once — the replica's are its media pane's very frames —
+/// and the view command replays the replica as `mirror:0`.
+#[test]
+fn a_replica_shares_its_media_panes_frames() {
+    let dir = testutil::fixture_dir("layer_replica");
+    let tif = dir.join("seq.tif");
+    testutil::write_multipage_tiff_u16(&tif, &[[32, 24]; 4]);
+    let gt = dir.join("gt.csv");
+    let pred = dir.join("pred.csv");
+    std::fs::write(&gt, "cx,cy,w,h\n4,4,2,2\n").unwrap();
+    std::fs::write(&pred, "cx,cy,w,h\n5,5,2,2\n6,6,2,2\n").unwrap();
+    let args = |extra: &str| -> Vec<String> {
+        let mut v = vec![tif.display().to_string()];
+        v.extend(extra.split_whitespace().map(String::from));
+        v
+    };
+    let open = |args: Vec<String>| {
+        let cli::Cli::Run { inputs, view } = cli::parse(args) else {
+            panic!("a run");
+        };
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app =
+            CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        (screen, app)
+    };
+    let (screen, mut app) = open(args(&format!(
+        "-r --layer {} --layer {}",
+        gt.display(),
+        pred.display()
+    )));
+    assert_eq!(app.panes.len(), 2);
+    assert_eq!(app.panes[1].mirror_of, Some(app.panes[0].id));
+    assert_eq!(app.panes[0].layer_files, std::slice::from_ref(&gt));
+    assert_eq!(app.panes[1].layer_files, std::slice::from_ref(&pred));
+
+    app.load_all();
+    let from = Instant::now();
+    let shared = |app: &CimApp| {
+        (0..4).all(|f| {
+            match (
+                app.panes[0].media.resident(f),
+                app.panes[1].media.resident(f),
+            ) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(&a, &b),
+                _ => false,
+            }
+        })
+    };
+    while app.panes[0].media.frame_count() < 4 || !shared(&app) {
+        assert!(
+            from.elapsed() < Duration::from_secs(10),
+            "the frames weren't shared"
+        );
+        // The replica asks too, as it would to show a frame.
+        let n = app.panes[1].media.frame_count();
+        for f in 0..n {
+            app.request(1, f);
+        }
+        let replica = app.panes[1].id;
+        assert!(
+            !app.work.inflight.iter().any(|&(id, _)| id == replica),
+            "the replica asks its media pane, not the decoder"
+        );
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let cmd = app.view_command();
+    assert!(cmd.contains(" mirror:0"), "{cmd}");
+    let mut replay_args: Vec<String> = cli::split_command(&cmd).into_iter().skip(1).collect();
+    replay_args.retain(|a| !a.is_empty());
+    let (_, replay) = open(replay_args);
+    assert_eq!(replay.panes.len(), 2, "{cmd}");
+    assert_eq!(replay.panes[1].mirror_of, Some(replay.panes[0].id), "{cmd}");
+    assert_eq!(replay.panes[1].layer_files, [pred], "{cmd}");
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

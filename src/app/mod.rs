@@ -1007,6 +1007,9 @@ enum Source {
 #[allow(clippy::large_enum_variant)]
 enum OpenItem {
     Media(Media, Source),
+    /// A replica of the media at pane index `.2` (`cli::Input::Mirror`): its
+    /// own media, opened again, sharing that pane's decoding once wired.
+    Mirror(Media, Source, usize),
     Compute {
         kind: Reduce,
         a: usize,
@@ -1197,6 +1200,12 @@ struct Pane {
     /// Layer files named for this media (`--layer [N=]PATH`, §19),
     /// read in order into `layers`.
     layer_files: Vec<PathBuf>,
+    /// The pane whose decoding this one shares (§19.5, `-r`): a **replica**
+    /// of it — its own view, tone and layers over the same media, whose
+    /// frames it takes from that pane's decodes (`CimApp::decode_owner`).
+    /// Wired by id; `None` for a pane with media of its own, or once that
+    /// pane is closed (it then decodes for itself).
+    mirror_of: Option<u64>,
     /// The watch on the files `layer_files` read (§19 phase 4): their
     /// signature, re-read once a change settles (`on` unused: always watched).
     layer_watch: Watch,

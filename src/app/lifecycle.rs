@@ -61,8 +61,33 @@ impl Preload {
 
 fn load_inputs(inputs: Vec<cli::Input>) -> Loaded {
     use rayon::prelude::*;
-    let results: Vec<Result<OpenItem, String>> =
-        crate::cpu::install(|| inputs.into_par_iter().map(load_input).collect());
+    // A replica opens its media's input again (its own media: a header and a
+    // first frame; it decodes nothing more of its own, §19.5).
+    let jobs: Vec<(cli::Input, Option<usize>)> = inputs
+        .iter()
+        .map(|input| {
+            let mut at = None;
+            let mut input = input.clone();
+            // A replica of a replica is one of the media it shows.
+            for _ in 0..inputs.len() {
+                let cli::Input::Mirror(k) = input else { break };
+                at = Some(k);
+                input = inputs.get(k).cloned().unwrap_or(cli::Input::Mirror(k));
+            }
+            (input, at)
+        })
+        .collect();
+    let results: Vec<Result<OpenItem, String>> = crate::cpu::install(|| {
+        jobs.into_par_iter()
+            .map(|(input, of)| match (load_input(input), of) {
+                (Ok(OpenItem::Media(m, source)), Some(k)) => Ok(OpenItem::Mirror(m, source, k)),
+                (Ok(OpenItem::Compute { .. }), Some(_)) => {
+                    Err(t!("error.mirror_of_compute").into_owned())
+                }
+                (r, _) => r,
+            })
+            .collect()
+    });
     let mut loaded = Loaded {
         items: Vec::new(),
         errors: Vec::new(),
@@ -101,6 +126,8 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
             media::load_sequence_ready(&files, token.clone()),
             Source::Sequence { token, files },
         ),
+        // Resolved to its media's input by `load_inputs`: a loop of replicas.
+        cli::Input::Mirror(_) => return Err(t!("error.mirror_of_compute").into_owned()),
         // No media to load: its sources are wired by `commit_open` once every
         // pane exists.
         cli::Input::Compute {
@@ -508,6 +535,12 @@ impl CimApp {
                     },
                 };
                 parts.push(quote_arg(&cli::offset_token(&absolute_path(path), entry)));
+                continue;
+            }
+            // A replica: its media pane's index, so a replay shares the
+            // decoding again.
+            if let Some(k) = self.mirror_index(p) {
+                parts.push(format!("mirror:{k}"));
                 continue;
             }
             // A numbered sequence goes back out as its compact token, so a replay
@@ -954,9 +987,14 @@ impl CimApp {
         // original index. Its sources (given as indices) are resolved in pass 2,
         // once the panes they point at exist (they may appear *after* it).
         let mut computes: Vec<(usize, usize, Option<usize>)> = Vec::new();
+        let mut mirrors: Vec<(usize, usize)> = Vec::new();
         for item in loaded {
             match item {
                 OpenItem::Media(m, source) => self.add_pane(m, source),
+                OpenItem::Mirror(m, source, k) => {
+                    self.add_pane(m, source);
+                    mirrors.push((self.panes.len() - 1, k));
+                }
                 OpenItem::Compute {
                     kind,
                     a,
@@ -990,6 +1028,16 @@ impl CimApp {
                 c.source_id = a_id;
                 c.source_b = b_id;
             }
+        }
+        // A replica's media pane (index → id), when it is one: a pane with media
+        // of its own, not a replica itself.
+        for &(i, k) in &mirrors {
+            let of = self
+                .panes
+                .get(base + k)
+                .filter(|p| p.mirror_of.is_none() && !matches!(p.source, Source::Computed))
+                .map(|p| p.id);
+            self.panes[i].mirror_of = of;
         }
         // Compute only once every source is wired, so a pane reading another
         // Compute pane doesn't run against its placeholder. Order within the
@@ -1049,6 +1097,7 @@ impl CimApp {
             layers: Vec::new(),
             layer_hidden: Default::default(),
             layer_watch: Watch::default(),
+            mirror_of: None,
             dai_rotate: true,
             dai_column: None,
             overlay_tex: None,
@@ -1199,10 +1248,29 @@ impl CimApp {
     /// keeping its current frame (via a fastscan offset jump, else riding the
     /// frontier). Files are opened read-only with shared access, so a persistent
     /// reader never blocks another program from writing them.
+    /// Reload pane `i`'s media — with the panes sharing its decoding (its
+    /// replicas, or the media pane and the other replicas of a replica, §19.5),
+    /// so they all show the new contents.
     pub(super) fn reload(&mut self, i: usize) {
         if i >= self.panes.len() {
             return;
         }
+        let root = self.mirror_index(&self.panes[i]).unwrap_or(i);
+        let root_id = self.panes[root].id;
+        let group: Vec<u64> = self
+            .panes
+            .iter()
+            .filter(|p| p.id == root_id || p.mirror_of == Some(root_id))
+            .map(|p| p.id)
+            .collect();
+        for id in group {
+            if let Some(k) = self.panes.iter().position(|p| p.id == id) {
+                self.reload_one(k);
+            }
+        }
+    }
+
+    fn reload_one(&mut self, i: usize) {
         // A Compute pane has no file to reload; refresh it from current memory.
         if matches!(self.panes[i].source, Source::Computed) {
             self.recompute_pane(i);
@@ -1332,8 +1400,9 @@ impl CimApp {
     }
 
     pub(super) fn reload_all(&mut self) {
+        // Each once: `reload` would reload a replica's whole group per member.
         for i in 0..self.panes.len() {
-            self.reload(i);
+            self.reload_one(i);
         }
     }
 }

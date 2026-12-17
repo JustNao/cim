@@ -880,6 +880,7 @@ error.save_extension: "format « .%{ext} » non pris en charge — utilisez %{ex
 error.image_too_large: >-
   Cette image fait %{w}×%{h}, au-delà de la limite de texture de %{limit} pixels
   de cet affichage. Dézoomez pour la voir, ou désactivez les opérateurs du volet.
+error.mirror_of_compute: "une réplique (mirror:K) ne peut montrer qu'un média, pas un panneau Compute ni une boucle de répliques"
 error.jp2_read: "impossible de lire %{path} : %{err}"
 error.jp2_decode: "impossible de décoder l'image JPEG 2000 %{path} : %{err}"
 error.jp2_color_space: >-
@@ -1007,6 +1008,9 @@ cli.help: |
           --layer-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
           --layer-mapping <CHEMIN>   csv regroupant les classes (id, groupe)
           --layer-classes <id|name|group>  La classe que suivent les éléments
+          -r, --replicate [X]      Montrer le dernier média dans un panneau par --layer
+                                 donné sans N= (chaque calque dans le sien), ou
+                                 dans X panneaux en tout ; ses images décodées une fois
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)

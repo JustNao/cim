@@ -103,6 +103,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - **Tag**: what the label on each item shows — class, score, object id, and any other column of the csv (kept between sessions).
 - Hovering shows the item on top only, with its row (without the coordinates). **Ctrl+A** opens / closes the window.
 - **Classes**: each class's eye shows / hides it on every media; **All** / **None**.
+- `-r` on the command line shows the last media once per layer (`cim seq.tif -r --layer gt.csv --layer pred.csv`: two panes, one layer each), or `-r 3` in three panes; the frames are decoded once.
 - A layer file rewritten on disk (an algorithm run again) is read again by itself.
 - An export draws the layers shown, as on screen, on every exported frame.
 

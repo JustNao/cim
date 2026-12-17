@@ -53,6 +53,11 @@ pub enum Input {
         path: PathBuf,
         entry: crate::media::TiffEntry,
     },
+    /// A **replica** of the media input at index `0` (`mirror:K`, 0-based over
+    /// the pane list; `-r` / `--replicate` adds them): a pane of its own (view,
+    /// tone, layers) showing the same media, whose frames are decoded once, for
+    /// both (§19.5).
+    Mirror(usize),
     /// A Compute pane recreated from a view command (`compute:<kind>:<srcs>`).
     /// Its sources are given as **pane indices** (0-based over the whole pane
     /// list) — resolved to the newly created panes once they all exist. The
@@ -184,6 +189,10 @@ pub struct ViewState {
     pub layer_mapping: Option<PathBuf>,
     /// `--layer-classes id|name|group`: which class the items go by.
     pub layer_classes: Option<crate::layers::ClassSet>,
+    /// `-r` / `--replicate [X]`: show the last media in X panes, or — no X —
+    /// in one pane per `--layer` given without `N=`, each taking one of them
+    /// (§19.5). Turned into `Input::Mirror`s by [`parse`].
+    pub replicate: Option<Option<usize>>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
     pub dai_columns: Vec<String>,
@@ -443,7 +452,36 @@ pub fn parse(args: Vec<String>) -> Cli {
         }
         i += 1;
     }
+    replicate(&mut inputs, &mut view);
     Cli::Run { inputs, view }
+}
+
+/// Apply `-r` / `--replicate` (`view.replicate`): the **last** media input is
+/// shown in more panes, replicas (`Input::Mirror`) appended after the inputs.
+/// With a count X, in X panes in all, the layers going where they say. With
+/// none, in one pane per layer given without `N=` — which then each go to one
+/// of those panes, in order, instead of to every media.
+fn replicate(inputs: &mut Vec<Input>, view: &mut ViewState) {
+    let Some(count) = view.replicate.take() else {
+        return;
+    };
+    let Some(last) = inputs
+        .iter()
+        .rposition(|i| !matches!(i, Input::Compute { .. } | Input::Mirror(_)))
+    else {
+        return;
+    };
+    let spread = count.is_none();
+    let unindexed = view.layer_files.iter().filter(|(n, _)| n.is_none()).count();
+    let copies = count.unwrap_or(unindexed).max(1);
+    let first = inputs.len();
+    inputs.extend((1..copies).map(|_| Input::Mirror(last)));
+    if spread {
+        let mut panes = std::iter::once(last).chain(first..);
+        for (n, _) in view.layer_files.iter_mut().filter(|(n, _)| n.is_none()) {
+            *n = panes.next();
+        }
+    }
 }
 
 /// Apply the view / export flag at `args[*i]` to `view`, advancing `*i` onto
@@ -564,6 +602,14 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             *i += 1;
         }
         // Layers (§19).
+        "-r" | "--replicate" => {
+            // An optional count: the next argument, when it is a number.
+            let count = next(*i).and_then(|s| s.trim().parse::<usize>().ok());
+            view.replicate = Some(count);
+            if count.is_some() {
+                *i += 1;
+            }
+        }
         "--layer" => {
             // As `--dai`: `N=PATH` for pane N, else a path for every media.
             if let Some(arg) = next(*i) {
@@ -1051,6 +1097,14 @@ fn expand_arg(arg: &str, out: &mut Vec<Input>) {
     // it reaches us.)
     if let Some(input) = parse_compute_token(arg) {
         out.push(input);
+        return;
+    }
+    // `mirror:K`: a replica of pane K (the view command's, for `-r`).
+    if let Some(k) = arg
+        .strip_prefix("mirror:")
+        .and_then(|k| k.trim().parse().ok())
+    {
+        out.push(Input::Mirror(k));
         return;
     }
     // `FILE,PAGE@OFFSET` / `FILE@OFFSET`: a TIFF entered at a known IFD offset.
@@ -2099,6 +2153,37 @@ mod tests {
         assert_eq!(view.layer_ontology, Some(PathBuf::from("onto.csv")));
         assert_eq!(view.layer_mapping, Some(PathBuf::from("groups.csv")));
         assert_eq!(view.layer_classes, Some(crate::layers::ClassSet::Group));
+    }
+
+    /// `-r` shows the last media in one pane per layer given without `N=`,
+    /// each taking one; `-r X` in X panes, the layers where they say; the
+    /// replicas are `mirror:K` inputs after the others.
+    #[test]
+    fn replicate_spreads_the_layers_over_copies_of_the_last_media() {
+        let mirrors = |inputs: &[Input]| -> Vec<usize> {
+            inputs
+                .iter()
+                .filter_map(|i| match i {
+                    Input::Mirror(k) => Some(*k),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (inputs, view) = run("a.tif b.tif -r --layer gt.csv --layer 0=x.csv --layer pred.csv");
+        assert_eq!(inputs.len(), 3);
+        assert_eq!(mirrors(&inputs), [1]);
+        let at: Vec<_> = view.layer_files.iter().map(|(n, _)| *n).collect();
+        assert_eq!(at, [Some(1), Some(0), Some(2)]);
+        assert_eq!(view.replicate, None, "consumed");
+
+        let (inputs, view) = run("img.png --replicate 3 --layer gt.csv");
+        assert_eq!(mirrors(&inputs), [0, 0]);
+        assert_eq!(view.layer_files[0].0, None, "on every pane");
+
+        let (inputs, _) = run("img.png -r");
+        assert_eq!(inputs.len(), 1, "no layer, nothing to replicate");
+        let (inputs, _) = run("img.png mirror:0");
+        assert_eq!(mirrors(&inputs), [0]);
     }
 
     #[test]

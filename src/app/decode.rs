@@ -50,9 +50,19 @@ impl CimApp {
                         if d.scale != p.media.scale_to() {
                             continue;
                         }
-                        p.media.insert(d.frame, frame);
+                        p.media.insert(d.frame, frame.clone());
                         p.media.touch(d.frame, clock); // freshly decoded → most recent
                         p.error = None; // a good frame clears any stale error
+                    }
+                    // Its replicas take it too, within the length they know.
+                    if let Some(s) = self.panes.iter().position(|p| p.id == d.id) {
+                        for r in self.replicas_of(s) {
+                            let m = &mut self.panes[r].media;
+                            if d.frame <= m.frame_count() {
+                                m.insert(d.frame, frame.clone());
+                                m.touch(d.frame, clock);
+                            }
+                        }
                     }
                 }
                 Ok(Decoded::Exists) => {
@@ -90,7 +100,60 @@ impl CimApp {
         }
     }
 
+    /// The index of the pane replica `p` shows (§19.5), while it is open.
+    pub(super) fn mirror_index(&self, p: &Pane) -> Option<usize> {
+        let of = p.mirror_of?;
+        self.panes.iter().position(|q| q.id == of)
+    }
+
+    /// The pane whose decodes replica `i` takes its frames from, when it does
+    /// (`Pane::mirror_of`, its media pane open, at the same Scale); `None` for
+    /// a pane decoding for itself.
+    pub(super) fn decode_owner(&self, i: usize) -> Option<usize> {
+        let s = self.mirror_index(&self.panes[i])?;
+        (self.panes[s].media.scale_to() == self.panes[i].media.scale_to()).then_some(s)
+    }
+
+    /// The replicas sharing pane `s`'s decodes.
+    fn replicas_of(&self, s: usize) -> Vec<usize> {
+        (0..self.panes.len())
+            .filter(|&i| i != s && self.decode_owner(i) == Some(s))
+            .collect()
+    }
+
+    /// Bytes replica `i` holds that are its media pane's very frames (shared,
+    /// so counted once, there).
+    fn shared_bytes(&self, i: usize) -> usize {
+        let Some(s) = self.decode_owner(i) else {
+            return 0;
+        };
+        let (m, o) = (&self.panes[i].media, &self.panes[s].media);
+        (0..m.frame_count())
+            .filter_map(|f| Some((m.resident(f)?, o.resident(f)?)))
+            .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            .map(|(a, _)| a.byte_len())
+            .sum()
+    }
+
     pub(super) fn request(&mut self, idx: usize, frame: usize) {
+        // A replica takes the frame from its media pane: at once when that
+        // pane holds it, else from its decode (`pump_decoder` hands it over) —
+        // decoding for itself only what that pane can't decode yet (a frame
+        // past its known length, the replica being ahead of it).
+        if let Some(s) = self.decode_owner(idx) {
+            if let Some(f) = self.panes[s].media.resident(frame) {
+                if frame <= self.panes[idx].media.frame_count() {
+                    let clock = self.clock;
+                    let m = &mut self.panes[idx].media;
+                    m.insert(frame, f);
+                    m.touch(frame, clock);
+                    return;
+                }
+            } else if self.panes[s].media.decode_job(frame).is_some() {
+                self.request(s, frame);
+                return;
+            }
+        }
         let id = self.panes[idx].id;
         if self.work.inflight.contains(&(id, frame)) {
             return;
@@ -560,6 +623,14 @@ impl CimApp {
         if total <= budget {
             return;
         }
+        // A replica's frames shared with its media pane count once, there
+        // (looked at only past the budget: it walks the replicas' frames).
+        total -= (0..self.panes.len())
+            .map(|i| self.shared_bytes(i))
+            .sum::<usize>();
+        if total <= budget {
+            return;
+        }
 
         // The sequence(s) can't all fit — a full "Load all" would just fight
         // eviction forever. Downgrade it to offsets-only so it keeps discovering
@@ -592,8 +663,31 @@ impl CimApp {
             let Some((_, i, frame, bytes)) = victim else {
                 break; // nothing evictable (everything left is a shown frame)
             };
+            let old = self.panes[i].media.resident(frame);
+            let same = |m: &Media| {
+                m.resident(frame)
+                    .zip(old.as_ref())
+                    .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(&a, b))
+            };
+            // A replica's copy of its media pane's frame frees nothing.
+            let shared = self
+                .decode_owner(i)
+                .is_some_and(|s| same(&self.panes[s].media));
             self.panes[i].media.evict(frame);
-            total -= bytes;
+            if !shared {
+                total = total.saturating_sub(bytes);
+            }
+            // The replicas let the same frame go, but one showing it — which
+            // then holds it alone, counted.
+            for r in self.replicas_of(i) {
+                if same(&self.panes[r].media) {
+                    if self.frame_disp(r) == frame {
+                        total += bytes;
+                    } else {
+                        self.panes[r].media.evict(frame);
+                    }
+                }
+            }
         }
     }
 
