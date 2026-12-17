@@ -421,7 +421,8 @@ impl CimApp {
         }
         // Always, with media open: the panel is where a layer is added.
         if !self.panes.is_empty() {
-            let (name, hint) = (t!("rail.annotations"), t!("rail.annotations_hover"));
+            let name = t!("rail.annotations");
+            let hint = self.hover_for(Action::ToggleAnnotations, &t!("rail.annotations_hover"));
             if rail_button(ui, RailIcon::Annotations, self.show_annot, &name, &hint) {
                 self.show_annot = !self.show_annot;
             }

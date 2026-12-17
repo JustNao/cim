@@ -178,6 +178,12 @@ pub struct ViewState {
     pub annot_vector_scale: Option<f32>,
     /// `--annot-colour class|object`.
     pub annot_colour: Option<crate::annot::ColourBy>,
+    /// `--annot-ontology PATH` / `--annot-mapping PATH`: the classes' names
+    /// and groups (§19.2.4).
+    pub annot_ontology: Option<PathBuf>,
+    pub annot_mapping: Option<PathBuf>,
+    /// `--annot-classes id|name|group`: which class the items go by.
+    pub annot_classes: Option<crate::annot::ClassSet>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
     pub dai_columns: Vec<String>,
@@ -598,6 +604,18 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
         }
         "--annot-colour" => {
             view.annot_colour = next(*i).and_then(crate::annot::ColourBy::parse);
+            *i += 1;
+        }
+        "--annot-ontology" => {
+            view.annot_ontology = next(*i).map(PathBuf::from);
+            *i += 1;
+        }
+        "--annot-mapping" => {
+            view.annot_mapping = next(*i).map(PathBuf::from);
+            *i += 1;
+        }
+        "--annot-classes" => {
+            view.annot_classes = next(*i).and_then(crate::annot::ClassSet::parse);
             *i += 1;
         }
         "--dai-column" => {
@@ -2065,12 +2083,21 @@ mod tests {
             "4",
             "--annot-colour",
             "object",
+            "--annot-ontology",
+            "onto.csv",
+            "--annot-mapping",
+            "groups.csv",
+            "--annot-classes",
+            "group",
         ]);
         assert_eq!(view.annot_off, [(0, 1)]);
         assert_eq!(view.annot_hidden_classes, ["big car", ""]);
         assert_eq!(view.annot_min_score, Some(0.5));
         assert_eq!(view.annot_vector_scale, Some(4.0));
         assert_eq!(view.annot_colour, Some(crate::annot::ColourBy::Object));
+        assert_eq!(view.annot_ontology, Some(PathBuf::from("onto.csv")));
+        assert_eq!(view.annot_mapping, Some(PathBuf::from("groups.csv")));
+        assert_eq!(view.annot_classes, Some(crate::annot::ClassSet::Group));
     }
 
     #[test]

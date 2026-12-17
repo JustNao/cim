@@ -45,6 +45,15 @@ annotations:
       y: [poiY]
       dx: [poiVx]              # a vector as dx/dy, or as angle/norm
       dy: [poiVy]
+  # The class tables (--annot-ontology / --annot-mapping, §19.2.4): the
+  # ontology names each class id, the mapping groups the classes (by id, else
+  # by name). Headerless files are read as their first two columns.
+  ontology:
+    id: [classId]
+    name: [className]
+  mapping:
+    from: [classId]
+    to: [groupName]
 
 operators:
   # Each operator: the name shown in the UI, the library's file name (looked up

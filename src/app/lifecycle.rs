@@ -178,6 +178,14 @@ impl CimApp {
                 self.request_dai(i);
             }
         }
+        // The ontology and mapping the classes are read through, before any
+        // layer is asked for (a change re-reads those already there).
+        if vs.annot_ontology.is_some() || vs.annot_mapping.is_some() {
+            let mut files = self.annot_classes.clone();
+            files.ontology = vs.annot_ontology.clone().or(files.ontology);
+            files.mapping = vs.annot_mapping.clone().or(files.mapping);
+            self.set_annot_classes(files);
+        }
         // Annotation files: `--annotations PATH` adds a layer to every media,
         // `--annotations N=PATH` to pane N, in the order given.
         if !vs.annot_files.is_empty() {
@@ -210,6 +218,9 @@ impl CimApp {
         }
         if let Some(v) = vs.annot_colour {
             d.colour = v;
+        }
+        if let Some(v) = vs.annot_classes {
+            d.classes = v;
         }
         // The DAI window's pinned columns, and the filter's conditions on
         // them (which switch the filter on).
@@ -636,6 +647,17 @@ impl CimApp {
             }
             if d.colour != def.colour {
                 parts.push(format!("--annot-colour {}", d.colour.token()));
+            }
+            let files = &self.annot_classes;
+            if let Some(path) = &files.ontology {
+                parts.push(format!("--annot-ontology {}", quote_path(path)));
+            }
+            if let Some(path) = &files.mapping {
+                parts.push(format!("--annot-mapping {}", quote_path(path)));
+            }
+            // After the files: setting them moves the class set.
+            if d.classes != def.classes || files.mapping.is_some() {
+                parts.push(format!("--annot-classes {}", d.classes.token()));
             }
         }
         // The DAI window's pinned columns in lane order (one flag each: a

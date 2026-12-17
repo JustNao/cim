@@ -81,60 +81,161 @@ pub fn in_convex(pts: &[[f32; 2]], p: [f32; 2]) -> bool {
     sign != 0.0
 }
 
-/// The csv row an item was read from: the file's header and the row's cells,
-/// shown whole on hover.
+/// What a column of an annotation csv was read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Places the shape (a box's or a point's coordinates, an angle, a vector).
+    Geometry,
+    Frame,
+    Class,
+    Score,
+    Object,
+    /// Read as nothing: shown on hover, offered for the tag.
+    Other,
+}
+
+/// The csv row an item was read from: the file's header, what each column
+/// was read as, and the row's cells, shown on hover.
 #[derive(Debug)]
 pub struct Row {
     pub fields: Arc<[String]>,
+    pub roles: Arc<[Role]>,
     pub values: Vec<String>,
 }
 
 impl Row {
-    /// `(column, value)` for every non-empty cell, in file order.
+    /// `(column, value)` for every non-empty cell, in file order — but the
+    /// columns placing the shape, which the drawing already shows.
     pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         self.fields
             .iter()
+            .zip(self.roles.iter())
             .zip(&self.values)
-            .map(|(f, v)| (f.as_str(), v.trim()))
+            .filter(|((_, r), _)| **r != Role::Geometry)
+            .map(|((f, _), v)| (f.as_str(), v.trim()))
             .filter(|(_, v)| !v.is_empty())
+    }
+
+    /// The (trimmed, non-empty) cell of column `name`.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let at = self.fields.iter().position(|f| f == name)?;
+        Some(self.values.get(at)?.trim()).filter(|v| !v.is_empty())
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Item {
     pub shape: Shape,
+    /// The class as the csv has it (often an id).
     pub class: Option<Arc<str>>,
+    /// Its name in the ontology, and its group in the mapping ([`ClassTables`]).
+    pub name: Option<Arc<str>>,
+    pub group: Option<Arc<str>>,
     pub score: Option<f64>,
     pub object: Option<Arc<str>>,
     pub row: Arc<Row>,
 }
 
 impl Item {
-    /// Its class, `""` without one — the key the class filter hides by.
-    pub fn class_name(&self) -> &str {
-        self.class.as_deref().unwrap_or("")
-    }
-
-    /// The text drawn on the image beside the shape: the class, and the score
-    /// when there is one.
-    pub fn tag(&self) -> Option<String> {
-        match (&self.class, self.score) {
-            (Some(c), Some(s)) => Some(format!("{c} {s:.2}")),
-            (Some(c), None) => Some(c.to_string()),
-            (None, Some(s)) => Some(format!("{s:.2}")),
-            (None, None) => None,
+    /// Its class in the set `set`, each falling back on the one before: the
+    /// group, else the name, else the csv's class.
+    pub fn label(&self, set: ClassSet) -> Option<&str> {
+        let id = self.class.as_deref();
+        let name = self.name.as_deref().or(id);
+        match set {
+            ClassSet::Id => id,
+            ClassSet::Name => name,
+            ClassSet::Group => self.group.as_deref().or(name),
         }
     }
 
+    /// Its class in `set`, `""` without one — the key the class filter hides by.
+    pub fn class_name(&self, set: ClassSet) -> &str {
+        self.label(set).unwrap_or("")
+    }
+
+    /// The text drawn on the image beside the shape: the fields `fields` asks
+    /// for that the item has, in order — the class (in `set`), the object id,
+    /// the score, then the chosen columns' cells.
+    pub fn tag(&self, fields: &TagFields, set: ClassSet) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if fields.class {
+            parts.extend(self.label(set).map(str::to_string));
+        }
+        if fields.object {
+            parts.extend(self.object.as_deref().map(|o| format!("#{o}")));
+        }
+        if fields.score {
+            parts.extend(self.score.map(|s| format!("{s:.2}")));
+        }
+        for c in &fields.columns {
+            parts.extend(self.row.get(c).map(str::to_string));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
     /// Which colour the item takes, stable across files and panes: by its
-    /// class (else its object id), or by its object id (else its class) — a
-    /// number is its own index, a name hashed.
-    pub fn colour_key(&self, by: ColourBy) -> u64 {
+    /// class in `set` (else its object id), or by its object id (else its
+    /// class) — a number is its own index, a name hashed.
+    pub fn colour_key(&self, by: ColourBy, set: ClassSet) -> u64 {
+        let class = self.label(set);
+        let object = self.object.as_deref();
         let (first, then) = match by {
-            ColourBy::Class => (&self.class, &self.object),
-            ColourBy::Object => (&self.object, &self.class),
+            ColourBy::Class => (class, object),
+            ColourBy::Object => (object, class),
         };
-        key_of(first.as_deref().or(then.as_deref()).unwrap_or(""))
+        key_of(first.or(then).unwrap_or(""))
+    }
+}
+
+/// Which class an item is shown by (tag, filter, colour): the csv's own, its
+/// name in the ontology, or its group in the mapping — each falling back on
+/// the one before where a table has no entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClassSet {
+    Id,
+    #[default]
+    Name,
+    Group,
+}
+
+impl ClassSet {
+    pub const ALL: [ClassSet; 3] = [ClassSet::Id, ClassSet::Name, ClassSet::Group];
+
+    /// Its view-command token (`--annot-classes`).
+    pub fn token(self) -> &'static str {
+        match self {
+            ClassSet::Id => "id",
+            ClassSet::Name => "name",
+            ClassSet::Group => "group",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ClassSet> {
+        ClassSet::ALL.into_iter().find(|c| c.token() == s.trim())
+    }
+}
+
+/// What an item's tag on the image shows (the user's choice, kept in the
+/// config): the class, the score, the object id, and the cells of other columns
+/// by name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TagFields {
+    pub class: bool,
+    pub score: bool,
+    pub object: bool,
+    pub columns: Vec<String>,
+}
+
+impl Default for TagFields {
+    fn default() -> Self {
+        TagFields {
+            class: true,
+            score: true,
+            object: false,
+            columns: Vec::new(),
+        }
     }
 }
 
@@ -170,10 +271,15 @@ pub struct Layer {
     /// Files that could not be read, as `path: why`.
     pub errors: Vec<String>,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
-    /// (`""` for those without one), whether any has a score, any a vector.
-    pub classes: BTreeMap<String, usize>,
+    /// in each [`ClassSet`] (indexed by it; `""` for those without one),
+    /// whether any has a score, any a vector, any a name or a group, and the
+    /// columns read as nothing (offered for the tag).
+    pub classes: [BTreeMap<String, usize>; 3],
     pub scored: bool,
     pub vectors: bool,
+    pub named: bool,
+    pub grouped: bool,
+    pub columns: BTreeSet<String>,
 }
 
 /// One line of an annotation list: its csv's items, by frame **within** the
@@ -244,12 +350,33 @@ impl Layer {
         Some((k, starts[k]))
     }
 
+    /// The number of items.
+    pub fn len(&self) -> usize {
+        self.classes[0].values().sum()
+    }
+
     /// Fill the summary the panel reads, once the items are in.
     fn summarise(&mut self) {
-        let mut classes = BTreeMap::new();
+        let mut classes: [BTreeMap<String, usize>; 3] = Default::default();
         let (mut scored, mut vectors) = (false, false);
+        let (mut named, mut grouped) = (false, false);
+        let mut columns = BTreeSet::new();
+        let mut header: Option<&Arc<[String]>> = None;
         for it in self.every_item() {
-            *classes.entry(it.class_name().to_string()).or_insert(0) += 1;
+            for (set, map) in ClassSet::ALL.into_iter().zip(&mut classes) {
+                *map.entry(it.class_name(set).to_string()).or_insert(0) += 1;
+            }
+            named |= it.name.is_some();
+            grouped |= it.group.is_some();
+            // A file's header once, not per row.
+            if !header.is_some_and(|h| Arc::ptr_eq(h, &it.row.fields)) {
+                header = Some(&it.row.fields);
+                for (f, r) in it.row.fields.iter().zip(it.row.roles.iter()) {
+                    if *r == Role::Other && !f.is_empty() {
+                        columns.insert(f.clone());
+                    }
+                }
+            }
             scored |= it.score.is_some();
             vectors |= matches!(
                 it.shape,
@@ -260,6 +387,7 @@ impl Layer {
             );
         }
         (self.classes, self.scored, self.vectors) = (classes, scored, vectors);
+        (self.named, self.grouped, self.columns) = (named, grouped, columns);
     }
 }
 
@@ -299,6 +427,8 @@ pub struct Display {
     pub min_score: f64,
     pub vector_scale: f32,
     pub colour: ColourBy,
+    /// Which class the items go by (`hidden` names classes in it).
+    pub classes: ClassSet,
 }
 
 impl Default for Display {
@@ -308,6 +438,7 @@ impl Default for Display {
             min_score: 0.0,
             vector_scale: 1.0,
             colour: ColourBy::Class,
+            classes: ClassSet::Name,
         }
     }
 }
@@ -315,7 +446,13 @@ impl Default for Display {
 impl Display {
     /// Whether `item` is drawn.
     pub fn keeps(&self, item: &Item) -> bool {
-        !self.hidden.contains(item.class_name()) && item.score.is_none_or(|s| s >= self.min_score)
+        !self.hidden.contains(item.class_name(self.classes))
+            && item.score.is_none_or(|s| s >= self.min_score)
+    }
+
+    /// `item`'s colour key, as this display colours it.
+    pub fn colour_key(&self, item: &Item) -> u64 {
+        item.colour_key(self.colour, self.classes)
     }
 }
 
@@ -392,6 +529,12 @@ pub struct Schema {
     pub score: Names,
     pub boxes: Vec<BoxForm>,
     pub points: Vec<PointForm>,
+    /// An ontology's columns: the class id, its name.
+    pub ontology_id: Names,
+    pub ontology_name: Names,
+    /// A mapping's columns: the class (id, else name) mapped, its group.
+    pub mapping_from: Names,
+    pub mapping_to: Names,
 }
 
 fn names(list: &[&str]) -> Names {
@@ -423,8 +566,15 @@ impl Schema {
                 "category",
                 "category_name",
                 "cls",
+                "class_id",
+                "category_id",
+                "label_id",
             ]),
             score: names(&["score", "confidence", "conf", "probability"]),
+            ontology_id: names(&["id", "class_id", "category_id", "label_id", "class"]),
+            ontology_name: names(&["name", "class_name", "category_name", "label"]),
+            mapping_from: names(&["id", "class_id", "category_id", "from", "source", "class"]),
+            mapping_to: names(&["group", "to", "target", "mapped", "name"]),
             boxes: vec![
                 BoxForm::CenterSize {
                     cx: cx.clone(),
@@ -490,6 +640,10 @@ impl Schema {
                 "object" => s.object = list(e),
                 "class" => s.class = list(e),
                 "score" => s.score = list(e),
+                "ontology.id" => s.ontology_id = list(e),
+                "ontology.name" => s.ontology_name = list(e),
+                "mapping.from" => s.mapping_from = list(e),
+                "mapping.to" => s.mapping_to = list(e),
                 _ => {
                     let mut parts = key.splitn(3, '.');
                     let (Some(kind @ ("box" | "point")), Some(name), Some(field)) =
@@ -570,6 +724,10 @@ impl Schema {
         join(&mut self.object, other.object);
         join(&mut self.class, other.class);
         join(&mut self.score, other.score);
+        join(&mut self.ontology_id, other.ontology_id);
+        join(&mut self.ontology_name, other.ontology_name);
+        join(&mut self.mapping_from, other.mapping_from);
+        join(&mut self.mapping_to, other.mapping_to);
         self.boxes.extend(other.boxes);
         self.points.extend(other.points);
         self
@@ -695,6 +853,37 @@ impl Columns {
     fn any_shape(&self) -> bool {
         self.boxes.is_some() || self.point.is_some()
     }
+
+    /// What each of `n` columns is read as.
+    fn roles(&self, n: usize) -> Vec<Role> {
+        let mut roles = vec![Role::Other; n];
+        let mut set = |c: Option<usize>, r: Role| {
+            if let Some(slot) = c.and_then(|c| roles.get_mut(c)) {
+                *slot = r;
+            }
+        };
+        set(self.frame, Role::Frame);
+        set(self.object, Role::Object);
+        set(self.class, Role::Class);
+        set(self.score, Role::Score);
+        match &self.boxes {
+            Some(BoxCols::CenterSize(c, a, _)) => {
+                c.iter().for_each(|&c| set(Some(c), Role::Geometry));
+                set(*a, Role::Geometry);
+            }
+            Some(BoxCols::TopLeft(c) | BoxCols::Corners(c)) => {
+                c.iter().for_each(|&c| set(Some(c), Role::Geometry));
+            }
+            None => {}
+        }
+        if let Some(p) = &self.point {
+            p.xy.iter().for_each(|&c| set(Some(c), Role::Geometry));
+            if let Some((v, ..)) = &p.vector {
+                v.iter().for_each(|&c| set(Some(c), Role::Geometry));
+            }
+        }
+        roles
+    }
 }
 
 /// The separator a line uses: the most frequent of `;`, `,` and tab outside
@@ -756,6 +945,7 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
         return Err(rust_i18n::t!("status.annot_no_columns").into_owned());
     };
     let fields: Arc<[String]> = header.iter().map(|h| h.trim().to_string()).collect();
+    let roles: Arc<[Role]> = cols.roles(fields.len()).into();
     let comma = sep == ';';
     let mut out = Vec::new();
     for l in &lines[at + 1..] {
@@ -836,6 +1026,7 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
         }
         let row = Arc::new(Row {
             fields: Arc::clone(&fields),
+            roles: Arc::clone(&roles),
             values: values.clone(),
         });
         let (class, object) = (text(cols.class), text(cols.object));
@@ -846,6 +1037,8 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
                 Item {
                     shape,
                     class: class.clone(),
+                    name: None,
+                    group: None,
                     score,
                     object: object.clone(),
                     row: Arc::clone(&row),
@@ -864,13 +1057,13 @@ fn is_csv(p: &Path) -> bool {
 
 /// Read `path` — a csv, or a folder of per-image csv — into a layer. Never
 /// fails: what couldn't be read is in `errors`.
-pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>) -> Layer {
+pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &ClassTables) -> Layer {
     // A `.txt` / `.lst` that isn't itself a table of annotations is a list of
     // them, a line per media entry (§19.5.1).
     if !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
         if let Ok(text) = std::fs::read(path).map(|b| crate::dai::decode_text(&b)) {
             if read_csv(&text, schema).is_err() {
-                return load_list(path, &text, schema, media);
+                return load_list(path, &text, schema, media, classes);
             }
         }
     }
@@ -920,6 +1113,7 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>) -> Layer {
             }
         }
     }
+    classes.apply(&mut layer);
     layer.summarise();
     layer
 }
@@ -929,7 +1123,13 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>) -> Layer {
 /// from the entry's first frame. `media` is how many of the pane's files each
 /// of its list's lines gave, when it came from one; a count that differs from
 /// the list's is reported, and nothing is shifted.
-fn load_list(path: &Path, text: &str, schema: &Schema, media: Option<&[usize]>) -> Layer {
+fn load_list(
+    path: &Path,
+    text: &str,
+    schema: &Schema,
+    media: Option<&[usize]>,
+    classes: &ClassTables,
+) -> Layer {
     let mut layer = Layer::default();
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
     for f in crate::cli::list_lines(text, &base) {
@@ -979,6 +1179,7 @@ fn load_list(path: &Path, text: &str, schema: &Schema, media: Option<&[usize]>) 
             .chain(std::iter::once(sizes.iter().sum()))
             .collect();
     }
+    classes.apply(&mut layer);
     layer.summarise();
     layer
 }
@@ -989,6 +1190,138 @@ pub struct Job {
     /// The list the pane was opened from (its token), if any: an annotation
     /// list binds to its lines.
     pub media: Option<String>,
+    /// The ontology and mapping the classes are read through.
+    pub classes: ClassFiles,
+}
+
+// ---------------------------------------------------------------------------
+// Ontology and mapping
+
+/// The files the classes are read through, for every pane: an **ontology**
+/// (class id → name) and a **mapping** (class → group: custom groups, another
+/// set of classes). Each a csv, its columns named by the [`Schema`]
+/// (`ontology.*` / `mapping.*` in `proprietary.yaml`), or two headerless
+/// columns.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClassFiles {
+    pub ontology: Option<PathBuf>,
+    pub mapping: Option<PathBuf>,
+}
+
+/// [`ClassFiles`] read: what each class id is named, and grouped as.
+#[derive(Debug, Default)]
+pub struct ClassTables {
+    names: HashMap<String, Arc<str>>,
+    groups: HashMap<String, Arc<str>>,
+    /// Files that could not be read, as `path: why`.
+    pub errors: Vec<String>,
+}
+
+/// A class as the tables key it: trimmed, and a whole number written plainly
+/// (`3.0` is `3`), so an id reads the same from any file.
+fn class_key(s: &str) -> String {
+    let s = s.trim();
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 => format!("{}", v as i64),
+        _ => s.to_string(),
+    }
+}
+
+impl ClassTables {
+    pub fn read(files: &ClassFiles, schema: &Schema) -> ClassTables {
+        let mut t = ClassTables::default();
+        let mut read = |path: &Option<PathBuf>, from: &Names, to: &Names| {
+            let path = path.as_ref()?;
+            let table = std::fs::read(path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| read_table(&crate::dai::decode_text(&b), from, to));
+            table
+                .map_err(|e| t.errors.push(format!("{}: {e}", path.display())))
+                .ok()
+        };
+        let names = read(&files.ontology, &schema.ontology_id, &schema.ontology_name);
+        let groups = read(&files.mapping, &schema.mapping_from, &schema.mapping_to);
+        t.names = names.unwrap_or_default();
+        t.groups = groups.unwrap_or_default();
+        t
+    }
+
+    /// Name and group every item of `layer`: its class in the ontology, and
+    /// its class — else its name — in the mapping.
+    fn apply(&self, layer: &mut Layer) {
+        if self.names.is_empty() && self.groups.is_empty() {
+            return;
+        }
+        let apply = |it: &mut Item| {
+            let Some(class) = it.class.as_deref().map(class_key) else {
+                return;
+            };
+            it.name = self.names.get(&class).cloned();
+            it.group = self
+                .groups
+                .get(&class)
+                .or_else(|| self.groups.get(&class_key(it.name.as_deref()?)))
+                .cloned();
+        };
+        layer.all.iter_mut().for_each(apply);
+        for items in layer
+            .by_frame
+            .values_mut()
+            .chain(layer.by_stem.values_mut())
+        {
+            items.iter_mut().for_each(apply);
+        }
+        for e in &mut layer.entries {
+            e.all.iter_mut().for_each(apply);
+            e.by_frame.values_mut().flatten().for_each(apply);
+        }
+    }
+}
+
+/// A two-column table (`from` → `to`) from csv `text`: the columns named in
+/// its header (the first of [`HEADER_SCAN`] lines holding both), else — no
+/// such header — its first two columns from the first line.
+pub fn read_table(
+    text: &str,
+    from: &Names,
+    to: &Names,
+) -> Result<HashMap<String, Arc<str>>, String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    let found = lines
+        .iter()
+        .take(HEADER_SCAN)
+        .enumerate()
+        .find_map(|(n, l)| {
+            let sep = separator(l)?;
+            let header = crate::dai::split_csv(l, sep);
+            let cols = [find(&header, from)?, find(&header, to)?];
+            (cols[0] != cols[1]).then_some((n + 1, sep, cols))
+        });
+    let (at, sep, [a, b]) = match found {
+        Some(f) => f,
+        None => {
+            let sep = lines
+                .first()
+                .and_then(|l| separator(l))
+                .ok_or_else(|| rust_i18n::t!("status.annot_no_table").into_owned())?;
+            (0, sep, [0, 1])
+        }
+    };
+    let mut out = HashMap::new();
+    for l in &lines[at..] {
+        let cells = crate::dai::split_csv(l, sep);
+        let (Some(k), Some(v)) = (cells.get(a), cells.get(b)) else {
+            continue;
+        };
+        let (k, v) = (class_key(k), v.trim());
+        if !k.is_empty() && !v.is_empty() {
+            out.insert(k, Arc::from(v));
+        }
+    }
+    Ok(out)
 }
 
 /// The layers read, one per path, in order.
@@ -999,10 +1332,17 @@ pub fn loader(ctx: eframe::egui::Context) -> crate::worker::KeyedWorker<Job, Don
     crate::worker::KeyedWorker::new(ctx, |job: Job| {
         let schema = schema();
         let media = job.media.as_deref().and_then(crate::cli::list_entry_sizes);
-        job.paths
+        let classes = ClassTables::read(&job.classes, &schema);
+        let mut layers: Vec<Layer> = job
+            .paths
             .iter()
-            .map(|p| Arc::new(load(p, &schema, media.as_deref())))
-            .collect()
+            .map(|p| load(p, &schema, media.as_deref(), &classes))
+            .collect();
+        // The tables' own errors, once (on the first layer).
+        if let Some(first) = layers.first_mut() {
+            first.errors.extend(classes.errors);
+        }
+        layers.into_iter().map(Arc::new).collect()
     })
 }
 
@@ -1034,7 +1374,10 @@ mod tests {
         };
         assert_eq!((cx, cy, w, h), (10.0, 20.0, 4.0, 2.0));
         assert!((angle - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-        assert_eq!(it.tag().as_deref(), Some("car 0.90"));
+        assert_eq!(
+            it.tag(&TagFields::default(), ClassSet::Name).as_deref(),
+            Some("car 0.90")
+        );
     }
 
     #[test]
@@ -1093,7 +1436,7 @@ mod tests {
         let items = builtin("cx,cy,w,h,note\n1,1,,2,a\n1,1,2,2,b\n");
         assert_eq!(items.len(), 1);
         let pairs: Vec<_> = items[0].1.row.pairs().collect();
-        assert_eq!(pairs.last(), Some(&("note", "b")));
+        assert_eq!(pairs, [("note", "b")], "the coordinates aren't repeated");
     }
 
     #[test]
@@ -1126,6 +1469,12 @@ annotations:
     poi:
       x: [poiX]
       y: [poiY]
+  ontology:
+    id: [catId]
+    name: [catName]
+  mapping:
+    from: [catId]
+    to: [superCat]
 ";
         let p = crate::proprietary::Proprietary::parse(yaml).unwrap();
         let s = Schema::from_yaml(&p.annotations);
@@ -1137,6 +1486,13 @@ annotations:
         );
         assert!(matches!(&s.boxes[1], BoxForm::Corners { .. }));
         assert_eq!(s.points[0].x, vec!["poiX"]);
+        assert_eq!(
+            (s.ontology_id.clone(), s.ontology_name.clone()),
+            (vec!["catId".to_string()], vec!["catName".to_string()])
+        );
+        assert_eq!(s.mapping_to, vec!["superCat"]);
+        let t = read_table("superCat,catId\nanimal,7\n", &s.mapping_from, &s.mapping_to).unwrap();
+        assert_eq!(t.get("7").map(|v| &**v), Some("animal"));
 
         let s = s.then(Schema::builtin());
         let items = read_csv(
@@ -1155,7 +1511,7 @@ annotations:
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("img_0001.csv"), "cx,cy,w,h\n1,1,2,2\n").unwrap();
         std::fs::write(dir.join("Img_0002.CSV"), "cx,cy,w,h\n1,1,2,2\n3,3,2,2\n").unwrap();
-        let layer = load(&dir, &Schema::builtin(), None);
+        let layer = load(&dir, &Schema::builtin(), None, &ClassTables::default());
         assert!(layer.errors.is_empty(), "{:?}", layer.errors);
         assert_eq!(layer.items(5, Some("IMG_0002"), None).count(), 2);
         assert_eq!(layer.items(0, Some("img_0001"), None).count(), 1);
@@ -1177,7 +1533,12 @@ annotations:
         )
         .unwrap();
         // The media list's lines gave 2 files, none (a video), 3.
-        let layer = load(&list, &Schema::builtin(), Some(&[2, 0, 3]));
+        let layer = load(
+            &list,
+            &Schema::builtin(),
+            Some(&[2, 0, 3]),
+            &ClassTables::default(),
+        );
         assert_eq!(layer.entries.len(), 3);
         assert_eq!(layer.errors.len(), 1, "the missing csv: {:?}", layer.errors);
         assert_eq!(layer.entry_files, [0, 2, 2, 5]);
@@ -1189,20 +1550,30 @@ annotations:
         assert_eq!(layer.items(0, None, Some((0, 1))).count(), 1);
         assert_eq!(layer.items(0, None, Some((0, 0))).count(), 0);
         assert_eq!(layer.items(9, None, Some((1, 4))).count(), 2);
-        assert_eq!(layer.classes.values().sum::<usize>(), 3);
+        assert_eq!(layer.len(), 3);
 
         // A media list of another length is reported, nothing shifted; and
         // without one, each file is an entry.
-        let other = load(&list, &Schema::builtin(), Some(&[1, 1]));
+        let other = load(
+            &list,
+            &Schema::builtin(),
+            Some(&[1, 1]),
+            &ClassTables::default(),
+        );
         assert_eq!(other.errors.len(), 2, "{:?}", other.errors);
         assert_eq!(other.entry_of(1), Some((1, 1)));
-        let own = load(&list, &Schema::builtin(), None);
+        let own = load(&list, &Schema::builtin(), None, &ClassTables::default());
         assert_eq!(own.entry_of(7), Some((7, 7)));
 
         // A `.txt` that is a table of annotations still reads as one.
         let table = dir.join("table.txt");
         std::fs::write(&table, "cx,cy,w,h\n1,1,2,2\n").unwrap();
-        let t = load(&table, &Schema::builtin(), Some(&[1]));
+        let t = load(
+            &table,
+            &Schema::builtin(),
+            Some(&[1]),
+            &ClassTables::default(),
+        );
         assert!(!t.listed() && t.all.len() == 1, "{:?}", t.errors);
     }
 
@@ -1232,7 +1603,7 @@ annotations:
         let kept: Vec<_> = items
             .iter()
             .filter(|(_, it)| d.keeps(it))
-            .map(|(_, it)| it.class_name())
+            .map(|(_, it)| it.class_name(ClassSet::Name))
             .collect();
         assert_eq!(kept, ["car", ""]);
         d.hidden.insert(String::new());
@@ -1245,18 +1616,88 @@ annotations:
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.csv");
         std::fs::write(&f, "class,x,y,dx,dy\ncar,1,1,1,0\ncar,2,2,,\nbus,3,3,,\n").unwrap();
-        let layer = load(&f, &Schema::builtin(), None);
+        let layer = load(&f, &Schema::builtin(), None, &ClassTables::default());
         let want: BTreeMap<String, usize> = [("bus".into(), 1), ("car".into(), 2)].into();
-        assert_eq!(layer.classes, want);
+        assert_eq!(layer.classes[ClassSet::Id as usize], want);
         assert!(layer.vectors && !layer.scored);
     }
 
     #[test]
     fn colour_follows_the_class_or_the_object() {
         let items = builtin("class,track_id,cx,cy,w,h\ncar,7,1,1,2,2\ncar,8,1,1,2,2\n");
-        let key = |i: usize, by| items[i].1.colour_key(by);
+        let key = |i: usize, by| items[i].1.colour_key(by, ClassSet::Name);
         assert_eq!(key(0, ColourBy::Class), key(1, ColourBy::Class));
         assert_eq!((key(0, ColourBy::Object), key(1, ColourBy::Object)), (7, 8));
+    }
+
+    /// An ontology names the class ids, a mapping groups them (by id, else by
+    /// name); each class set falls back on the one before, and the tables'
+    /// columns are found by name or, headerless, taken as the first two.
+    #[test]
+    fn an_ontology_names_classes_and_a_mapping_groups_them() {
+        let dir = crate::testutil::fixture_dir("annot_ontology");
+        std::fs::create_dir_all(&dir).unwrap();
+        let onto = dir.join("onto.csv");
+        std::fs::write(&onto, "# classes\nname;class_id\ncar;3\nbus;4\nbike;5\n").unwrap();
+        let map = dir.join("groups.csv");
+        std::fs::write(&map, "3,vehicle\nbus,vehicle\n").unwrap();
+        let schema = Schema::builtin();
+        let files = ClassFiles {
+            ontology: Some(onto),
+            mapping: Some(map),
+        };
+        let tables = ClassTables::read(&files, &schema);
+        assert!(tables.errors.is_empty(), "{:?}", tables.errors);
+        let f = dir.join("a.csv");
+        std::fs::write(
+            &f,
+            "class_id,cx,cy,w,h\n3.0,1,1,2,2\n4,1,1,2,2\n5,1,1,2,2\n9,1,1,2,2\n",
+        )
+        .unwrap();
+        let layer = load(&f, &schema, None, &tables);
+        let labels = |set| -> Vec<&str> { layer.all.iter().map(|it| it.class_name(set)).collect() };
+        assert_eq!(labels(ClassSet::Id), ["3.0", "4", "5", "9"]);
+        assert_eq!(labels(ClassSet::Name), ["car", "bus", "bike", "9"]);
+        assert_eq!(labels(ClassSet::Group), ["vehicle", "vehicle", "bike", "9"]);
+        assert!(layer.named && layer.grouped);
+        assert_eq!(layer.classes[ClassSet::Group as usize]["vehicle"], 2);
+
+        let missing = ClassFiles {
+            ontology: Some(dir.join("nope.csv")),
+            mapping: None,
+        };
+        assert_eq!(ClassTables::read(&missing, &schema).errors.len(), 1);
+    }
+
+    /// The tag shows the fields asked for, in order; a column read as
+    /// nothing else can join it.
+    #[test]
+    fn the_tag_shows_the_fields_asked_for() {
+        let items = builtin("class,score,track_id,cx,cy,w,h,note\ncar,0.5,7,1,1,2,2,parked\n");
+        let it = &items[0].1;
+        let mut f = TagFields::default();
+        assert_eq!(it.tag(&f, ClassSet::Name).as_deref(), Some("car 0.50"));
+        f.object = true;
+        f.score = false;
+        f.columns = vec!["note".into(), "cx".into()];
+        assert_eq!(
+            it.tag(&f, ClassSet::Name).as_deref(),
+            Some("car #7 parked 1")
+        );
+        f = TagFields {
+            class: false,
+            score: false,
+            object: false,
+            columns: Vec::new(),
+        };
+        assert_eq!(it.tag(&f, ClassSet::Name), None);
+        let layer = Layer {
+            all: items.into_iter().map(|(_, it)| it).collect(),
+            ..Default::default()
+        };
+        let mut layer = layer;
+        layer.summarise();
+        assert_eq!(layer.columns, ["note".to_string()].into());
     }
 
     #[test]

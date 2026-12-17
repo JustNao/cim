@@ -765,6 +765,7 @@ action.toggle_settings: Afficher / masquer les réglages
 action.toggle_manager: Afficher / masquer le gestionnaire de médias
 action.toggle_vis: Afficher / masquer le panneau Transformations
 action.toggle_dai: Afficher / masquer la fenêtre DAI
+action.toggle_annotations: Afficher / masquer la fenêtre Annotations
 action.toggle_export: Afficher / masquer le panneau d'export
 action.open_compute: Ajouter un panneau de calcul
 action.play_pause: Lecture / pause des séquences
@@ -800,6 +801,7 @@ status.annot_read_failed: "Impossible de lire les annotations %{err}"
 status.annot_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section annotations de proprietary.yaml)
 status.annot_empty_folder: aucun fichier csv dans ce dossier
 status.annot_empty_list: cette liste ne nomme aucun fichier d'annotations
+status.annot_no_table: aucune colonne à lire (un en-tête nommant l'identifiant et son nom ou son groupe, ou deux colonnes)
 status.annot_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans annotations"
 status.proprietary_failed: "Impossible de lire %{err} — noms génériques utilisés"
 status.proprietary_embedded: le proprietary.yaml intégré à la compilation
@@ -1002,6 +1004,9 @@ cli.help: |
           --annot-min-score <F>    Masquer les annotations de score inférieur à F
           --annot-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
           --annot-colour <class|object>  Ce que suivent les couleurs des annotations
+          --annot-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
+          --annot-mapping <CHEMIN>   csv regroupant les classes des annotations (id, groupe)
+          --annot-classes <id|name|group>  La classe que suivent les annotations
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
@@ -1079,3 +1084,20 @@ annot.classes: Classes
 annot.all: Toutes
 annot.none: Aucune
 annot.no_class: (sans classe)
+annot.ontology: Ontologie
+annot.ontology_hover: "Un csv nommant les identifiants de classe : une colonne identifiant et une colonne nom (ou deux colonnes)"
+annot.mapping: Correspondance
+annot.mapping_hover: "Un csv regroupant les classes : une colonne classe (identifiant ou nom) et une colonne groupe (ou deux colonnes)"
+annot.choose: Choisir…
+annot.clear: Retirer
+annot.no_file: aucune
+annot.class_by: Classe par
+annot.class_id: Id
+annot.class_name: Nom
+annot.class_group: Groupe
+annot.tag: Étiquette
+annot.tag_class: Classe
+annot.tag_score: Score
+annot.tag_object: Id d'objet
+annot.name: nom
+annot.group: groupe

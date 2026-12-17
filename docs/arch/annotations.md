@@ -154,6 +154,33 @@ tab); a decimal comma is read when the separator is `;`.
   `--annot-colour`; only what differs from the default, and only while some
   pane has layers.
 
+## 19.2.4 Classes, tags, hover (Dec 2026)
+
+- **Ontology and mapping** (`annot::ClassFiles`, `CimApp.annot_classes`, for every
+  pane; `--annot-ontology`, `--annot-mapping`, the panel's **Choose…**): the
+  ontology names each class id, the mapping groups the classes (by id, else by
+  name) — another set of classes: custom groups. Each a csv whose columns the
+  `Schema` names (`ontology.id` / `ontology.name`, `mapping.from` / `mapping.to` in
+  `proprietary.yaml`, then public names), or two headerless columns
+  (`annot::read_table`); ids compare as written, a whole number plainly (`3.0` is
+  `3`, `class_key`). Read on the annotation worker with the layers
+  (`Job.classes` → `ClassTables`), applied at load (`Item.name`, `Item.group`); a
+  change re-reads every pane's layers (`set_annot_classes`).
+- **Class set** (`annot::ClassSet`, `Display.classes`, `--annot-classes`): the
+  class the items go by — tag, filter, colours, the panel's list — the csv's
+  **Id**, its **Name**, or its **Group**, each falling back on the one before.
+  Summed per set at load (`Layer.classes[set]`). A new mapping switches to Group,
+  a new ontology from Id to Name.
+- **Tag fields** (`annot::TagFields`, `Config.annot_tag`, the user's, kept across
+  runs; not in the view command): class, object id (`#7`), score, then the cells
+  of columns read as nothing else (`Role::Other`, `Layer.columns`), in that order.
+- **Hover**: the columns placing the shape (`Role::Geometry`: box and point
+  coordinates, angle, vector) are left out of the tooltip (`Row::pairs`), the
+  name and group are added. Where items overlap only the **top** one (the last
+  drawn) is hovered, drawn thick, and drawn last (`annot_shapes`; guarded by
+  `only_the_top_item_under_the_pointer_is_highlighted`).
+- **Ctrl+A** (`Action::ToggleAnnotations`) shows / hides the window.
+
 ## 19.2.3 In the export (phase 3)
 
 - One drawing for both: `annot_shapes` (`app/annot.rs`) builds the shapes of a

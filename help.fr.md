@@ -99,6 +99,9 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 - Boîtes et points lus dans des fichiers csv (`--annotations`, ou **Ajouter un csv…** / **Ajouter un dossier…** pour le média sélectionné ; un dossier contient un csv par image, par nom ; une liste `.txt` de csv va avec la liste `.txt` des médias ligne à ligne, dans l'ordre, quels que soient les noms). Survolez un élément sur l'image pour voir toute sa ligne.
 - L'œil d'un calque l'affiche / le masque, sa croix le retire. **Couleur** par classe ou par identifiant d'objet ; **Score min.** masque les scores faibles (les éléments sans score restent) ; **Vecteurs** met à l'échelle les flèches des points.
+- **Ontologie** nomme les identifiants de classe, **Correspondance** regroupe les classes (un csv chacune : identifiant et nom, ou classe et groupe) ; **Classe par** choisit Id, Nom ou Groupe.
+- **Étiquette** : ce que montre l'étiquette de chaque élément — classe, score, identifiant d'objet, et toute autre colonne du csv (conservé d'une session à l'autre).
+- Le survol ne montre que l'élément du dessus, avec sa ligne (sans les coordonnées). **Ctrl+A** ouvre / ferme la fenêtre.
 - **Classes** : l'œil de chaque classe l'affiche / la masque sur tous les médias ; **Toutes** / **Aucune**.
 - Un export dessine les annotations affichées, comme à l'écran, sur chaque image exportée.
 

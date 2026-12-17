@@ -59,6 +59,8 @@ pub enum Action {
     ToggleVis,
     /// Show / hide the DAI window.
     ToggleDai,
+    /// Show / hide the Annotations window (§19).
+    ToggleAnnotations,
     ToggleExport,
     OpenCompute,
     PlayPause,
@@ -113,6 +115,7 @@ impl Action {
             Action::ToggleManager => "toggle_manager".into(),
             Action::ToggleVis => "toggle_vis".into(),
             Action::ToggleDai => "toggle_dai".into(),
+            Action::ToggleAnnotations => "toggle_annotations".into(),
             Action::ToggleExport => "toggle_export".into(),
             Action::OpenCompute => "open_compute".into(),
             Action::PlayPause => "play_pause".into(),
@@ -157,6 +160,7 @@ impl Action {
             | Action::ToggleChrome => ActionGroup::Interface,
             Action::ToggleVis
             | Action::ToggleDai
+            | Action::ToggleAnnotations
             | Action::ToggleExport
             | Action::OpenCompute
             | Action::ToggleOverlay
@@ -214,6 +218,7 @@ impl Action {
             Action::ToggleManager,
             Action::ToggleVis,
             Action::ToggleDai,
+            Action::ToggleAnnotations,
             Action::ToggleExport,
             Action::OpenCompute,
             Action::PlayPause,
@@ -492,6 +497,8 @@ impl Default for Keybindings {
         set(Action::ToggleManager, key(Key::Q));
         set(Action::ToggleVis, key(Key::V));
         set(Action::ToggleDai, key(Key::Z));
+        // A for annotations; plain A is the chrome's.
+        set(Action::ToggleAnnotations, ctrl(Key::A));
         set(Action::ToggleExport, key(Key::E));
         set(Action::ToggleViewCmd, ctrl(Key::E));
         set(Action::OpenCompute, key(Key::C));
@@ -874,6 +881,9 @@ pub struct Config {
     /// The export panel's output settings, kept across runs.
     #[serde(default)]
     pub export: ExportSettings,
+    /// What the annotations' tags show on the image (§19).
+    #[serde(default)]
+    pub annot_tag: crate::annot::TagFields,
     /// Whether the LUT editor (docked beside the Transformations panel) is
     /// open — kept across runs.
     #[serde(default)]
@@ -1049,6 +1059,7 @@ impl Default for Config {
             gpu_operators: true,
             hardware_accel: false,
             export: ExportSettings::default(),
+            annot_tag: Default::default(),
             lut_editor: false,
             rail_pinned: true,
             step: default_step(),

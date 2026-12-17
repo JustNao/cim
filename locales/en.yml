@@ -746,6 +746,7 @@ action.toggle_settings: Toggle settings
 action.toggle_manager: Toggle media manager
 action.toggle_vis: Toggle transformations panel
 action.toggle_dai: Toggle DAI window
+action.toggle_annotations: Toggle Annotations window
 action.toggle_export: Toggle export panel
 action.open_compute: Add a compute pane
 action.play_pause: Play / pause sequences
@@ -780,6 +781,7 @@ status.annot_read_failed: "Could not read annotations %{err}"
 status.annot_no_columns: No box or point columns found (see proprietary.yaml's annotations section)
 status.annot_empty_folder: no csv file in this folder
 status.annot_empty_list: this list names no annotation file
+status.annot_no_table: no column to read (a header naming the id and its name or group, or two columns)
 status.annot_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without annotations"
 status.proprietary_failed: "Could not read %{err} — using placeholder names"
 status.proprietary_embedded: the proprietary.yaml embedded at build
@@ -969,6 +971,9 @@ cli.help: |
           --annot-min-score <F>    Hide annotation items scored below F
           --annot-vector-scale <F> Draw the points' vectors F times their length
           --annot-colour <class|object>  What the annotation colours follow
+          --annot-ontology <PATH>  csv naming the annotation class ids (id, name)
+          --annot-mapping <PATH>   csv grouping the annotation classes (id, group)
+          --annot-classes <id|name|group>  Which class the annotations go by
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
@@ -1042,3 +1047,20 @@ annot.classes: Classes
 annot.all: All
 annot.none: None
 annot.no_class: (no class)
+annot.ontology: Ontology
+annot.ontology_hover: "A csv naming the class ids: an id column and a name column (or two columns)"
+annot.mapping: Mapping
+annot.mapping_hover: "A csv grouping the classes: a class (id or name) column and a group column (or two columns)"
+annot.choose: Choose…
+annot.clear: Remove
+annot.no_file: none
+annot.class_by: Class by
+annot.class_id: Id
+annot.class_name: Name
+annot.class_group: Group
+annot.tag: Tag
+annot.tag_class: Class
+annot.tag_score: Score
+annot.tag_object: Object id
+annot.name: name
+annot.group: group

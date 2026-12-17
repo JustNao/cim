@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::annot::ColourBy;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Tag text size and padding, as the probes' tags.
@@ -40,6 +40,7 @@ impl CimApp {
         let job = crate::annot::Job {
             paths: p.annot_files.clone(),
             media,
+            classes: self.annot_classes.clone(),
         };
         self.work.annot.request(p.id, job);
     }
@@ -55,6 +56,28 @@ impl CimApp {
                 self.status.set(t!("status.annot_read_failed", err = err));
             }
             p.annot = layers;
+        }
+    }
+
+    /// Read every pane's classes through `files` (an ontology, a mapping):
+    /// the layers already there are read again. A new mapping is what the
+    /// classes then go by, a new ontology too while they went by id.
+    pub(super) fn set_annot_classes(&mut self, files: crate::annot::ClassFiles) {
+        use crate::annot::ClassSet;
+        if files == self.annot_classes {
+            return;
+        }
+        let d = &mut self.annot_view;
+        if files.mapping.is_some() && files.mapping != self.annot_classes.mapping {
+            d.classes = ClassSet::Group;
+        } else if files.ontology.is_some() && d.classes == ClassSet::Id {
+            d.classes = ClassSet::Name;
+        }
+        self.annot_classes = files;
+        for i in 0..self.panes.len() {
+            if !self.panes[i].annot_files.is_empty() {
+                self.request_annot(i);
+            }
         }
     }
 
@@ -120,6 +143,7 @@ impl CimApp {
             frame,
             stem.as_deref(),
             &self.annot_view,
+            &self.config.annot_tag,
             &to_screen,
             clip,
             pointer,
@@ -127,6 +151,12 @@ impl CimApp {
         );
         painter.extend(shapes);
         if let Some(item) = hovered {
+            // The class as the tables read it, then the row's own cells (but
+            // its coordinates, which the drawing shows).
+            let named = [
+                (t!("annot.name"), item.name.as_deref()),
+                (t!("annot.group"), item.group.as_deref()),
+            ];
             egui::Tooltip::always_open(
                 ui.ctx().clone(),
                 ui.layer_id(),
@@ -135,6 +165,13 @@ impl CimApp {
             )
             .show(|ui| {
                 egui::Grid::new("annot_row").num_columns(2).show(ui, |ui| {
+                    for (k, v) in &named {
+                        if let Some(v) = v {
+                            ui.label(egui::RichText::new(k.as_ref()).color(theme::MUTED));
+                            ui.label(*v);
+                            ui.end_row();
+                        }
+                    }
                     for (k, v) in item.row.pairs() {
                         ui.label(egui::RichText::new(k).color(theme::MUTED));
                         ui.label(v);
@@ -166,6 +203,7 @@ impl CimApp {
             return None;
         }
         let d = self.annot_view.clone();
+        let fields = self.config.annot_tag.clone();
         let painter =
             egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
         let mut tags: HashMap<String, Arc<egui::Galley>> = HashMap::new();
@@ -174,7 +212,7 @@ impl CimApp {
             .flat_map(|l| l.every_item())
             .filter(|it| d.keeps(it))
         {
-            if let Some(text) = item.tag() {
+            if let Some(text) = item.tag(&fields, d.classes) {
                 tags.entry(text).or_insert_with_key(|text| {
                     painter.layout_no_wrap(text.clone(), tag_font(), TAG_INK)
                 });
@@ -205,6 +243,7 @@ impl CimApp {
                 frame,
                 stem,
                 &d,
+                &fields,
                 &to_screen,
                 clip,
                 None,
@@ -236,71 +275,80 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 
 /// The shapes of `layers`' items on `frame` (whose image has stem `stem`, and
 /// which is the given frame of an entry of each layer that is a list) that
-/// `d` keeps — boxes, points and their vectors, each with its tag — with
-/// `to_screen` mapping an image point and `clip` the rect they are seen in,
-/// and the item under `pointer`, drawn thicker. The one drawing of the
-/// annotations: the view paints it and the export rasterises it (§10).
-/// `layout` lays a tag's text out (`None`: the tag isn't drawn).
+/// `d` keeps — boxes, points and their vectors, each with its tag (`fields`)
+/// — with `to_screen` mapping an image point and `clip` the rect they are seen
+/// in; and the item under `pointer`: the **top** one where several overlap
+/// (the last drawn), alone drawn thicker and last, so it is the one seen on
+/// top. The one drawing of the annotations: the view paints it and the export
+/// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn annot_shapes<'a>(
     layers: impl Iterator<Item = (&'a crate::annot::Layer, Option<(usize, usize)>)>,
     frame: usize,
     stem: Option<&str>,
     d: &crate::annot::Display,
+    fields: &crate::annot::TagFields,
     to_screen: &dyn Fn(f32, f32) -> Pos2,
     clip: Rect,
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
 ) -> (Vec<egui::Shape>, Option<&'a crate::annot::Item>) {
-    let mut out = Vec::new();
-    let mut hovered = None;
-    for (layer, entry) in layers {
-        for item in layer.items(frame, stem, entry).filter(|it| d.keeps(it)) {
-            let col = theme::annot_color(item.colour_key(d.colour));
-            let (anchor, hit) = match item.shape {
+    // Each item kept, with its outline (a box's corners, or a point) on screen.
+    let items: Vec<(&crate::annot::Item, Vec<Pos2>)> = layers
+        .flat_map(|(layer, entry)| layer.items(frame, stem, entry))
+        .filter(|it| d.keeps(it))
+        .map(|it| {
+            let pts = match it.shape {
                 crate::annot::Shape::Box { .. } => {
-                    let corners = item.shape.corners().unwrap_or_default();
-                    let pts: Vec<Pos2> = corners.iter().map(|c| to_screen(c[0], c[1])).collect();
-                    let hit = pointer.is_some_and(|q| {
-                        let quad: Vec<[f32; 2]> = pts.iter().map(|s| [s.x, s.y]).collect();
-                        crate::annot::in_convex(&quad, [q.x, q.y])
-                    });
-                    // The tag hangs above the corner highest on screen.
-                    let top = pts
-                        .iter()
-                        .copied()
-                        .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
-                        .unwrap_or_default();
-                    out.push(egui::Shape::closed_line(
-                        pts,
-                        Stroke::new(if hit { 2.5 } else { 1.5 }, col),
-                    ));
-                    (top, hit)
+                    let corners = it.shape.corners().unwrap_or_default();
+                    corners.iter().map(|c| to_screen(c[0], c[1])).collect()
                 }
-                crate::annot::Shape::Point { x, y, vector } => {
-                    let at = to_screen(x, y);
-                    let hit = pointer.is_some_and(|q| q.distance(at) <= POINT_HIT);
-                    out.push(egui::Shape::circle_stroke(
-                        at,
-                        POINT_R,
-                        Stroke::new(if hit { 2.5 } else { 1.5 }, col),
-                    ));
-                    if let Some([dx, dy]) = vector {
-                        let s = d.vector_scale;
-                        arrow(&mut out, at, to_screen(x + s * dx, y + s * dy), col);
-                    }
-                    (at + Vec2::new(POINT_R, -POINT_R), hit)
-                }
+                crate::annot::Shape::Point { x, y, .. } => vec![to_screen(x, y)],
             };
-            if let Some(galley) = item.tag().and_then(layout) {
-                tag(&mut out, anchor, galley, col, hit, clip);
+            (it, pts)
+        })
+        .collect();
+    let hit = |pts: &[Pos2], q: Pos2| match pts {
+        [at] => q.distance(*at) <= POINT_HIT,
+        _ => {
+            let quad: Vec<[f32; 2]> = pts.iter().map(|s| [s.x, s.y]).collect();
+            crate::annot::in_convex(&quad, [q.x, q.y])
+        }
+    };
+    let top = pointer.and_then(|q| items.iter().rposition(|(_, pts)| hit(pts, q)));
+    let mut out = Vec::new();
+    let order = (0..items.len()).filter(|&k| Some(k) != top).chain(top);
+    for k in order {
+        let (item, pts) = &items[k];
+        let lit = Some(k) == top;
+        let col = theme::annot_color(d.colour_key(item));
+        let stroke = Stroke::new(if lit { 2.5 } else { 1.5 }, col);
+        let anchor = match item.shape {
+            crate::annot::Shape::Box { .. } => {
+                // The tag hangs above the corner highest on screen.
+                let top = pts
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
+                    .unwrap_or_default();
+                out.push(egui::Shape::closed_line(pts.clone(), stroke));
+                top
             }
-            if hit {
-                hovered = Some(item);
+            crate::annot::Shape::Point { x, y, vector } => {
+                let at = pts[0];
+                out.push(egui::Shape::circle_stroke(at, POINT_R, stroke));
+                if let Some([dx, dy]) = vector {
+                    let s = d.vector_scale;
+                    arrow(&mut out, at, to_screen(x + s * dx, y + s * dy), col);
+                }
+                at + Vec2::new(POINT_R, -POINT_R)
             }
+        };
+        if let Some(galley) = item.tag(fields, d.classes).and_then(layout) {
+            tag(&mut out, anchor, galley, col, lit, clip);
         }
     }
-    (out, hovered)
+    (out, top.map(|k| items[k].0))
 }
 
 /// An arrow from `a` to `b` (a point's vector), its head at `b`.
@@ -353,6 +401,8 @@ pub(super) const ANNOT_WINDOW: &str = "cim_annotations_panel";
 const PANEL_W: f32 = 320.0;
 /// The class list's height before it scrolls.
 const CLASSES_H: f32 = 240.0;
+/// The most characters of a file or column name the panel shows.
+const FILE_CHARS: usize = 28;
 
 impl CimApp {
     /// Add annotation file (or folder) `path` to pane `i` as its last layer.
@@ -381,6 +431,8 @@ impl CimApp {
                 self.annot_layers_ui(ui);
                 ui.add_space(6.0);
                 self.annot_display_ui(ui);
+                ui.add_space(6.0);
+                self.annot_tag_ui(ui);
                 ui.add_space(6.0);
                 self.annot_classes_ui(ui);
             });
@@ -426,7 +478,7 @@ impl CimApp {
                         .on_hover_text(path.display().to_string());
                     match layer {
                         Some(l) => {
-                            let n: usize = l.classes.values().sum();
+                            let n = l.len();
                             ui.label(egui::RichText::new(t!("annot.items", n = n)).color(MUTED));
                             if !l.errors.is_empty() {
                                 ui.label(
@@ -493,17 +545,78 @@ impl CimApp {
         });
     }
 
-    /// What the colours follow, the score threshold and the vectors' scale
-    /// — the last two only when some layer has scores / vectors.
+    /// What the colours follow, the files the classes are read through
+    /// (ontology, mapping) and which class the items go by, the score
+    /// threshold and the vectors' scale — the last two only when some layer
+    /// has scores / vectors.
     fn annot_display_ui(&mut self, ui: &mut egui::Ui) {
+        use crate::annot::ClassSet;
         let layers = || self.panes.iter().flat_map(|p| &p.annot);
         let scored = layers().any(|l| l.scored);
         let vectors = layers().any(|l| l.vectors);
+        let named = layers().any(|l| l.named);
+        let grouped = layers().any(|l| l.grouped);
+        let mut files = self.annot_classes.clone();
         let d = &mut self.annot_view;
         egui::Grid::new("annot_display")
             .num_columns(2)
             .spacing([8.0, 4.0])
             .show(ui, |ui| {
+                for (label, hover, file) in [
+                    (
+                        t!("annot.ontology"),
+                        t!("annot.ontology_hover"),
+                        &mut files.ontology,
+                    ),
+                    (
+                        t!("annot.mapping"),
+                        t!("annot.mapping_hover"),
+                        &mut files.mapping,
+                    ),
+                ] {
+                    ui.label(label).on_hover_text(hover.as_ref());
+                    ui.horizontal(|ui| {
+                        if ui.small_button(t!("annot.choose")).clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("csv", &["csv", "txt"])
+                                .pick_file()
+                            {
+                                *file = Some(path);
+                            }
+                        }
+                        match file.clone() {
+                            Some(path) => {
+                                let name = path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                ui.label(ellipsize(&name, FILE_CHARS))
+                                    .on_hover_text(path.display().to_string());
+                                if close_button(ui).on_hover_text(t!("annot.clear")).clicked() {
+                                    *file = None;
+                                }
+                            }
+                            None => {
+                                ui.label(egui::RichText::new(t!("annot.no_file")).color(MUTED));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+                // Which class: the csv's id always; a name or a group where
+                // a table gave some (or it is the one chosen).
+                let mut sets = vec![(ClassSet::Id, t!("annot.class_id").into_owned())];
+                if named || d.classes == ClassSet::Name {
+                    sets.push((ClassSet::Name, t!("annot.class_name").into_owned()));
+                }
+                if grouped || d.classes == ClassSet::Group {
+                    sets.push((ClassSet::Group, t!("annot.class_group").into_owned()));
+                }
+                if sets.len() > 1 {
+                    ui.label(t!("annot.class_by"));
+                    segmented(ui, &mut d.classes, &sets);
+                    ui.end_row();
+                }
                 ui.label(t!("annot.colour"));
                 segmented(
                     ui,
@@ -531,6 +644,35 @@ impl CimApp {
                     ui.end_row();
                 }
             });
+        self.set_annot_classes(files);
+    }
+
+    /// What the tags on the image show: the class, the score, the object id
+    /// and any column read as nothing else (the user's, kept in the config).
+    fn annot_tag_ui(&mut self, ui: &mut egui::Ui) {
+        let columns: BTreeSet<String> = self
+            .panes
+            .iter()
+            .flat_map(|p| &p.annot)
+            .flat_map(|l| l.columns.iter().cloned())
+            .collect();
+        let f = &mut self.config.annot_tag;
+        ui.label(caption(t!("annot.tag")));
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut f.class, t!("annot.tag_class"));
+            ui.checkbox(&mut f.score, t!("annot.tag_score"));
+            ui.checkbox(&mut f.object, t!("annot.tag_object"));
+            for c in &columns {
+                let mut on = f.columns.contains(c);
+                if ui.checkbox(&mut on, ellipsize(c, FILE_CHARS)).changed() {
+                    if on {
+                        f.columns.push(c.clone());
+                    } else {
+                        f.columns.retain(|x| x != c);
+                    }
+                }
+            }
+        });
     }
 
     /// Every class of every layer, with its count over them all: shown or
@@ -538,7 +680,7 @@ impl CimApp {
     fn annot_classes_ui(&mut self, ui: &mut egui::Ui) {
         let mut classes: BTreeMap<String, usize> = BTreeMap::new();
         for l in self.panes.iter().flat_map(|p| &p.annot) {
-            for (c, n) in &l.classes {
+            for (c, n) in &l.classes[self.annot_view.classes as usize] {
                 *classes.entry(c.clone()).or_insert(0) += n;
             }
         }
@@ -593,5 +735,56 @@ impl CimApp {
                     });
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annot::{read_csv, Display, Layer, Schema, TagFields};
+
+    /// Where boxes overlap under the pointer, only the top one (the last
+    /// drawn) is hovered and drawn thick — and drawn last, on top.
+    #[test]
+    fn only_the_top_item_under_the_pointer_is_highlighted() {
+        let items = read_csv(
+            "class,cx,cy,w,h\nbig,10,10,20,20\nsmall,10,10,4,4\naway,50,50,2,2\n",
+            &Schema::builtin(),
+        )
+        .unwrap();
+        let layer = Layer {
+            all: items.into_iter().map(|(_, it)| it).collect(),
+            ..Default::default()
+        };
+        let shapes_at = |q: Pos2| {
+            annot_shapes(
+                [(&layer, None)].into_iter(),
+                0,
+                None,
+                &Display::default(),
+                &TagFields::default(),
+                &|x, y| Pos2::new(x, y),
+                Rect::EVERYTHING,
+                Some(q),
+                &|_| None,
+            )
+        };
+        let widths = |shapes: &[egui::Shape]| -> Vec<f32> {
+            shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Path(p) => Some(p.stroke.width),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (shapes, hovered) = shapes_at(Pos2::new(10.0, 10.0));
+        assert_eq!(hovered.and_then(|it| it.class.as_deref()), Some("small"));
+        assert_eq!(widths(&shapes), [1.5, 1.5, 2.5], "one thick, drawn last");
+        let (shapes, hovered) = shapes_at(Pos2::new(1.0, 1.0));
+        assert_eq!(hovered.and_then(|it| it.class.as_deref()), Some("big"));
+        assert_eq!(widths(&shapes).iter().filter(|&&w| w > 2.0).count(), 1);
+        let (shapes, hovered) = shapes_at(Pos2::new(90.0, 90.0));
+        assert!(hovered.is_none() && widths(&shapes).iter().all(|&w| w < 2.0));
     }
 }

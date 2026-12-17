@@ -1426,6 +1426,8 @@ pub struct CimApp {
     /// pane's layers are shown.
     show_annot: bool,
     annot_view: crate::annot::Display,
+    /// The ontology and mapping every pane's classes are read through (§19).
+    annot_classes: crate::annot::ClassFiles,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
     /// The panels moved into the view, each with its place among the
@@ -1875,6 +1877,7 @@ impl CimApp {
             viewcmd: ViewCmdOpts::default(),
             show_annot: false,
             annot_view: crate::annot::Display::default(),
+            annot_classes: Default::default(),
             show_help: false,
             docked: Vec::new(),
             panel_drag: None,

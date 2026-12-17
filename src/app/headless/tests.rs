@@ -1018,11 +1018,21 @@ fn annotations_load_and_round_trip_through_the_view_command() {
     // How they are shown replays too: a hidden layer, hidden classes (one
     // the items without a class), the score, the vectors, the colours.
     live.panes[1].annot_hidden.insert(pred.clone());
+    let onto = dir.join("onto.csv");
+    let groups = dir.join("my groups.csv");
+    std::fs::write(&onto, "id,name\n1,car\n").unwrap();
+    std::fs::write(&groups, "id,group\n1,vehicle\n").unwrap();
+    live.set_annot_classes(crate::annot::ClassFiles {
+        ontology: Some(onto),
+        mapping: Some(groups),
+    });
+    assert_eq!(live.annot_view.classes, crate::annot::ClassSet::Group);
     live.annot_view = crate::annot::Display {
         hidden: ["bus \"x\"".to_string(), String::new()].into(),
         min_score: 0.25,
         vector_scale: 3.5,
         colour: crate::annot::ColourBy::Object,
+        classes: crate::annot::ClassSet::Name,
     };
     let cmd = live.view_command();
     let args = cli::split_command(&cmd).into_iter().skip(1).collect();
@@ -1031,6 +1041,7 @@ fn annotations_load_and_round_trip_through_the_view_command() {
     };
     let replay = open(view);
     assert_eq!(replay.annot_view, live.annot_view, "{cmd}");
+    assert_eq!(replay.annot_classes, live.annot_classes, "{cmd}");
     assert_eq!(
         replay.panes[1].annot_hidden, live.panes[1].annot_hidden,
         "{cmd}"
@@ -2858,7 +2869,7 @@ fn the_annotations_panel_does_not_grow() {
     let csv = dir.join("a fairly long annotation file name for the panel.csv");
     std::fs::write(
         &csv,
-        "class,score,x,y,dx,dy\ncar,0.9,4,4,1,0\npedestrian crossing,0.3,8,8,0,1\n",
+        "class,score,x,y,dx,dy,a rather long note column\ncar,0.9,4,4,1,0,n\npedestrian crossing,0.3,8,8,0,1,m\n",
     )
     .unwrap();
     let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
@@ -2874,7 +2885,14 @@ fn the_annotations_panel_does_not_grow() {
     );
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
-    assert_eq!(app.panes[0].annot[0].classes.len(), 2);
+    assert_eq!(app.panes[0].annot[0].classes[0].len(), 2);
+    // A mapping too: the class set, the files' rows.
+    let groups = dir.join("groups with a long name.csv");
+    std::fs::write(&groups, "car,vehicle\n").unwrap();
+    app.set_annot_classes(crate::annot::ClassFiles {
+        ontology: None,
+        mapping: Some(groups),
+    });
     app.show_annot = true;
     let id = egui::Id::unique(super::annot::ANNOT_WINDOW);
     let mut widths = Vec::new();
