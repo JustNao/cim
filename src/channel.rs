@@ -1,0 +1,398 @@
+//! The agent's control channel (§19.4, `docs/arch/layers.md`): one private
+//! endpoint per user and machine, which the running cim listens on and an
+//! agent's `cim --mcp` bridge connects to. Newline-delimited JSON: one request
+//! per line, its answer on one line.
+//!
+//! - **No TCP port** — several users share the server. A Unix socket in a
+//!   folder only its user can enter (`$XDG_RUNTIME_DIR/cim`, else
+//!   `/tmp/cim-<uid>`), named by the machine's host name so a container's
+//!   never meets the host's; on Windows a named pipe `cim-<user>`, its access
+//!   list the owner's alone.
+//! - **The endpoint is the lock.** A cim started while it answers runs
+//!   without the channel (a cim launched by hand never changes the one there);
+//!   one left by a crash — a socket file nothing answers on — is taken over.
+//!
+//! The listener runs on a thread of its own, a thread per connection.
+
+use std::io::{self, BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
+
+use interprocess::local_socket::{prelude::*, ListenerOptions, Stream};
+use serde_json::{json, Value as Json};
+
+/// Where a user's cim listens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// The socket file.
+    #[cfg(unix)]
+    pub path: PathBuf,
+    /// The pipe's name, under `\\.\pipe\`.
+    #[cfg(windows)]
+    pub pipe: String,
+}
+
+/// `text` with only `[A-Za-z0-9._-]` kept, anything else `_`: a host or
+/// user name made safe for a file or pipe name.
+fn sanitise(text: &str) -> String {
+    let s: String = text
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '.' | '_' | '-' => c,
+            _ => '_',
+        })
+        .collect();
+    if s.is_empty() {
+        "_".into()
+    } else {
+        s
+    }
+}
+
+/// The socket of user `uid` on host `host`: in the runtime folder when there
+/// is one (`$XDG_RUNTIME_DIR`, the user's own), else in a folder of `tmp`
+/// named for the user.
+#[cfg(unix)]
+pub fn socket_path(runtime: Option<&Path>, tmp: &Path, uid: u32, host: &str) -> PathBuf {
+    let dir = match runtime.filter(|r| r.is_absolute()) {
+        Some(r) => r.join("cim"),
+        None => tmp.join(format!("cim-{uid}")),
+    };
+    dir.join(format!("cim-{}.sock", sanitise(host)))
+}
+
+impl Endpoint {
+    /// This user's endpoint on this machine.
+    pub fn for_user() -> Endpoint {
+        #[cfg(unix)]
+        {
+            let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+            // SAFETY: getuid has no failure mode and touches no memory of ours.
+            let uid = unsafe { libc::getuid() };
+            Endpoint {
+                path: socket_path(runtime.as_deref(), &std::env::temp_dir(), uid, &host_name()),
+            }
+        }
+        #[cfg(windows)]
+        {
+            let user = std::env::var("USERNAME").unwrap_or_default();
+            Endpoint {
+                pipe: format!("cim-{}", sanitise(&user)),
+            }
+        }
+    }
+
+    fn name(&self) -> io::Result<interprocess::local_socket::Name<'_>> {
+        #[cfg(unix)]
+        {
+            use interprocess::local_socket::GenericFilePath;
+            self.path.as_path().to_fs_name::<GenericFilePath>()
+        }
+        #[cfg(windows)]
+        {
+            use interprocess::local_socket::GenericNamespaced;
+            self.pipe.as_str().to_ns_name::<GenericNamespaced>()
+        }
+    }
+
+    /// Where it is, for a message.
+    pub fn display(&self) -> String {
+        #[cfg(unix)]
+        {
+            self.path.display().to_string()
+        }
+        #[cfg(windows)]
+        {
+            format!(r"\\.\pipe\{}", self.pipe)
+        }
+    }
+
+    /// Make the socket's folder, the user's alone: created 0700, and refused
+    /// when it is a link or someone else's (another user could have made
+    /// `/tmp/cim-<uid>` first, to listen in our place).
+    #[cfg(unix)]
+    fn prepare(&self) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        let Some(dir) = self.path.parent() else {
+            return Ok(());
+        };
+        match std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+        {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        let meta = std::fs::symlink_metadata(dir)?;
+        // SAFETY: as in `for_user`.
+        let uid = unsafe { libc::getuid() };
+        if !meta.is_dir() || meta.uid() != uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not this user's folder", dir.display()),
+            ));
+        }
+        if meta.mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+}
+
+/// This machine's host name (a container has its own), `localhost` when it
+/// can't be read.
+#[cfg(unix)]
+fn host_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is ours and its length is passed; the name is cut at
+    // the first NUL below, and the last byte is never written.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0;
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(0);
+    match ok && end > 0 {
+        true => String::from_utf8_lossy(&buf[..end]).into_owned(),
+        false => "localhost".into(),
+    }
+}
+
+/// What opening the channel came to.
+pub enum Opened {
+    /// This cim listens.
+    Listening(Server),
+    /// Another cim of this user's holds the endpoint and answers on it.
+    Taken,
+    /// The endpoint couldn't be opened.
+    Failed(String),
+}
+
+/// The listening side, while this cim holds the endpoint.
+pub struct Server {
+    // Read by `drop` on Unix only: a Windows pipe goes with its process.
+    #[cfg_attr(windows, allow(dead_code))]
+    endpoint: Endpoint,
+}
+
+impl Drop for Server {
+    /// Leave no socket file behind on a clean exit (a crash leaves one, which
+    /// the next cim finds unanswered and takes).
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.endpoint.path);
+    }
+}
+
+/// Whether a cim answers at `endpoint`: a connection is taken. A socket file
+/// left by a crash refuses it; a live but busy cim still has it queued.
+pub fn answers(endpoint: &Endpoint) -> bool {
+    endpoint.name().and_then(Stream::connect).is_ok()
+}
+
+/// Listen at this user's endpoint.
+pub fn listen() -> Opened {
+    listen_at(Endpoint::for_user())
+}
+
+/// Listen at `endpoint`: take it, or find it held, or take it back from a
+/// crashed cim.
+pub fn listen_at(endpoint: Endpoint) -> Opened {
+    #[cfg(unix)]
+    if let Err(e) = endpoint.prepare() {
+        return Opened::Failed(e.to_string());
+    }
+    let create = || -> io::Result<interprocess::local_socket::Listener> {
+        let opts = ListenerOptions::new()
+            .name(endpoint.name()?)
+            // The socket file is removed by `Server::drop`, not the listener,
+            // which lives on its thread until the process ends.
+            .reclaim_name(false);
+        #[cfg(unix)]
+        let opts = {
+            use interprocess::os::unix::local_socket::ListenerOptionsExt;
+            // Write access is what lets a process connect: the owner's alone.
+            opts.mode(0o600)
+        };
+        #[cfg(windows)]
+        let opts = {
+            use interprocess::os::windows::{
+                local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
+            };
+            // Protected DACL: the pipe's owner (the user) and the system only.
+            let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)")
+                .map_err(io::Error::other)?;
+            opts.security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
+        };
+        opts.create_sync()
+    };
+    let listener = match create() {
+        Ok(l) => l,
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            if answers(&endpoint) {
+                return Opened::Taken;
+            }
+            // Nothing answers: a crashed cim's socket file. Take it back.
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(&endpoint.path);
+            match create() {
+                Ok(l) => l,
+                Err(e) if e.kind() == io::ErrorKind::AddrInUse => return Opened::Taken,
+                Err(e) => return Opened::Failed(e.to_string()),
+            }
+        }
+        Err(e) => return Opened::Failed(e.to_string()),
+    };
+    let spawned = std::thread::Builder::new()
+        .name("cim-channel".into())
+        .spawn(move || {
+            for conn in listener.incoming().filter_map(Result::ok) {
+                let _ = std::thread::Builder::new()
+                    .name("cim-channel-conn".into())
+                    .spawn(move || serve(conn));
+            }
+        });
+    match spawned {
+        Ok(_) => Opened::Listening(Server { endpoint }),
+        Err(e) => Opened::Failed(e.to_string()),
+    }
+}
+
+/// Answer one connection's requests, a line each, until it closes.
+fn serve(conn: Stream) {
+    let mut reader = BufReader::new(&conn);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answer = match serde_json::from_str::<Json>(&line) {
+            Ok(req) => handle(&req),
+            Err(e) => error(format!("not JSON: {e}")),
+        };
+        let mut out = answer.to_string();
+        out.push('\n');
+        if (&conn).write_all(out.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+/// A failed request's answer.
+fn error(message: String) -> Json {
+    json!({"ok": false, "error": message})
+}
+
+/// The answer to request `req` (`{"op": …}`).
+fn handle(req: &Json) -> Json {
+    match req.get("op").and_then(Json::as_str) {
+        Some("hello") => json!({
+            "ok": true,
+            "app": "cim",
+            "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
+        }),
+        Some(op) => error(format!("unknown op {op:?}")),
+        None => error("no op".into()),
+    }
+}
+
+/// Send `req` to the cim at `endpoint` and read its answer — what the bridge
+/// does for every tool.
+// The bridge (`cim --mcp`) is the next step; until then only the tests call it.
+#[allow(dead_code)]
+pub fn request(endpoint: &Endpoint, req: &Json) -> io::Result<Json> {
+    let conn = Stream::connect(endpoint.name()?)?;
+    let mut line = req.to_string();
+    line.push('\n');
+    (&conn).write_all(line.as_bytes())?;
+    let mut answer = String::new();
+    BufReader::new(&conn).read_line(&mut answer)?;
+    serde_json::from_str(&answer).map_err(io::Error::other)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A fresh folder for one test's endpoint, under the test run's own.
+    fn endpoint(name: &str) -> Endpoint {
+        let dir = crate::testutil::fixture_dir(name).join("run");
+        let _ = std::fs::remove_dir_all(&dir);
+        Endpoint {
+            path: dir.join("cim-test.sock"),
+        }
+    }
+
+    #[test]
+    fn the_socket_is_the_users_and_the_hosts() {
+        let tmp = Path::new("/tmp");
+        assert_eq!(
+            socket_path(Some(Path::new("/run/user/1000")), tmp, 1000, "box"),
+            Path::new("/run/user/1000/cim/cim-box.sock")
+        );
+        assert_eq!(
+            socket_path(None, tmp, 1000, "a3f/x y"),
+            Path::new("/tmp/cim-1000/cim-a3f_x_y.sock")
+        );
+        assert_eq!(
+            socket_path(Some(Path::new("")), tmp, 7, ""),
+            Path::new("/tmp/cim-7/cim-_.sock"),
+            "an empty runtime folder is none"
+        );
+    }
+
+    #[test]
+    fn one_cim_holds_the_endpoint_and_answers_on_it() {
+        let ep = endpoint("channel_lock");
+        let Opened::Listening(server) = listen_at(ep.clone()) else {
+            panic!("the first cim listens");
+        };
+        let dir = ep.path.parent().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(dir), 0o700);
+        assert_eq!(mode(&ep.path) & 0o077, 0, "the owner's alone");
+
+        let hello = request(&ep, &json!({"op": "hello"})).unwrap();
+        assert_eq!(hello["ok"], true);
+        assert_eq!(hello["pid"], std::process::id());
+        let unknown = request(&ep, &json!({"op": "nope"})).unwrap();
+        assert_eq!(unknown["ok"], false);
+
+        assert!(
+            matches!(listen_at(ep.clone()), Opened::Taken),
+            "a second cim runs without the channel"
+        );
+        assert!(answers(&ep), "and the first still answers");
+
+        drop(server);
+        assert!(!ep.path.exists(), "a clean exit leaves no socket");
+    }
+
+    #[test]
+    fn a_crashed_cims_socket_is_taken_over() {
+        let ep = endpoint("channel_stale");
+        ep.prepare().unwrap();
+        // A socket file nothing listens on any more, as a crash leaves it.
+        drop(std::os::unix::net::UnixListener::bind(&ep.path).unwrap());
+        assert!(ep.path.exists() && !answers(&ep));
+        let Opened::Listening(_server) = listen_at(ep.clone()) else {
+            panic!("the stale socket is taken over");
+        };
+        assert_eq!(request(&ep, &json!({"op": "hello"})).unwrap()["ok"], true);
+    }
+
+    #[test]
+    fn someone_elses_folder_is_refused() {
+        let ep = endpoint("channel_link");
+        let dir = ep.path.parent().unwrap();
+        let real = dir.with_file_name("elsewhere");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir).unwrap();
+        assert!(matches!(listen_at(ep), Opened::Failed(_)), "a link");
+    }
+}

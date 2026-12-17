@@ -1746,6 +1746,9 @@ pub struct CimApp {
     /// A windowless export run (`headless`): no config autosave, and the
     /// many-sequences confirmation answers itself.
     headless: bool,
+    /// The agent's control channel while this cim holds the user's endpoint
+    /// (§19.4); opened by [`Self::new`], so never on a headless run.
+    channel: Option<crate::channel::Server>,
 }
 
 impl CimApp {
@@ -1780,6 +1783,18 @@ impl CimApp {
         #[cfg(windows)]
         {
             app.cloaked_hwnd = root;
+        }
+        // The agent's channel: this cim listens unless another of the user's
+        // holds it — a cim launched by hand never changes the one there.
+        match crate::channel::listen() {
+            crate::channel::Opened::Listening(server) => app.channel = Some(server),
+            crate::channel::Opened::Taken => app.status.set(t!(
+                "status.channel_taken",
+                at = crate::channel::Endpoint::for_user().display()
+            )),
+            crate::channel::Opened::Failed(err) => {
+                app.status.set(t!("status.channel_failed", err = err))
+            }
         }
         app
     }
@@ -1998,6 +2013,7 @@ impl CimApp {
             #[cfg(windows)]
             cloaked_hwnd: None,
             headless: false,
+            channel: None,
         };
         app.restore_docks();
         // The view applies once the panes exist (`commit_open`).

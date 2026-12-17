@@ -798,6 +798,8 @@ status.dai_loading_one: "Chargement des DAI (%{name})…"
 status.dai_loading: "Chargement des DAI (%{n} médias)…"
 status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} fichiers"
 status.layer_read_failed: "Impossible de lire le calque %{err}"
+status.channel_taken: "Un autre cim tient le canal des agents (%{at}) : celui-ci s'en passe"
+status.channel_failed: "Canal des agents non ouvert : %{err}"
 status.layer_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section layers de proprietary.yaml)
 status.layer_empty_folder: aucun fichier csv dans ce dossier
 status.layer_no_groups: aucun annotation_groups (ni annotations / frames) dans ce JSON

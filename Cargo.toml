@@ -73,9 +73,20 @@ rust-i18n = "4"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
 pollster = "0.3" # blocking adapter/device init and test readback (no async runtime)
 bytemuck = { version = "1", features = ["derive"] } # sample buffers -> GPU bytes without a copy
+# The agent's control channel (src/channel.rs, §19.4): a Unix socket or a
+# Windows named pipe — std has no named pipes. Pure Rust, no default features.
+interprocess = "2.4"
 
 # X11 only: ties the DAI window to the app's, which winit has no call for (see
 # src/app/x11.rs). winit's own X11 library, so no new package.
+# The channel's uid and host name (src/channel.rs); already in the tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The channel's pipe security descriptor (src/channel.rs); interprocess's own.
+[target.'cfg(windows)'.dependencies]
+widestring = "1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", default-features = false }
 

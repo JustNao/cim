@@ -347,6 +347,12 @@ the data it reads and writes is in the container, at paths the host doesn't have
   session's layers a name of its own, so one `set_layer` never replaces the other's.
 - **Layers travel inline**: `set_layer` carries the JSON groups (§19.2.6 / 19.2.7),
   no file. Only `open` sends paths — the cim's own, as it runs where the agent does.
+- **In the code** (8a): `channel::listen` in `CimApp::new` (never headless) keeps a
+  `Server` (`CimApp.channel`, its `Drop` removes the socket file); `Taken` / `Failed`
+  are a status-line note. A thread accepts, a thread per connection answers
+  newline-delimited JSON (`{"op": …}` → `{"ok": …}`); `channel::request` is the
+  client side. Guarded by `channel::tests` (lock, modes 0700 / 0600, a stale socket
+  taken back, a linked folder refused).
 - Tools: `open`, `goto_frame`, `set_view`, `set_layer`, `capture` (a PNG of the
   view). The agent runs on Linux, but the channel works on Windows too (the user's
   own tests): the pure-Rust `interprocess` crate gives both kinds of endpoint, since
@@ -452,7 +458,9 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 6 | Replicas: `-r` / `--replicate [X]`, frames decoded once (19.5) | **done** (Dec 2026) |
 | 7a | JSON annotation documents: groups as layers, polygons (WKT), skeletons, labels (19.2.6) | **done** (Dec 2026) |
 | 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.2.7) | **done** (Dec 2026) |
-| 8 | Control channel (a per-user socket / pipe), then MCP (`cim --mcp`, a stdio bridge to it) (19.4) | todo |
+| 8a | The endpoint (`channel.rs`): per user and host, private, the lock, a crashed cim's taken back; `hello` | **done** (Dec 2026) |
+| 8b | The messages: `open`, `goto_frame`, `set_view`, `set_layer`, `capture` | todo |
+| 8c | `cim --mcp`: the stdio bridge, starting cim when none answers | todo |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |
 | — | Raster layer / instance masks; one "Layers" list with the overlay | set aside |

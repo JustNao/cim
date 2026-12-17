@@ -65,7 +65,9 @@ names the same text:
   features — TIFF and JPEG 2000 have their own decoders), `tiff` 0.11, `rfd` 0.14,
   `serde`/`serde_json`, `directories` 5, `anyhow`, `libloading` 0.8 (runtime load
   of the optional proprietary C++ operators — **no** C++ compiler needed to build
-  cim; see `INTEGRATION_CPP.md`), `rust-i18n` 4 (UI translations, §12). Export
+  cim; see `INTEGRATION_CPP.md`), `rust-i18n` 4 (UI translations, §12), `interprocess` 2.4 (the agent's channel:
+  Unix socket / Windows named pipe, pure Rust; with `libc` on Unix, `widestring` on
+  Windows). Export
   shells out to the **`ffmpeg` CLI**; video (mp4/avi) loading shells out to
   **`ffprobe`/`ffmpeg`** the same way (§3). `hayro-jpeg2000` 0.4 decodes JPEG 2000
   in-process (§3) — pure Rust, no transitive deps, so no C toolchain is needed.
@@ -168,6 +170,9 @@ src/
                  file→row Binding, and the DaiLoader worker thread.
   watcher.rs     Off-UI-thread source-file signer for the auto-reload watch
                  (sign_paths / FileWatcher, §9) — file I/O off the paint path.
+  channel.rs     The agent's control channel (§19.4): the user's private endpoint
+                 (a Unix socket by host name, a Windows pipe), held as the lock,
+                 taken back from a crashed cim; newline JSON requests.
   worker.rs      KeyedWorker: one thread answering keyed requests (a pane id,
                  or pane + job), newest wins (generation-stamped), urgent jobs
                  to the front, cancelled / superseded queued jobs never run —

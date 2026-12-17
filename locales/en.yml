@@ -778,6 +778,8 @@ status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"
 status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
 status.layer_read_failed: "Could not read layer %{err}"
+status.channel_taken: "Another cim holds the agent channel (%{at}): this one runs without it"
+status.channel_failed: "Agent channel not opened: %{err}"
 status.layer_no_columns: No box or point columns found (see proprietary.yaml's layers section)
 status.layer_empty_folder: no csv file in this folder
 status.layer_no_groups: no annotation_groups (nor annotations / frames) in this JSON
