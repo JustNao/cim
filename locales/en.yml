@@ -926,6 +926,9 @@ cli.help: |
           --complete-dai <WORD>  The same for --dai's argument: DAI files
           --completions <SHELL>  Print a completion script for SHELL to stdout
                                  (bash | powershell)
+          --mcp                  Serve an agent's MCP tools on stdin / stdout,
+                                 driving this user's running cim (started when
+                                 none runs); for an MCP client to launch
 
   VIEW STATE:
       These reproduce a saved viewpoint and are normally generated for you by the

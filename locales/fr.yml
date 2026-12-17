@@ -954,6 +954,9 @@ cli.help: |
           --complete-dai <MOT>   Idem pour l'argument de --dai : fichiers DAI
           --completions <SHELL>  Afficher un script de complétion pour SHELL
                                  (bash | powershell)
+          --mcp                  Servir les outils MCP d'un agent sur stdin /
+                                 stdout, en pilotant le cim de cet utilisateur
+                                 (lancé s'il n'y en a pas) ; pour un client MCP
 
   ÉTAT DE LA VUE :
       Ces options reproduisent une vue enregistrée et sont normalement générées

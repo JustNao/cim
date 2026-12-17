@@ -14,6 +14,7 @@ mod gpu;
 mod histo;
 mod imageproc;
 mod layers;
+mod mcp;
 mod media;
 mod offsets;
 mod op_params;

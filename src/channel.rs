@@ -425,8 +425,6 @@ pub fn base64(bytes: &[u8]) -> String {
 
 /// Send `req` to the cim at `endpoint` and read its answer — what the bridge
 /// does for every tool.
-// The bridge (`cim --mcp`) is the next step; until then only the tests call it.
-#[allow(dead_code)]
 pub fn request(endpoint: &Endpoint, req: &Json) -> io::Result<Json> {
     let conn = Stream::connect(endpoint.name()?)?;
     let mut line = req.to_string();

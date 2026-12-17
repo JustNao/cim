@@ -174,6 +174,9 @@ src/
                  (a Unix socket by host name, a Windows pipe), held as the lock,
                  taken back from a crashed cim; newline JSON requests, handed
                  to the UI thread (Request / Reply).
+  mcp.rs         `cim --mcp` (§19.4): the agent's MCP server on stdio, a bridge to
+                 the channel — tools, capture as an image, starting cim when none
+                 answers, the session's layer tag.
   worker.rs      KeyedWorker: one thread answering keyed requests (a pane id,
                  or pane + job), newest wins (generation-stamped), urgent jobs
                  to the front, cancelled / superseded queued jobs never run —

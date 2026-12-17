@@ -22,6 +22,9 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
 `poll_opening` for the first open to land); a bare `cim` with no inputs still starts empty.
 
 - `-h/--help`, `-V/--version`.
+- `--mcp` (`mcp::run`, §19.4): the agent's MCP server on stdio, a bridge to this
+  user's running cim; it never opens a window itself and exits when stdin closes.
+  `cli::parse_args` reads an agent's `open` / `set_view` arguments as a launch does.
 - **Export flags** (`ExportArgs`, in `ViewState.export`; §10): `--export OUT` runs the
   export windowless and exits (`--open` launches the window instead, Export panel
   open on those settings); the rest (`--export-*`, `--fps`, `--crf`, `--label-*`,

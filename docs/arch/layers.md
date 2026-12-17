@@ -368,6 +368,17 @@ the data it reads and writes is in the container, at paths the host doesn't have
   | `set_layer` | `name`, `doc` (a JSON document or group, §19.2.6 / 19.2.7; `null` removes), `pane` (else every media) | the layer `agent:<name>`, in place of the one so named (its place and eye kept) |
   | `capture` | `height` (else the view's, 64 to 4096) | `png` (base64), `width`, `height`, `frame` |
 
+- **The bridge** (8c, `src/mcp.rs`, `cim --mcp`): MCP's JSON-RPC, one message a line
+  (`initialize` — with `instructions`, the plain-text rule among them — `ping`,
+  `tools/list`, `tools/call`); the tools `state`, `open` (`media` + `flags`,
+  `replace`), `goto_frame`, `set_view` (`flags`), `set_layer`, `capture` (answered as
+  an MCP **image**). Each call connects to the endpoint; when nothing answers it
+  starts this same executable, detached (its own process group, so it outlives the
+  session), and waits up to `LAUNCH_WAIT` (10 s) for the channel, else the tool
+  fails saying so. A layer the agent names `marks` is `agent:marks@<tag>`, the tag
+  `$CIM_AGENT` (stable across sessions) or the bridge's pid. Tool errors come back as
+  `isError` results the agent reads. Guarded by `mcp::tests`. Registering it, e.g.:
+  `claude mcp add cim -- cim --mcp`.
 - **An agent's layer lives in memory** (`Pane.layer_inline`, by `agent:<name>`;
   `layers::is_inline`): the document is checked on the channel's thread
   (`layers::check_json`) and read by the layers' worker like a file
@@ -487,7 +498,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.2.7) | **done** (Dec 2026) |
 | 8a | The endpoint (`channel.rs`): per user and host, private, the lock, a crashed cim's taken back; `hello` | **done** (Dec 2026) |
 | 8b | The messages: `state`, `open`, `goto_frame`, `set_view`, `set_layer`, `capture` | **done** (Dec 2026) |
-| 8c | `cim --mcp`: the stdio bridge, starting cim when none answers | todo |
+| 8c | `cim --mcp`: the stdio bridge, starting cim when none answers | **done** (Dec 2026) |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |
 | — | Raster layer / instance masks; one "Layers" list with the overlay | set aside |

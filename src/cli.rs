@@ -414,6 +414,9 @@ pub fn parse(args: Vec<String>) -> Cli {
                 print!("{}", help_text());
                 return Cli::Exit(0);
             }
+            // The agent's MCP server (§19.4): a bridge on stdio to the
+            // user's cim, never a window of its own.
+            "--mcp" => return Cli::Exit(crate::mcp::run()),
             "-V" | "--version" => {
                 println!("cim {}", env!("CARGO_PKG_VERSION"));
                 return Cli::Exit(0);
