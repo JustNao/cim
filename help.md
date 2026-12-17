@@ -100,6 +100,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - Boxes and points read from csv files (`--annotations`, or **Add csv…** / **Add folder…** for the selected media; a folder holds one csv per image, by name). Hover an item on the image to see its whole row.
 - Each layer's eye shows / hides it, its cross removes it. **Colour** by class or by object id; **Min. score** hides low scores (items without a score stay); **Vectors** scales the points' arrows.
 - **Classes**: each class's eye shows / hides it on every media; **All** / **None**.
+- An export draws the annotations shown, as on screen, on every exported frame.
 
 ## Frame bar
 

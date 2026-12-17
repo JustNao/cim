@@ -241,6 +241,11 @@ none — it is written uncompressed and has no frame rate. `save_image` takes th
   without `--export` pre-fill the panel the same way (`Export.primed` keeps the
   layout/name when the panel opens). `export_command_replays_to_the_same_pixels`
   (§16) pins the round trip.
+- **Annotations** (§19, `annotations.md` 19.2.3) are drawn like the view draws them:
+  the app's own shapes (`annot_shapes`), snapshotted per pane as an `AnnotDraw`
+  and redrawn for each exported frame by `ExportPlan::draw_annotations`, after the
+  resample and before the names — tessellated and rasterised (`raster::layer`) at the
+  output's pixels per composition unit, over the image.
 - **Media names burnt into the output ("Add names").** The panel's toggle
   (`Export.labels_on`) draws one text label per media in every layout and both formats.
   The text **is the pane's name**: each field edits `Pane.custom_name` exactly as a

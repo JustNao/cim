@@ -154,6 +154,27 @@ tab); a decimal comma is read when the separator is `;`.
   `--annot-colour`; only what differs from the default, and only while some
   pane has layers.
 
+## 19.2.3 In the export (phase 3)
+
+- One drawing for both: `annot_shapes` (`app/annot.rs`) builds the shapes of a
+  frame's items — outlines, circles, arrows, tags — and the view paints them
+  (`draw_annotations`, adding the hover) while the export rasterises them.
+- `CimApp::export_annot` snapshots a pane's shown layers and `annot_view` into an
+  `export::AnnotDraw` (`ExportPane.annot`), laying out on the UI thread the tag of
+  every item the filter keeps (a class and a two-digit score make few); the plan
+  then takes the font atlas holding their glyphs (`ExportPlan.annot_tex`).
+- `ExportPlan::draw_annotations`, after the resample and before the names: per
+  pane, the frame it decoded (`raw_idx`, so a video follows the layer frame by
+  frame), mapped image → view → cell as `compose` samples, inverted
+  (`annot_cells`: a packed grid cell's `place − content`), clipped to the pane's
+  cell; tessellated (`epaint::Tessellator`) and rasterised (`raster::layer`, over
+  the pixels they reach, `raster::reach`) at the output's pixels per composition
+  unit, so a 1.5-point line is as thick against the image as on screen; laid over
+  the image premultiplied, opaque where drawn. 8 or 16 bits alike.
+- Guarded by `headless::annotations_export_where_the_view_draws_them` (edges at the
+  view's own `rot_img_to_screen`, turned and flipped too; the next frame's box; a
+  hidden class exports nothing).
+
 ## 19.3 Plugins
 
 - **Data plugins (annotations, metadata)** — most needs are covered **without
@@ -197,15 +218,41 @@ Plan: a **mirror pane** — no media of its own, it shows a source pane's frames
 one mirror per file. Sharing readers / caches per file for every pane is the
 general fix, harder (offsets, reload, start page are per pane) — later.
 
+## 19.5.1 A list of media, a list of annotations: matched by order
+
+A **very common use** (user, Dec 2026): the media are a `.txt` list file (§11:
+one entry per line — an image, a sequence token or a folder — concatenated into
+one pane), and an algorithm's detections come as a `.txt` too. The detections'
+names **need not match** the images', so the binding is **by position**: the
+first entry of `input.txt` takes the annotations of the first entry of
+`annotations.txt`, and so on — never by stem.
+
+Planned (phase 5):
+
+- An annotation path that is a list file (`LIST_EXTS`, the same reader as the
+  media's: relative to its folder, blanks and `#` skipped) gives one annotation
+  file per line, bound to the **entry** of the same rank in the pane's own list.
+- The pane keeps, from its list, the frame span of each entry (an entry may be a
+  sequence), so a frame finds its entry, and its frame **within** the entry: a
+  per-entry file with a frame column counts from the entry's first frame; one
+  without applies to every frame of its entry.
+- Lengths that differ are reported (status line and the layer's errors), the
+  extra entries left without annotations — never shifted.
+- To confirm with the user: whether `annotations.txt` is such a **list of files**
+  (assumed here), or a single detection file whose rows carry the entry's index;
+  and the columns of the algorithm's `.txt` (headerless: which position holds
+  what), which the headerless reader (positional columns in the `annotations:`
+  mapping) needs.
+
 ## 19.6 Roadmap
 
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
 | 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
-| 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | todo |
+| 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | **done** (Dec 2026) |
 | 4 | Auto-reload of annotation files (watcher) | todo |
-| 5 | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
+| 5 | Headerless formats (YOLO / MOT `.txt`: positional columns); a `.txt` list of annotation files matched **by order** to a `.txt` list of media (19.5.1) | todo |
 | 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |
 | 7 | Agent: JSON format, more shapes (polyline, polygon, text, markers) | todo |
 | 8 | Control channel, then MCP | todo |

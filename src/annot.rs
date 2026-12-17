@@ -179,7 +179,8 @@ impl Layer {
             .chain(by_stem.into_iter().flatten())
     }
 
-    fn every_item(&self) -> impl Iterator<Item = &Item> {
+    /// Every item of the layer, whatever frame or image it is on.
+    pub fn every_item(&self) -> impl Iterator<Item = &Item> {
         self.all
             .iter()
             .chain(self.by_frame.values().flatten())

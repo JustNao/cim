@@ -502,7 +502,9 @@ impl CimApp {
             })
             .flatten();
         let Some((input, draw, [w, h])) = surface else {
-            return self.export_pane(idx);
+            let mut pane = self.export_pane(idx);
+            pane.annot = self.export_annot(ctx, idx);
+            return pane;
         };
         let (count, sync) = self.export_timeline(idx);
         let view = ViewTransform {
@@ -979,6 +981,13 @@ impl CimApp {
         };
 
         let has_share_clip = panes.iter().any(|p| p.share_clip);
+        let annot_tex = panes
+            .iter()
+            .any(|p| p.annot.is_some())
+            .then(|| crate::export::AnnotTex {
+                atlas: ctx.fonts(|f| f.image()),
+                options: ctx.tessellation_options(|o| *o),
+            });
         let mut plan = ExportPlan {
             panes,
             layout,
@@ -986,6 +995,9 @@ impl CimApp {
             region,
             labels,
             label_style: self.config.export.label_style,
+            // Taken after every pane's tags are laid out: that is what puts
+            // their glyphs in the atlas.
+            annot_tex,
             out_w,
             out_h,
             start,

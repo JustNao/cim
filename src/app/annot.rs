@@ -7,6 +7,7 @@
 use super::*;
 use crate::annot::ColourBy;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Tag text size and padding, as the probes' tags.
 const TAG_FONT: f32 = 11.0;
@@ -89,61 +90,18 @@ impl CimApp {
             .pointer_hover_pos()
             .filter(|&q| here && clip.contains(q));
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
-        let mut hovered: Option<&crate::annot::Item> = None;
-        let d = &self.annot_view;
-        // `annot` follows `annot_files` in order (a layer per file read).
-        let shown = p
-            .annot
-            .iter()
-            .zip(&p.annot_files)
-            .filter(|(_, path)| !p.annot_hidden.contains(*path));
-        for (layer, _) in shown {
-            for item in layer.items(frame, stem.as_deref()).filter(|it| d.keeps(it)) {
-                let col = theme::annot_color(item.colour_key(d.colour));
-                let (anchor, hit) = match item.shape {
-                    crate::annot::Shape::Box { .. } => {
-                        let corners = item.shape.corners().unwrap_or_default();
-                        let pts: Vec<Pos2> =
-                            corners.iter().map(|c| to_screen(c[0], c[1])).collect();
-                        let hit = pointer.is_some_and(|q| {
-                            let quad: Vec<[f32; 2]> = pts.iter().map(|s| [s.x, s.y]).collect();
-                            crate::annot::in_convex(&quad, [q.x, q.y])
-                        });
-                        painter.add(egui::Shape::closed_line(
-                            pts.clone(),
-                            Stroke::new(if hit { 2.5 } else { 1.5 }, col),
-                        ));
-                        // The tag hangs above the corner highest on screen.
-                        let top = pts
-                            .iter()
-                            .copied()
-                            .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
-                            .unwrap_or_default();
-                        (top, hit)
-                    }
-                    crate::annot::Shape::Point { x, y, vector } => {
-                        let at = to_screen(x, y);
-                        let hit = pointer.is_some_and(|q| q.distance(at) <= POINT_HIT);
-                        painter.circle_stroke(
-                            at,
-                            POINT_R,
-                            Stroke::new(if hit { 2.5 } else { 1.5 }, col),
-                        );
-                        if let Some([dx, dy]) = vector {
-                            let s = d.vector_scale;
-                            paint_arrow(&painter, at, to_screen(x + s * dx, y + s * dy), col);
-                        }
-                        (at + Vec2::new(POINT_R, -POINT_R), hit)
-                    }
-                };
-                if let Some(text) = item.tag() {
-                    paint_tag(&painter, anchor, text, col, hit);
-                }
-                if hit {
-                    hovered = Some(item);
-                }
-            }
-        }
+        let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
+        let (shapes, hovered) = annot_shapes(
+            shown_layers(p).map(|l| &**l),
+            frame,
+            stem.as_deref(),
+            &self.annot_view,
+            &to_screen,
+            clip,
+            pointer,
+            &layout,
+        );
+        painter.extend(shapes);
         if let Some(item) = hovered {
             egui::Tooltip::always_open(
                 ui.ctx().clone(),
@@ -162,12 +120,160 @@ impl CimApp {
             });
         }
     }
+
+    /// Pane `idx`'s annotations as the export draws them (§10's parity rule):
+    /// the layers shown and the display options, snapshotted, drawn per
+    /// exported frame by [`annot_shapes`] — what the view paints. The tags are
+    /// laid out here, on the UI thread, every one the filter keeps (a class
+    /// and a two-digit score make few); the export then takes the atlas
+    /// holding their glyphs (`ExportPlan::annot_tex`). `None` with nothing to
+    /// draw, or on a Surface pane.
+    pub(super) fn export_annot(
+        &self,
+        ctx: &egui::Context,
+        idx: usize,
+    ) -> Option<crate::export::AnnotDraw> {
+        let p = &self.panes[idx];
+        if self.is_surface(idx) {
+            return None;
+        }
+        let layers: Vec<Arc<crate::annot::Layer>> = shown_layers(p).cloned().collect();
+        if layers.is_empty() {
+            return None;
+        }
+        let d = self.annot_view.clone();
+        let painter =
+            egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+        let mut tags: HashMap<String, Arc<egui::Galley>> = HashMap::new();
+        for item in layers
+            .iter()
+            .flat_map(|l| l.every_item())
+            .filter(|it| d.keeps(it))
+        {
+            if let Some(text) = item.tag() {
+                tags.entry(text).or_insert_with_key(|text| {
+                    painter.layout_no_wrap(text.clone(), tag_font(), TAG_INK)
+                });
+            }
+        }
+        // The image each frame shows, where a folder of per-image csv binds.
+        let stems: Vec<Option<String>> = if layers.iter().any(|l| !l.by_stem.is_empty()) {
+            (0..p.media.frame_count())
+                .map(|f| self.annot_stem(idx, f))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some(Box::new(move |frame, map, clip| {
+            let to_screen = |x: f32, y: f32| map(Vec2::new(x, y));
+            let layout = |text: String| tags.get(&text).cloned();
+            let stem = stems.get(frame).and_then(|s| s.as_deref());
+            annot_shapes(
+                layers.iter().map(|l| &**l),
+                frame,
+                stem,
+                &d,
+                &to_screen,
+                clip,
+                None,
+                &layout,
+            )
+            .0
+        }))
+    }
+}
+
+/// Pane `p`'s layers that are shown (`annot` follows `annot_files` in order: a
+/// layer per file read).
+fn shown_layers(p: &Pane) -> impl Iterator<Item = &Arc<crate::annot::Layer>> {
+    p.annot
+        .iter()
+        .zip(&p.annot_files)
+        .filter(|(_, path)| !p.annot_hidden.contains(*path))
+        .map(|(layer, _)| layer)
+}
+
+/// The tags' font.
+fn tag_font() -> FontId {
+    FontId::monospace(TAG_FONT)
+}
+
+/// A tag's text is laid out uncoloured, so one galley serves every colour it
+/// is drawn in (the shape's fallback colour fills it).
+const TAG_INK: Color32 = Color32::PLACEHOLDER;
+
+/// The shapes of `layers`' items on `frame` (whose image has stem `stem`) that
+/// `d` keeps — boxes, points and their vectors, each with its tag — with
+/// `to_screen` mapping an image point and `clip` the rect they are seen in,
+/// and the item under `pointer`, drawn thicker. The one drawing of the
+/// annotations: the view paints it and the export rasterises it (§10).
+/// `layout` lays a tag's text out (`None`: the tag isn't drawn).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn annot_shapes<'a>(
+    layers: impl Iterator<Item = &'a crate::annot::Layer>,
+    frame: usize,
+    stem: Option<&str>,
+    d: &crate::annot::Display,
+    to_screen: &dyn Fn(f32, f32) -> Pos2,
+    clip: Rect,
+    pointer: Option<Pos2>,
+    layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
+) -> (Vec<egui::Shape>, Option<&'a crate::annot::Item>) {
+    let mut out = Vec::new();
+    let mut hovered = None;
+    for layer in layers {
+        for item in layer.items(frame, stem).filter(|it| d.keeps(it)) {
+            let col = theme::annot_color(item.colour_key(d.colour));
+            let (anchor, hit) = match item.shape {
+                crate::annot::Shape::Box { .. } => {
+                    let corners = item.shape.corners().unwrap_or_default();
+                    let pts: Vec<Pos2> = corners.iter().map(|c| to_screen(c[0], c[1])).collect();
+                    let hit = pointer.is_some_and(|q| {
+                        let quad: Vec<[f32; 2]> = pts.iter().map(|s| [s.x, s.y]).collect();
+                        crate::annot::in_convex(&quad, [q.x, q.y])
+                    });
+                    // The tag hangs above the corner highest on screen.
+                    let top = pts
+                        .iter()
+                        .copied()
+                        .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
+                        .unwrap_or_default();
+                    out.push(egui::Shape::closed_line(
+                        pts,
+                        Stroke::new(if hit { 2.5 } else { 1.5 }, col),
+                    ));
+                    (top, hit)
+                }
+                crate::annot::Shape::Point { x, y, vector } => {
+                    let at = to_screen(x, y);
+                    let hit = pointer.is_some_and(|q| q.distance(at) <= POINT_HIT);
+                    out.push(egui::Shape::circle_stroke(
+                        at,
+                        POINT_R,
+                        Stroke::new(if hit { 2.5 } else { 1.5 }, col),
+                    ));
+                    if let Some([dx, dy]) = vector {
+                        let s = d.vector_scale;
+                        arrow(&mut out, at, to_screen(x + s * dx, y + s * dy), col);
+                    }
+                    (at + Vec2::new(POINT_R, -POINT_R), hit)
+                }
+            };
+            if let Some(galley) = item.tag().and_then(layout) {
+                tag(&mut out, anchor, galley, col, hit, clip);
+            }
+            if hit {
+                hovered = Some(item);
+            }
+        }
+    }
+    (out, hovered)
 }
 
 /// An arrow from `a` to `b` (a point's vector), its head at `b`.
-fn paint_arrow(painter: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
+fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, col: Color32) {
     let stroke = Stroke::new(1.5, col);
-    painter.line_segment([a, b], stroke);
+    out.push(egui::Shape::line_segment([a, b], stroke));
     let d = b - a;
     if d.length() < 1.0 {
         return;
@@ -176,32 +282,36 @@ fn paint_arrow(painter: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
     for turn in [0.45_f32, -0.45] {
         let (s, c) = turn.sin_cos();
         let wing = Vec2::new(back.x * c - back.y * s, back.x * s + back.y * c);
-        painter.line_segment([b, b + wing], stroke);
+        out.push(egui::Shape::line_segment([b, b + wing], stroke));
     }
 }
 
-/// An item's tag, its bottom-left at `anchor`: dark with the item's colour
-/// round it, filled with it while hovered.
-fn paint_tag(painter: &egui::Painter, anchor: Pos2, text: String, col: Color32, lit: bool) {
+/// An item's tag (`galley`, laid out uncoloured), its bottom-left at
+/// `anchor`: dark with the item's colour round it, filled with it while
+/// hovered. Nothing when it falls outside `clip`.
+fn tag(
+    out: &mut Vec<egui::Shape>,
+    anchor: Pos2,
+    galley: Arc<egui::Galley>,
+    col: Color32,
+    lit: bool,
+    clip: Rect,
+) {
     let ink = if lit { Color32::from_gray(17) } else { col };
-    let galley = painter.layout_no_wrap(text, FontId::monospace(TAG_FONT), ink);
     let rect = Rect::from_min_size(
         anchor - Vec2::new(0.0, galley.size().y + 2.0 * TAG_PAD.y),
         galley.size() + 2.0 * TAG_PAD,
     );
-    if !painter.clip_rect().intersects(rect) {
+    if !clip.intersects(rect) {
         return;
     }
-    painter.rect_filled(
-        rect,
-        0.0,
-        if lit {
-            col
-        } else {
-            Color32::from_black_alpha(170)
-        },
-    );
-    painter.galley(rect.min + TAG_PAD, galley, ink);
+    let fill = if lit {
+        col
+    } else {
+        Color32::from_black_alpha(170)
+    };
+    out.push(egui::Shape::rect_filled(rect, 0.0, fill));
+    out.push(egui::Shape::galley(rect.min + TAG_PAD, galley, ink));
 }
 
 /// The Annotations window's id: its title changes with the language.

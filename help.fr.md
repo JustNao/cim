@@ -100,6 +100,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Boîtes et points lus dans des fichiers csv (`--annotations`, ou **Ajouter un csv…** / **Ajouter un dossier…** pour le média sélectionné ; un dossier contient un csv par image, par nom). Survolez un élément sur l'image pour voir toute sa ligne.
 - L'œil d'un calque l'affiche / le masque, sa croix le retire. **Couleur** par classe ou par identifiant d'objet ; **Score min.** masque les scores faibles (les éléments sans score restent) ; **Vecteurs** met à l'échelle les flèches des points.
 - **Classes** : l'œil de chaque classe l'affiche / la masque sur tous les médias ; **Toutes** / **Aucune**.
+- Un export dessine les annotations affichées, comme à l'écran, sur chaque image exportée.
 
 ## Barre des images
 

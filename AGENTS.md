@@ -198,7 +198,8 @@ src/
   raster.rs      CPU rasteriser for tessellated egui output (ClippedPrimitives:
                  filled triangles, top-left rule, font-atlas texture, src-over
                  in paint order, banded over rayon) — how the export draws a
-                 Surface pane from the shapes the pane paints (§10).
+                 Surface pane from the shapes the pane paints (§10), and lays
+                 the annotations over the image (`layer`, transparent; §19).
   testutil.rs    #[cfg(test)] synthetic fixture generators (multi-page TIFF, PNG
                  runs, bilevel-mask TIFF) so fixture-driven tests run anywhere.
   app/           The CimApp type (egui App), split by concern:
@@ -220,8 +221,10 @@ src/
                  the Compute worker); surface_hover (the probe as the shared
                  cursor).
     annot.rs     A pane's annotation layers (§19): request / install off-thread,
-                 draw_annotations (items of the frame shown, tags, hover tooltip),
-                 and the Annotations panel (layers, colour / score / vectors, classes).
+                 annot_shapes (the one drawing of a frame's items, tags included)
+                 painted by draw_annotations (+ hover tooltip) and snapshotted for
+                 the export (export_annot), and the Annotations panel (layers,
+                 colour / score / vectors, classes).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

@@ -63,7 +63,72 @@ pub fn rasterize(
     [w, h]: [usize; 2],
     bg: Color32,
 ) -> Vec<u8> {
-    let to_px = |p: Pos2| [(p.x - origin.x) * k, (p.y - origin.y) * k];
+    paint(prims, tex, origin, [k, k], [w, h], rgba(bg))
+        .into_iter()
+        .flat_map(|[r, g, b, _]| [r, g, b].map(|v| v.round().clamp(0.0, 255.0) as u8))
+        .collect()
+}
+
+/// [`rasterize`] over a **transparent** `w × h` layer, at `k` pixels per
+/// point across and down: each pixel's premultiplied RGBA (0..=255), for the
+/// caller to lay over an image of its own — how the export burns the
+/// annotations in (§19), over pixels it has already composed.
+pub fn layer(
+    prims: &[ClippedPrimitive],
+    tex: &ColorImage,
+    origin: Pos2,
+    k: [f32; 2],
+    [w, h]: [usize; 2],
+) -> Vec<[f32; 4]> {
+    paint(prims, tex, origin, k, [w, h], [0.0; 4])
+}
+
+/// The pixel box `[x0, y0, x1, y1)` the meshes of `prims` reach (clip rects
+/// included) in a `w × h` image whose top-left is point `origin`, at `k`
+/// pixels per point; `None` when they draw nothing there.
+pub fn reach(
+    prims: &[ClippedPrimitive],
+    origin: Pos2,
+    k: [f32; 2],
+    [w, h]: [usize; 2],
+) -> Option<[usize; 4]> {
+    let to_px = |p: Pos2| [(p.x - origin.x) * k[0], (p.y - origin.y) * k[1]];
+    let mut bb = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for cp in prims {
+        let Primitive::Mesh(mesh) = &cp.primitive else {
+            continue;
+        };
+        let [cx0, cy0] = to_px(cp.clip_rect.min);
+        let [cx1, cy1] = to_px(cp.clip_rect.max);
+        for v in &mesh.vertices {
+            let [x, y] = to_px(v.pos);
+            let (x, y) = (x.clamp(cx0, cx1), y.clamp(cy0, cy1));
+            bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
+        }
+    }
+    let x0 = bb[0].floor().max(0.0) as usize;
+    let y0 = bb[1].floor().max(0.0) as usize;
+    let x1 = (bb[2].ceil().max(0.0) as usize + 1).min(w);
+    let y1 = (bb[3].ceil().max(0.0) as usize + 1).min(h);
+    (bb[0].is_finite() && x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
+}
+
+/// The one body behind [`rasterize`] and [`layer`]: `prims` filled in paint
+/// order over `bg` (premultiplied), `k` pixels per point across and down.
+fn paint(
+    prims: &[ClippedPrimitive],
+    tex: &ColorImage,
+    origin: Pos2,
+    k: [f32; 2],
+    [w, h]: [usize; 2],
+    bg: [f32; 4],
+) -> Vec<[f32; 4]> {
+    let to_px = |p: Pos2| [(p.x - origin.x) * k[0], (p.y - origin.y) * k[1]];
     let mut tris = Vec::new();
     for cp in prims {
         let Primitive::Mesh(mesh) = &cp.primitive else {
@@ -111,13 +176,15 @@ pub fn rasterize(
         }
     }
 
-    let bg = rgba(bg);
-    let mut acc = vec![[bg[0], bg[1], bg[2]]; w * h];
+    let mut acc = vec![bg; w * h];
+    if w == 0 {
+        return acc;
+    }
     acc.par_chunks_mut(w * BAND)
         .enumerate()
         .for_each(|(band, rows)| {
             let y0 = band * BAND;
-            let y1 = y0 + rows.len() / w.max(1);
+            let y1 = y0 + rows.len() / w;
             for t in &tris {
                 if t.bb[3] <= y0 || t.bb[1] >= y1 {
                     continue;
@@ -125,13 +192,11 @@ pub fn rasterize(
                 fill(t, tex, rows, w, y0, y1);
             }
         });
-    acc.into_iter()
-        .flat_map(|[r, g, b]| [r, g, b].map(|v| v.round().clamp(0.0, 255.0) as u8))
-        .collect()
+    acc
 }
 
 /// Fill triangle `t` into the band of rows `y0..y1` (`rows` holds just them).
-fn fill(t: &Tri, tex: &ColorImage, rows: &mut [[f32; 3]], w: usize, y0: usize, y1: usize) {
+fn fill(t: &Tri, tex: &ColorImage, rows: &mut [[f32; 4]], w: usize, y0: usize, y1: usize) {
     let [a, b, c] = t.p;
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     if area == 0.0 || !area.is_finite() {
@@ -186,7 +251,7 @@ fn fill(t: &Tri, tex: &ColorImage, rows: &mut [[f32; 3]], w: usize, y0: usize, y
             // Vertex colour × texel, both premultiplied; then src-over.
             let s: [f32; 4] = std::array::from_fn(|i| vc[i] * tx[i] / 255.0);
             let keep = 1.0 - s[3] / 255.0;
-            for i in 0..3 {
+            for i in 0..4 {
                 dst[i] = s[i] + dst[i] * keep;
             }
         }

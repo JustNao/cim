@@ -18,7 +18,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use eframe::egui::{Color32, Pos2, Rect, Vec2};
+use eframe::egui::epaint::{ClippedShape, TessellationOptions, Tessellator};
+use eframe::egui::{Color32, ColorImage, Pos2, Rect, Shape, Vec2};
 
 use crate::view::{Orient, Unorient};
 use rayon::prelude::*;
@@ -157,6 +158,20 @@ pub enum ExportSource {
 /// its source, which the DAI rotation is keyed on), as an RGB frame.
 pub type SurfaceDraw = Box<dyn FnMut(&FrameData, usize) -> FrameData + Send>;
 
+/// A pane's annotation items on one of its source frames (§19), as the very
+/// shapes the live view paints them with — built by the app, which owns their
+/// look: given the frame's index in its source, the map from its image space
+/// to composition space and the rect they are clipped to.
+pub type AnnotDraw = Box<dyn Fn(usize, &dyn Fn(Vec2) -> Pos2, Rect) -> Vec<Shape> + Send>;
+
+/// What the annotations' shapes are tessellated and rasterised with, taken on
+/// the UI thread once their tags are laid out: the font atlas (the glyphs, and
+/// the white texel every line samples) and egui's tessellation options.
+pub struct AnnotTex {
+    pub atlas: ColorImage,
+    pub options: TessellationOptions,
+}
+
 /// One decodable input of a [`ExportSource::Computed`]: a source, the timeline
 /// mapping that decides which of its frames is showing at position `t` (the same
 /// `count`/`sync_temporal`/`own_frame` triple a pane carries), and its own
@@ -280,6 +295,8 @@ pub struct ExportPane {
     lut: crate::media::ToneLut,
     /// Optional boolean-mask overlay tinted over this pane (mirrors the live view).
     overlay: Option<ExportOverlay>,
+    /// The pane's annotation layers, drawn over each exported frame (§19).
+    pub annot: Option<AnnotDraw>,
 }
 
 /// A boolean-mask overlay snapshotted for export: its own source + decode cache,
@@ -458,6 +475,7 @@ impl ExportPane {
             ops: crate::imageproc::PaneOps::default(),
             lut: crate::media::ToneLut::default(),
             overlay: None,
+            annot: None,
         }
     }
 
@@ -979,6 +997,8 @@ pub struct ExportPlan {
     /// pane, e.g. the whole feature is off). Rasterized once at plan time.
     pub labels: Vec<Option<LabelBitmap>>,
     pub label_style: LabelStyle,
+    /// What the panes' annotations are drawn with; `None` when no pane has any.
+    pub annot_tex: Option<AnnotTex>,
     pub out_w: usize,
     pub out_h: usize,
     /// First timeline frame to export; frame `t` of the output shows timeline
@@ -1125,12 +1145,125 @@ impl ExportPlan {
                 row(oy, dst);
             }
         }
+        // The annotations go over the image, as on screen, under the names.
+        self.draw_annotations(&mut out);
         // Names are burned in **after** the resample, in output pixels: the text
         // is then crisp and exactly `size_px` tall whatever the zoom or output
         // height — and every layout / both formats get it, since the still path
         // composes through here too.
         self.draw_labels(&mut out);
         out
+    }
+
+    /// Each pane's cells as the annotations see them: `(pane, cell, area,
+    /// offset)` — the composition rect the pane shows in (its grid slot, the
+    /// single image area, its half of the A/B wipe), the area its view maps
+    /// against, and what takes a point of that area to the cell (a packed grid
+    /// cell shows its content flush: `place − content`).
+    fn annot_cells(&self) -> Vec<(usize, Rect, Rect, Vec2)> {
+        match &self.layout {
+            ExportLayout::Grid(cells) => cells
+                .iter()
+                .map(|g| (g.pane, g.place, g.area, g.place.min - g.content.min))
+                .collect(),
+            ExportLayout::Single(i, r) => vec![(*i, *r, *r, Vec2::ZERO)],
+            ExportLayout::Ab { a, b, img, split_x } => {
+                let mid = split_x.clamp(img.min.x, img.max.x);
+                vec![
+                    (
+                        *a,
+                        Rect::from_min_max(img.min, Pos2::new(mid, img.max.y)),
+                        *img,
+                        Vec2::ZERO,
+                    ),
+                    (
+                        *b,
+                        Rect::from_min_max(Pos2::new(mid, img.min.y), img.max),
+                        *img,
+                        Vec2::ZERO,
+                    ),
+                ]
+            }
+        }
+    }
+
+    /// Burn every pane's annotations (§19) into the composited output: the
+    /// app's shapes for the frame each pane decoded, mapped image → view →
+    /// cell as `compose` samples (inverted), tessellated and rasterised at the
+    /// output's pixels per composition unit, then laid over the image — only
+    /// over the pixels they reach. Covered pixels turn opaque, as a label's do.
+    fn draw_annotations<P: Channel>(&self, out: &mut [P]) {
+        let Some(tex) = &self.annot_tex else {
+            return;
+        };
+        let mut shapes = Vec::new();
+        for (pane, cell, area, off) in self.annot_cells() {
+            let p = &self.panes[pane];
+            let (Some(draw), Some(frame)) = (&p.annot, p.raw_idx) else {
+                continue;
+            };
+            let clip = self.region.intersect(cell);
+            if clip.width() <= 0.0 || clip.height() <= 0.0 {
+                continue;
+            }
+            // The inverse of `compose`'s `unrotate(screen_to_img(…))`.
+            let orient = p.orientation();
+            let [w, h] = p.cur_size;
+            let centre = Pos2::new(w as f32 / 2.0, h as f32 / 2.0);
+            let view = p.view;
+            let map = |ip: Vec2| {
+                let ip = if orient.is_identity() {
+                    ip
+                } else {
+                    orient.apply(ip.to_pos2(), centre).to_vec2()
+                };
+                view.img_to_screen(ip, area) + off
+            };
+            shapes.extend(
+                draw(frame, &map, clip)
+                    .into_iter()
+                    .map(|s| ClippedShape::new(clip, s)),
+            );
+        }
+        if shapes.is_empty() {
+            return;
+        }
+        let (w, h) = (self.out_w, self.out_h);
+        let k = [
+            w as f32 / self.region.width().max(1e-6),
+            h as f32 / self.region.height().max(1e-6),
+        ];
+        let prims = Tessellator::new(k[1], tex.options, tex.atlas.resolution(), Vec::new())
+            .tessellate_shapes(shapes);
+        let origin = self.region.min;
+        let Some([x0, y0, x1, y1]) = crate::raster::reach(&prims, origin, k, [w, h]) else {
+            return;
+        };
+        let at = origin + Vec2::new(x0 as f32 / k[0], y0 as f32 / k[1]);
+        let layer = crate::raster::layer(&prims, &tex.atlas, at, k, [x1 - x0, y1 - y0]);
+        // The layer is premultiplied 0..=255; `P`'s full scale per unit of it.
+        let unit = P::from_u8(255).to_f32() / 255.0;
+        let bg = [BG[0], BG[1], BG[2]].map(P::from_u8);
+        for (ly, row) in layer.chunks(x1 - x0).enumerate() {
+            for (lx, s) in row.iter().enumerate() {
+                if s[3] <= 0.0 {
+                    continue;
+                }
+                let o = ((y0 + ly) * w + x0 + lx) * 4;
+                let dst = &mut out[o..o + 4];
+                // An uncovered pixel holds the background, as `blend_px` reads it.
+                let base = if dst[3] == P::default() {
+                    bg
+                } else {
+                    [dst[0], dst[1], dst[2]]
+                };
+                let keep = 1.0 - s[3] / 255.0;
+                for c in 0..3 {
+                    dst[c] = P::from_f32(s[c] * unit + base[c].to_f32() * keep);
+                }
+                dst[3] = P::from_u8(255);
+            }
+        }
     }
 
     /// The composition-space rect each pane's label is placed in: its grid slot,
@@ -1758,6 +1891,7 @@ mod tests {
             region,
             labels: Vec::new(),
             label_style: LabelStyle::default(),
+            annot_tex: None,
             out_w,
             out_h,
             start: 0,

@@ -1049,6 +1049,117 @@ fn annotations_load_and_round_trip_through_the_view_command() {
     }
 }
 
+/// The export draws a pane's annotations where the view does (§10's parity
+/// rule, §19): what the layer adds to an exported still is the outline of
+/// the frame's box — mapped by the view's own `rot_img_to_screen`, turned
+/// or not — in its class colour, and its tag above it; the next frame
+/// exports its own box, and a hidden class exports nothing.
+#[test]
+fn annotations_export_where_the_view_draws_them() {
+    let dir = testutil::fixture_dir("annot_export");
+    let a = dir.join("a.tif");
+    testutil::write_multipage_tiff_u16(&a, &[[96, 64]; 2]);
+    let gt = dir.join("gt.csv");
+    std::fs::write(
+        &gt,
+        "frame,class,cx,cy,w,h\n0,7,30,36,24,20\n1,7,60,30,24,20\n",
+    )
+    .unwrap();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        annot_files: vec![(None, gt.clone())],
+        ..Default::default()
+    };
+    let inputs = vec![cli::Input::Single(a.clone())];
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    assert_eq!(app.panes[0].annot.len(), 1);
+    app.export.mode = Mode::Single;
+    app.export.out_height = 512;
+    let col = theme::annot_color(7);
+
+    // The still at timeline frame `t`: its pixels, and where the view puts
+    // image point `p` in it.
+    let export = |app: &mut CimApp, t: usize| {
+        let mut out = None;
+        screen.pass(app, |app, ctx| {
+            let mut plan = app.build_export_plan(ctx).expect("an export plan");
+            plan.start = t;
+            plan.total = 1;
+            let px = plan.compose(0);
+            out = Some((plan.out_w, plan.out_h, plan.region, px));
+        });
+        out.unwrap()
+    };
+    let check = |app: &mut CimApp, t: usize, [cx, cy, bw, bh]: [f32; 4]| {
+        let (w, h, region, with) = export(app, t);
+        app.panes[0].annot_hidden.insert(gt.clone());
+        let (_, _, _, without) = export(app, t);
+        app.panes[0].annot_hidden.clear();
+        let k = h as f32 / region.height();
+        let to_out = |x: f32, y: f32| {
+            let s = app.rot_img_to_screen(0, Vec2::new(x, y), app.last_area);
+            (s - region.min) * k
+        };
+        let px = |buf: &[u8], x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            [buf[i], buf[i + 1], buf[i + 2]]
+        };
+        let near = |c: [u8; 3]| {
+            c.iter()
+                .zip(col.to_array())
+                .all(|(&a, b)| (a as i32 - b as i32).abs() <= 24)
+        };
+        // Each edge's middle is drawn in the class colour.
+        let (x0, y0, x1, y1) = (cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0);
+        for (x, y) in [(cx, y0), (cx, y1), (x0, cy), (x1, cy)] {
+            let o = to_out(x, y);
+            let hit = (-2..=2).any(|dy: i32| {
+                (-2..=2).any(|dx: i32| {
+                    let (x, y) = (o.x as i32 + dx, o.y as i32 + dy);
+                    x >= 0
+                        && y >= 0
+                        && (x as usize) < w
+                        && (y as usize) < h
+                        && near(px(&with, x as usize, y as usize))
+                })
+            });
+            assert!(
+                hit,
+                "frame {t}: the edge at image ({x}, {y}) → {o:?} is drawn"
+            );
+        }
+        // Inside the box, and well away from it, the image is untouched.
+        for (x, y) in [(cx, cy), (cx + bw, cy + bh)] {
+            let o = to_out(x, y);
+            let (x, y) = (o.x as usize, o.y as usize);
+            assert_eq!(px(&with, x, y), px(&without, x, y), "frame {t}: ({x}, {y})");
+        }
+        with
+    };
+    let f0 = check(&mut app, 0, [30.0, 36.0, 24.0, 20.0]);
+    check(&mut app, 1, [60.0, 30.0, 24.0, 20.0]);
+
+    // Turned and flipped, the box follows the view's map.
+    app.panes[0].sync_geometry = false;
+    app.panes[0].rotation = 90.0;
+    app.panes[0].flip = [true, false];
+    assert!(screen.prepare(&mut app, false));
+    check(&mut app, 0, [30.0, 36.0, 24.0, 20.0]);
+    app.panes[0].rotation = 0.0;
+    app.panes[0].flip = [false, false];
+    assert!(screen.prepare(&mut app, false));
+
+    // A hidden class exports as no layer at all.
+    app.annot_view.hidden.insert("7".into());
+    let (_, _, _, none) = export(&mut app, 0);
+    app.panes[0].annot_hidden.insert(gt.clone());
+    let (_, _, _, bare) = export(&mut app, 0);
+    assert!(none == bare && none != f0);
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]
