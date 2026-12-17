@@ -49,6 +49,10 @@ pub(super) struct Workers {
     pub dai_filter: crate::worker::KeyedWorker<super::dai_filter::Job, super::dai_filter::Done>,
     /// Layer files read for the panes (§19, `CimApp::request_layers`).
     pub layers: crate::worker::KeyedWorker<crate::layers::Job, crate::layers::Done>,
+    /// The panes' layer files signed, for their re-reading (§19 phase 4,
+    /// `CimApp::poll_layer_watches`): every file a layer reads, found on the
+    /// worker (a folder's csv, a list's lines).
+    pub layer_watch: crate::watcher::FileWatcher,
     /// IFD offsets of the pages the panes show, for the View command window's
     /// *Add offsets* (`CimApp::drive_viewcmd_offsets`): header walks, file I/O.
     pub page_offsets: crate::worker::KeyedWorker<super::OffsetAsk, Result<u64, String>>,
@@ -94,6 +98,12 @@ impl Workers {
             dai_progress: HashMap::new(),
             dai_filter: crate::worker::KeyedWorker::new(ctx.clone(), super::dai_filter::run),
             layers: crate::layers::loader(ctx.clone()),
+            layer_watch: crate::worker::KeyedWorker::new(
+                ctx.clone(),
+                |paths: Vec<std::path::PathBuf>| {
+                    crate::watcher::sign_paths(&crate::layers::watched_files(&paths))
+                },
+            ),
             page_offsets: crate::worker::KeyedWorker::new(ctx.clone(), |ask: super::OffsetAsk| {
                 crate::media::page_offset(&ask.path, ask.origin, ask.page)
             }),
@@ -146,6 +156,7 @@ impl Workers {
         self.dai_progress.remove(&id);
         self.dai_filter.cancel(id);
         self.layers.cancel(id);
+        self.layer_watch.cancel(id);
         self.page_offsets.cancel(id);
         self.counts.cancel(id);
         self.compute.cancel_where(|&(p, _)| p == id);

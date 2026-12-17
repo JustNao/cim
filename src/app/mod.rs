@@ -1197,6 +1197,9 @@ struct Pane {
     /// Layer files named for this media (`--layer [N=]PATH`, §19),
     /// read in order into `layers`.
     layer_files: Vec<PathBuf>,
+    /// The watch on the files `layer_files` read (§19 phase 4): their
+    /// signature, re-read once a change settles (`on` unused: always watched).
+    layer_watch: Watch,
     /// The layers read from `layer_files` (`CimApp::pump_layers`).
     layers: crate::layers::Done,
     /// The files of `layer_files` whose layer is hidden (the Layers
@@ -3015,6 +3018,9 @@ impl CimApp {
         // before `refresh_textures` (like the compute recompute) so a reloaded
         // frame re-renders and commits in step rather than flashing.
         self.poll_watches(ctx.input(|i| i.time));
+        // Layer files rewritten (an algorithm run again, an agent's marks) are
+        // read again once settled; the media stays as it is.
+        self.poll_layer_watches(ctx.input(|i| i.time));
 
         // Recompute Compute panes *before* staging textures: a compute button
         // click (deferred to here) and any auto-refresh replace the pane's frame
@@ -3346,8 +3352,13 @@ impl CimApp {
             || !self.opening.is_empty()
         {
             ctx.request_repaint_after(DECODE_POLL);
-        } else if self.panes.iter().any(|p| p.watch.on) {
-            // Nothing else pending, but a pane is watching a file: wake up
+        } else if self
+            .panes
+            .iter()
+            .any(|p| p.watch.on || !p.layer_files.is_empty())
+        {
+            // Nothing else pending, but a pane is watching a file (its media
+            // under Auto-reload, or its layers, always): wake up
             // occasionally to stat it (see `poll_watches`). Slow enough to be
             // negligible over VNC.
             ctx.request_repaint_after(WATCH_POLL);

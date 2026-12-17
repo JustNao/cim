@@ -1303,6 +1303,60 @@ fn a_dragged_image_and_its_layers_move_together() {
     }
 }
 
+/// A layer file rewritten (an algorithm run again, an agent's marks) is read
+/// again once it holds still, the media untouched — and so is a file of a
+/// layer list, and a file that wasn't there when the layer was read.
+#[test]
+fn rewritten_layer_files_are_read_again() {
+    let dir = testutil::fixture_dir("layer_watch");
+    let pngs = testutil::write_png_run(&dir, 1, 32, 24);
+    let csv = dir.join("pred.csv");
+    std::fs::write(&csv, "cx,cy,w,h\n4,4,2,2\n").unwrap();
+    let late = dir.join("late.csv");
+    let list = dir.join("list.txt");
+    std::fs::write(&list, "late.csv\n").unwrap();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        layer_files: vec![(None, csv.clone()), (None, list.clone())],
+        ..Default::default()
+    };
+    let inputs = vec![cli::Input::Single(pngs[0].clone())];
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let count =
+        |app: &CimApp| -> Vec<usize> { app.panes[0].layers.iter().map(|l| l.len()).collect() };
+    assert_eq!(count(&app), [1, 0]);
+    let media = app.panes[0].render_gen;
+    // Drive the clock until `done`, or fail.
+    let run = |app: &mut CimApp, done: &dyn Fn(&CimApp) -> bool| {
+        let mut t = screen.t0.elapsed().as_secs_f64();
+        let from = Instant::now();
+        while !done(app) {
+            assert!(
+                from.elapsed() < Duration::from_secs(10),
+                "not read again: {:?}",
+                count(app)
+            );
+            t += 0.05;
+            screen.clock.set(Some(t));
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    // The baseline first, then the rewrite.
+    run(&mut app, &|app| app.panes[0].layer_watch.loaded.is_some());
+    std::fs::write(&csv, "cx,cy,w,h\n4,4,2,2\n8,8,2,2\n9,9,2,2\n").unwrap();
+    run(&mut app, &|app| count(app) == [3, 0]);
+    // A list's line appearing.
+    run(&mut app, &|app| app.panes[0].layer_watch.loaded.is_some());
+    std::fs::write(&late, "cx,cy,w,h\n1,1,2,2\n").unwrap();
+    run(&mut app, &|app| count(app) == [3, 1]);
+    assert_eq!(app.panes[0].render_gen, media, "the media wasn't reloaded");
+    screen.clock.set(None);
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

@@ -192,6 +192,21 @@ tab); a decimal comma is read when the separator is `;`.
   swatch by each file in the window — ground truth and an algorithm's output told
   apart on one image.
 
+## 19.2.5 Re-read when rewritten (phase 4)
+
+- Always on while a pane has layers (no toggle: they are small, and an algorithm
+  run again or an agent rewriting its marks is the point): `poll_layer_watches`
+  (`app/layers.rs`) asks `Workers::layer_watch` for the signature of every file the
+  pane's layers read — `layers::watched_files`, on the worker: a folder's csv, a
+  list and its lines, the ontology and mapping (`layer_watch_paths`); a file not
+  there is left out, so one appearing changes the signature. At most every
+  `WATCH_POLL`, backing off with the file count (`watch_interval`), as the media's
+  Auto-reload does (§9), whose signing it shares (`watcher::sign_paths`).
+- A change that then holds still `WATCH_DEBOUNCE` re-reads the layers
+  (`request_layers`, which takes the next signature as the new baseline); the
+  media is not reloaded, and the layers shown stay up until the new ones land.
+- Guarded by `headless::rewritten_layer_files_are_read_again`.
+
 ## 19.2.3 In the export (phase 3)
 
 - One drawing for both: `layer_shapes` (`app/layers.rs`) builds the shapes of a
@@ -298,7 +313,7 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 1 | Model, csv reader + yaml mapping, `--layer [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
 | 2 | Layers window: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | **done** (Dec 2026) |
-| 4 | Auto-reload of layer files (watcher) | todo |
+| 4 | Auto-reload of layer files (watcher) | **done** (Dec 2026) |
 | 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |
 | 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
 | 6 | Mirror pane + `--pane-per-layer` (19.5) | todo |

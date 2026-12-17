@@ -27,6 +27,10 @@ impl CimApp {
         let Some(p) = self.panes.get_mut(i) else {
             return;
         };
+        // What is read now is the watch's new baseline (the next signature).
+        self.work.layer_watch.cancel(p.id);
+        p.layer_watch.loaded = None;
+        p.layer_watch.seen = None;
         if p.layer_files.is_empty() {
             p.layers.clear();
             self.work.layers.cancel(p.id);
@@ -43,6 +47,67 @@ impl CimApp {
             classes: self.layer_classes.clone(),
         };
         self.work.layers.request(p.id, job);
+    }
+
+    /// The files pane `i`'s layers read, for the watch: its own, and the class
+    /// tables every pane reads through.
+    fn layer_watch_paths(&self, i: usize) -> Vec<PathBuf> {
+        let c = &self.layer_classes;
+        let mut paths = self.panes[i].layer_files.clone();
+        paths.extend(c.ontology.iter().chain(&c.mapping).cloned());
+        paths
+    }
+
+    /// Read again the layers of a pane whose files changed and then held
+    /// still for `WATCH_DEBOUNCE` (an algorithm run again, an agent rewriting
+    /// its marks): always on while a pane has layers — they are small, and
+    /// signed on their own worker (`Workers::layer_watch`), at most every
+    /// `WATCH_POLL`, backing off with the file count as the media's watch does.
+    /// The layers shown stay up until the new ones land.
+    pub(super) fn poll_layer_watches(&mut self, now: f64) {
+        let mut reread = Vec::new();
+        for (id, sig) in self.work.layer_watch.drain() {
+            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
+                continue;
+            };
+            let Some(sig) = sig else {
+                continue; // unreadable this tick: next time
+            };
+            let w = &mut self.panes[i].layer_watch;
+            let Some(loaded) = w.loaded else {
+                w.loaded = Some(sig);
+                w.seen = None;
+                continue;
+            };
+            if sig == loaded {
+                w.seen = None;
+                continue;
+            }
+            match w.seen {
+                Some((seen, t0)) if seen == sig => {
+                    if now - t0 >= WATCH_DEBOUNCE {
+                        reread.push(i);
+                    }
+                }
+                _ => w.seen = Some((sig, now)),
+            }
+        }
+        for i in reread {
+            self.request_layers(i);
+        }
+        for i in 0..self.panes.len() {
+            let p = &self.panes[i];
+            if p.layer_files.is_empty() || self.work.layer_watch.in_flight(p.id) {
+                continue;
+            }
+            let paths = self.layer_watch_paths(i);
+            if now - p.layer_watch.polled_at < Self::watch_interval(paths.len()) {
+                continue;
+            }
+            let id = p.id;
+            self.panes[i].layer_watch.polled_at = now;
+            self.work.layer_watch.request(id, paths);
+        }
     }
 
     /// Install the layers read, on their still-open pane; a file that couldn't

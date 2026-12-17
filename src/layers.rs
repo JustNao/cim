@@ -1195,6 +1195,39 @@ fn load_list(
     layer
 }
 
+/// The files the layers at `paths` read, as they are on disk now — a folder's
+/// csv, a list and its lines, a file itself — for the watch to sign: a file
+/// that isn't there is left out (one appearing then changes the signature).
+pub fn watched_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(p)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|p| is_csv(p))
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.sort();
+            out.extend(v);
+            continue;
+        }
+        if !p.is_file() {
+            continue;
+        }
+        out.push(p.clone());
+        if crate::cli::is_list(&p.to_string_lossy()) {
+            if let Ok(text) = std::fs::read(p).map(|b| crate::dai::decode_text(&b)) {
+                let base = p.parent().map(Path::to_path_buf).unwrap_or_default();
+                out.extend(crate::cli::list_lines(&text, &base).filter(|f| f.is_file()));
+            }
+        }
+    }
+    out
+}
+
 /// A pane's layer files to read.
 pub struct Job {
     pub paths: Vec<PathBuf>,

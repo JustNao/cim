@@ -1048,6 +1048,7 @@ impl CimApp {
             layer_files: Vec::new(),
             layers: Vec::new(),
             layer_hidden: Default::default(),
+            layer_watch: Watch::default(),
             dai_rotate: true,
             dai_column: None,
             overlay_tex: None,

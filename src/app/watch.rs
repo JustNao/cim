@@ -36,7 +36,7 @@ impl CimApp {
     /// files. That would keep the 200 ms cadence but silently stop noticing a
     /// change to any file left out, trading correctness for latency. Polling all
     /// of them less often loses neither.
-    fn watch_interval(files: usize) -> f64 {
+    pub(super) fn watch_interval(files: usize) -> f64 {
         let scale = (files as f64 / crate::watcher::SAMPLE_MAX_FILES as f64).max(1.0);
         (WATCH_POLL.as_secs_f64() * scale).min(WATCH_POLL_MAX.as_secs_f64())
     }
