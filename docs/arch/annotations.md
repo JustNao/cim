@@ -135,6 +135,25 @@ tab); a decimal comma is read when the separator is `;`.
 - `--annotations` is the view command's (`view_command`); guarded by
   `headless::annotations_load_and_round_trip_through_the_view_command`.
 
+## 19.2.2 The Annotations panel (phase 2)
+
+- `PanelKind::Annotations` (`app/annot.rs`, `draw_annot_panel`; a rail button
+  shown whenever media is open, as the panel is where a layer is added without
+  the command line). Layers by pane: an eye (`Pane.annot_hidden`, by path, so
+  removing a layer never shifts another's state), the item count, errors (hover:
+  which), a cross removing it; **Add csv… / Add folder…** for the selected pane
+  (`rfd`, `add_annot`).
+- `CimApp.annot_view: annot::Display` — one for every pane: hidden classes
+  (`""` = items without one), `min_score` (an unscored item always shows),
+  `vector_scale`, `colour: ColourBy` (class else object, or object else class;
+  `annot::key_of`). `Display::keeps` is the filter `draw_annotations` applies.
+- What the panel lists is summed once per layer at load (`Layer::summarise`:
+  classes and counts, `scored`, `vectors`), never per frame.
+- View command: `--annot-off N=K` (K = place in the pane's list),
+  `--annot-hide-class NAME`, `--annot-min-score`, `--annot-vector-scale`,
+  `--annot-colour`; only what differs from the default, and only while some
+  pane has layers.
+
 ## 19.3 Plugins
 
 - **Data plugins (annotations, metadata)** — most needs are covered **without
@@ -183,7 +202,7 @@ general fix, harder (offsets, reload, start page are per pane) — later.
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Model, csv reader + yaml mapping, `--annotations [N=]PATH` (file or folder), off-thread load, boxes / points / vectors drawn, class tags, hover tooltip, view-command round trip | **done** (Dec 2026) |
-| 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | todo |
+| 2 | Annotations panel: layers on/off, class filter, score threshold, vector scale; colour by class / object id | **done** (Dec 2026) |
 | 3 | Export parity (draw the layer in `export.rs`, parity tests §16) | todo |
 | 4 | Auto-reload of annotation files (watcher) | todo |
 | 5 | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |

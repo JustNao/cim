@@ -44,6 +44,8 @@ rail.lens: Loupe
 rail.lens_hover: "Agrandir chaque image sous le curseur (la molette règle le facteur)"
 rail.dai: DAI
 rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
+rail.annotations: Annotations
+rail.annotations_hover: Boîtes et points lus dans des fichiers csv, dessinés sur les médias
 rail.export: Export
 rail.export_hover: Exporter la vue courante avec ffmpeg
 rail.view_cmd: Commande
@@ -991,6 +993,13 @@ cli.help: |
                                  d'un dossier de csv par image, par nom) sur le
                                  panneau N (répétable, un calque chacun) ; sans
                                  N=, sur tous les médias. Colonnes : proprietary.yaml
+          --annot-off <N=K>        Masquer le K-ième calque d'annotations du
+                                 panneau N (à partir de 0)
+          --annot-hide-class <NOM> Masquer la classe d'annotations NOM (répétable ;
+                                 "" pour les éléments sans classe)
+          --annot-min-score <F>    Masquer les annotations de score inférieur à F
+          --annot-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
+          --annot-colour <class|object>  Ce que suivent les couleurs des annotations
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
@@ -1044,3 +1053,27 @@ cli.help: |
   COMPLÉTION SHELL :
       bash         eval "$(cim --completions bash)"
       PowerShell   cim --completions powershell | Out-String | Invoke-Expression
+
+# ---- Annotations window (§19) ----
+annot.title: Annotations
+annot.layers: Calques
+annot.show: Afficher
+annot.hide: Masquer
+annot.remove: Retirer ce calque
+annot.items: "%{n} éléments"
+annot.errors: "%{n} erreurs"
+annot.reading: Lecture…
+annot.add_file: Ajouter un csv…
+annot.add_folder: Ajouter un dossier…
+annot.add_hover: "Ajouter un csv de boîtes / points à %{name}"
+annot.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
+annot.colour: Couleur
+annot.by_class: Classe
+annot.by_object: Objet
+annot.min_score: Score min.
+annot.min_score_hover: Les éléments de score inférieur sont masqués ; ceux sans score restent affichés
+annot.vector_scale: Vecteurs
+annot.classes: Classes
+annot.all: Toutes
+annot.none: Aucune
+annot.no_class: (sans classe)

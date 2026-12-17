@@ -32,11 +32,13 @@ pub(super) enum PanelKind {
     Dai,
     /// The Probe panel: pixel, zone or line, Frame or Over time.
     Probe,
+    /// The Annotations panel (§19).
+    Annotations,
     Debug,
 }
 
 impl PanelKind {
-    pub(super) const ALL: [PanelKind; 14] = [
+    pub(super) const ALL: [PanelKind; 15] = [
         PanelKind::Manager,
         PanelKind::Transform,
         PanelKind::OpParams,
@@ -50,6 +52,7 @@ impl PanelKind {
         PanelKind::Help,
         PanelKind::Dai,
         PanelKind::Probe,
+        PanelKind::Annotations,
         PanelKind::Debug,
     ];
 
@@ -169,6 +172,7 @@ impl PanelKind {
             PanelKind::Help => "help",
             PanelKind::Dai => "dai",
             PanelKind::Probe => "probe",
+            PanelKind::Annotations => "annotations",
             PanelKind::Debug => "debug",
         }
     }
@@ -198,6 +202,7 @@ impl CimApp {
             PanelKind::Help => self.show_help,
             PanelKind::Dai => self.dai_panel.show,
             PanelKind::Probe => self.probe.show,
+            PanelKind::Annotations => self.show_annot,
             PanelKind::Debug => self.show_debug,
         }
     }

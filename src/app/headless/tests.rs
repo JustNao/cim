@@ -1001,7 +1001,7 @@ fn annotations_load_and_round_trip_through_the_view_command() {
         annot_files: vec![(None, gt.clone()), (Some(1), pred.clone())],
         ..Default::default()
     };
-    let live = open(view);
+    let mut live = open(view);
     assert_eq!(live.panes[0].annot_files, std::slice::from_ref(&gt));
     assert_eq!(live.panes[1].annot_files, [gt.clone(), pred.clone()]);
     let count = |app: &CimApp, i: usize, frame: usize| -> usize {
@@ -1015,12 +1015,27 @@ fn annotations_load_and_round_trip_through_the_view_command() {
     assert_eq!(count(&live, 0, 1), 2);
     assert_eq!(count(&live, 1, 1), 3); // the points csv is on every frame
 
+    // How they are shown replays too: a hidden layer, hidden classes (one
+    // the items without a class), the score, the vectors, the colours.
+    live.panes[1].annot_hidden.insert(pred.clone());
+    live.annot_view = crate::annot::Display {
+        hidden: ["bus \"x\"".to_string(), String::new()].into(),
+        min_score: 0.25,
+        vector_scale: 3.5,
+        colour: crate::annot::ColourBy::Object,
+    };
     let cmd = live.view_command();
     let args = cli::split_command(&cmd).into_iter().skip(1).collect();
     let cli::Cli::Run { view, .. } = cli::parse(args) else {
         panic!("the command parses: {cmd}");
     };
     let replay = open(view);
+    assert_eq!(replay.annot_view, live.annot_view, "{cmd}");
+    assert_eq!(
+        replay.panes[1].annot_hidden, live.panes[1].annot_hidden,
+        "{cmd}"
+    );
+    assert!(replay.panes[0].annot_hidden.is_empty(), "{cmd}");
     for i in 0..2 {
         assert_eq!(
             replay.panes[i].annot_files, live.panes[i].annot_files,
@@ -2589,6 +2604,50 @@ fn the_transform_panel_does_not_grow() {
             }
         });
     }
+    let (first, last) = (widths[2], *widths.last().unwrap());
+    assert!(
+        (last - first).abs() < 1.0,
+        "window width drifted {first} -> {last}: {widths:?}"
+    );
+}
+
+/// The Annotations window holds its width over its layers, options and
+/// classes (§14).
+#[test]
+fn the_annotations_panel_does_not_grow() {
+    let dir = testutil::fixture_dir("headless_annot_width");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let csv = dir.join("a fairly long annotation file name for the panel.csv");
+    std::fs::write(
+        &csv,
+        "class,score,x,y,dx,dy\ncar,0.9,4,4,1,0\npedestrian crossing,0.3,8,8,0,1\n",
+    )
+    .unwrap();
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let view = cli::ViewState {
+        annot_files: vec![(None, csv)],
+        ..Default::default()
+    };
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        view,
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    assert_eq!(app.panes[0].annot[0].classes.len(), 2);
+    app.show_annot = true;
+    let id = egui::Id::unique(super::annot::ANNOT_WINDOW);
+    let mut widths = Vec::new();
+    for _ in 0..40 {
+        screen.pass(&mut app, |_, ctx| {
+            if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+                widths.push(r.width());
+            }
+        });
+    }
+    assert!(widths.len() > 2, "the window shows");
     let (first, last) = (widths[2], *widths.last().unwrap());
     assert!(
         (last - first).abs() < 1.0,

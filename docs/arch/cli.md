@@ -45,7 +45,9 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   PATH; repeatable, §9.1), `--annotations [N=]PATH` (repeatable: one annotation layer —
   a csv, or a folder of per-image csv — for pane N, or without `N=` for every media, in
   order; the view command emits the layers every media shares first without `N=`, then
-  each pane's own; §19), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
+  each pane's own; §19), `--annot-off N=K`, `--annot-hide-class NAME`,
+  `--annot-min-score F`, `--annot-vector-scale F`, `--annot-colour class|object` (the
+  Annotations panel's state, §19.2.2), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
 parameters that differ from the library default, `OP` = `lut_alpha` / `boost` / `details`;
 or, from a named preset, `N=OP[PRESET]` alone or `N=OP[PRESET]:KEY=v` with only the
 parameters changed from it — `op_params::Spec`, `CimApp::op_preset_base`; the library

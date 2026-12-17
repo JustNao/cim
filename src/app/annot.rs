@@ -5,6 +5,8 @@
 //! in a tooltip.
 
 use super::*;
+use crate::annot::ColourBy;
+use std::collections::BTreeMap;
 
 /// Tag text size and padding, as the probes' tags.
 const TAG_FONT: f32 = 11.0;
@@ -88,9 +90,16 @@ impl CimApp {
             .filter(|&q| here && clip.contains(q));
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let mut hovered: Option<&crate::annot::Item> = None;
-        for layer in &p.annot {
-            for item in layer.items(frame, stem.as_deref()) {
-                let col = theme::annot_color(item.colour_key());
+        let d = &self.annot_view;
+        // `annot` follows `annot_files` in order (a layer per file read).
+        let shown = p
+            .annot
+            .iter()
+            .zip(&p.annot_files)
+            .filter(|(_, path)| !p.annot_hidden.contains(*path));
+        for (layer, _) in shown {
+            for item in layer.items(frame, stem.as_deref()).filter(|it| d.keeps(it)) {
+                let col = theme::annot_color(item.colour_key(d.colour));
                 let (anchor, hit) = match item.shape {
                     crate::annot::Shape::Box { .. } => {
                         let corners = item.shape.corners().unwrap_or_default();
@@ -121,7 +130,8 @@ impl CimApp {
                             Stroke::new(if hit { 2.5 } else { 1.5 }, col),
                         );
                         if let Some([dx, dy]) = vector {
-                            paint_arrow(&painter, at, to_screen(x + dx, y + dy), col);
+                            let s = d.vector_scale;
+                            paint_arrow(&painter, at, to_screen(x + s * dx, y + s * dy), col);
                         }
                         (at + Vec2::new(POINT_R, -POINT_R), hit)
                     }
@@ -192,4 +202,253 @@ fn paint_tag(painter: &egui::Painter, anchor: Pos2, text: String, col: Color32, 
         },
     );
     painter.galley(rect.min + TAG_PAD, galley, ink);
+}
+
+/// The Annotations window's id: its title changes with the language.
+pub(super) const ANNOT_WINDOW: &str = "cim_annotations_panel";
+/// The Annotations window's width when it first opens.
+const PANEL_W: f32 = 320.0;
+/// The class list's height before it scrolls.
+const CLASSES_H: f32 = 240.0;
+
+impl CimApp {
+    /// Add annotation file (or folder) `path` to pane `i` as its last layer.
+    pub(super) fn add_annot(&mut self, i: usize, path: PathBuf) {
+        if let Some(p) = self.panes.get_mut(i) {
+            p.annot_files.push(path);
+            self.request_annot(i);
+        }
+    }
+
+    /// The **Annotations** window (§19): each pane's layers (show / hide,
+    /// remove, add a file or folder to the selected pane), what the colours
+    /// follow, the least score shown, the vectors' scale, and the classes —
+    /// each shown or hidden over every pane.
+    pub(super) fn draw_annot_panel(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_annot;
+        let mut dock = self.dock(ctx, PanelKind::Annotations, t!("annot.title"));
+        egui::Window::new(t!("annot.title"))
+            .id(egui::Id::unique(ANNOT_WINDOW))
+            .fade_in(false)
+            .fade_out(false)
+            .default_pos(window_pos(ctx, PANEL_W))
+            .default_width(PANEL_W)
+            .resizable(true)
+            .show_panel(ctx, &mut open, &mut dock, |ui| {
+                self.annot_layers_ui(ui);
+                ui.add_space(6.0);
+                self.annot_display_ui(ui);
+                ui.add_space(6.0);
+                self.annot_classes_ui(ui);
+            });
+        self.apply_dock(dock);
+        self.show_annot = open;
+    }
+
+    /// Every pane's layers, then the buttons adding one to the selected pane.
+    fn annot_layers_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(caption(t!("annot.layers")));
+        let mut remove: Option<(usize, usize)> = None;
+        for i in 0..self.panes.len() {
+            if self.panes[i].annot_files.is_empty() {
+                continue;
+            }
+            ui.label(egui::RichText::new(self.pane_name(i)).color(media_color(i)));
+            let p = &mut self.panes[i];
+            for (k, path) in p.annot_files.iter().enumerate() {
+                let layer = p.annot.get(k);
+                ui.horizontal(|ui| {
+                    let hidden = p.annot_hidden.contains(path);
+                    let (icon, hover) = if hidden {
+                        (Icon::EyeOff, t!("annot.show"))
+                    } else {
+                        (Icon::Eye, t!("annot.hide"))
+                    };
+                    if icon_button(ui, icon, false, true, ICON_SMALL)
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        if hidden {
+                            p.annot_hidden.remove(path);
+                        } else {
+                            p.annot_hidden.insert(path.clone());
+                        }
+                    }
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    let ink = if hidden { MUTED } else { TEXT_DEFAULT };
+                    ui.label(egui::RichText::new(name).color(ink))
+                        .on_hover_text(path.display().to_string());
+                    match layer {
+                        Some(l) => {
+                            let n: usize = l.classes.values().sum();
+                            ui.label(egui::RichText::new(t!("annot.items", n = n)).color(MUTED));
+                            if !l.errors.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(t!("annot.errors", n = l.errors.len()))
+                                        .color(WARN),
+                                )
+                                .on_hover_text(l.errors.join("\n"));
+                            }
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(t!("annot.reading")).color(MUTED));
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_button(ui).on_hover_text(t!("annot.remove")).clicked() {
+                            remove = Some((i, k));
+                        }
+                    });
+                });
+            }
+        }
+        if let Some((i, k)) = remove {
+            let p = &mut self.panes[i];
+            let path = p.annot_files.remove(k);
+            if !p.annot_files.contains(&path) {
+                p.annot_hidden.remove(&path);
+            }
+            // Drop the layer at once; the re-read lands the same list.
+            if k < p.annot.len() {
+                p.annot.remove(k);
+            }
+            self.request_annot(i);
+        }
+        if self.panes.is_empty() {
+            return;
+        }
+        let cur = self.current.min(self.panes.len() - 1);
+        if matches!(self.panes[cur].source, Source::Computed) {
+            return;
+        }
+        ui.horizontal(|ui| {
+            let to = self.pane_name(cur);
+            if ui
+                .button(t!("annot.add_file"))
+                .on_hover_text(t!("annot.add_hover", name = to))
+                .clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("csv", &["csv"])
+                    .pick_file()
+                {
+                    self.add_annot(cur, path);
+                }
+            }
+            if ui
+                .button(t!("annot.add_folder"))
+                .on_hover_text(t!("annot.add_folder_hover", name = to))
+                .clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.add_annot(cur, path);
+                }
+            }
+        });
+    }
+
+    /// What the colours follow, the score threshold and the vectors' scale
+    /// — the last two only when some layer has scores / vectors.
+    fn annot_display_ui(&mut self, ui: &mut egui::Ui) {
+        let layers = || self.panes.iter().flat_map(|p| &p.annot);
+        let scored = layers().any(|l| l.scored);
+        let vectors = layers().any(|l| l.vectors);
+        let d = &mut self.annot_view;
+        egui::Grid::new("annot_display")
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(t!("annot.colour"));
+                segmented(
+                    ui,
+                    &mut d.colour,
+                    &[
+                        (ColourBy::Class, t!("annot.by_class").into_owned()),
+                        (ColourBy::Object, t!("annot.by_object").into_owned()),
+                    ],
+                );
+                ui.end_row();
+                if scored {
+                    ui.label(t!("annot.min_score"))
+                        .on_hover_text(t!("annot.min_score_hover"));
+                    ui.add(egui::Slider::new(&mut d.min_score, 0.0..=1.0).fixed_decimals(2));
+                    ui.end_row();
+                }
+                if vectors {
+                    ui.label(t!("annot.vector_scale"));
+                    ui.add(
+                        egui::DragValue::new(&mut d.vector_scale)
+                            .range(0.01..=1000.0)
+                            .speed(0.05)
+                            .prefix("x "),
+                    );
+                    ui.end_row();
+                }
+            });
+    }
+
+    /// Every class of every layer, with its count over them all: shown or
+    /// hidden, each with the colour it takes (while colours follow classes).
+    fn annot_classes_ui(&mut self, ui: &mut egui::Ui) {
+        let mut classes: BTreeMap<String, usize> = BTreeMap::new();
+        for l in self.panes.iter().flat_map(|p| &p.annot) {
+            for (c, n) in &l.classes {
+                *classes.entry(c.clone()).or_insert(0) += n;
+            }
+        }
+        if classes.is_empty() {
+            return;
+        }
+        let d = &mut self.annot_view;
+        ui.horizontal(|ui| {
+            ui.label(caption(t!("annot.classes")));
+            if ui.small_button(t!("annot.all")).clicked() {
+                d.hidden.clear();
+            }
+            if ui.small_button(t!("annot.none")).clicked() {
+                d.hidden = classes.keys().cloned().collect();
+            }
+        });
+        egui::ScrollArea::vertical()
+            .max_height(CLASSES_H)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for (c, n) in &classes {
+                    ui.horizontal(|ui| {
+                        let hidden = d.hidden.contains(c);
+                        let (icon, hover) = if hidden {
+                            (Icon::EyeOff, t!("annot.show"))
+                        } else {
+                            (Icon::Eye, t!("annot.hide"))
+                        };
+                        if icon_button(ui, icon, false, true, ICON_SMALL)
+                            .on_hover_text(hover)
+                            .clicked()
+                        {
+                            if hidden {
+                                d.hidden.remove(c);
+                            } else {
+                                d.hidden.insert(c.clone());
+                            }
+                        }
+                        if d.colour == ColourBy::Class {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            let col = theme::annot_color(crate::annot::key_of(c));
+                            ui.painter().rect_filled(r, 0.0, col);
+                        }
+                        let name = if c.is_empty() {
+                            t!("annot.no_class").into_owned()
+                        } else {
+                            c.clone()
+                        };
+                        let ink = if hidden { MUTED } else { TEXT_DEFAULT };
+                        ui.label(egui::RichText::new(name).color(ink));
+                        ui.label(egui::RichText::new(n.to_string()).color(MUTED));
+                    });
+                }
+            });
+    }
 }

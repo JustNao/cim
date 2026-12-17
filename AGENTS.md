@@ -220,7 +220,8 @@ src/
                  the Compute worker); surface_hover (the probe as the shared
                  cursor).
     annot.rs     A pane's annotation layers (§19): request / install off-thread,
-                 draw_annotations (items of the frame shown, tags, hover tooltip).
+                 draw_annotations (items of the frame shown, tags, hover tooltip),
+                 and the Annotations panel (layers, colour / score / vectors, classes).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

@@ -193,6 +193,24 @@ impl CimApp {
                 self.request_annot(i);
             }
         }
+        for &(i, k) in &vs.annot_off {
+            if let Some(p) = self.panes.get_mut(i) {
+                if let Some(path) = p.annot_files.get(k).cloned() {
+                    p.annot_hidden.insert(path);
+                }
+            }
+        }
+        let d = &mut self.annot_view;
+        d.hidden.extend(vs.annot_hidden_classes.iter().cloned());
+        if let Some(v) = vs.annot_min_score {
+            d.min_score = v;
+        }
+        if let Some(v) = vs.annot_vector_scale {
+            d.vector_scale = v;
+        }
+        if let Some(v) = vs.annot_colour {
+            d.colour = v;
+        }
         // The DAI window's pinned columns, and the filter's conditions on
         // them (which switch the filter on).
         self.apply_docks(&vs.docks);
@@ -592,6 +610,34 @@ impl CimApp {
                 parts.push(format!("--annotations {}", quote_arg(&arg)));
             }
         }
+        // Hidden layers, by their place in the pane's list, then how the
+        // layers are shown — only what differs from the default.
+        for (i, p) in self.panes.iter().enumerate() {
+            for (k, path) in p.annot_files.iter().enumerate() {
+                if p.annot_hidden.contains(path) {
+                    parts.push(format!("--annot-off {i}={k}"));
+                }
+            }
+        }
+        if self.panes.iter().any(|p| !p.annot_files.is_empty()) {
+            let d = &self.annot_view;
+            let def = crate::annot::Display::default();
+            for name in &d.hidden {
+                parts.push(format!(
+                    "--annot-hide-class \"{}\"",
+                    name.replace('"', "\\\"")
+                ));
+            }
+            if d.min_score != def.min_score {
+                parts.push(format!("--annot-min-score {}", d.min_score));
+            }
+            if d.vector_scale != def.vector_scale {
+                parts.push(format!("--annot-vector-scale {}", d.vector_scale));
+            }
+            if d.colour != def.colour {
+                parts.push(format!("--annot-colour {}", d.colour.token()));
+            }
+        }
         // The DAI window's pinned columns in lane order (one flag each: a
         // name is free text), then — while the filter is on — their
         // conditions, keyed by that order.
@@ -979,6 +1025,7 @@ impl CimApp {
             dai_file: None,
             annot_files: Vec::new(),
             annot: Vec::new(),
+            annot_hidden: Default::default(),
             dai_rotate: true,
             dai_column: None,
             overlay_tex: None,

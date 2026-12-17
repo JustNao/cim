@@ -1199,6 +1199,9 @@ struct Pane {
     annot_files: Vec<PathBuf>,
     /// The annotation layers read from `annot_files` (`CimApp::pump_annot`).
     annot: crate::annot::Done,
+    /// The files of `annot_files` whose layer is hidden (the Annotations
+    /// panel's eye).
+    annot_hidden: std::collections::BTreeSet<PathBuf>,
     /// The Transformations panel's **with DAI** toggle: add the DAI's camera
     /// rotation (per frame) to the display rotation. On by default; only shown
     /// — and only effective — when the DAI carries one. Per pane, not part of
@@ -1419,6 +1422,10 @@ pub struct CimApp {
     /// files at the current view, for copying / sharing.
     show_viewcmd: bool,
     viewcmd: ViewCmdOpts,
+    /// The Annotations window (§19, `draw_annot_panel`), and how every
+    /// pane's layers are shown.
+    show_annot: bool,
+    annot_view: crate::annot::Display,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
     /// The panels moved into the view, each with its place among the
@@ -1866,6 +1873,8 @@ impl CimApp {
             show_transform: false,
             show_viewcmd: false,
             viewcmd: ViewCmdOpts::default(),
+            show_annot: false,
+            annot_view: crate::annot::Display::default(),
             show_help: false,
             docked: Vec::new(),
             panel_drag: None,
@@ -3273,6 +3282,9 @@ impl CimApp {
         }
         if self.dai_panel.show {
             self.draw_dai_panel(ctx);
+        }
+        if self.show_annot {
+            self.draw_annot_panel(ctx);
         }
         if self.show_debug {
             self.draw_debug(ctx);

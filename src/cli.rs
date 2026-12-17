@@ -166,6 +166,18 @@ pub struct ViewState {
     /// they are for, `None` for every media; a csv or a folder of per-image
     /// csv. A pane may take several, read in order as layers.
     pub annot_files: Vec<(Option<usize>, PathBuf)>,
+    /// Hidden annotation layers (`--annot-off N=K`, repeatable): pane N's
+    /// K-th layer, counting its `--annotations` in order.
+    pub annot_off: Vec<(usize, usize)>,
+    /// Hidden annotation classes (`--annot-hide-class NAME`, repeatable — a
+    /// name is free text; `""` for the items without a class).
+    pub annot_hidden_classes: Vec<String>,
+    /// `--annot-min-score F`: items scored under F are hidden.
+    pub annot_min_score: Option<f64>,
+    /// `--annot-vector-scale F`: points' vectors drawn F times their length.
+    pub annot_vector_scale: Option<f32>,
+    /// `--annot-colour class|object`.
+    pub annot_colour: Option<crate::annot::ColourBy>,
     /// The DAI window's pinned columns, in lane order (`--dai-column NAME`,
     /// repeatable — a name may hold any character, so not a list).
     pub dai_columns: Vec<String>,
@@ -556,6 +568,36 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                     None => (None, PathBuf::from(arg)),
                 });
             }
+            *i += 1;
+        }
+        "--annot-off" => {
+            if let Some((n, k)) = next(*i).and_then(|s| s.split_once('=')) {
+                if let (Ok(n), Ok(k)) = (n.trim().parse(), k.trim().parse()) {
+                    view.annot_off.push((n, k));
+                }
+            }
+            *i += 1;
+        }
+        "--annot-hide-class" => {
+            if let Some(name) = next(*i) {
+                view.annot_hidden_classes.push(name.to_string());
+            }
+            *i += 1;
+        }
+        "--annot-min-score" => {
+            view.annot_min_score = next(*i)
+                .and_then(|s| s.trim().parse().ok())
+                .filter(|v: &f64| v.is_finite());
+            *i += 1;
+        }
+        "--annot-vector-scale" => {
+            view.annot_vector_scale = next(*i)
+                .and_then(|s| s.trim().parse().ok())
+                .filter(|v: &f32| v.is_finite() && *v > 0.0);
+            *i += 1;
+        }
+        "--annot-colour" => {
+            view.annot_colour = next(*i).and_then(crate::annot::ColourBy::parse);
             *i += 1;
         }
         "--dai-column" => {
@@ -1968,6 +2010,30 @@ mod tests {
         let (_, view) = run("a.tif --dai shared/run=2.csv");
         assert_eq!(view.dai_all, Some(PathBuf::from("shared/run=2.csv")));
         assert!(view.dai_files.is_empty());
+    }
+
+    #[test]
+    fn parses_annotation_display() {
+        let (_, view) = run_args(&[
+            "a.tif",
+            "--annot-off",
+            "0=1",
+            "--annot-hide-class",
+            "big car",
+            "--annot-hide-class",
+            "",
+            "--annot-min-score",
+            "0.5",
+            "--annot-vector-scale",
+            "4",
+            "--annot-colour",
+            "object",
+        ]);
+        assert_eq!(view.annot_off, [(0, 1)]);
+        assert_eq!(view.annot_hidden_classes, ["big car", ""]);
+        assert_eq!(view.annot_min_score, Some(0.5));
+        assert_eq!(view.annot_vector_scale, Some(4.0));
+        assert_eq!(view.annot_colour, Some(crate::annot::ColourBy::Object));
     }
 
     #[test]

@@ -15,7 +15,7 @@
 //!
 //! Pure and unit-tested; the app reads layers on a worker ([`loader`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -110,6 +110,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// Its class, `""` without one — the key the class filter hides by.
+    pub fn class_name(&self) -> &str {
+        self.class.as_deref().unwrap_or("")
+    }
+
     /// The text drawn on the image beside the shape: the class, and the score
     /// when there is one.
     pub fn tag(&self) -> Option<String> {
@@ -121,22 +126,28 @@ impl Item {
         }
     }
 
-    /// Which colour the item takes, stable across files and panes: its class
-    /// (a number is its own index, a name hashed), else its object id.
-    pub fn colour_key(&self) -> u64 {
-        let key = self
-            .class
-            .as_deref()
-            .or(self.object.as_deref())
-            .unwrap_or("");
-        if let Ok(n) = key.trim().parse::<u64>() {
-            return n;
-        }
-        // FNV-1a: a fixed hash, so a class keeps its colour from run to run.
-        key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
-        })
+    /// Which colour the item takes, stable across files and panes: by its
+    /// class (else its object id), or by its object id (else its class) — a
+    /// number is its own index, a name hashed.
+    pub fn colour_key(&self, by: ColourBy) -> u64 {
+        let (first, then) = match by {
+            ColourBy::Class => (&self.class, &self.object),
+            ColourBy::Object => (&self.object, &self.class),
+        };
+        key_of(first.as_deref().or(then.as_deref()).unwrap_or(""))
     }
+}
+
+/// The colour key of a class or object id: a number is its own index, a name
+/// hashed.
+pub fn key_of(key: &str) -> u64 {
+    if let Ok(n) = key.trim().parse::<u64>() {
+        return n;
+    }
+    // FNV-1a: a fixed hash, so a class keeps its colour from run to run.
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// What one `--annotations` path gave.
@@ -151,6 +162,11 @@ pub struct Layer {
     pub by_stem: HashMap<String, Vec<Item>>,
     /// Files that could not be read, as `path: why`.
     pub errors: Vec<String>,
+    /// What the panel lists of it ([`Layer::summarise`]): the items by class
+    /// (`""` for those without one), whether any has a score, any a vector.
+    pub classes: BTreeMap<String, usize>,
+    pub scored: bool,
+    pub vectors: bool,
 }
 
 impl Layer {
@@ -161,6 +177,87 @@ impl Layer {
             .iter()
             .chain(self.by_frame.get(&frame).into_iter().flatten())
             .chain(by_stem.into_iter().flatten())
+    }
+
+    fn every_item(&self) -> impl Iterator<Item = &Item> {
+        self.all
+            .iter()
+            .chain(self.by_frame.values().flatten())
+            .chain(self.by_stem.values().flatten())
+    }
+
+    /// Fill the summary the panel reads, once the items are in.
+    fn summarise(&mut self) {
+        let mut classes = BTreeMap::new();
+        let (mut scored, mut vectors) = (false, false);
+        for it in self.every_item() {
+            *classes.entry(it.class_name().to_string()).or_insert(0) += 1;
+            scored |= it.score.is_some();
+            vectors |= matches!(
+                it.shape,
+                Shape::Point {
+                    vector: Some(_),
+                    ..
+                }
+            );
+        }
+        (self.classes, self.scored, self.vectors) = (classes, scored, vectors);
+    }
+}
+
+/// What an item's colour follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColourBy {
+    #[default]
+    Class,
+    Object,
+}
+
+impl ColourBy {
+    /// Its view-command token (`--annot-colour`).
+    pub fn token(self) -> &'static str {
+        match self {
+            ColourBy::Class => "class",
+            ColourBy::Object => "object",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ColourBy> {
+        match s.trim() {
+            "class" => Some(ColourBy::Class),
+            "object" => Some(ColourBy::Object),
+            _ => None,
+        }
+    }
+}
+
+/// How the layers are shown, the same over every pane: which classes are
+/// hidden, the least score shown, the vectors' scale and what the colours
+/// follow. Set in the Annotations panel, replayed by the view command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    pub hidden: BTreeSet<String>,
+    /// Items scored under it are hidden; an item without a score never is.
+    pub min_score: f64,
+    pub vector_scale: f32,
+    pub colour: ColourBy,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            hidden: BTreeSet::new(),
+            min_score: 0.0,
+            vector_scale: 1.0,
+            colour: ColourBy::Class,
+        }
+    }
+}
+
+impl Display {
+    /// Whether `item` is drawn.
+    pub fn keeps(&self, item: &Item) -> bool {
+        !self.hidden.contains(item.class_name()) && item.score.is_none_or(|s| s >= self.min_score)
     }
 }
 
@@ -756,6 +853,7 @@ pub fn load(path: &Path, schema: &Schema) -> Layer {
             }
         }
     }
+    layer.summarise();
     layer
 }
 
@@ -949,6 +1047,42 @@ annotations:
         assert!(!in_convex(&c, [13.0, 10.0])); // inside the unturned box only
         c.reverse();
         assert!(in_convex(&c, [12.0, 12.0]));
+    }
+
+    #[test]
+    fn the_display_hides_classes_and_low_scores_but_never_unscored_items() {
+        let items = builtin("class,score,cx,cy,w,h\ncar,0.9,1,1,2,2\nbus,0.2,1,1,2,2\n,,1,1,2,2\n");
+        let mut d = Display::default();
+        assert!(items.iter().all(|(_, it)| d.keeps(it)));
+        d.min_score = 0.5;
+        let kept: Vec<_> = items
+            .iter()
+            .filter(|(_, it)| d.keeps(it))
+            .map(|(_, it)| it.class_name())
+            .collect();
+        assert_eq!(kept, ["car", ""]);
+        d.hidden.insert(String::new());
+        assert!(!d.keeps(&items[2].1));
+    }
+
+    #[test]
+    fn a_layer_sums_up_its_classes_scores_and_vectors() {
+        let dir = crate::testutil::fixture_dir("annot_summary");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.csv");
+        std::fs::write(&f, "class,x,y,dx,dy\ncar,1,1,1,0\ncar,2,2,,\nbus,3,3,,\n").unwrap();
+        let layer = load(&f, &Schema::builtin());
+        let want: BTreeMap<String, usize> = [("bus".into(), 1), ("car".into(), 2)].into();
+        assert_eq!(layer.classes, want);
+        assert!(layer.vectors && !layer.scored);
+    }
+
+    #[test]
+    fn colour_follows_the_class_or_the_object() {
+        let items = builtin("class,track_id,cx,cy,w,h\ncar,7,1,1,2,2\ncar,8,1,1,2,2\n");
+        let key = |i: usize, by| items[i].1.colour_key(by);
+        assert_eq!(key(0, ColourBy::Class), key(1, ColourBy::Class));
+        assert_eq!((key(0, ColourBy::Object), key(1, ColourBy::Object)), (7, 8));
     }
 
     #[test]

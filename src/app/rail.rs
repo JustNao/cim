@@ -75,6 +75,7 @@ enum RailIcon {
     Measure,
     Lens,
     Dai,
+    Annotations,
     Export,
     ViewCmd,
     Pin,
@@ -168,6 +169,18 @@ impl RailIcon {
                 &[(3.0, 8.0), (17.0, 8.0)],
                 &[(3.0, 12.0), (17.0, 12.0)],
                 &[(8.0, 4.0), (8.0, 16.0)],
+            ],
+            // A box with its tag on the top-left corner, as items are drawn.
+            RailIcon::Annotations => &[
+                &[
+                    (3.0, 8.0),
+                    (17.0, 8.0),
+                    (17.0, 17.0),
+                    (3.0, 17.0),
+                    (3.0, 8.0),
+                ],
+                &[(3.0, 8.0), (3.0, 3.5), (10.5, 3.5), (10.5, 8.0)],
+                &[(6.0, 12.5), (14.0, 12.5)],
             ],
             RailIcon::Export => &[
                 &[(10.0, 12.5), (10.0, 3.0)],
@@ -404,6 +417,13 @@ impl CimApp {
                 &hint,
             ) {
                 self.dai_panel.show = !self.dai_panel.show;
+            }
+        }
+        // Always, with media open: the panel is where a layer is added.
+        if !self.panes.is_empty() {
+            let (name, hint) = (t!("rail.annotations"), t!("rail.annotations_hover"));
+            if rail_button(ui, RailIcon::Annotations, self.show_annot, &name, &hint) {
+                self.show_annot = !self.show_annot;
             }
         }
 
