@@ -22,8 +22,10 @@ use std::sync::{Arc, OnceLock};
 
 use crate::dai::{Value, YamlEntry};
 
+mod json;
+
 /// A shape in **image coordinates** (pixels, y down).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// A box by its centre and size; `angle` in radians, turning the box
     /// clockwise on screen (y points down). `0` is an axis-aligned box.
@@ -40,6 +42,14 @@ pub enum Shape {
         y: f32,
         vector: Option<[f32; 2]>,
     },
+    /// A polygon — or several (a MULTIPOLYGON) — as closed rings, a hole being
+    /// one more ring (inside is even-odd: [`in_rings`]).
+    Polygon { rings: Vec<Vec<[f32; 2]>> },
+    /// The points of one instance, with no edges known (a skeleton's nodes).
+    Points { pts: Vec<[f32; 2]> },
+    /// A label of the whole image or frame (a classification): no geometry,
+    /// its tag drawn in the image's corner.
+    Label,
 }
 
 impl Shape {
@@ -63,6 +73,23 @@ impl Shape {
                 .map(|(x, y)| [cx + x * c - y * s, cy + x * s + y * c]),
         )
     }
+}
+
+/// Whether `p` lies inside `rings` — closed polygons, a ring inside another
+/// a hole (even-odd), either winding — mapped to the screen, for the hover.
+pub fn in_rings(rings: &[Vec<[f32; 2]>], p: [f32; 2]) -> bool {
+    let mut inside = false;
+    for ring in rings {
+        for (k, a) in ring.iter().enumerate() {
+            let b = ring[(k + 1) % ring.len()];
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+            {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 /// Whether `p` lies inside the convex polygon `pts` (either winding) — a
@@ -272,6 +299,12 @@ pub struct Layer {
     pub entry_files: Vec<usize>,
     /// Files that could not be read, as `path: why`.
     pub errors: Vec<String>,
+    /// A JSON document's annotation groups, in file order (each a layer of its
+    /// own once the app splits the file: `path#group`).
+    pub groups: Vec<String>,
+    /// Annotations read but not drawn (a JSON document's issues and time
+    /// segments).
+    pub skipped: usize,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
     /// in each [`ClassSet`] (indexed by it; `""` for those without one),
     /// whether any has a score, any a vector, any a name or a group, and the
@@ -1060,15 +1093,71 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
     Ok(out)
 }
 
-fn is_csv(p: &Path) -> bool {
+/// A file a layer folder binds by stem: a csv, or a JSON document.
+fn is_layer_file(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("json"))
 }
 
-/// Read `path` — a csv, or a folder of per-image csv — into a layer. Never
+fn is_json(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
+/// A layer path and the JSON annotation group it names, if any:
+/// `doc.json#model` is group `model` of `doc.json` — unless a file is really
+/// named so.
+pub fn split_group(path: &Path) -> (PathBuf, Option<String>) {
+    if path.exists() {
+        return (path.to_path_buf(), None);
+    }
+    let s = path.to_string_lossy();
+    match s.rsplit_once('#') {
+        Some((file, group)) if Path::new(file).is_file() => {
+            (PathBuf::from(file), Some(group.to_string()))
+        }
+        _ => (path.to_path_buf(), None),
+    }
+}
+
+/// What one annotation file gave: its items, each with its frame when the
+/// file has frames, and — a JSON document — its groups and what it doesn't
+/// draw.
+#[derive(Default)]
+struct Read {
+    items: Vec<(Option<usize>, Item)>,
+    groups: Vec<String>,
+    skipped: usize,
+}
+
+/// Read annotation file `path` (a JSON document — only its group `group`
+/// when one is named — else a csv).
+fn read_file(path: &Path, schema: &Schema, group: Option<&str>) -> Result<Read, String> {
+    let text = std::fs::read(path)
+        .map(|b| crate::dai::decode_text(&b))
+        .map_err(|e| e.to_string())?;
+    if is_json(path) {
+        let doc = json::read_json(&text, schema, group)?;
+        return Ok(Read {
+            items: doc.items,
+            groups: doc.groups,
+            skipped: doc.skipped,
+        });
+    }
+    Ok(Read {
+        items: read_csv(&text, schema)?,
+        ..Default::default()
+    })
+}
+
+/// Read `path` — a csv or a JSON document (one group of it: `doc.json#group`),
+/// or a folder of per-image ones — into a layer. Never
 /// fails: what couldn't be read is in `errors`.
 pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &ClassTables) -> Layer {
+    let (path, group) = split_group(path);
+    let path = path.as_path();
     // A `.txt` / `.lst` that isn't itself a table of annotations is a list of
     // them, a line per media entry (§19.5.1).
     if !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
@@ -1084,7 +1173,7 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &Cla
             .map(|rd| {
                 rd.flatten()
                     .map(|e| e.path())
-                    .filter(|p| is_csv(p))
+                    .filter(|p| is_layer_file(p))
                     .collect()
             })
             .unwrap_or_default();
@@ -1102,16 +1191,18 @@ pub fn load(path: &Path, schema: &Schema, media: Option<&[usize]>, classes: &Cla
     };
     let per_image = path.is_dir();
     for f in files {
-        let read = std::fs::read(&f)
-            .map_err(|e| e.to_string())
-            .and_then(|b| read_csv(&crate::dai::decode_text(&b), schema));
-        let items = match read {
-            Ok(items) => items,
+        let read = match read_file(&f, schema, group.as_deref()) {
+            Ok(read) => read,
             Err(e) => {
                 layer.errors.push(format!("{}: {e}", f.display()));
                 continue;
             }
         };
+        layer.skipped += read.skipped;
+        if !per_image {
+            layer.groups = read.groups;
+        }
+        let items = read.items;
         let stem = f
             .file_stem()
             .map(|s| s.to_string_lossy().to_lowercase())
@@ -1145,12 +1236,10 @@ fn load_list(
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
     for f in crate::cli::list_lines(text, &base) {
         let mut entry = Entry::default();
-        let read = std::fs::read(&f)
-            .map_err(|e| e.to_string())
-            .and_then(|b| read_csv(&crate::dai::decode_text(&b), schema));
-        match read {
-            Ok(items) => {
-                for (frame, item) in items {
+        match read_file(&f, schema, None) {
+            Ok(read) => {
+                layer.skipped += read.skipped;
+                for (frame, item) in read.items {
                     match frame {
                         Some(n) => entry.by_frame.entry(n).or_default().push(item),
                         None => entry.all.push(item),
@@ -1201,12 +1290,14 @@ fn load_list(
 pub fn watched_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
+        let (p, _) = split_group(p);
+        let p = &p;
         if p.is_dir() {
             let mut v: Vec<PathBuf> = std::fs::read_dir(p)
                 .map(|rd| {
                     rd.flatten()
                         .map(|e| e.path())
-                        .filter(|p| is_csv(p))
+                        .filter(|p| is_layer_file(p))
                         .collect()
                 })
                 .unwrap_or_default();

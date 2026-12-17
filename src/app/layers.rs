@@ -16,6 +16,8 @@ const TAG_PAD: Vec2 = Vec2::new(3.0, 1.0);
 /// (screen points).
 const POINT_R: f32 = 3.5;
 const POINT_HIT: f32 = 6.0;
+/// A skeleton node's mark radius (screen points).
+const NODE_R: f32 = 2.5;
 /// The arrow head's length on a point's vector (screen points).
 const ARROW_HEAD: f32 = 7.0;
 
@@ -113,14 +115,22 @@ impl CimApp {
     /// Install the layers read, on their still-open pane; a file that couldn't
     /// be read is worth a status note.
     pub(super) fn pump_layers(&mut self) {
+        let mut split = Vec::new();
         for (id, layers) in self.work.layers.drain() {
-            let Some(p) = self.panes.iter_mut().find(|p| p.id == id) else {
+            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
                 continue; // pane closed
             };
+            if split_groups(&mut self.panes[i], &layers) {
+                split.push(i); // read again, a layer per group
+                continue;
+            }
             if let Some(err) = layers.iter().flat_map(|l| &l.errors).next() {
                 self.status.set(t!("status.layer_read_failed", err = err));
             }
-            p.layers = layers;
+            self.panes[i].layers = layers;
+        }
+        for i in split {
+            self.request_layers(i);
         }
     }
 
@@ -323,6 +333,35 @@ impl CimApp {
     }
 }
 
+/// Split pane `p`'s JSON documents of several annotation groups, as `layers`
+/// read them, into a layer per group (`doc.json#group`, in place, in file
+/// order; hidden if the document was): each group an annotator's or a tool's
+/// pass, compared as two files are. Whether any was.
+fn split_groups(p: &mut Pane, layers: &[Arc<crate::layers::Layer>]) -> bool {
+    let mut files = Vec::new();
+    let mut any = false;
+    for (k, path) in p.layer_files.iter().enumerate() {
+        let groups = layers.get(k).map_or(&[][..], |l| l.groups.as_slice());
+        if groups.len() < 2 || crate::layers::split_group(path).1.is_some() {
+            files.push(path.clone());
+            continue;
+        }
+        any = true;
+        let hidden = p.layer_hidden.remove(path);
+        for g in groups {
+            let one = PathBuf::from(format!("{}#{g}", path.display()));
+            if hidden {
+                p.layer_hidden.insert(one.clone());
+            }
+            files.push(one);
+        }
+    }
+    if any {
+        p.layer_files = files;
+    }
+    any
+}
+
 /// Pane `p`'s layers that are shown, each with its place in the pane's list
 /// (`layers` follows `layer_files` in order: a layer per file read).
 fn shown_layers(p: &Pane) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>)> {
@@ -364,63 +403,109 @@ pub(super) fn layer_shapes<'a>(
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
 ) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
-    // Each item kept, with its layer's place and its outline (a box's
-    // corners, or a point) on screen.
-    let items: Vec<(&crate::layers::Item, usize, Vec<Pos2>)> = layers
+    use crate::layers::Shape;
+    // Each item kept, with its layer's place and its outline on screen.
+    let items: Vec<(&crate::layers::Item, usize, Outline)> = layers
         .flat_map(|(layer, entry, rank)| layer.items(frame, stem, entry).map(move |it| (it, rank)))
         .filter(|(it, _)| d.keeps(it))
         .map(|(it, rank)| {
-            let pts = match it.shape {
-                crate::layers::Shape::Box { .. } => {
-                    let corners = it.shape.corners().unwrap_or_default();
-                    corners.iter().map(|c| to_screen(c[0], c[1])).collect()
-                }
-                crate::layers::Shape::Point { x, y, .. } => vec![to_screen(x, y)],
+            let map = |pts: &[[f32; 2]]| -> Vec<Pos2> {
+                pts.iter().map(|p| to_screen(p[0], p[1])).collect()
             };
-            (it, rank, pts)
+            let outline = match &it.shape {
+                Shape::Box { .. } => Outline::Quad(map(&it.shape.corners().unwrap_or_default())),
+                Shape::Point { x, y, .. } => Outline::Dot(to_screen(*x, *y)),
+                Shape::Polygon { rings } => Outline::Rings(rings.iter().map(|r| map(r)).collect()),
+                Shape::Points { pts } => Outline::Dots(map(pts)),
+                Shape::Label => Outline::Label,
+            };
+            (it, rank, outline)
         })
         .collect();
-    let hit = |pts: &[Pos2], q: Pos2| match pts {
-        [at] => q.distance(*at) <= POINT_HIT,
-        _ => {
-            let quad: Vec<[f32; 2]> = pts.iter().map(|s| [s.x, s.y]).collect();
-            crate::layers::in_convex(&quad, [q.x, q.y])
+    let xy = |pts: &[Pos2]| -> Vec<[f32; 2]> { pts.iter().map(|s| [s.x, s.y]).collect() };
+    let hit = |o: &Outline, q: Pos2| match o {
+        Outline::Quad(pts) => crate::layers::in_convex(&xy(pts), [q.x, q.y]),
+        Outline::Dot(at) => q.distance(*at) <= POINT_HIT,
+        Outline::Rings(rings) => {
+            let rings: Vec<Vec<[f32; 2]>> = rings.iter().map(|r| xy(r)).collect();
+            crate::layers::in_rings(&rings, [q.x, q.y])
         }
+        Outline::Dots(pts) => pts.iter().any(|p| q.distance(*p) <= POINT_HIT),
+        Outline::Label => false,
     };
-    let top = pointer.and_then(|q| items.iter().rposition(|(_, _, pts)| hit(pts, q)));
+    let top = pointer.and_then(|q| items.iter().rposition(|(_, _, o)| hit(o, q)));
     let mut out = Vec::new();
+    // The image's labels, stacked down from its corner.
+    let corner = to_screen(0.0, 0.0);
+    let mut labels_y = 0.0;
     let order = (0..items.len()).filter(|&k| Some(k) != top).chain(top);
     for k in order {
-        let (item, rank, pts) = &items[k];
+        let (item, rank, outline) = &items[k];
         let lit = Some(k) == top;
         let col = theme::layer_color(d.colour_key(item, *rank));
         let stroke = Stroke::new(if lit { 2.5 } else { 1.5 }, col);
-        let anchor = match item.shape {
-            crate::layers::Shape::Box { .. } => {
-                // The tag hangs above the corner highest on screen.
-                let top = pts
-                    .iter()
-                    .copied()
-                    .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
-                    .unwrap_or_default();
+        // The tag hangs above the point highest on screen.
+        let highest = |pts: &mut dyn Iterator<Item = Pos2>| {
+            pts.min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
+                .unwrap_or_default()
+        };
+        let galley = item.tag(fields, d.classes).and_then(layout);
+        let anchor = match outline {
+            Outline::Quad(pts) => {
                 out.push(egui::Shape::closed_line(pts.clone(), stroke));
-                top
+                highest(&mut pts.iter().copied())
             }
-            crate::layers::Shape::Point { x, y, vector } => {
-                let at = pts[0];
-                out.push(egui::Shape::circle_stroke(at, POINT_R, stroke));
-                if let Some([dx, dy]) = vector {
+            Outline::Dot(at) => {
+                out.push(egui::Shape::circle_stroke(*at, POINT_R, stroke));
+                if let Shape::Point {
+                    x,
+                    y,
+                    vector: Some([dx, dy]),
+                } = item.shape
+                {
                     let s = d.vector_scale;
-                    arrow(&mut out, at, to_screen(x + s * dx, y + s * dy), col);
+                    arrow(&mut out, *at, to_screen(x + s * dx, y + s * dy), col);
                 }
-                at + Vec2::new(POINT_R, -POINT_R)
+                *at + Vec2::new(POINT_R, -POINT_R)
+            }
+            Outline::Rings(rings) => {
+                for r in rings {
+                    out.push(egui::Shape::closed_line(r.clone(), stroke));
+                }
+                highest(&mut rings.iter().flatten().copied())
+            }
+            Outline::Dots(pts) => {
+                for p in pts {
+                    out.push(egui::Shape::circle_stroke(*p, NODE_R, stroke));
+                }
+                highest(&mut pts.iter().copied()) + Vec2::new(NODE_R, -NODE_R)
+            }
+            Outline::Label => {
+                labels_y += galley
+                    .as_ref()
+                    .map_or(0.0, |g| g.size().y + 2.0 * TAG_PAD.y);
+                corner + Vec2::new(0.0, labels_y)
             }
         };
-        if let Some(galley) = item.tag(fields, d.classes).and_then(layout) {
+        if let Some(galley) = galley {
             tag(&mut out, anchor, galley, col, lit, clip);
         }
     }
     (out, top.map(|k| items[k].0))
+}
+
+/// What an item is drawn and hovered as, on screen.
+enum Outline {
+    /// A box's corners (convex).
+    Quad(Vec<Pos2>),
+    /// A point.
+    Dot(Pos2),
+    /// A polygon's rings (inside is even-odd).
+    Rings(Vec<Vec<Pos2>>),
+    /// Points with no edges (a skeleton's nodes).
+    Dots(Vec<Pos2>),
+    /// A label of the whole image: its tag alone, in the image's corner.
+    Label,
 }
 
 /// An arrow from `a` to `b` (a point's vector), its head at `b`.
@@ -559,6 +644,13 @@ impl CimApp {
                         Some(l) => {
                             let n = l.len();
                             ui.label(egui::RichText::new(t!("layers.items", n = n)).color(MUTED));
+                            if l.skipped > 0 {
+                                ui.label(
+                                    egui::RichText::new(t!("layers.not_drawn", n = l.skipped))
+                                        .color(MUTED),
+                                )
+                                .on_hover_text(t!("layers.not_drawn_hover"));
+                            }
                             if !l.errors.is_empty() {
                                 ui.label(
                                     egui::RichText::new(t!("layers.errors", n = l.errors.len()))
@@ -609,7 +701,7 @@ impl CimApp {
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("csv, txt", &["csv", "txt", "lst"])
+                    .add_filter("csv, json, txt", &["csv", "json", "txt", "lst"])
                     .pick_file()
                 {
                     self.add_layer(cur, path);

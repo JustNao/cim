@@ -800,6 +800,8 @@ status.dai_loading_progress: "Chargement des DAI (%{name})… %{done}/%{total} f
 status.layer_read_failed: "Impossible de lire le calque %{err}"
 status.layer_no_columns: Aucune colonne de boîte ou de point trouvée (voir la section layers de proprietary.yaml)
 status.layer_empty_folder: aucun fichier csv dans ce dossier
+status.layer_no_groups: aucun annotation_groups (ni annotations / frames) dans ce JSON
+status.layer_no_group: "aucun groupe d'annotations %{group} dans ce JSON"
 status.layer_empty_list: cette liste ne nomme aucun fichier de calque
 status.layer_no_table: aucune colonne à lire (un en-tête nommant l'identifiant et son nom ou son groupe, ou deux colonnes)
 status.layer_list_mismatch: "la liste a %{n} lignes, la liste des médias %{m} : les lignes en trop restent sans éléments"
@@ -1072,11 +1074,13 @@ layers.show: Afficher
 layers.hide: Masquer
 layers.remove: Retirer ce calque
 layers.items: "%{n} éléments"
+layers.not_drawn: "%{n} non dessinées"
+layers.not_drawn_hover: "Annotations sans forme à dessiner : problèmes signalés et segments temporels"
 layers.errors: "%{n} erreurs"
 layers.reading: Lecture…
-layers.add_file: Ajouter un csv…
+layers.add_file: Ajouter un fichier…
 layers.add_folder: Ajouter un dossier…
-layers.add_hover: "Ajouter un csv de boîtes / points à %{name}, ou une liste .txt de csv (un par ligne de la liste des médias, dans l'ordre)"
+layers.add_hover: "Ajouter un csv ou un JSON d'annotations à %{name} (chaque groupe d'un JSON devient un calque), ou une liste .txt de ceux-ci (un par ligne de la liste des médias, dans l'ordre)"
 layers.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
 layers.colour: Couleur
 layers.by_class: Classe

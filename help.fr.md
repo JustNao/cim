@@ -104,6 +104,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Le survol ne montre que l'élément du dessus, avec sa ligne (sans les coordonnées). **Ctrl+A** ouvre / ferme la fenêtre.
 - **Classes** : l'œil de chaque classe l'affiche / la masque sur tous les médias ; **Toutes** / **Aucune**.
 - `-r` en ligne de commande montre le dernier média une fois par calque (`cim seq.tif -r --layer gt.csv --layer pred.csv` : deux panneaux, un calque chacun), ou `-r 3` dans trois panneaux ; les images sont décodées une fois.
+- Un document JSON d'annotations (groupes d'annotations ; boîtes, boîtes orientées, polygones, points clés, squelettes, étiquettes d'image) s'ouvre en un calque par groupe, `doc.json#groupe` ; les problèmes signalés et les segments temporels ne sont pas dessinés.
 - Un fichier de calque réécrit sur le disque (un algorithme relancé) est relu de lui-même.
 - Un export dessine les calques affichés, comme à l'écran, sur chaque image exportée.
 

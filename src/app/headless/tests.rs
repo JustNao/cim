@@ -1437,6 +1437,93 @@ fn a_replica_shares_its_media_panes_frames() {
     assert_eq!(replay.panes[1].layer_files, [pred], "{cmd}");
 }
 
+/// A JSON annotation document of two groups opens as two layers (`#gt`,
+/// `#model`), compared as two files; its polygon is drawn (an even-odd hole
+/// not hovered) and the split replays through the view command.
+#[test]
+fn a_json_documents_groups_open_as_layers() {
+    let dir = testutil::fixture_dir("layer_json");
+    let pngs = testutil::write_png_run(&dir, 1, 64, 48);
+    let doc = dir.join("doc.json");
+    std::fs::write(
+        &doc,
+        r#"{"data_id": 1, "task_type": "object_detection", "annotation_groups": [
+          {"group_id": "gt", "metadata": {}, "annotations": [
+            {"annotation_id": 1, "class_id": 3, "data": {"type": "polygon",
+             "coordinates": "POLYGON ((10 10, 40 10, 40 40, 10 40, 10 10), (20 20, 30 20, 30 30, 20 30, 20 20))"}}]},
+          {"group_id": "model", "metadata": {}, "annotations": [
+            {"annotation_id": 1, "class_id": 3, "data": {"type": "bbox", "coordinates": [25, 25, 20, 20]}},
+            {"annotation_id": 2, "class_id": 7, "data": {"type": "classification"}}]}]}"#,
+    )
+    .unwrap();
+    let open = |view| {
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(pngs[0].clone())];
+        let mut app =
+            CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        // The split asks again: let it land.
+        let from = Instant::now();
+        while app.panes[0].layers.len() < app.panes[0].layer_files.len()
+            || app.work.layers.in_flight(app.panes[0].id)
+        {
+            assert!(
+                from.elapsed() < Duration::from_secs(10),
+                "the groups weren't read"
+            );
+            screen.pass(&mut app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        (screen, app)
+    };
+    let view = cli::ViewState {
+        layer_files: vec![(None, doc.clone())],
+        ..Default::default()
+    };
+    let (screen, mut app) = open(view);
+    let gt = PathBuf::from(format!("{}#gt", doc.display()));
+    let model = PathBuf::from(format!("{}#model", doc.display()));
+    assert_eq!(app.panes[0].layer_files, [gt.clone(), model.clone()]);
+    let counts: Vec<usize> = app.panes[0].layers.iter().map(|l| l.len()).collect();
+    assert_eq!(counts, [1, 2]);
+
+    // Hidden, the model's group: the polygon alone; over its hole, no hover.
+    app.panes[0].layer_hidden.insert(model.clone());
+    app.export.show = false;
+    let at =
+        |x: f32, y: f32, app: &CimApp| app.rot_img_to_screen(0, Vec2::new(x, y), app.last_area);
+    for (x, y, hovered) in [(15.0, 15.0, true), (25.0, 25.0, false)] {
+        let p = at(x, y, &app);
+        screen.pass_with(&mut app, vec![egui::Event::PointerMoved(p)], |_, _| {});
+        let shapes = screen.pass_shapes(&mut app, vec![], |_, _| {});
+        let widths: Vec<f32> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Path(path)
+                    if path.closed
+                        && path.stroke.color
+                            == egui::epaint::ColorMode::Solid(theme::layer_color(3)) =>
+                {
+                    Some(path.stroke.width)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(widths.len(), 2, "the outline and the hole: {widths:?}");
+        assert_eq!(widths.iter().any(|&w| w > 2.0), hovered, "at ({x}, {y})");
+    }
+
+    let cmd = app.view_command();
+    let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+    let cli::Cli::Run { view, .. } = cli::parse(args) else {
+        panic!("the command parses: {cmd}");
+    };
+    let (_, replay) = open(view);
+    assert_eq!(replay.panes[0].layer_files, [gt, model.clone()], "{cmd}");
+    assert!(replay.panes[0].layer_hidden.contains(&model), "{cmd}");
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

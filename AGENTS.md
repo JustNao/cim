@@ -153,11 +153,15 @@ src/
   proprietary.rs Names kept out of the source (§12.2): DAI rotation columns and
                  the operators' names / libraries / symbols, from a git-ignored
                  proprietary.yaml — embedded at build, or read beside the exe.
-  layers.rs      Layers (§19): Item / Shape (boxes, oriented or not; points
-                 with a vector), Layer (per frame / per image stem / every frame /
-                 per line of a .txt list, by rank),
-                 the column Schema (proprietary.yaml's `layers:` then public
-                 names), the csv reader and the loader worker. Pure, unit-tested.
+  layers/        Layers (§19), pure and unit-tested:
+    mod.rs       Item / Shape (boxes, oriented or not; points with a vector;
+                 polygons; a skeleton's points; whole-image labels), Layer (per
+                 frame / per image stem / every frame / per line of a .txt list, by
+                 rank), the column Schema (proprietary.yaml's `layers:` then public
+                 names), the csv reader, the class tables and the loader worker.
+    json.rs      JSON annotation documents (annotation groups, image or video
+                 frames, bbox / obbox / WKT polygon / keypoint / skeleton /
+                 classification) and the WKT ring reader.
   dai.rs         Auxiliary per-image information (DAI, §9.1): the csv / yaml found
                  beside a media's files — name matching, the typed Table/Value model,
                  file→row Binding, and the DaiLoader worker thread.

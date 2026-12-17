@@ -780,6 +780,8 @@ status.dai_loading_progress: "Loading DAI (%{name})… %{done}/%{total} files"
 status.layer_read_failed: "Could not read layer %{err}"
 status.layer_no_columns: No box or point columns found (see proprietary.yaml's layers section)
 status.layer_empty_folder: no csv file in this folder
+status.layer_no_groups: no annotation_groups (nor annotations / frames) in this JSON
+status.layer_no_group: "no annotation group %{group} in this JSON"
 status.layer_empty_list: this list names no layer file
 status.layer_no_table: no column to read (a header naming the id and its name or group, or two columns)
 status.layer_list_mismatch: "the list has %{n} lines, the media list %{m}: extra lines go without items"
@@ -1036,11 +1038,13 @@ layers.show: Show
 layers.hide: Hide
 layers.remove: Remove this layer
 layers.items: "%{n} items"
+layers.not_drawn: "%{n} not drawn"
+layers.not_drawn_hover: "Annotations with no shape to draw: issues and time segments"
 layers.errors: "%{n} errors"
 layers.reading: Reading…
-layers.add_file: Add csv…
+layers.add_file: Add file…
 layers.add_folder: Add folder…
-layers.add_hover: "Add a csv of boxes / points to %{name}, or a .txt list of csv (one per line of the media list, in order)"
+layers.add_hover: "Add a csv or JSON of annotations to %{name} (a JSON's groups each become a layer), or a .txt list of them (one per line of the media list, in order)"
 layers.add_folder_hover: "Add a folder of per-image csv to %{name} (each csv goes with the image of the same name)"
 layers.colour: Colour
 layers.by_class: Class

@@ -207,6 +207,34 @@ tab); a decimal comma is read when the separator is `;`.
   media is not reloaded, and the layers shown stay up until the new ones land.
 - Guarded by `headless::rewritten_layer_files_are_read_again`.
 
+## 19.2.6 JSON annotation documents (Dec 2026)
+
+The user's canonical format (an image and a video JSON Schema, Dec 2026), read by
+`layers/json.rs` for any `.json` layer (a file, a folder of per-image ones by stem,
+a line of a `.txt` list):
+
+- **Groups** (`annotation_groups`, one annotator's or tool's pass each, `group_id`):
+  a document of several opens as **a layer per group** — `pump_layers` rewrites the
+  path into `doc.json#gt`, `doc.json#model`… (`split_groups`, in place, hidden if
+  the document was) and reads again; `layers::split_group` takes `path#group` apart
+  (a file really named so wins). So groups compare as two files do: hidden,
+  coloured by layer, `-r` with one each.
+- **Annotations**: flat for an image (`annotations`: every frame), by frame for a
+  video (`frames[].frame_index`, 0-based). `class_id` is the class (named by the
+  ontology, §19.2.4), `track_id` the object; `attributes` go to the row (hover,
+  tag columns) — one the schema calls a score (`confidence`, `score`…) is the
+  item's score. Metadata (ontology id, annotator, review status, tools) is not read.
+- **Geometry** (`data.type`): `bbox` `[xc, yc, w, h]` and `obbox` (+ angle, degrees,
+  turned as the csv's) → `Shape::Box`; `polygon`, a WKT `POLYGON` / `MULTIPOLYGON`
+  → `Shape::Polygon` (`parse_wkt`: every innermost ring, holes included, inside by
+  even-odd, `in_rings`); `keypoint` → `Shape::Point`; `skeleton` → `Shape::Points`
+  (its nodes; the schema gives no edges); `classification` → `Shape::Label`, its tag
+  stacked in the image's corner. `issue` and `timestamp` (and an unknown type) are
+  counted, not drawn (`Layer::skipped`, "N not drawn" in the window).
+- Read leniently with `serde_json::Value`: a missing field leaves its part out; only
+  a document with neither `annotation_groups` nor `annotations` / `frames` fails.
+- Guarded by `layers::json::tests` and `headless::a_json_documents_groups_open_as_layers`.
+
 ## 19.2.3 In the export (phase 3)
 
 - One drawing for both: `layer_shapes` (`app/layers.rs`) builds the shapes of a
@@ -259,6 +287,18 @@ Same layer, three steps:
 
 Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
 symbols policy (§18) is about cim's chrome; these are data.
+
+**The JSON document (§19.2.6) is the agent's format too** (decided Dec 2026): what
+an agent writes to a file (step 1) or sends over the channel (step 2) is an
+annotation group — or a document — of that shape, read by the same
+`layers::json` code, so one format serves the annotations, the algorithms' output
+and the agent. Its geometries already cover zones (bbox, obbox, polygon), points
+and labels; the agent's own marks extend `data.type` with cim-only types, read
+the same way and ignored by other tools: `line` (a WKT `LINESTRING`: a distance,
+a path), `arrow` (two points), `cross` (a point), `text` (a point and a string),
+`circle` (a centre and a radius). A channel message then names its target and
+carries groups, e.g. `{"op": "set_layer", "pane": 0, "layer": "agent", "group":
+{…}}` — replacing that layer's items, an empty group clearing it.
 
 ## 19.5 One sequence, N annotation sets
 
@@ -340,7 +380,8 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 5a | A `.txt` list of annotation csv matched **by order** to a `.txt` list of media (19.5.1) | **done** (Dec 2026) |
 | 5b | Headerless formats (YOLO / MOT `.txt`: positional columns) | todo |
 | 6 | Replicas: `-r` / `--replicate [X]`, frames decoded once (19.5) | **done** (Dec 2026) |
-| 7 | Agent: JSON format, more shapes (polyline, polygon, text, markers) | todo |
+| 7a | JSON annotation documents: groups as layers, polygons (WKT), skeletons, labels (19.2.6) | **done** (Dec 2026) |
+| 7b | Agent marks in the same JSON: `line`, `arrow`, `cross`, `text`, `circle` (19.4) | todo |
 | 8 | Control channel, then MCP | todo |
 | 9 | Plugin folder + WASM data plugins | todo |
 | 10 | Pixel plugins (generalised C ABI) | todo |
