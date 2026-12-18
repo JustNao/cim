@@ -150,7 +150,12 @@ the parameters over the default; §7),
   token — videos are listed literally, never collapsed); `--complete-dai <word>` does the
   same for `--dai`'s argument over DAI files (`dai::is_dai_file`), keeping a leading `N=`
   — both completers route to it when the previous word is `--dai` (bash also when
-  readline split `N=PATH` at the `=`); `--completions
+  readline split `N=PATH` at the `=`); `--complete-file <word>` lists every file,
+  literally, for `--layer`, `--layer-ontology` and `--layer-mapping` (same `N=` rule).
+  A word typed into a run's number (`img_585` beside `img_5850`…`img_5859`) gets that
+  run's files, not its token: with several candidates the shell puts their common
+  start in the word's place, and a token's start (`img_%04u`) would drop the typed
+  digits (`cli::tests::digits_typed_into_a_run_are_kept`); `--completions
   <bash|powershell>` prints a completer. A folder candidate ends with **one**
   `MAIN_SEPARATOR`, and the bash completer sets `compopt -o filenames -o noquote` — the
   two are a pair. `filenames` is what makes the list readable (readline then shows only

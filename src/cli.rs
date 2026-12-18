@@ -421,12 +421,12 @@ pub fn parse(args: Vec<String>) -> Cli {
                 println!("cim {}", env!("CARGO_PKG_VERSION"));
                 return Cli::Exit(0);
             }
-            "--complete" | "--complete-dai" => {
+            "--complete" | "--complete-dai" | "--complete-file" => {
                 let word = args.get(i + 1).map(String::as_str).unwrap_or("");
-                let found = if args[i] == "--complete" {
-                    complete(word)
-                } else {
-                    complete_dai(word)
+                let found = match args[i].as_str() {
+                    "--complete" => complete(word),
+                    "--complete-dai" => complete_dai(word),
+                    _ => complete_file(word),
                 };
                 for c in found {
                     println!("{c}");
@@ -1618,7 +1618,7 @@ fn split_at_specifier(s: &str) -> Option<(&str, usize, &str)> {
 /// consecutive numbered runs collapsed into a compact token), plus directories
 /// so the user can descend into them.
 pub fn complete(word: &str) -> Vec<String> {
-    complete_as(word, false)
+    complete_as(word, Want::Media)
 }
 
 /// Completion candidates for `--dai`'s argument: DAI files (`.csv`, `.yaml`…),
@@ -1626,20 +1626,44 @@ pub fn complete(word: &str) -> Vec<String> {
 /// file per media file, `dai::load_file`), plus directories. A leading `N=`
 /// (pane `N`'s DAI) is kept on every candidate.
 pub fn complete_dai(word: &str) -> Vec<String> {
+    complete_for_pane(word, Want::Dai)
+}
+
+/// Completion candidates for a layer file (`--layer`, `--layer-ontology`,
+/// `--layer-mapping`): any file, whatever its extension — a layer is read by
+/// its content — listed literally, plus directories. A leading `N=` is kept.
+pub fn complete_file(word: &str) -> Vec<String> {
+    complete_for_pane(word, Want::Any)
+}
+
+/// [`complete_as`] for an argument that may start with `N=` (pane `N`'s),
+/// kept on every candidate.
+fn complete_for_pane(word: &str, want: Want) -> Vec<String> {
     let pane = word
         .split_once('=')
         .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     match pane {
-        Some((n, rest)) => complete_as(rest, true)
+        Some((n, rest)) => complete_as(rest, want)
             .into_iter()
             .map(|c| format!("{n}={c}"))
             .collect(),
-        None => complete_as(word, true),
+        None => complete_as(word, want),
     }
 }
 
-/// [`complete`], or with `dai` [`complete_dai`] (without its `N=`).
-fn complete_as(word: &str, dai: bool) -> Vec<String> {
+/// The files a completion offers.
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    /// Loadable media, numbered runs collapsed into tokens.
+    Media,
+    /// DAI files, numbered runs collapsed into tokens.
+    Dai,
+    /// Every file, literally.
+    Any,
+}
+
+/// [`complete`], [`complete_dai`] or [`complete_file`] (without its `N=`).
+fn complete_as(word: &str, want: Want) -> Vec<String> {
     // Split the typed word into the directory part (kept verbatim so the shell
     // replaces the whole word) and the partial base name we match against.
     let sep = word.rfind(['/', '\\']);
@@ -1686,7 +1710,9 @@ fn complete_as(word: &str, dai: bool) -> Vec<String> {
         let full = path.to_string_lossy();
         if path.is_dir() {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
-        } else if dai {
+        } else if want == Want::Any {
+            videos.push(format!("{dir_disp}{name}"));
+        } else if want == Want::Dai {
             if crate::dai::is_dai_file(&path) {
                 files.push(name);
             }
@@ -1702,19 +1728,28 @@ fn complete_as(word: &str, dai: bool) -> Vec<String> {
         }
     }
 
-    let mut out = group_files(&files, dir_disp);
-    out.append(&mut videos);
-    out.append(&mut dirs);
+    let mut out = group_files(&files, dir_disp, None);
     if literal.len() < partial.len() {
         out.retain(|c| starts_with_ci(c, word));
+    } else if out.len() + videos.len() + dirs.len() > 1
+        && out.iter().any(|c| !starts_with_ci(c, word))
+    {
+        // The word runs into a run's number (`img_585` beside `img_5850`…
+        // `img_5859`): its token starts before what was typed, and the shell
+        // would put the candidates' common start — without the typed digits —
+        // in the word's place. Such a run is then listed file by file.
+        out = group_files(&files, dir_disp, Some(word));
     }
+    out.append(&mut videos);
+    out.append(&mut dirs);
     out.sort();
     out
 }
 
 /// Collapse consecutive numbered files into compact tokens; anything else is
-/// listed literally (with the typed directory prefix re-attached).
-fn group_files(files: &[String], dir_disp: &str) -> Vec<String> {
+/// listed literally (with the typed directory prefix re-attached). With
+/// `word`, a run whose token wouldn't start with it is listed literally too.
+fn group_files(files: &[String], dir_disp: &str, word: Option<&str>) -> Vec<String> {
     use std::collections::BTreeMap;
 
     // Bucket by (prefix, pad width, suffix); anything without a trailing number
@@ -1746,10 +1781,15 @@ fn group_files(files: &[String], dir_disp: &str) -> Vec<String> {
                 j += 1;
             }
             let end = idxs[j];
-            if end > start {
-                out.push(format!(
-                    "{dir_disp}{prefix}%0{width}u{suffix},{start},{end}"
-                ));
+            let token = format!("{dir_disp}{prefix}%0{width}u{suffix},{start},{end}");
+            if end > start && word.is_none_or(|w| starts_with_ci(&token, w)) {
+                out.push(token);
+            } else if end > start {
+                out.extend(
+                    idxs[i..=j]
+                        .iter()
+                        .map(|n| format!("{dir_disp}{prefix}{n:0width$}{suffix}")),
+                );
             } else {
                 out.push(format!("{dir_disp}{prefix}{start:0width$}{suffix}"));
             }
@@ -1837,15 +1877,22 @@ fn completion_script(shell: &str) -> Option<&'static str> {
 // a previous Tab).
 const BASH_COMPLETION: &str = r#"_cim() {
     local cur="${COMP_WORDS[COMP_CWORD]//\\ / }"
-    local IFS=$'\n' what=--complete
-    # `--dai` completes DAI files; readline splits `--dai N=PATH` at the `=`.
-    if [[ ${COMP_WORDS[COMP_CWORD-1]} == --dai ]] ||
-        [[ ${COMP_WORDS[COMP_CWORD-1]} == = && ${COMP_WORDS[COMP_CWORD-3]} == --dai ]]; then
-        what=--complete-dai
-    elif [[ $cur == = && ${COMP_WORDS[COMP_CWORD-2]} == --dai ]]; then
-        what=--complete-dai
-        cur=
+    local IFS=$'\n' what=--complete opt eq=
+    # `--dai` completes DAI files, `--layer` (and its class files) any file;
+    # readline splits `--dai N=PATH` at the `=`.
+    if [[ ${COMP_WORDS[COMP_CWORD-1]} == = ]]; then
+        opt=${COMP_WORDS[COMP_CWORD-3]}
+    elif [[ $cur == = ]]; then
+        opt=${COMP_WORDS[COMP_CWORD-2]}
+        eq=1
+    else
+        opt=${COMP_WORDS[COMP_CWORD-1]}
     fi
+    case $opt in
+        --dai) what=--complete-dai ;;
+        --layer | --layer-ontology | --layer-mapping) what=--complete-file ;;
+    esac
+    [[ $eq && $what != --complete ]] && cur=""
     COMPREPLY=( $(cim $what "$cur") )
     compopt -o filenames -o noquote
     if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *[/\\] ]]; then
@@ -1869,12 +1916,17 @@ complete -F _cim cim
 
 const POWERSHELL_COMPLETION: &str = r#"Register-ArgumentCompleter -Native -CommandName cim -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    # The word before the one completed: after `--dai`, DAI files.
+    # The word before the one completed: after `--dai`, DAI files; after
+    # `--layer` (and its class files), any file.
     $prev = $null
     foreach ($e in $commandAst.CommandElements) {
         if ($e.Extent.EndOffset -lt $cursorPosition) { $prev = $e.Extent.Text }
     }
-    $what = if ($prev -eq '--dai') { '--complete-dai' } else { '--complete' }
+    $what = switch ($prev) {
+        '--dai' { '--complete-dai' }
+        { $_ -in '--layer', '--layer-ontology', '--layer-mapping' } { '--complete-file' }
+        default { '--complete' }
+    }
     cim $what "$wordToComplete" | ForEach-Object {
         $full = $_
         $leaf = $full.TrimEnd('\', '/') -replace '.*[\\/]', ''
@@ -1998,7 +2050,7 @@ mod tests {
             "f_002.tif".to_string(),
             "solo.png".to_string(),
         ];
-        let mut out = group_files(&files, "");
+        let mut out = group_files(&files, "", None);
         out.sort();
         assert_eq!(
             out,
@@ -2858,6 +2910,54 @@ mod tests {
         );
         let with_pane = complete_dai(&format!("2={d}d_"));
         assert_eq!(with_pane, [format!("2={d}d_%03u.csv,1,3")]);
+    }
+
+    /// A word typed into a run's number keeps what was typed: `img_585`
+    /// beside `img_5850`…`img_5859` offers those files, not their token (the
+    /// shell would replace the word by the candidates' common `img_`). A
+    /// single run is still offered as its token.
+    #[test]
+    fn digits_typed_into_a_run_are_kept() {
+        let dir = fixture_dir("complete_digits");
+        let names: Vec<String> = (580..=590)
+            .chain(5850..=5859)
+            .map(|i| format!("img_{i}.tif"))
+            .collect();
+        touch(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        let d = format!("{}{}", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
+        let at = |w: &str| -> Vec<String> {
+            complete(&format!("{d}{w}"))
+                .into_iter()
+                .map(|c| c[d.len()..].to_string())
+                .collect()
+        };
+        let typed = at("img_585");
+        assert_eq!(typed.len(), 11, "{typed:?}");
+        assert!(typed.iter().all(|c| c.starts_with("img_585")), "{typed:?}");
+        let typed = at("img_58");
+        assert_eq!(typed.len(), 20, "{typed:?}");
+        assert!(typed.iter().all(|c| c.starts_with("img_58")), "{typed:?}");
+        assert_eq!(
+            at("img_"),
+            ["img_%03u.tif,580,590", "img_%04u.tif,5850,5859"]
+        );
+    }
+
+    /// A layer's file completes whatever its extension (a csv may be named
+    /// anything), literally, and keeps a pane's `N=`.
+    #[test]
+    fn layer_completion_offers_any_file() {
+        let dir = fixture_dir("complete_layer");
+        touch(&dir, &["det.out", "det_001.csv", "det_002.csv", "det.tif"]);
+        let d = format!("{}{}", dir.to_str().unwrap(), std::path::MAIN_SEPARATOR);
+        let out: Vec<String> = complete_file(&format!("1={d}det"))
+            .into_iter()
+            .map(|c| c.replace(&d, ""))
+            .collect();
+        assert_eq!(
+            out,
+            ["1=det.out", "1=det.tif", "1=det_001.csv", "1=det_002.csv"]
+        );
     }
 
     /// Videos are never a sequence: a numbered video token opens one pane per
