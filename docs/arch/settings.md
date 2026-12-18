@@ -104,7 +104,9 @@ deleted); slot `k` is `Config::profiles[k - 1]`, at most `profiles::MAX` (9) in 
 
 Names that must not be in the repository — the DAI rotation columns / keys and each
 operator's display **name**, **library** file and C **symbol** prefix (and LUT_ALPHA's and Details'
-optional **`gpu_library`**) — come from a
+optional **`gpu_library`**), and the file extensions `--dai` and `--layer` complete to
+(`dai.extensions`, `layers.extensions`: completion only, an empty list keeping the DAI
+files / any file; `proprietary::has_extension`) — come from a
 **`proprietary.yaml`** that git ignores; `proprietary.example.yaml` documents the format
 (with placeholders) and is parsed by a test. The first found wins:
 

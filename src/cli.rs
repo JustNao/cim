@@ -1621,7 +1621,8 @@ pub fn complete(word: &str) -> Vec<String> {
     complete_as(word, Want::Media)
 }
 
-/// Completion candidates for `--dai`'s argument: DAI files (`.csv`, `.yaml`…),
+/// Completion candidates for `--dai`'s argument: DAI files (`.csv`, `.yaml`…,
+/// or the extensions `proprietary.yaml`'s `dai.extensions` lists),
 /// numbered runs collapsed into a `%0Xu` token as media files are (one DAI
 /// file per media file, `dai::load_file`), plus directories. A leading `N=`
 /// (pane `N`'s DAI) is kept on every candidate.
@@ -1630,8 +1631,9 @@ pub fn complete_dai(word: &str) -> Vec<String> {
 }
 
 /// Completion candidates for a layer file (`--layer`, `--layer-ontology`,
-/// `--layer-mapping`): any file, whatever its extension — a layer is read by
-/// its content — listed literally, plus directories. A leading `N=` is kept.
+/// `--layer-mapping`): any file — a layer is read by its content — or those
+/// of the extensions `proprietary.yaml`'s `layers.extensions` lists, listed
+/// literally, plus directories. A leading `N=` is kept.
 pub fn complete_file(word: &str) -> Vec<String> {
     complete_for_pane(word, Want::Any)
 }
@@ -1711,9 +1713,17 @@ fn complete_as(word: &str, want: Want) -> Vec<String> {
         if path.is_dir() {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
         } else if want == Want::Any {
-            videos.push(format!("{dir_disp}{name}"));
+            let exts = &crate::proprietary::get().layer_extensions;
+            if exts.is_empty() || crate::proprietary::has_extension(&path, exts) {
+                videos.push(format!("{dir_disp}{name}"));
+            }
         } else if want == Want::Dai {
-            if crate::dai::is_dai_file(&path) {
+            let exts = &crate::proprietary::get().dai_extensions;
+            let dai = match exts.is_empty() {
+                true => crate::dai::is_dai_file(&path),
+                false => crate::proprietary::has_extension(&path, exts),
+            };
+            if dai {
                 files.push(name);
             }
         } else if is_video(&full) {

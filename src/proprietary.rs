@@ -4,7 +4,8 @@
 //! - the DAI **rotation column** names (csv) and keys (yaml) — [`crate::dai`];
 //! - the three proprietary **operators**' display names, library file names and
 //!   C symbol prefixes — [`crate::imageproc`];
-//! - the **layer** column names (§19) — [`crate::layers`].
+//! - the **layer** column names (§19) — [`crate::layers`];
+//! - the file extensions `--layer` and `--dai` complete — [`crate::cli`].
 //!
 //! Two places supply it, the first found winning:
 //!
@@ -56,6 +57,12 @@ pub struct Proprietary {
     pub csv_rotation: Vec<String>,
     /// yaml keys (flattened, `a.b`) holding the camera rotation.
     pub yaml_rotation: Vec<String>,
+    /// The extensions `--dai`'s argument completes to (without the dot);
+    /// empty = the DAI files cim reads (`dai::is_dai_file`).
+    pub dai_extensions: Vec<String>,
+    /// The extensions `--layer`'s argument (and its class files') completes
+    /// to; empty = any file.
+    pub layer_extensions: Vec<String>,
     pub lut_alpha: Operator,
     pub boost: Operator,
     pub details: Operator,
@@ -85,6 +92,8 @@ impl Proprietary {
             match key.as_str() {
                 "dai.csv_rotation" => p.csv_rotation = list(),
                 "dai.yaml_rotation" => p.yaml_rotation = list(),
+                "dai.extensions" => p.dai_extensions = extensions(list()),
+                "layers.extensions" => p.layer_extensions = extensions(list()),
                 _ if key.starts_with("layers.") => {
                     let k = key["layers.".len()..].to_string();
                     p.layers.push((k, entry.clone()));
@@ -124,6 +133,26 @@ impl Proprietary {
             ..Default::default()
         }
     }
+}
+
+/// Extensions as written (`csv`, `.csv`, `*.csv`), without the dot.
+fn extensions(list: Vec<String>) -> Vec<String> {
+    list.into_iter()
+        .map(|e| {
+            e.trim()
+                .trim_start_matches('*')
+                .trim_start_matches('.')
+                .to_string()
+        })
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
+/// Whether `path`'s extension is one of `exts` (case-insensitive).
+pub fn has_extension(path: &std::path::Path, exts: &[String]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| exts.iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
 /// A scalar as the text it was written as (a name like `2` is still a name).
@@ -250,6 +279,30 @@ other: ignored
         assert_eq!(one.csv_rotation, ["colA"]);
         assert_eq!(Proprietary::parse("").unwrap(), Proprietary::default());
         assert!(Proprietary::parse("not yaml").is_err());
+    }
+
+    /// The extensions `--layer` and `--dai` complete to: as written, without
+    /// their dot; one name is a one-item list; matched whatever the case. Not
+    /// a layer column.
+    #[test]
+    fn reads_the_completed_extensions() {
+        let p = Proprietary::parse(
+            "dai:\n  extensions: dai2\nlayers:\n  extensions: [.CSV, \"*.det\"]\n",
+        )
+        .unwrap();
+        assert_eq!(p.dai_extensions, ["dai2"]);
+        assert_eq!(
+            p.layer_extensions,
+            [".CSV", "*.det"].map(|e| e.trim_start_matches(['*', '.']).to_string())
+        );
+        assert!(p.layers.is_empty(), "not a layer column");
+        let path = std::path::Path::new("/d/run_01.csv");
+        assert!(has_extension(path, &p.layer_extensions));
+        assert!(!has_extension(path, &p.dai_extensions));
+        assert!(!has_extension(
+            std::path::Path::new("/d/csv"),
+            &p.layer_extensions
+        ));
     }
 
     /// The committed example parses, and holds no more than placeholders.
