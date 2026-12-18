@@ -150,29 +150,50 @@ tab); a decimal comma is read when the separator is `;`.
 
 ## 19.2.2 The Layers window (phase 2)
 
-- `PanelKind::Layers` (`app/layers.rs`, `draw_layers_panel`; a rail button
-  shown whenever media is open, as the panel is where a layer is added without
-  the command line). Layers by pane: an eye (`Pane.layer_hidden`, by path, so
-  removing a layer never shifts another's state), the item count, errors (hover:
-  which), a cross removing it; **Add csv… / Add folder…** for the selected pane
-  (`rfd`, `add_layer`).
+- `PanelKind::Layers` (`app/layers.rs`, `draw_layers_panel`; a rail button —
+  two sheets, whatever kind of marks they hold — shown whenever media is open, as
+  the panel is where a layer is added without the command line). Four sections,
+  each a `group_header`: **Layers**, **Display**, **Opacity**, **Classes**.
+- **Layers**: each media (its colour square, a **+** opening **File… / Folder…**
+  for it — `rfd`, `add_layer`; a media without layers, **Add layer…**), then its
+  layers: an eye (`Pane.layer_hidden`, by path, so removing a layer never shifts
+  another's state), the kind glyph (`Glyph`: the one `layers::Kind` it holds, a
+  points layer with vectors as such, else *mixed*; hover: each kind's count), the
+  name, the item count, errors / not drawn on a line under it, a cross removing
+  it while the row is hovered. A click on a row selects it (`CimApp.layer_sel`:
+  pane id and path, per session).
+- **Display**: what every layer goes by (colour, least score — off while no layer
+  is scored —, the tag's fields and the files' columns, through a **Column**
+  menu), then a box per kind of the selected layer that has a size
+  (`Kind::default_size`): an outline's width (box, polygon, line) or a mark's
+  radius (point, skeleton), and a points layer's vector scale —
+  `Display.sizes`, one per kind, so every layer of a kind takes it; nothing to set
+  for labels and an agent's marks.
+- **Opacity**: a slider per layer (`Pane.layer_alpha`, by path as the eye;
+  absent = 1). `layer_shapes` fades each layer's outlines and tags by it
+  (`Color32::gamma_multiply`); a layer at 0 is left out, not hovered.
+- **Classes**: the ontology and mapping (**Load…**, the file's name, a cross
+  clearing it), **By** (the class set), then the classes present, by count or
+  A-Z (`layer_class_by_count`), filtered (`layer_class_filter`); **All / None**
+  act on the classes listed.
 - `CimApp.layer_view: layers::Display` — one for every pane: hidden classes
   (`""` = items without one), `min_score` (an unscored item always shows; the
   slider's last value is kept across runs, `Config::layer_min_score`, so the view
   command says it whenever it or that isn't 0),
-  `vector_scale`, `colour: ColourBy` (class else object, or object else class;
+  `vector_scale`, `sizes` (per `Kind`), `colour: ColourBy` (class else object, or object else class;
   `layers::key_of`). `Display::keeps` is the filter `draw_layers` applies.
 - What the panel lists is summed once per layer at load (`Layer::summarise`:
-  classes and counts, `scored`, `vectors`), never per frame.
+  classes and counts, items per `Kind`, `scored`, `vectors`), never per frame.
 - View command: `--layer-off N=K` (K = place in the pane's list),
   `--layer-hide-class NAME`, `--layer-min-score`, `--layer-vector-scale`,
+  `--layer-size KIND=F` (per `Kind::token`), `--layer-opacity N=K=F`,
   `--layer-colour`; only what differs from the default, and only while some
   pane has layers.
 
 ## 19.2.4 Classes, tags, hover (Dec 2026)
 
 - **Ontology and mapping** (`layers::ClassFiles`, `CimApp.layer_classes`, for every
-  pane; `--layer-ontology`, `--layer-mapping`, the panel's **Choose…**): the
+  pane; `--layer-ontology`, `--layer-mapping`, the panel's **Load…**): the
   ontology names each class id, the mapping groups the classes (by id, else by
   name) — another set of classes: custom groups. Each a csv whose columns the
   `Schema` names (`ontology.id` / `ontology.name`, `mapping.from` / `mapping.to` in

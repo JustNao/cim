@@ -1016,8 +1016,10 @@ fn layers_load_and_round_trip_through_the_view_command() {
     assert_eq!(count(&live, 1, 1), 3); // the points csv is on every frame
 
     // How they are shown replays too: a hidden layer, hidden classes (one
-    // the items without a class), the score, the vectors, the colours.
+    // the items without a class), the score, the vectors, a kind's size, a
+    // layer's opacity, the colours.
     live.panes[1].layer_hidden.insert(pred.clone());
+    live.panes[1].layer_alpha.insert(gt.clone(), 0.5);
     let onto = dir.join("onto.csv");
     let groups = dir.join("my groups.csv");
     std::fs::write(&onto, "id,name\n1,car\n").unwrap();
@@ -1033,7 +1035,9 @@ fn layers_load_and_round_trip_through_the_view_command() {
         vector_scale: 3.5,
         colour: crate::layers::ColourBy::Object,
         classes: crate::layers::ClassSet::Name,
+        ..Default::default()
     };
+    live.layer_view.sizes[crate::layers::Kind::Polygon as usize] = 3.0;
     let cmd = live.view_command();
     assert!(
         cmd.contains("--layer ") && cmd.contains("--layer-off "),
@@ -1052,6 +1056,11 @@ fn layers_load_and_round_trip_through_the_view_command() {
         "{cmd}"
     );
     assert!(replay.panes[0].layer_hidden.is_empty(), "{cmd}");
+    assert_eq!(
+        replay.panes[1].layer_alpha, live.panes[1].layer_alpha,
+        "{cmd}"
+    );
+    assert!(replay.panes[0].layer_alpha.is_empty(), "{cmd}");
     for i in 0..2 {
         assert_eq!(
             replay.panes[i].layer_files, live.panes[i].layer_files,
@@ -3538,6 +3547,10 @@ fn the_layers_window_does_not_grow() {
         mapping: Some(groups),
     });
     app.show_layers = true;
+    // The selected layer's kind settings, and a faded layer, shown too.
+    let path = app.panes[0].layer_files[0].clone();
+    app.layer_sel = Some((app.panes[0].id, path.clone()));
+    app.panes[0].layer_alpha.insert(path, 0.4);
     let id = egui::Id::unique(super::layers::LAYERS_WINDOW);
     let mut widths = Vec::new();
     for _ in 0..40 {

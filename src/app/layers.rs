@@ -6,19 +6,22 @@
 //! tooltip.
 
 use super::*;
-use crate::layers::ColourBy;
+use crate::layers::{ColourBy, Kind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Tag text size and padding, as the probes' tags.
 const TAG_FONT: f32 = 11.0;
 const TAG_PAD: Vec2 = Vec2::new(3.0, 1.0);
-/// A point's mark radius, and how near the pointer must come to hover it
-/// (screen points).
-const POINT_R: f32 = 3.5;
+/// How near the pointer must come to a point to hover it (screen points);
+/// its mark's radius is its kind's size (`Display::sizes`).
 const POINT_HIT: f32 = 6.0;
-/// A skeleton node's mark radius (screen points).
-const NODE_R: f32 = 2.5;
+/// The outline of a point's mark, a skeleton's node, a point's vector and an
+/// agent's mark (screen points); a box's, a polygon's and a line's is their
+/// kind's size.
+const MARK_W: f32 = 1.5;
+/// How much thicker the hovered item is drawn (screen points).
+const LIT_W: f32 = 1.0;
 /// The arrow head's length on a point's vector or an arrow (screen points).
 const ARROW_HEAD: f32 = 7.0;
 /// A cross mark's half-size (screen points).
@@ -230,7 +233,7 @@ impl CimApp {
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
         let (shapes, hovered) = layer_shapes(
-            shown_layers(p).map(|(k, l)| (&**l, self.layer_entry(idx, frame, l), k)),
+            shown_layers(p).map(|(k, l, a)| (&**l, self.layer_entry(idx, frame, l), k, a)),
             frame,
             stem.as_deref(),
             &self.layer_view,
@@ -289,8 +292,9 @@ impl CimApp {
         if self.is_surface(idx) {
             return None;
         }
-        let layers: Vec<(usize, Arc<crate::layers::Layer>)> =
-            shown_layers(p).map(|(k, l)| (k, Arc::clone(l))).collect();
+        let layers: Vec<(usize, Arc<crate::layers::Layer>, f32)> = shown_layers(p)
+            .map(|(k, l, a)| (k, Arc::clone(l), a))
+            .collect();
         if layers.is_empty() {
             return None;
         }
@@ -301,7 +305,7 @@ impl CimApp {
         let mut tags: HashMap<String, Arc<egui::Galley>> = HashMap::new();
         for item in layers
             .iter()
-            .flat_map(|(_, l)| l.every_item())
+            .flat_map(|(_, l, _)| l.every_item())
             .filter(|it| d.keeps(it))
         {
             // The tag, and a text mark's text, laid out alike.
@@ -317,7 +321,7 @@ impl CimApp {
         }
         let frames = p.media.frame_count();
         // The image each frame shows, where a folder of per-image csv binds.
-        let stems: Vec<Option<String>> = if layers.iter().any(|(_, l)| !l.by_stem.is_empty()) {
+        let stems: Vec<Option<String>> = if layers.iter().any(|(_, l, _)| !l.by_stem.is_empty()) {
             (0..frames).map(|f| self.layer_stem(idx, f)).collect()
         } else {
             Vec::new()
@@ -325,7 +329,7 @@ impl CimApp {
         // Each frame's entry, per layer list (an empty track otherwise).
         let entries: Vec<Vec<Option<(usize, usize)>>> = layers
             .iter()
-            .map(|(_, l)| match l.listed() {
+            .map(|(_, l, _)| match l.listed() {
                 true => (0..frames).map(|f| self.layer_entry(idx, f, l)).collect(),
                 false => Vec::new(),
             })
@@ -339,7 +343,7 @@ impl CimApp {
                 layers
                     .iter()
                     .zip(&entries)
-                    .map(|((k, l), e)| (&**l, at(e), *k)),
+                    .map(|((k, l, a), e)| (&**l, at(e), *k, *a)),
                 frame,
                 stem,
                 &d,
@@ -369,10 +373,14 @@ fn split_groups(p: &mut Pane, layers: &[Arc<crate::layers::Layer>]) -> bool {
         }
         any = true;
         let hidden = p.layer_hidden.remove(path);
+        let alpha = p.layer_alpha.remove(path);
         for g in groups {
             let one = PathBuf::from(format!("{}#{g}", path.display()));
             if hidden {
                 p.layer_hidden.insert(one.clone());
+            }
+            if let Some(a) = alpha {
+                p.layer_alpha.insert(one.clone(), a);
             }
             files.push(one);
         }
@@ -384,14 +392,21 @@ fn split_groups(p: &mut Pane, layers: &[Arc<crate::layers::Layer>]) -> bool {
 }
 
 /// Pane `p`'s layers that are shown, each with its place in the pane's list
-/// (`layers` follows `layer_files` in order: a layer per file read).
-fn shown_layers(p: &Pane) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>)> {
+/// (`layers` follows `layer_files` in order: a layer per file read) and its
+/// opacity; one faded out entirely is not shown.
+fn shown_layers(p: &Pane) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>, f32)> {
     p.layers
         .iter()
         .zip(&p.layer_files)
         .enumerate()
         .filter(|(_, (_, path))| !p.layer_hidden.contains(*path))
-        .map(|(rank, (layer, _))| (rank, layer))
+        .map(|(rank, (layer, path))| (rank, layer, layer_alpha(p, path)))
+        .filter(|(_, _, a)| *a > 0.0)
+}
+
+/// The opacity pane `p` draws its layer of file `path` at.
+fn layer_alpha(p: &Pane, path: &Path) -> f32 {
+    p.layer_alpha.get(path).copied().unwrap_or(1.0)
 }
 
 /// The tags' font.
@@ -405,7 +420,7 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 
 /// The shapes of `layers`' items on `frame` (whose image has stem `stem`, and
 /// which is the given frame of an entry of each layer that is a list; each
-/// layer with its place in the pane's list) that
+/// layer with its place in the pane's list and its opacity) that
 /// `d` keeps — boxes, points and their vectors, each with its tag (`fields`)
 /// — with `to_screen` mapping an image point and `clip` the rect they are seen
 /// in; and the item under `pointer`: the **top** one where several overlap
@@ -414,7 +429,7 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 /// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layer_shapes<'a>(
-    layers: impl Iterator<Item = (&'a crate::layers::Layer, Option<(usize, usize)>, usize)>,
+    layers: impl Iterator<Item = (&'a crate::layers::Layer, Option<(usize, usize)>, usize, f32)>,
     frame: usize,
     stem: Option<&str>,
     d: &crate::layers::Display,
@@ -424,10 +439,15 @@ pub(super) fn layer_shapes<'a>(
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
 ) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
-    use crate::layers::Shape;
-    // Each item kept, with its layer's place and its outline on screen.
-    let items: Vec<(&crate::layers::Item, usize, Outline)> = layers
-        .flat_map(|(layer, entry, rank)| layer.items(frame, stem, entry).map(move |it| (it, rank)))
+    use crate::layers::{Kind, Shape};
+    // Each item kept, with its layer's place and opacity and its outline on
+    // screen.
+    let items: Vec<(&crate::layers::Item, (usize, f32), Outline)> = layers
+        .flat_map(|(layer, entry, rank, alpha)| {
+            layer
+                .items(frame, stem, entry)
+                .map(move |it| (it, (rank, alpha)))
+        })
         .filter(|(it, _)| d.keeps(it))
         .map(|(it, rank)| {
             let map = |pts: &[[f32; 2]]| -> Vec<Pos2> {
@@ -460,14 +480,15 @@ pub(super) fn layer_shapes<'a>(
         })
         .collect();
     let xy = |pts: &[Pos2]| -> Vec<[f32; 2]> { pts.iter().map(|s| [s.x, s.y]).collect() };
+    let (point_r, node_r) = (d.size(Kind::Point), d.size(Kind::Skeleton));
     let hit = |o: &Outline, q: Pos2| match o {
         Outline::Quad(pts) => crate::layers::in_convex(&xy(pts), [q.x, q.y]),
-        Outline::Dot(at) => q.distance(*at) <= POINT_HIT,
+        Outline::Dot(at) => q.distance(*at) <= POINT_HIT.max(point_r),
         Outline::Rings(rings) => {
             let rings: Vec<Vec<[f32; 2]>> = rings.iter().map(|r| xy(r)).collect();
             crate::layers::in_rings(&rings, [q.x, q.y])
         }
-        Outline::Dots(pts) => pts.iter().any(|p| q.distance(*p) <= POINT_HIT),
+        Outline::Dots(pts) => pts.iter().any(|p| q.distance(*p) <= POINT_HIT.max(node_r)),
         Outline::Label => false,
         Outline::Lines(parts) => parts
             .iter()
@@ -487,10 +508,12 @@ pub(super) fn layer_shapes<'a>(
     let mut labels_y = 0.0;
     let order = (0..items.len()).filter(|&k| Some(k) != top).chain(top);
     for k in order {
-        let (item, rank, outline) = &items[k];
+        let (item, (rank, alpha), outline) = &items[k];
         let lit = Some(k) == top;
-        let col = theme::layer_color(d.colour_key(item, *rank));
-        let stroke = Stroke::new(if lit { 2.5 } else { 1.5 }, col);
+        let col = theme::layer_color(d.colour_key(item, *rank)).gamma_multiply(*alpha);
+        // An outline `w` wide, thicker on the hovered item.
+        let stroke = |w: f32| Stroke::new(if lit { w + LIT_W } else { w }, col);
+        let mark = stroke(MARK_W);
         // The tag hangs above the point highest on screen.
         let highest = |pts: &mut dyn Iterator<Item = Pos2>| {
             pts.min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
@@ -499,11 +522,14 @@ pub(super) fn layer_shapes<'a>(
         let galley = item.tag(fields, d.classes).and_then(layout);
         let anchor = match outline {
             Outline::Quad(pts) => {
-                out.push(egui::Shape::closed_line(pts.clone(), stroke));
+                out.push(egui::Shape::closed_line(
+                    pts.clone(),
+                    stroke(d.size(Kind::Box)),
+                ));
                 highest(&mut pts.iter().copied())
             }
             Outline::Dot(at) => {
-                out.push(egui::Shape::circle_stroke(*at, POINT_R, stroke));
+                out.push(egui::Shape::circle_stroke(*at, point_r, mark));
                 if let Shape::Point {
                     x,
                     y,
@@ -512,11 +538,12 @@ pub(super) fn layer_shapes<'a>(
                 {
                     let s = d.vector_scale;
                     let to = to_screen(x + s * dx, y + s * dy);
-                    arrow(&mut out, *at, to, Stroke::new(1.5, col));
+                    arrow(&mut out, *at, to, Stroke::new(MARK_W, col));
                 }
-                *at + Vec2::new(POINT_R, -POINT_R)
+                *at + Vec2::new(point_r, -point_r)
             }
             Outline::Rings(rings) => {
+                let stroke = stroke(d.size(Kind::Polygon));
                 for r in rings {
                     out.push(egui::Shape::closed_line(r.clone(), stroke));
                 }
@@ -524,9 +551,9 @@ pub(super) fn layer_shapes<'a>(
             }
             Outline::Dots(pts) => {
                 for p in pts {
-                    out.push(egui::Shape::circle_stroke(*p, NODE_R, stroke));
+                    out.push(egui::Shape::circle_stroke(*p, node_r, mark));
                 }
-                highest(&mut pts.iter().copied()) + Vec2::new(NODE_R, -NODE_R)
+                highest(&mut pts.iter().copied()) + Vec2::new(node_r, -node_r)
             }
             Outline::Label => {
                 labels_y += galley
@@ -535,37 +562,38 @@ pub(super) fn layer_shapes<'a>(
                 corner + Vec2::new(0.0, labels_y)
             }
             Outline::Lines(parts) => {
+                let stroke = stroke(d.size(Kind::Line));
                 for p in parts {
                     out.push(egui::Shape::line(p.clone(), stroke));
                 }
                 highest(&mut parts.iter().flatten().copied())
             }
             Outline::Arrow(p) => {
-                arrow(&mut out, p[0], p[1], stroke);
+                arrow(&mut out, p[0], p[1], mark);
                 highest(&mut p.iter().copied())
             }
             Outline::Cross(at) => {
                 for (a, b) in [(-1.0, -1.0), (-1.0, 1.0)] {
                     let v = Vec2::new(a, b) * CROSS_R;
-                    out.push(egui::Shape::line_segment([*at + v, *at - v], stroke));
+                    out.push(egui::Shape::line_segment([*at + v, *at - v], mark));
                 }
                 *at + Vec2::new(CROSS_R, -CROSS_R)
             }
             Outline::Circle(c, r) => {
-                out.push(egui::Shape::circle_stroke(*c, *r, stroke));
+                out.push(egui::Shape::circle_stroke(*c, *r, mark));
                 *c - Vec2::new(0.0, *r)
             }
             Outline::Text(at, text) => match text {
                 // The text as a tag of its own; the item's tag above it.
                 Some((rect, g)) => {
-                    tag(&mut out, *at, g.clone(), col, lit, clip);
+                    tag(&mut out, *at, g.clone(), col, *alpha, lit, clip);
                     rect.left_top()
                 }
                 None => *at,
             },
         };
         if let Some(galley) = galley {
-            tag(&mut out, anchor, galley, col, lit, clip);
+            tag(&mut out, anchor, galley, col, *alpha, lit, clip);
         }
     }
     (out, top.map(|k| items[k].0))
@@ -619,17 +647,23 @@ fn tag_rect(anchor: Pos2, size: Vec2) -> Rect {
 }
 
 /// An item's tag (`galley`, laid out uncoloured), its bottom-left at
-/// `anchor`: dark with the item's colour round it, filled with it while
-/// hovered. Nothing when it falls outside `clip`.
+/// `anchor`: dark with the item's colour (`col`, already faded to its layer's
+/// opacity `alpha`) round it, filled with it while hovered. Nothing when it
+/// falls outside `clip`.
 fn tag(
     out: &mut Vec<egui::Shape>,
     anchor: Pos2,
     galley: Arc<egui::Galley>,
     col: Color32,
+    alpha: f32,
     lit: bool,
     clip: Rect,
 ) {
-    let ink = if lit { Color32::from_gray(17) } else { col };
+    let ink = if lit {
+        Color32::from_gray(17).gamma_multiply(alpha)
+    } else {
+        col
+    };
     let rect = tag_rect(anchor, galley.size());
     if !clip.intersects(rect) {
         return;
@@ -637,7 +671,7 @@ fn tag(
     let fill = if lit {
         col
     } else {
-        Color32::from_black_alpha(170)
+        Color32::from_black_alpha(170).gamma_multiply(alpha)
     };
     out.push(egui::Shape::rect_filled(rect, 0.0, fill));
     out.push(egui::Shape::galley(rect.min + TAG_PAD, galley, ink));
@@ -651,6 +685,189 @@ const PANEL_W: f32 = 320.0;
 const CLASSES_H: f32 = 240.0;
 /// The most characters of a file or column name the panel shows.
 const FILE_CHARS: usize = 28;
+/// A layer row's indent under its media's row.
+const ROW_INDENT: f32 = 16.0;
+/// The width of a row's item count, right-aligned.
+const COUNT_W: f32 = 44.0;
+/// The width of the Display section's labels.
+const LABEL_W: f32 = 84.0;
+/// A kind glyph's side.
+const GLYPH: f32 = 14.0;
+/// The width of a class's share bar.
+const SHARE_W: f32 = 50.0;
+/// The width of a layer's name, and of its slider, in the Opacity section:
+/// fixed, so the rows never widen the window.
+const OPACITY_NAME_W: f32 = 100.0;
+const OPACITY_SLIDER_W: f32 = 90.0;
+/// The width of the least-score slider.
+const SCORE_SLIDER_W: f32 = 120.0;
+
+/// What a layer's glyph shows: its one kind (a point layer with vectors as
+/// such), or that it holds several.
+#[derive(Clone, Copy, PartialEq)]
+enum Glyph {
+    Kind(Kind),
+    Vector,
+    Mixed,
+}
+
+impl Glyph {
+    /// Layer `l`'s glyph; `None` while it holds nothing (still reading).
+    fn of(l: &crate::layers::Layer) -> Option<Glyph> {
+        let mut kinds = l.kinds();
+        let first = kinds.next()?;
+        Some(if kinds.next().is_some() {
+            Glyph::Mixed
+        } else if first == Kind::Point && l.vectors {
+            Glyph::Vector
+        } else {
+            Glyph::Kind(first)
+        })
+    }
+}
+
+/// Glyph `g` painted in `rect` (a `GLYPH` square), in `ink`: the item kinds as
+/// the images show them.
+fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, ink: Color32) {
+    let at = |(x, y): (f32, f32)| rect.min + Vec2::new(x, y) * (rect.width() / GLYPH);
+    let s = Stroke::new(1.2_f32, ink);
+    let pts = |v: &[(f32, f32)]| -> Vec<Pos2> { v.iter().map(|q| at(*q)).collect() };
+    let open = |v: &[(f32, f32)]| egui::Shape::line(pts(v), s);
+    let closed = |v: &[(f32, f32)]| egui::Shape::closed_line(pts(v), s);
+    let dot = |q: (f32, f32), r: f32| egui::Shape::circle_filled(at(q), r, ink);
+    let shapes = match g {
+        Glyph::Kind(Kind::Box) => vec![closed(&[
+            (2.0, 3.5),
+            (12.0, 3.5),
+            (12.0, 10.5),
+            (2.0, 10.5),
+        ])],
+        Glyph::Kind(Kind::Polygon) => vec![closed(&[
+            (2.0, 9.0),
+            (5.0, 2.5),
+            (11.0, 3.5),
+            (12.5, 10.0),
+            (6.0, 12.0),
+        ])],
+        Glyph::Kind(Kind::Line) => vec![open(&[(1.5, 11.0), (5.0, 5.0), (8.5, 9.0), (12.5, 3.0)])],
+        Glyph::Kind(Kind::Point) => vec![dot((7.0, 7.0), 2.0)],
+        Glyph::Vector => vec![
+            dot((3.5, 10.5), 1.6),
+            open(&[(4.5, 9.5), (11.5, 3.0)]),
+            open(&[(8.0, 3.0), (11.5, 3.0), (11.5, 6.5)]),
+        ],
+        Glyph::Kind(Kind::Skeleton) => [(3.0, 11.0), (7.0, 3.0), (11.0, 10.0), (7.0, 8.0)]
+            .map(|q| dot(q, 1.5))
+            .to_vec(),
+        Glyph::Kind(Kind::Label) => vec![closed(&[
+            (1.5, 3.0),
+            (8.0, 3.0),
+            (12.0, 7.0),
+            (8.0, 11.0),
+            (1.5, 11.0),
+        ])],
+        Glyph::Kind(Kind::Mark) => vec![
+            open(&[(2.0, 12.0), (11.0, 3.0)]),
+            open(&[(7.0, 3.0), (11.0, 3.0), (11.0, 7.0)]),
+            open(&[(2.0, 2.5), (5.0, 5.5)]),
+            open(&[(5.0, 2.5), (2.0, 5.5)]),
+        ],
+        // The rail's two sheets.
+        Glyph::Mixed => vec![
+            closed(&[(7.0, 2.8), (12.2, 5.6), (7.0, 8.4), (1.8, 5.6)]),
+            open(&[(1.8, 8.4), (7.0, 11.2), (12.2, 8.4)]),
+        ],
+    };
+    p.extend(shapes);
+}
+
+/// A glyph's room in `ui`, painted; the response for its tooltip.
+fn glyph(ui: &mut egui::Ui, g: Option<Glyph>, ink: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(GLYPH), Sense::hover());
+    if let Some(g) = g {
+        paint_glyph(ui.painter(), rect, g, ink);
+    }
+    resp
+}
+
+/// Kind `k`'s name, plural, as the panel shows it.
+fn kind_name(k: Kind) -> std::borrow::Cow<'static, str> {
+    match k {
+        Kind::Box => t!("layers.kind_box"),
+        Kind::Polygon => t!("layers.kind_polygon"),
+        Kind::Line => t!("layers.kind_line"),
+        Kind::Point => t!("layers.kind_point"),
+        Kind::Skeleton => t!("layers.kind_skeleton"),
+        Kind::Label => t!("layers.kind_label"),
+        Kind::Mark => t!("layers.kind_mark"),
+    }
+}
+
+/// A square of colour `col`, as a media's or a class's.
+fn swatch(ui: &mut egui::Ui, col: Color32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, col);
+}
+
+/// A Display row's label, `LABEL_W` wide so the controls line up.
+fn row_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let start = ui.cursor().min.x;
+    let resp = ui.label(text);
+    let used = ui.cursor().min.x - start;
+    ui.add_space((LABEL_W - used).max(0.0));
+    resp
+}
+
+/// What remains of a row, laid out left to right: a name cut to it.
+fn rest_left<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), add)
+        .inner
+}
+
+/// One of the Layers window's sections: its title, `right` at the right of
+/// its header (shown while folded too).
+fn section<'u>(
+    ui: &'u mut egui::Ui,
+    key: &str,
+    title: std::borrow::Cow<'_, str>,
+    right: impl FnOnce(&mut egui::Ui),
+) -> egui::collapsing_header::HeaderResponse<'u, ()> {
+    let id = ui.make_persistent_id(("cim_layers_section", key));
+    util::group_header(ui, id, egui::RichText::new(title).strong(), right)
+}
+
+/// What a click in the Layers section asks for, done once its rows are drawn.
+enum RowAct {
+    /// Show or hide pane `.0`'s layer of file `.1`.
+    Hide(usize, PathBuf),
+    /// Remove pane `.0`'s `.1`-th layer.
+    Remove(usize, usize),
+    /// Select the layer of file `.1` of the pane of id `.0` (again: none).
+    Select(u64, PathBuf),
+    /// Add a file (`false`) or a folder (`true`) to pane `.0`.
+    Add(usize, bool),
+}
+
+/// The menu of `resp` (a click opens it): add a file or a folder to pane `i`,
+/// named `to`.
+fn add_menu(resp: &egui::Response, i: usize, to: &str, act: &mut Option<RowAct>) {
+    egui::Popup::menu(resp).show(|ui| {
+        if ui
+            .button(t!("layers.add_file"))
+            .on_hover_text(t!("layers.add_hover", name = to))
+            .clicked()
+        {
+            *act = Some(RowAct::Add(i, false));
+        }
+        if ui
+            .button(t!("layers.add_folder"))
+            .on_hover_text(t!("layers.add_folder_hover", name = to))
+            .clicked()
+        {
+            *act = Some(RowAct::Add(i, true));
+        }
+    });
+}
 
 impl CimApp {
     /// Add layer file (or folder) `path` to pane `i` as its last layer.
@@ -661,10 +878,20 @@ impl CimApp {
         }
     }
 
-    /// The **Layers** window (§19): each pane's layers (show / hide,
-    /// remove, add a file or folder to the selected pane), what the colours
-    /// follow, the least score shown, the vectors' scale, and the classes —
-    /// each shown or hidden over every pane.
+    /// The layer selected in the Layers window, while its pane still has it.
+    fn selected_layer(&self) -> Option<&Arc<crate::layers::Layer>> {
+        let (id, path) = self.layer_sel.as_ref()?;
+        let p = self.panes.iter().find(|p| p.id == *id)?;
+        let k = p.layer_files.iter().position(|f| f == path)?;
+        p.layers.get(k)
+    }
+
+    /// The **Layers** window (§19), in four sections: each pane's layers
+    /// (show / hide, select, remove, add a file or folder to a media); how
+    /// they are drawn — the colours, the least score, the tags, then the look
+    /// of the selected layer's kinds, shared by every layer of the kind; each
+    /// layer's opacity; and the classes present, each shown or hidden over
+    /// every pane, with the tables they are named through.
     pub(super) fn draw_layers_panel(&mut self, ctx: &egui::Context) {
         let mut open = self.show_layers;
         let mut dock = self.dock(ctx, PanelKind::Layers, t!("layers.title"));
@@ -680,7 +907,7 @@ impl CimApp {
                 ui.add_space(6.0);
                 self.layer_display_ui(ui);
                 ui.add_space(6.0);
-                self.layer_tag_ui(ui);
+                self.layer_opacity_ui(ui);
                 ui.add_space(6.0);
                 self.layer_classes_ui(ui);
             });
@@ -688,21 +915,84 @@ impl CimApp {
         self.show_layers = open;
     }
 
-    /// Every pane's layers, then the buttons adding one to the selected pane.
+    /// The Layers section: every media with its button adding a layer, and
+    /// under it its layers — eye, kind, name, item count, and the cross
+    /// removing it while the row is hovered; a click selects one.
     fn layer_files_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label(caption(t!("layers.files")));
+        let all = || self.panes.iter().flat_map(|p| &p.layers);
+        let count = all().count();
+        let items: usize = all().map(|l| l.len()).sum();
+        section(ui, "files", t!("layers.files"), |ui| {
+            if count > 0 {
+                let text = t!("layers.summary", layers = count, items = items);
+                ui.label(egui::RichText::new(text).color(MUTED));
+            }
+        })
+        .body(|ui| self.layer_rows_ui(ui));
+    }
+
+    fn layer_rows_ui(&mut self, ui: &mut egui::Ui) {
         let by_layer = self.layer_view.colour == ColourBy::Layer;
-        let mut remove: Option<(usize, usize)> = None;
+        let row_h = ui.spacing().interact_size.y;
+        let mut act: Option<RowAct> = None;
         for i in 0..self.panes.len() {
-            if self.panes[i].layer_files.is_empty() {
+            let p = &self.panes[i];
+            let computed = matches!(p.source, Source::Computed);
+            if computed && p.layer_files.is_empty() {
                 continue;
             }
-            ui.label(egui::RichText::new(self.pane_name(i)).color(media_color(i)));
-            let p = &mut self.panes[i];
+            let empty = p.layer_files.is_empty();
+            let name = self.pane_name(i);
+            ui.horizontal(|ui| {
+                swatch(ui, media_color(i));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !computed {
+                        let resp = if empty {
+                            ui.button(t!("layers.add_layer"))
+                        } else {
+                            icon_button(ui, Icon::Plus, false, true, ICON_SMALL)
+                                .on_hover_text(t!("layers.add", name = name.as_str()))
+                        };
+                        add_menu(&resp, i, &name, &mut act);
+                    }
+                    let ink = if empty { MUTED } else { TEXT_DEFAULT };
+                    rest_left(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(name.as_str()).color(ink))
+                                .truncate(),
+                        )
+                    });
+                });
+            });
             for (k, path) in p.layer_files.iter().enumerate() {
                 let layer = p.layers.get(k);
-                ui.horizontal(|ui| {
-                    let hidden = p.layer_hidden.contains(path);
+                let hidden = p.layer_hidden.contains(path);
+                let selected = self
+                    .layer_sel
+                    .as_ref()
+                    .is_some_and(|(id, f)| *id == p.id && f == path);
+                // The row's click selects; the widgets over it win theirs.
+                let (row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
+                let click =
+                    ui.interact(row, Id::unique(("cim_layer_row", p.id, k)), Sense::click());
+                let hovered = ui.rect_contains_pointer(row);
+                if selected {
+                    ui.painter().rect_filled(row, 0.0, ROW_SELECTED_FILL);
+                } else if hovered {
+                    ui.painter().rect_filled(row, 0.0, ROW_HOVER_FILL);
+                }
+                if click.clicked() {
+                    act = Some(RowAct::Select(p.id, path.clone()));
+                }
+                let mut rui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(row)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                {
+                    let ui = &mut rui;
+                    ui.add_space(ROW_INDENT);
                     let (icon, hover) = if hidden {
                         (Icon::EyeOff, t!("layers.show"))
                     } else {
@@ -712,172 +1002,144 @@ impl CimApp {
                         .on_hover_text(hover)
                         .clicked()
                     {
-                        if hidden {
-                            p.layer_hidden.remove(path);
-                        } else {
-                            p.layer_hidden.insert(path.clone());
-                        }
+                        act = Some(RowAct::Hide(i, path.clone()));
                     }
-                    // Coloured by layer: the colour this one's items take.
-                    if by_layer {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                        ui.painter()
-                            .rect_filled(r, 0.0, theme::layer_color(k as u64));
-                    }
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.display().to_string());
-                    let ink = if hidden { MUTED } else { TEXT_DEFAULT };
-                    ui.label(egui::RichText::new(name).color(ink))
-                        .on_hover_text(path.display().to_string());
-                    match layer {
-                        Some(l) => {
-                            let n = l.len();
-                            ui.label(egui::RichText::new(t!("layers.items", n = n)).color(MUTED));
-                            if l.skipped > 0 {
-                                ui.label(
-                                    egui::RichText::new(t!("layers.not_drawn", n = l.skipped))
-                                        .color(MUTED),
-                                )
-                                .on_hover_text(t!("layers.not_drawn_hover"));
-                            }
-                            if !l.errors.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(t!("layers.errors", n = l.errors.len()))
-                                        .color(WARN),
-                                )
-                                .on_hover_text(l.errors.join("\n"));
-                            }
-                        }
-                        None => {
-                            ui.label(egui::RichText::new(t!("layers.reading")).color(MUTED));
+                    // Coloured by layer: the glyph takes the colour its items do.
+                    let ink = match (hidden, by_layer) {
+                        (true, _) => MUTED,
+                        (false, true) => theme::layer_color(k as u64),
+                        (false, false) => TEXT_DEFAULT,
+                    };
+                    let g = glyph(ui, layer.and_then(|l| Glyph::of(l)), ink);
+                    if let Some(l) = layer {
+                        let kinds: Vec<String> = l
+                            .kinds()
+                            .map(|kd| format!("{}: {}", kind_name(kd), l.kinds[kd as usize]))
+                            .collect();
+                        if !kinds.is_empty() {
+                            g.on_hover_text(kinds.join("\n"));
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if close_button(ui)
-                            .on_hover_text(t!("layers.remove"))
-                            .clicked()
-                        {
-                            remove = Some((i, k));
+                        if hovered {
+                            if close_button(ui)
+                                .on_hover_text(t!("layers.remove"))
+                                .clicked()
+                            {
+                                act = Some(RowAct::Remove(i, k));
+                            }
+                        } else {
+                            ui.add_space(ICON_SMALL.x);
+                        }
+                        let n = layer.map(|l| l.len().to_string()).unwrap_or_default();
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(COUNT_W, row_h),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| ui.label(egui::RichText::new(n).monospace().color(MUTED)),
+                        );
+                        let file = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string());
+                        let ink = if hidden { MUTED } else { TEXT_DEFAULT };
+                        rest_left(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(file).color(ink)).truncate(),
+                            )
+                            .on_hover_text(path.display().to_string());
+                        });
+                    });
+                }
+                // What went wrong, or that it is still being read, under it.
+                let notes = match layer {
+                    None => vec![(t!("layers.reading").into_owned(), MUTED, None)],
+                    Some(l) => {
+                        let mut notes = Vec::new();
+                        if l.skipped > 0 {
+                            notes.push((
+                                t!("layers.not_drawn", n = l.skipped).into_owned(),
+                                WARN,
+                                Some(t!("layers.not_drawn_hover").into_owned()),
+                            ));
+                        }
+                        if !l.errors.is_empty() {
+                            notes.push((
+                                t!("layers.errors", n = l.errors.len()).into_owned(),
+                                WARN,
+                                Some(l.errors.join("\n")),
+                            ));
+                        }
+                        notes
+                    }
+                };
+                if !notes.is_empty() {
+                    ui.horizontal(|ui| {
+                        let gap = ui.spacing().item_spacing.x;
+                        ui.add_space(ROW_INDENT + ICON_SMALL.x + GLYPH + gap);
+                        for (text, col, hover) in notes {
+                            let r = ui.label(egui::RichText::new(text).color(col));
+                            if let Some(h) = hover {
+                                r.on_hover_text(h);
+                            }
                         }
                     });
-                });
+                }
             }
         }
-        if let Some((i, k)) = remove {
-            let p = &mut self.panes[i];
-            let path = p.layer_files.remove(k);
-            if !p.layer_files.contains(&path) {
-                p.layer_hidden.remove(&path);
-            }
-            // Drop the layer at once; the re-read lands the same list.
-            if k < p.layers.len() {
-                p.layers.remove(k);
-            }
-            self.request_layers(i);
-        }
-        if self.panes.is_empty() {
+        let Some(act) = act else {
             return;
-        }
-        let cur = self.current.min(self.panes.len() - 1);
-        if matches!(self.panes[cur].source, Source::Computed) {
-            return;
-        }
-        ui.horizontal(|ui| {
-            let to = self.pane_name(cur);
-            if ui
-                .button(t!("layers.add_file"))
-                .on_hover_text(t!("layers.add_hover", name = to))
-                .clicked()
-            {
+        };
+        match act {
+            RowAct::Hide(i, path) => {
+                let hidden = &mut self.panes[i].layer_hidden;
+                if !hidden.remove(&path) {
+                    hidden.insert(path);
+                }
+            }
+            RowAct::Select(id, path) => {
+                let again = self.layer_sel.as_ref() == Some(&(id, path.clone()));
+                self.layer_sel = (!again).then_some((id, path));
+            }
+            RowAct::Remove(i, k) => {
+                let p = &mut self.panes[i];
+                let path = p.layer_files.remove(k);
+                if !p.layer_files.contains(&path) {
+                    p.layer_hidden.remove(&path);
+                    p.layer_alpha.remove(&path);
+                }
+                // Drop the layer at once; the re-read lands the same list.
+                if k < p.layers.len() {
+                    p.layers.remove(k);
+                }
+                self.request_layers(i);
+            }
+            RowAct::Add(i, folder) => {
                 // No filter: a layer is read by its content, whatever its name.
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                    self.add_layer(cur, path);
+                let dialog = rfd::FileDialog::new();
+                let path = if folder {
+                    dialog.pick_folder()
+                } else {
+                    dialog.pick_file()
+                };
+                if let Some(path) = path {
+                    self.add_layer(i, path);
                 }
             }
-            if ui
-                .button(t!("layers.add_folder"))
-                .on_hover_text(t!("layers.add_folder_hover", name = to))
-                .clicked()
-            {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    self.add_layer(cur, path);
-                }
-            }
-        });
+        }
     }
 
-    /// What the colours follow, the files the classes are read through
-    /// (ontology, mapping) and which class the items go by, the score
-    /// threshold and the vectors' scale — the last two only when some layer
-    /// has scores / vectors.
+    /// The Display section: what every layer goes by — what the colours
+    /// follow, the least score (off while no layer has scores), what the tags
+    /// show — then the look of the selected layer's kinds.
     fn layer_display_ui(&mut self, ui: &mut egui::Ui) {
-        use crate::layers::ClassSet;
-        let layers = || self.panes.iter().flat_map(|p| &p.layers);
-        let scored = layers().any(|l| l.scored);
-        let vectors = layers().any(|l| l.vectors);
-        let named = layers().any(|l| l.named);
-        let grouped = layers().any(|l| l.grouped);
-        let mut files = self.layer_classes.clone();
-        let d = &mut self.layer_view;
-        egui::Grid::new("layer_display")
-            .num_columns(2)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                for (label, hover, file) in [
-                    (
-                        t!("layers.ontology"),
-                        t!("layers.ontology_hover"),
-                        &mut files.ontology,
-                    ),
-                    (
-                        t!("layers.mapping"),
-                        t!("layers.mapping_hover"),
-                        &mut files.mapping,
-                    ),
-                ] {
-                    ui.label(label).on_hover_text(hover.as_ref());
-                    ui.horizontal(|ui| {
-                        if ui.small_button(t!("layers.choose")).clicked() {
-                            if let Some(path) = rfd::FileDialog::new().pick_file() {
-                                *file = Some(path);
-                            }
-                        }
-                        match file.clone() {
-                            Some(path) => {
-                                let name = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                                ui.label(ellipsize(&name, FILE_CHARS))
-                                    .on_hover_text(path.display().to_string());
-                                if close_button(ui).on_hover_text(t!("layers.clear")).clicked() {
-                                    *file = None;
-                                }
-                            }
-                            None => {
-                                ui.label(egui::RichText::new(t!("layers.no_file")).color(MUTED));
-                            }
-                        }
-                    });
-                    ui.end_row();
-                }
-                // Which class: the csv's id always; a name or a group where
-                // a table gave some (or it is the one chosen).
-                let mut sets = vec![(ClassSet::Id, t!("layers.class_id").into_owned())];
-                if named || d.classes == ClassSet::Name {
-                    sets.push((ClassSet::Name, t!("layers.class_name").into_owned()));
-                }
-                if grouped || d.classes == ClassSet::Group {
-                    sets.push((ClassSet::Group, t!("layers.class_group").into_owned()));
-                }
-                if sets.len() > 1 {
-                    ui.label(t!("layers.class_by"));
-                    segmented(ui, &mut d.classes, &sets);
-                    ui.end_row();
-                }
-                ui.label(t!("layers.colour"));
+        section(ui, "display", t!("layers.display"), |_| {}).body(|ui| {
+            let layers = || self.panes.iter().flat_map(|p| &p.layers);
+            let scored = layers().any(|l| l.scored);
+            let columns: BTreeSet<String> =
+                layers().flat_map(|l| l.columns.iter().cloned()).collect();
+            let d = &mut self.layer_view;
+            ui.horizontal(|ui| {
+                row_label(ui, t!("layers.colour"));
                 segmented(
                     ui,
                     &mut d.colour,
@@ -887,120 +1149,439 @@ impl CimApp {
                         (ColourBy::Layer, t!("layers.by_layer").into_owned()),
                     ],
                 );
-                ui.end_row();
-                if scored {
-                    ui.label(t!("layers.min_score"))
-                        .on_hover_text(t!("layers.min_score_hover"));
+            });
+            ui.horizontal(|ui| {
+                row_label(ui, t!("layers.min_score")).on_hover_text(t!("layers.min_score_hover"));
+                ui.add_enabled_ui(scored, |ui| {
+                    ui.spacing_mut().slider_width = SCORE_SLIDER_W;
                     let slider =
                         ui.add(egui::Slider::new(&mut d.min_score, 0.0..=1.0).fixed_decimals(2));
                     if slider.changed() {
                         // Kept across runs: the next one starts at it.
                         self.config.layer_min_score = d.min_score;
                     }
-                    ui.end_row();
-                }
-                if vectors {
-                    ui.label(t!("layers.vector_scale"));
-                    ui.add(
-                        egui::DragValue::new(&mut d.vector_scale)
-                            .range(0.01..=1000.0)
-                            .speed(0.05)
-                            .prefix("x "),
-                    );
-                    ui.end_row();
-                }
+                })
+                .response
+                .on_disabled_hover_text(t!("layers.min_score_none"));
             });
-        self.set_layer_classes(files);
-    }
-
-    /// What the tags on the image show: the class, the score, the object id
-    /// and any column read as nothing else (the user's, kept in the config).
-    fn layer_tag_ui(&mut self, ui: &mut egui::Ui) {
-        let columns: BTreeSet<String> = self
-            .panes
-            .iter()
-            .flat_map(|p| &p.layers)
-            .flat_map(|l| l.columns.iter().cloned())
-            .collect();
-        let f = &mut self.config.layer_tag;
-        ui.label(caption(t!("layers.tag")));
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut f.class, t!("layers.tag_class"));
-            ui.checkbox(&mut f.score, t!("layers.tag_score"));
-            ui.checkbox(&mut f.object, t!("layers.tag_object"));
-            for c in &columns {
-                let mut on = f.columns.contains(c);
-                if ui.checkbox(&mut on, ellipsize(c, FILE_CHARS)).changed() {
-                    if on {
-                        f.columns.push(c.clone());
-                    } else {
-                        f.columns.retain(|x| x != c);
+            let f = &mut self.config.layer_tag;
+            ui.horizontal_top(|ui| {
+                row_label(ui, t!("layers.tag"));
+                ui.horizontal_wrapped(|ui| {
+                    toggle(ui, &mut f.class, t!("layers.tag_class"));
+                    toggle(ui, &mut f.score, t!("layers.tag_score"));
+                    toggle(ui, &mut f.object, t!("layers.tag_object"));
+                    // The files' own columns picked: a click takes one off.
+                    for c in f.columns.clone() {
+                        let mut on = true;
+                        if columns.contains(&c)
+                            && toggle(ui, &mut on, ellipsize(&c, FILE_CHARS)).changed()
+                        {
+                            f.columns.retain(|x| *x != c);
+                        }
                     }
-                }
-            }
+                    if !columns.is_empty() {
+                        let resp = ui
+                            .button(t!("layers.column"))
+                            .on_hover_text(t!("layers.column_hover"));
+                        egui::Popup::menu(&resp).show(|ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(CLASSES_H)
+                                .show(ui, |ui| {
+                                    for c in &columns {
+                                        let mut on = f.columns.contains(c);
+                                        if ui.checkbox(&mut on, ellipsize(c, FILE_CHARS)).changed()
+                                        {
+                                            if on {
+                                                f.columns.push(c.clone());
+                                            } else {
+                                                f.columns.retain(|x| x != c);
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            self.layer_kind_ui(ui);
         });
     }
 
-    /// Every class of every layer, with its count over them all: shown or
-    /// hidden, each with the colour it takes (while colours follow classes).
+    /// The look of the selected layer's kinds, a box each: an outline's
+    /// width or a mark's size (and a point's vectors' scale), the same for
+    /// every layer holding the kind.
+    fn layer_kind_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(sel) = self.selected_layer().cloned() else {
+            ui.label(egui::RichText::new(t!("layers.select_hint")).color(MUTED));
+            return;
+        };
+        let kinds: Vec<Kind> = sel.kinds().filter(|k| k.default_size().is_some()).collect();
+        if kinds.is_empty() {
+            if sel.kinds().next().is_some() {
+                ui.label(egui::RichText::new(t!("layers.kind_nothing")).color(MUTED));
+            }
+            return;
+        }
+        for k in kinds {
+            let holding = self
+                .panes
+                .iter()
+                .flat_map(|p| &p.layers)
+                .filter(|l| l.kinds[k as usize] > 0)
+                .count();
+            let g = match k {
+                Kind::Point if sel.vectors => Glyph::Vector,
+                k => Glyph::Kind(k),
+            };
+            let d = &mut self.layer_view;
+            egui::Frame::new()
+                .fill(BAR_FILL)
+                .stroke(Stroke::new(1.0_f32, PLOT_GRID))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        glyph(ui, Some(g), TEXT_DEFAULT);
+                        ui.label(caption(kind_name(k)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let n = t!("layers.kind_layers", n = holding);
+                            ui.label(egui::RichText::new(n).color(MUTED));
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        let label = if k.sized_by_width() {
+                            t!("layers.line_width")
+                        } else {
+                            t!("layers.point_size")
+                        };
+                        row_label(ui, label);
+                        ui.add(
+                            egui::DragValue::new(&mut d.sizes[k as usize])
+                                .range(0.5..=20.0)
+                                .speed(0.05)
+                                .fixed_decimals(1)
+                                .suffix(" px"),
+                        );
+                    });
+                    if k == Kind::Point && sel.vectors {
+                        ui.horizontal(|ui| {
+                            row_label(ui, t!("layers.vector_scale"));
+                            ui.add(
+                                egui::DragValue::new(&mut d.vector_scale)
+                                    .range(0.01..=1000.0)
+                                    .speed(0.05)
+                                    .prefix("x "),
+                            );
+                        });
+                    }
+                });
+        }
+    }
+
+    /// The Opacity section: every layer's opacity, by a slider; its header
+    /// says how many are faded, and puts them all back to full.
+    fn layer_opacity_ui(&mut self, ui: &mut egui::Ui) {
+        let faded: usize = self
+            .panes
+            .iter()
+            .map(|p| {
+                p.layer_files
+                    .iter()
+                    .filter(|f| layer_alpha(p, f) < 1.0)
+                    .count()
+            })
+            .sum();
+        if self.panes.iter().all(|p| p.layer_files.is_empty()) {
+            return;
+        }
+        let mut reset = false;
+        section(ui, "opacity", t!("layers.opacity"), |ui| {
+            if faded > 0 {
+                reset = ui
+                    .small_button(t!("layers.opacity_reset"))
+                    .on_hover_text(t!("layers.opacity_reset_hover"))
+                    .clicked();
+                let text = t!("layers.faded", n = faded);
+                ui.label(egui::RichText::new(text).color(MUTED));
+            }
+        })
+        .body(|ui| {
+            let several = self
+                .panes
+                .iter()
+                .filter(|p| !p.layer_files.is_empty())
+                .count()
+                > 1;
+            let row_h = ui.spacing().interact_size.y;
+            for (i, p) in self.panes.iter_mut().enumerate() {
+                for (k, path) in p.layer_files.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        // The media, where several have layers.
+                        if several {
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::new(3.0, GLYPH), Sense::hover());
+                            ui.painter().rect_filled(r, 0.0, media_color(i));
+                        }
+                        let g = p.layers.get(k).and_then(|l| Glyph::of(l));
+                        glyph(ui, g, MUTED);
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(OPACITY_NAME_W, row_h),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(OPACITY_NAME_W);
+                                ui.add(egui::Label::new(name).truncate())
+                                    .on_hover_text(path.display().to_string());
+                            },
+                        );
+                        let mut pct = p.layer_alpha.get(path).copied().unwrap_or(1.0) * 100.0;
+                        ui.spacing_mut().slider_width = OPACITY_SLIDER_W;
+                        let slider = ui.add(
+                            egui::Slider::new(&mut pct, 0.0..=100.0)
+                                .fixed_decimals(0)
+                                .suffix("%"),
+                        );
+                        if slider.changed() {
+                            if pct >= 100.0 {
+                                p.layer_alpha.remove(path);
+                            } else {
+                                p.layer_alpha.insert(path.clone(), pct / 100.0);
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        if reset {
+            for p in &mut self.panes {
+                p.layer_alpha.clear();
+            }
+        }
+    }
+
+    /// The Classes section: the files the classes are named and grouped
+    /// through (a button loads one, its name shown), which class the items
+    /// go by, then every class present in the layers with its count over them
+    /// all — filtered, by name or by count, each shown or hidden (All / None:
+    /// the classes listed), with the colour it takes while colours follow
+    /// classes.
     fn layer_classes_ui(&mut self, ui: &mut egui::Ui) {
+        use crate::layers::ClassSet;
         let mut classes: BTreeMap<String, usize> = BTreeMap::new();
         for l in self.panes.iter().flat_map(|p| &p.layers) {
             for (c, n) in &l.classes[self.layer_view.classes as usize] {
                 *classes.entry(c.clone()).or_insert(0) += n;
             }
         }
-        if classes.is_empty() {
-            return;
-        }
-        let d = &mut self.layer_view;
-        ui.horizontal(|ui| {
-            ui.label(caption(t!("layers.classes")));
-            if ui.small_button(t!("layers.all")).clicked() {
-                d.hidden.clear();
+        let total: usize = classes.values().sum();
+        section(ui, "classes", t!("layers.classes"), |ui| {
+            if !classes.is_empty() {
+                let text = t!("layers.class_summary", n = classes.len(), items = total);
+                ui.label(egui::RichText::new(text).color(MUTED));
             }
-            if ui.small_button(t!("layers.none")).clicked() {
-                d.hidden = classes.keys().cloned().collect();
+        })
+        .body(|ui| {
+            let mut files = self.layer_classes.clone();
+            for (label, hover, file) in [
+                (
+                    t!("layers.ontology"),
+                    t!("layers.ontology_hover"),
+                    &mut files.ontology,
+                ),
+                (
+                    t!("layers.mapping"),
+                    t!("layers.mapping_hover"),
+                    &mut files.mapping,
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    row_label(ui, label).on_hover_text(hover.as_ref());
+                    if ui.small_button(t!("layers.choose")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                            *file = Some(path);
+                        }
+                    }
+                    match file.clone() {
+                        Some(path) => {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if close_button(ui).on_hover_text(t!("layers.clear")).clicked()
+                                    {
+                                        *file = None;
+                                    }
+                                    rest_left(ui, |ui| {
+                                        ui.add(egui::Label::new(name).truncate())
+                                            .on_hover_text(path.display().to_string());
+                                    });
+                                },
+                            );
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(t!("layers.no_file")).color(MUTED));
+                        }
+                    }
+                });
             }
-        });
-        egui::ScrollArea::vertical()
-            .max_height(CLASSES_H)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for (c, n) in &classes {
-                    ui.horizontal(|ui| {
-                        let hidden = d.hidden.contains(c);
-                        let (icon, hover) = if hidden {
-                            (Icon::EyeOff, t!("layers.show"))
-                        } else {
-                            (Icon::Eye, t!("layers.hide"))
-                        };
-                        if icon_button(ui, icon, false, true, ICON_SMALL)
-                            .on_hover_text(hover)
-                            .clicked()
-                        {
-                            if hidden {
-                                d.hidden.remove(c);
-                            } else {
-                                d.hidden.insert(c.clone());
-                            }
-                        }
-                        if d.colour == ColourBy::Class {
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                            let col = theme::layer_color(crate::layers::key_of(c));
-                            ui.painter().rect_filled(r, 0.0, col);
-                        }
-                        let name = if c.is_empty() {
-                            t!("layers.no_class").into_owned()
-                        } else {
-                            c.clone()
-                        };
-                        let ink = if hidden { MUTED } else { TEXT_DEFAULT };
-                        ui.label(egui::RichText::new(name).color(ink));
-                        ui.label(egui::RichText::new(n.to_string()).color(MUTED));
-                    });
+            self.set_layer_classes(files);
+            if classes.is_empty() {
+                return;
+            }
+            let layers = || self.panes.iter().flat_map(|p| &p.layers);
+            let named = layers().any(|l| l.named);
+            let grouped = layers().any(|l| l.grouped);
+            let d = &mut self.layer_view;
+            // Which class: the csv's id always; a name or a group where a
+            // table gave some (or it is the one chosen).
+            let mut sets = vec![(ClassSet::Id, t!("layers.class_id").into_owned())];
+            if named || d.classes == ClassSet::Name {
+                sets.push((ClassSet::Name, t!("layers.class_name").into_owned()));
+            }
+            if grouped || d.classes == ClassSet::Group {
+                sets.push((ClassSet::Group, t!("layers.class_group").into_owned()));
+            }
+            ui.horizontal(|ui| {
+                if sets.len() > 1 {
+                    ui.label(egui::RichText::new(t!("layers.class_by")).color(MUTED));
+                    segmented(ui, &mut d.classes, &sets);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    segmented(
+                        ui,
+                        &mut self.layer_class_by_count,
+                        &[
+                            (true, t!("layers.sort_count").into_owned()),
+                            (false, t!("layers.sort_name").into_owned()),
+                        ],
+                    );
+                });
             });
+            // The classes listed: the filter's, by count or by name.
+            let filter = self.layer_class_filter.to_lowercase();
+            let no_class = t!("layers.no_class").into_owned();
+            let shown_name = |c: &String| {
+                if c.is_empty() {
+                    no_class.clone()
+                } else {
+                    c.clone()
+                }
+            };
+            let mut listed: Vec<(&String, usize)> = classes
+                .iter()
+                .filter(|(c, _)| shown_name(c).to_lowercase().contains(&filter))
+                .map(|(c, n)| (c, *n))
+                .collect();
+            if self.layer_class_by_count {
+                listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button(t!("layers.none"))
+                        .on_hover_text(t!("layers.none_hover"))
+                        .clicked()
+                    {
+                        d.hidden.extend(listed.iter().map(|(c, _)| (*c).clone()));
+                    }
+                    if ui
+                        .small_button(t!("layers.all"))
+                        .on_hover_text(t!("layers.all_hover"))
+                        .clicked()
+                    {
+                        for (c, _) in &listed {
+                            d.hidden.remove(*c);
+                        }
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.layer_class_filter)
+                            .hint_text(t!("layers.filter"))
+                            .desired_width(ui.available_width()),
+                    );
+                });
+            });
+            let most = listed.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
+            let row_h = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical()
+                .max_height(CLASSES_H)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (c, n) in &listed {
+                        ui.horizontal(|ui| {
+                            let hidden = d.hidden.contains(*c);
+                            let (icon, hover) = if hidden {
+                                (Icon::EyeOff, t!("layers.show"))
+                            } else {
+                                (Icon::Eye, t!("layers.hide"))
+                            };
+                            if icon_button(ui, icon, false, true, ICON_SMALL)
+                                .on_hover_text(hover)
+                                .clicked()
+                            {
+                                if hidden {
+                                    d.hidden.remove(*c);
+                                } else {
+                                    d.hidden.insert((*c).clone());
+                                }
+                            }
+                            if d.colour == ColourBy::Class {
+                                let col = theme::layer_color(crate::layers::key_of(c));
+                                swatch(
+                                    ui,
+                                    if hidden {
+                                        col.gamma_multiply(0.35)
+                                    } else {
+                                        col
+                                    },
+                                );
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(COUNT_W, row_h),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new(n.to_string())
+                                                    .monospace()
+                                                    .color(MUTED),
+                                            )
+                                        },
+                                    );
+                                    // Its share of the items, against the most.
+                                    let (bar, _) = ui.allocate_exact_size(
+                                        Vec2::new(SHARE_W, 6.0),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(bar, 0.0, PLOT_GRID);
+                                    let w = (SHARE_W * *n as f32 / most as f32).max(2.0);
+                                    let fill =
+                                        Rect::from_min_size(bar.min, Vec2::new(w, bar.height()));
+                                    ui.painter().rect_filled(fill, 0.0, BUTTON_HOVER_FILL);
+                                    let ink = if hidden { MUTED } else { TEXT_DEFAULT };
+                                    rest_left(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(shown_name(c)).color(ink),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                },
+                            );
+                        });
+                    }
+                });
+        });
     }
 }
 
@@ -1024,7 +1605,7 @@ mod tests {
         };
         let shapes_at = |q: Pos2| {
             layer_shapes(
-                [(&layer, None, 0)].into_iter(),
+                [(&layer, None, 0, 1.0)].into_iter(),
                 0,
                 None,
                 &Display::default(),
@@ -1054,6 +1635,45 @@ mod tests {
         assert!(hovered.is_none() && widths(&shapes).iter().all(|&w| w < 2.0));
     }
 
+    /// A box is outlined at its kind's size, and a layer drawn at half
+    /// opacity fades its outline by half; one faded out entirely isn't drawn.
+    #[test]
+    fn a_kind_takes_its_size_and_a_layer_its_opacity() {
+        let layer = Layer {
+            all: read_csv("class,cx,cy,w,h\ncar,5,5,2,2\n", &Schema::builtin())
+                .unwrap()
+                .into_iter()
+                .map(|(_, it)| it)
+                .collect(),
+            ..Default::default()
+        };
+        let mut d = Display::default();
+        d.sizes[Kind::Box as usize] = 3.0;
+        let stroke = |alpha: f32| -> Option<Stroke> {
+            let (shapes, _) = layer_shapes(
+                [(&layer, None, 0, alpha)].into_iter(),
+                0,
+                None,
+                &d,
+                &TagFields::default(),
+                &|x, y| Pos2::new(x, y),
+                Rect::EVERYTHING,
+                None,
+                &|_| None,
+            );
+            shapes.iter().find_map(|s| match s {
+                egui::Shape::Path(p) => match p.stroke.color {
+                    egui::epaint::ColorMode::Solid(c) => Some(Stroke::new(p.stroke.width, c)),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        let (full, half) = (stroke(1.0).unwrap(), stroke(0.5).unwrap());
+        assert_eq!(full.width, 3.0);
+        assert_eq!(half.color, full.color.gamma_multiply(0.5));
+    }
+
     /// Coloured by layer, the same class takes each layer's colour — by the
     /// layer's place in the pane's list, hidden ones counted.
     #[test]
@@ -1072,7 +1692,7 @@ mod tests {
         );
         let colours = |d: &Display| -> Vec<Color32> {
             let (shapes, _) = layer_shapes(
-                [(&gt, None, 0), (&pred, None, 2)].into_iter(),
+                [(&gt, None, 0, 1.0), (&pred, None, 2, 1.0)].into_iter(),
                 0,
                 None,
                 d,

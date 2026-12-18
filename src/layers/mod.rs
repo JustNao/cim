@@ -365,9 +365,11 @@ pub struct Layer {
     pub skipped: usize,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
     /// in each [`ClassSet`] (indexed by it; `""` for those without one),
-    /// whether any has a score, any a vector, any a name or a group, and the
-    /// columns read as nothing (offered for the tag).
+    /// the items of each [`Kind`] (indexed by it), whether any has a score,
+    /// any a vector, any a name or a group, and the columns read as nothing
+    /// (offered for the tag).
     pub classes: [BTreeMap<String, usize>; 3],
+    pub kinds: [usize; Kind::COUNT],
     pub scored: bool,
     pub vectors: bool,
     pub named: bool,
@@ -451,6 +453,7 @@ impl Layer {
     /// Fill the summary the panel reads, once the items are in.
     fn summarise(&mut self) {
         let mut classes: [BTreeMap<String, usize>; 3] = Default::default();
+        let mut kinds = [0; Kind::COUNT];
         let (mut scored, mut vectors) = (false, false);
         let (mut named, mut grouped) = (false, false);
         let mut columns = BTreeSet::new();
@@ -459,6 +462,7 @@ impl Layer {
             for (set, map) in ClassSet::ALL.into_iter().zip(&mut classes) {
                 *map.entry(it.class_name(set).to_string()).or_insert(0) += 1;
             }
+            kinds[Kind::of(&it.shape) as usize] += 1;
             named |= it.name.is_some();
             grouped |= it.group.is_some();
             // A file's header once, not per row.
@@ -480,7 +484,98 @@ impl Layer {
             );
         }
         (self.classes, self.scored, self.vectors) = (classes, scored, vectors);
+        self.kinds = kinds;
         (self.named, self.grouped, self.columns) = (named, grouped, columns);
+    }
+}
+
+impl Layer {
+    /// The kinds of item it holds, in [`Kind::ALL`]'s order.
+    pub fn kinds(&self) -> impl Iterator<Item = Kind> + '_ {
+        Kind::ALL
+            .into_iter()
+            .filter(|k| self.kinds[*k as usize] > 0)
+    }
+}
+
+/// The kinds of item a layer draws, as the Layers window groups their look:
+/// one size per kind, shared by every layer holding it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    Box,
+    Polygon,
+    Line,
+    /// A point of interest, with or without its vector.
+    Point,
+    /// A skeleton's nodes (`Shape::Points`).
+    Skeleton,
+    /// A label of the whole image.
+    Label,
+    /// An agent's arrows, crosses, circles and texts.
+    Mark,
+}
+
+impl Kind {
+    pub const COUNT: usize = 7;
+    pub const ALL: [Kind; Kind::COUNT] = [
+        Kind::Box,
+        Kind::Polygon,
+        Kind::Line,
+        Kind::Point,
+        Kind::Skeleton,
+        Kind::Label,
+        Kind::Mark,
+    ];
+
+    /// The kind `shape` is drawn as.
+    pub fn of(shape: &Shape) -> Kind {
+        match shape {
+            Shape::Box { .. } => Kind::Box,
+            Shape::Polygon { .. } => Kind::Polygon,
+            Shape::Line { .. } => Kind::Line,
+            Shape::Point { .. } => Kind::Point,
+            Shape::Points { .. } => Kind::Skeleton,
+            Shape::Label => Kind::Label,
+            Shape::Arrow { .. }
+            | Shape::Cross { .. }
+            | Shape::Circle { .. }
+            | Shape::Text { .. } => Kind::Mark,
+        }
+    }
+
+    /// Its view-command token (`--layer-size KIND=F`).
+    pub fn token(self) -> &'static str {
+        match self {
+            Kind::Box => "box",
+            Kind::Polygon => "polygon",
+            Kind::Line => "line",
+            Kind::Point => "point",
+            Kind::Skeleton => "skeleton",
+            Kind::Label => "label",
+            Kind::Mark => "mark",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.token() == s.trim())
+    }
+
+    /// Its size by default, in screen points: the outline's width for boxes,
+    /// polygons and lines, the mark's radius for points and skeleton nodes.
+    /// `None` for a kind drawn at no size of its own (a label's tag, an
+    /// agent's marks).
+    pub fn default_size(self) -> Option<f32> {
+        match self {
+            Kind::Box | Kind::Polygon | Kind::Line => Some(1.5),
+            Kind::Point => Some(3.5),
+            Kind::Skeleton => Some(2.5),
+            Kind::Label | Kind::Mark => None,
+        }
+    }
+
+    /// Whether its size is an outline's width (else a mark's radius).
+    pub fn sized_by_width(self) -> bool {
+        matches!(self, Kind::Box | Kind::Polygon | Kind::Line)
     }
 }
 
@@ -516,14 +611,18 @@ impl ColourBy {
 }
 
 /// How the layers are shown, the same over every pane: which classes are
-/// hidden, the least score shown, the vectors' scale and what the colours
-/// follow. Set in the Layers window, replayed by the view command.
+/// hidden, the least score shown, the vectors' scale, each kind's size and
+/// what the colours follow. Set in the Layers window, replayed by the view
+/// command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
     pub hidden: BTreeSet<String>,
     /// Items scored under it are hidden; an item without a score never is.
     pub min_score: f64,
     pub vector_scale: f32,
+    /// Each [`Kind`]'s size (indexed by it; see [`Kind::default_size`]),
+    /// for every layer holding it.
+    pub sizes: [f32; Kind::COUNT],
     pub colour: ColourBy,
     /// Which class the items go by (`hidden` names classes in it).
     pub classes: ClassSet,
@@ -535,6 +634,7 @@ impl Default for Display {
             hidden: BTreeSet::new(),
             min_score: 0.0,
             vector_scale: 1.0,
+            sizes: Kind::ALL.map(|k| k.default_size().unwrap_or(0.0)),
             colour: ColourBy::Class,
             classes: ClassSet::Name,
         }
@@ -542,6 +642,11 @@ impl Default for Display {
 }
 
 impl Display {
+    /// Kind `k`'s size (see [`Kind::default_size`]).
+    pub fn size(&self, k: Kind) -> f32 {
+        self.sizes[k as usize]
+    }
+
     /// Whether `item` is drawn.
     pub fn keeps(&self, item: &Item) -> bool {
         !self.hidden.contains(item.class_name(self.classes))
@@ -2022,6 +2127,34 @@ layers:
         let mut layer = layer;
         layer.summarise();
         assert_eq!(layer.columns, ["note".to_string()].into());
+    }
+
+    /// A layer counts its items of each kind — what the Layers window's
+    /// glyph and kind settings go by — and a kind's token reads back.
+    #[test]
+    fn a_layer_counts_its_kinds() {
+        let read = |text: &str| -> Vec<Item> {
+            read_csv(text, &Schema::builtin())
+                .unwrap()
+                .into_iter()
+                .map(|(_, it)| it)
+                .collect()
+        };
+        let mut all = read("class,cx,cy,w,h\ncar,5,5,2,2\nbus,9,9,2,2\n");
+        all.extend(read("class,x,y,dx,dy\nped,1,1,1,0\n"));
+        let mut layer = Layer {
+            all,
+            ..Default::default()
+        };
+        layer.summarise();
+        assert_eq!(layer.kinds[Kind::Box as usize], 2);
+        assert_eq!(layer.kinds[Kind::Point as usize], 1);
+        assert_eq!(layer.kinds().collect::<Vec<_>>(), [Kind::Box, Kind::Point]);
+        assert!(layer.vectors);
+        for k in Kind::ALL {
+            assert_eq!(Kind::parse(k.token()), Some(k));
+        }
+        assert_eq!(Display::default().size(Kind::Box), 1.5);
     }
 
     #[test]

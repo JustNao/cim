@@ -1219,6 +1219,9 @@ struct Pane {
     /// The files of `layer_files` whose layer is hidden (the Layers
     /// panel's eye).
     layer_hidden: std::collections::BTreeSet<PathBuf>,
+    /// The opacity (0 to 1) of the files of `layer_files` drawn below full
+    /// opacity (the Layers panel's Opacity section).
+    layer_alpha: std::collections::BTreeMap<PathBuf, f32>,
     /// An agent's layers' JSON documents (`agent:<name>` in `layer_files`,
     /// sent over the channel, §19.4), by path less its group.
     layer_inline: HashMap<PathBuf, std::sync::Arc<str>>,
@@ -1446,6 +1449,13 @@ pub struct CimApp {
     /// pane's layers are shown.
     show_layers: bool,
     layer_view: crate::layers::Display,
+    /// The layer selected in the Layers window (its pane's id, its file): the
+    /// kinds whose look the Display section shows.
+    layer_sel: Option<(u64, PathBuf)>,
+    /// The Layers window's class list: its filter, and whether it is sorted by
+    /// count (else by name).
+    layer_class_filter: String,
+    layer_class_by_count: bool,
     /// The ontology and mapping every pane's classes are read through (§19).
     layer_classes: crate::layers::ClassFiles,
     /// The Help window, rendering the external `help.md` (see [`help`]).
@@ -1923,6 +1933,9 @@ impl CimApp {
                 min_score,
                 ..Default::default()
             },
+            layer_sel: None,
+            layer_class_filter: String::new(),
+            layer_class_by_count: true,
             layer_classes: Default::default(),
             show_help: false,
             docked: Vec::new(),

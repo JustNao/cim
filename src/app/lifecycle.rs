@@ -247,8 +247,18 @@ impl CimApp {
                 }
             }
         }
+        for &(i, k, v) in &vs.layer_opacity {
+            if let Some(p) = self.panes.get_mut(i) {
+                if let Some(path) = p.layer_files.get(k).cloned() {
+                    p.layer_alpha.insert(path, v);
+                }
+            }
+        }
         let d = &mut self.layer_view;
         d.hidden.extend(vs.layer_hidden_classes.iter().cloned());
+        for &(k, v) in &vs.layer_sizes {
+            d.sizes[k as usize] = v;
+        }
         if let Some(v) = vs.layer_min_score {
             d.min_score = v;
         }
@@ -682,6 +692,9 @@ impl CimApp {
                 if p.layer_hidden.contains(*path) {
                     parts.push(format!("--layer-off {i}={k}"));
                 }
+                if let Some(a) = p.layer_alpha.get(*path).filter(|a| **a < 1.0) {
+                    parts.push(format!("--layer-opacity {i}={k}={a}"));
+                }
             }
         }
         if self.panes.iter().any(|p| !p.layer_files.is_empty()) {
@@ -700,6 +713,11 @@ impl CimApp {
             }
             if d.vector_scale != def.vector_scale {
                 parts.push(format!("--layer-vector-scale {}", d.vector_scale));
+            }
+            for k in crate::layers::Kind::ALL {
+                if d.size(k) != def.size(k) {
+                    parts.push(format!("--layer-size {}={}", k.token(), d.size(k)));
+                }
             }
             if d.colour != def.colour {
                 parts.push(format!("--layer-colour {}", d.colour.token()));
@@ -1165,6 +1183,7 @@ impl CimApp {
             layer_files: Vec::new(),
             layers: Vec::new(),
             layer_hidden: Default::default(),
+            layer_alpha: Default::default(),
             layer_inline: HashMap::new(),
             layer_watch: Watch::default(),
             mirror_of: None,

@@ -1040,6 +1040,11 @@ cli.help: |
                                  éléments sans classe)
           --layer-min-score <F>    Masquer les éléments de score inférieur à F
           --layer-vector-scale <F> Tracer les vecteurs des points F fois leur longueur
+          --layer-size <TYPE=F>    Tracer un type d'élément (box, polygon, line :
+                                 largeur du contour ; point, skeleton : rayon
+                                 des marques) à la taille F (répétable)
+          --layer-opacity <N=K=F>  Tracer le K-ième calque du panneau N à
+                                 l'opacité F (de 0 à 1)
           --layer-colour <class|object|layer>  Ce que suivent les couleurs des éléments
           --layer-ontology <CHEMIN>  csv nommant les identifiants de classe (id, nom)
           --layer-mapping <CHEMIN>   csv regroupant les classes (id, groupe)
@@ -1093,7 +1098,7 @@ cli.help: |
 
 # ---- Layers window (§19) ----
 layers.title: Calques
-layers.files: Fichiers
+layers.files: Calques
 layers.show: Afficher
 layers.hide: Masquer
 layers.remove: Retirer ce calque
@@ -1102,8 +1107,8 @@ layers.not_drawn: "%{n} non dessinées"
 layers.not_drawn_hover: "Annotations sans forme à dessiner : problèmes signalés et segments temporels"
 layers.errors: "%{n} erreurs"
 layers.reading: Lecture…
-layers.add_file: Ajouter un fichier…
-layers.add_folder: Ajouter un dossier…
+layers.add_file: Fichier…
+layers.add_folder: Dossier…
 layers.add_hover: "Ajouter un csv ou un JSON d'annotations à %{name} (chaque groupe d'un JSON devient un calque), ou une liste .txt de ceux-ci (un par ligne de la liste des médias, dans l'ordre)"
 layers.add_folder_hover: "Ajouter à %{name} un dossier de csv par image (chaque csv va avec l'image du même nom)"
 layers.colour: Couleur
@@ -1112,7 +1117,7 @@ layers.by_object: Objet
 layers.by_layer: Calque
 layers.min_score: Score min.
 layers.min_score_hover: Les éléments de score inférieur sont masqués ; ceux sans score restent affichés
-layers.vector_scale: Vecteurs
+layers.vector_scale: Échelle des vecteurs
 layers.classes: Classes
 layers.all: Toutes
 layers.none: Aucune
@@ -1121,10 +1126,10 @@ layers.ontology: Ontologie
 layers.ontology_hover: "Un csv nommant les identifiants de classe : une colonne identifiant et une colonne nom (ou deux colonnes)"
 layers.mapping: Correspondance
 layers.mapping_hover: "Un csv regroupant les classes : une colonne classe (identifiant ou nom) et une colonne groupe (ou deux colonnes)"
-layers.choose: Choisir…
+layers.choose: Charger…
 layers.clear: Retirer
 layers.no_file: aucune
-layers.class_by: Classe par
+layers.class_by: Par
 layers.class_id: Id
 layers.class_name: Nom
 layers.class_group: Groupe
@@ -1134,3 +1139,32 @@ layers.tag_score: Score
 layers.tag_object: Id d'objet
 layers.name: nom
 layers.group: groupe
+layers.summary: "%{layers} calques, %{items} éléments"
+layers.add: "Ajouter un calque à %{name}"
+layers.add_layer: Ajouter un calque…
+layers.display: Affichage
+layers.min_score_none: Aucun calque n'a de score
+layers.column: Colonne
+layers.column_hover: Montrer dans les étiquettes une des colonnes des fichiers
+layers.select_hint: Sélectionner un calque pour régler le tracé de son type
+layers.kind_nothing: Rien à régler pour ce type de calque
+layers.kind_layers: "%{n} calques"
+layers.line_width: Épaisseur
+layers.point_size: Taille des points
+layers.kind_box: Boîtes
+layers.kind_polygon: Polygones
+layers.kind_line: Lignes
+layers.kind_point: Points
+layers.kind_skeleton: Squelettes
+layers.kind_label: Libellés
+layers.kind_mark: Marques
+layers.opacity: Opacité
+layers.faded: "%{n} estompés"
+layers.opacity_reset: Rétablir
+layers.opacity_reset_hover: Tous les calques à pleine opacité
+layers.class_summary: "%{n} classes, %{items} éléments"
+layers.filter: Filtrer les classes
+layers.all_hover: Afficher les classes listées
+layers.none_hover: Masquer les classes listées
+layers.sort_name: A-Z
+layers.sort_count: Nombre

@@ -241,8 +241,8 @@ src/
     layers.rs     A pane's layers (§19): request / install off-thread,
                  layer_shapes (the one drawing of a frame's items, tags included)
                  painted by draw_layers (+ hover tooltip) and snapshotted for
-                 the export (export_layers), and the Layers window (files,
-                 colour / score / vectors, classes).
+                 the export (export_layers), and the Layers window (layers,
+                 display + the selected layer's kind, opacity, classes).
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

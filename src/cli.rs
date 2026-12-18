@@ -181,6 +181,12 @@ pub struct ViewState {
     pub layer_min_score: Option<f64>,
     /// `--layer-vector-scale F`: points' vectors drawn F times their length.
     pub layer_vector_scale: Option<f32>,
+    /// `--layer-size KIND=F` (repeatable): a kind of item's outline width
+    /// or mark radius, on every layer.
+    pub layer_sizes: Vec<(crate::layers::Kind, f32)>,
+    /// `--layer-opacity N=K=F` (repeatable): pane N's K-th layer drawn at
+    /// opacity F (0 to 1).
+    pub layer_opacity: Vec<(usize, usize, f32)>,
     /// `--layer-colour class|object`.
     pub layer_colour: Option<crate::layers::ColourBy>,
     /// `--layer-ontology PATH` / `--layer-mapping PATH`: the classes' names
@@ -666,6 +672,27 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             view.layer_vector_scale = next(*i)
                 .and_then(|s| s.trim().parse().ok())
                 .filter(|v: &f32| v.is_finite() && *v > 0.0);
+            *i += 1;
+        }
+        "--layer-size" => {
+            let size = next(*i).and_then(|s| s.split_once('=')).and_then(|(k, v)| {
+                let k = crate::layers::Kind::parse(k)?;
+                let v: f32 = v.trim().parse().ok()?;
+                (k.default_size().is_some() && v.is_finite() && v > 0.0).then_some((k, v))
+            });
+            view.layer_sizes.extend(size);
+            *i += 1;
+        }
+        "--layer-opacity" => {
+            let mut parts = next(*i).unwrap_or_default().splitn(3, '=');
+            let (n, k, v) = (parts.next(), parts.next(), parts.next());
+            let num = |s: Option<&str>| s.and_then(|s| s.trim().parse::<usize>().ok());
+            let v = v.and_then(|v| v.trim().parse::<f32>().ok());
+            if let (Some(n), Some(k), Some(v)) = (num(n), num(k), v) {
+                if (0.0..=1.0).contains(&v) {
+                    view.layer_opacity.push((n, k, v));
+                }
+            }
             *i += 1;
         }
         "--layer-colour" => {
@@ -2212,6 +2239,14 @@ mod tests {
             "0.5",
             "--layer-vector-scale",
             "4",
+            "--layer-size",
+            "box=2.5",
+            "--layer-size",
+            "label=3",
+            "--layer-opacity",
+            "1=2=0.4",
+            "--layer-opacity",
+            "1=3=1.5",
             "--layer-colour",
             "layer",
             "--layer-ontology",
@@ -2225,6 +2260,9 @@ mod tests {
         assert_eq!(view.layer_hidden_classes, ["big car", ""]);
         assert_eq!(view.layer_min_score, Some(0.5));
         assert_eq!(view.layer_vector_scale, Some(4.0));
+        // A label has no size; an opacity is at most 1.
+        assert_eq!(view.layer_sizes, [(crate::layers::Kind::Box, 2.5)]);
+        assert_eq!(view.layer_opacity, [(1, 2, 0.4)]);
         assert_eq!(view.layer_colour, Some(crate::layers::ColourBy::Layer));
         assert_eq!(view.layer_ontology, Some(PathBuf::from("onto.csv")));
         assert_eq!(view.layer_mapping, Some(PathBuf::from("groups.csv")));

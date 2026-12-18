@@ -50,7 +50,8 @@ quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, s
   the lines of the media's own list, §19.5.1 — for pane N, or without `N=` for every media, in
   order; the view command emits the layers every media shares first without `N=`, then
   each pane's own; §19), `--layer-off N=K`, `--layer-hide-class NAME`,
-  `--layer-min-score F`, `--layer-vector-scale F`, `--layer-colour class|object|layer`,
+  `--layer-min-score F`, `--layer-vector-scale F`, `--layer-size KIND=F`,
+  `--layer-opacity N=K=F`, `--layer-colour class|object|layer`,
   `--layer-ontology PATH`, `--layer-mapping PATH`, `--layer-classes id|name|group` (the
   Layers window's state, §19.2.2, §19.2.4), `--loop LO,HI`, `--op-params N=OP:KEY=v/v,KEY=v` (repeatable: pane `N`'s operator
 parameters that differ from the library default, `OP` = `lut_alpha` / `boost` / `details`;

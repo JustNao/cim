@@ -139,6 +139,9 @@ pub(in crate::app) const TOGGLE_OFF_BORDER: Color32 = Color32::from_rgb(0x2f, 0x
 /// A selected row of a comparison table: the toggle's dim blue, lighter than
 /// a full `ACCENT` row.
 pub(in crate::app) const ROW_SELECTED_FILL: Color32 = TOGGLE_OFF_FILL;
+/// A hovered row of a list that selects on a click (the Layers window's
+/// layers).
+pub(in crate::app) const ROW_HOVER_FILL: Color32 = Color32::from_gray(46);
 
 /// A plot's x range being selected (right-drag, Shift + drag: `plot_zoom`).
 pub(in crate::app) const SELECT_BAND: Color32 =

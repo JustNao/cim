@@ -129,6 +129,8 @@ pub(in crate::app) enum Icon {
     /// The eye struck through (hidden: a click shows); framed only while
     /// hovered.
     EyeOff,
+    /// A plus (add something: a layer to a media).
+    Plus,
 }
 
 /// The header's icon buttons, and the table's.
@@ -271,6 +273,11 @@ pub(in crate::app) fn icon_button(
             if matches!(icon, Icon::EyeOff) {
                 p.line_segment([c + Vec2::new(-5.5, 5.0), c + Vec2::new(5.5, -5.0)], s);
             }
+        }
+        Icon::Plus => {
+            let d = 4.5;
+            p.line_segment([c + Vec2::new(-d, 0.0), c + Vec2::new(d, 0.0)], s);
+            p.line_segment([c + Vec2::new(0.0, -d), c + Vec2::new(0.0, d)], s);
         }
         Icon::Close => {
             let d = 4.0;
