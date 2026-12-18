@@ -1094,7 +1094,8 @@ layers.no_file: none
 layers.class_by: By
 layers.class_id: Id
 layers.class_name: Name
-layers.class_group: Group
+layers.class_group: Mapping
+layers.no_object: "No layer has an object id column"
 layers.tag: Tag
 layers.tag_class: Class
 layers.tag_score: Score

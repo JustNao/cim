@@ -173,9 +173,12 @@ tab); a decimal comma is read when the separator is `;`.
   absent = 1). `layer_shapes` fades each layer's outlines and tags by it
   (`Color32::gamma_multiply`); a layer at 0 is left out, not hovered.
 - **Classes**: the ontology and mapping (**Load…**, the file's name, a cross
-  clearing it), **By** (the class set), then the classes present, by count or
-  A-Z (`layer_class_by_count`), filtered (`layer_class_filter`); **All / None**
-  act on the classes listed.
+  clearing it), **By** (the class set: Id only where some item has a class id,
+  `Layer::classed`; the group set shown as *Mapping*), then the classes present,
+  by count or A-Z (`layer_class_by_count`), filtered (`layer_class_filter`);
+  **All / None** act on the classes listed. Up to ten rows (`CLASS_ROWS`), asked
+  as the scroll area's least height so the window grows to them, then it scrolls.
+- The **Object id** tag is off while no item has one (`Layer::objects`).
 - `CimApp.layer_view: layers::Display` — one for every pane: hidden classes
   (`""` = items without one), `min_score` (an unscored item always shows; the
   slider's last value is kept across runs, `Config::layer_min_score`, so the view

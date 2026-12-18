@@ -681,8 +681,9 @@ fn tag(
 pub(super) const LAYERS_WINDOW: &str = "cim_layers_panel";
 /// The Layers window's width when it first opens.
 const PANEL_W: f32 = 320.0;
-/// The class list's height before it scrolls.
-const CLASSES_H: f32 = 240.0;
+/// The class list's rows before it scrolls (and the Column menu's height,
+/// in rows of its own).
+const CLASS_ROWS: f32 = 10.0;
 /// The most characters of a file or column name the panel shows.
 const FILE_CHARS: usize = 28;
 /// A layer row's indent under its media's row.
@@ -807,6 +808,15 @@ fn kind_name(k: Kind) -> std::borrow::Cow<'static, str> {
 fn swatch(ui: &mut egui::Ui, col: Color32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, col);
+}
+
+/// An item count, right-aligned in `COUNT_W` (whatever its digits, so what
+/// is laid out beside it lines up from row to row).
+fn count(ui: &mut egui::Ui, n: String, row_h: f32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(COUNT_W, row_h), Sense::hover());
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    ui.painter()
+        .text(r.right_center(), Align2::RIGHT_CENTER, n, font, MUTED);
 }
 
 /// A Display row's label, `LABEL_W` wide so the controls line up.
@@ -1032,11 +1042,7 @@ impl CimApp {
                             ui.add_space(ICON_SMALL.x);
                         }
                         let n = layer.map(|l| l.len().to_string()).unwrap_or_default();
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(COUNT_W, row_h),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| ui.label(egui::RichText::new(n).monospace().color(MUTED)),
-                        );
+                        count(ui, n, row_h);
                         let file = path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
@@ -1135,6 +1141,7 @@ impl CimApp {
         section(ui, "display", t!("layers.display"), |_| {}).body(|ui| {
             let layers = || self.panes.iter().flat_map(|p| &p.layers);
             let scored = layers().any(|l| l.scored);
+            let objects = layers().any(|l| l.objects);
             let columns: BTreeSet<String> =
                 layers().flat_map(|l| l.columns.iter().cloned()).collect();
             let d = &mut self.layer_view;
@@ -1170,7 +1177,13 @@ impl CimApp {
                 ui.horizontal_wrapped(|ui| {
                     toggle(ui, &mut f.class, t!("layers.tag_class"));
                     toggle(ui, &mut f.score, t!("layers.tag_score"));
-                    toggle(ui, &mut f.object, t!("layers.tag_object"));
+                    // Only where some layer has an object id to show.
+                    let object = ui
+                        .add_enabled(objects, Toggle::new(f.object, t!("layers.tag_object")))
+                        .on_disabled_hover_text(t!("layers.no_object"));
+                    if object.clicked() {
+                        f.object = !f.object;
+                    }
                     // The files' own columns picked: a click takes one off.
                     for c in f.columns.clone() {
                         let mut on = true;
@@ -1186,7 +1199,7 @@ impl CimApp {
                             .on_hover_text(t!("layers.column_hover"));
                         egui::Popup::menu(&resp).show(|ui| {
                             egui::ScrollArea::vertical()
-                                .max_height(CLASSES_H)
+                                .max_height(CLASS_ROWS * ui.spacing().interact_size.y)
                                 .show(ui, |ui| {
                                     for c in &columns {
                                         let mut on = f.columns.contains(c);
@@ -1437,12 +1450,21 @@ impl CimApp {
                 return;
             }
             let layers = || self.panes.iter().flat_map(|p| &p.layers);
+            let classed = layers().any(|l| l.classed);
             let named = layers().any(|l| l.named);
             let grouped = layers().any(|l| l.grouped);
             let d = &mut self.layer_view;
-            // Which class: the csv's id always; a name or a group where a
-            // table gave some (or it is the one chosen).
-            let mut sets = vec![(ClassSet::Id, t!("layers.class_id").into_owned())];
+            // Which class: the csv's id where its class column gave some; a
+            // name or a mapping's group where a table gave some (or it is
+            // the one chosen). With no id read, the items go by name (which
+            // falls back on the id: nothing is lost).
+            if !classed && d.classes == ClassSet::Id {
+                d.classes = ClassSet::Name;
+            }
+            let mut sets = Vec::new();
+            if classed {
+                sets.push((ClassSet::Id, t!("layers.class_id").into_owned()));
+            }
             if named || d.classes == ClassSet::Name {
                 sets.push((ClassSet::Name, t!("layers.class_name").into_owned()));
             }
@@ -1510,8 +1532,14 @@ impl CimApp {
             });
             let most = listed.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
             let row_h = ui.spacing().interact_size.y;
+            // Up to ten rows, then it scrolls. Asked as its least height too:
+            // a scroll area otherwise fits in the height the window has, and a
+            // window opened over fewer classes never grew to more.
+            let row = row_h.max(ICON_SMALL.y) + ui.spacing().item_spacing.y;
+            let rows = (listed.len() as f32).min(CLASS_ROWS);
             egui::ScrollArea::vertical()
-                .max_height(CLASSES_H)
+                .max_height(CLASS_ROWS * row - ui.spacing().item_spacing.y)
+                .min_scrolled_height((rows * row - ui.spacing().item_spacing.y).max(0.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (c, n) in &listed {
@@ -1546,17 +1574,7 @@ impl CimApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.allocate_ui_with_layout(
-                                        Vec2::new(COUNT_W, row_h),
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                egui::RichText::new(n.to_string())
-                                                    .monospace()
-                                                    .color(MUTED),
-                                            )
-                                        },
-                                    );
+                                    count(ui, n.to_string(), row_h);
                                     // Its share of the items, against the most.
                                     let (bar, _) = ui.allocate_exact_size(
                                         Vec2::new(SHARE_W, 6.0),

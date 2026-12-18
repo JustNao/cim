@@ -1132,7 +1132,8 @@ layers.no_file: aucune
 layers.class_by: Par
 layers.class_id: Id
 layers.class_name: Nom
-layers.class_group: Groupe
+layers.class_group: Correspondance
+layers.no_object: "Aucun calque n'a de colonne d'identifiant d'objet"
 layers.tag: Étiquette
 layers.tag_class: Classe
 layers.tag_score: Score

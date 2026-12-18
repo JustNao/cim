@@ -365,11 +365,13 @@ pub struct Layer {
     pub skipped: usize,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
     /// in each [`ClassSet`] (indexed by it; `""` for those without one),
-    /// the items of each [`Kind`] (indexed by it), whether any has a score,
-    /// any a vector, any a name or a group, and the columns read as nothing
-    /// (offered for the tag).
+    /// the items of each [`Kind`] (indexed by it), whether any has a class
+    /// id, an object id, a score, a vector, a name or a group, and the
+    /// columns read as nothing (offered for the tag).
     pub classes: [BTreeMap<String, usize>; 3],
     pub kinds: [usize; Kind::COUNT],
+    pub classed: bool,
+    pub objects: bool,
     pub scored: bool,
     pub vectors: bool,
     pub named: bool,
@@ -454,6 +456,7 @@ impl Layer {
     fn summarise(&mut self) {
         let mut classes: [BTreeMap<String, usize>; 3] = Default::default();
         let mut kinds = [0; Kind::COUNT];
+        let (mut classed, mut objects) = (false, false);
         let (mut scored, mut vectors) = (false, false);
         let (mut named, mut grouped) = (false, false);
         let mut columns = BTreeSet::new();
@@ -463,6 +466,8 @@ impl Layer {
                 *map.entry(it.class_name(set).to_string()).or_insert(0) += 1;
             }
             kinds[Kind::of(&it.shape) as usize] += 1;
+            classed |= it.class.is_some();
+            objects |= it.object.is_some();
             named |= it.name.is_some();
             grouped |= it.group.is_some();
             // A file's header once, not per row.
@@ -484,7 +489,7 @@ impl Layer {
             );
         }
         (self.classes, self.scored, self.vectors) = (classes, scored, vectors);
-        self.kinds = kinds;
+        (self.kinds, self.classed, self.objects) = (kinds, classed, objects);
         (self.named, self.grouped, self.columns) = (named, grouped, columns);
     }
 }
@@ -2130,7 +2135,8 @@ layers:
     }
 
     /// A layer counts its items of each kind — what the Layers window's
-    /// glyph and kind settings go by — and a kind's token reads back.
+    /// glyph and kind settings go by — and notes whether any has a class id
+    /// or an object id (By Id, the Object id tag); a kind's token reads back.
     #[test]
     fn a_layer_counts_its_kinds() {
         let read = |text: &str| -> Vec<Item> {
@@ -2151,6 +2157,14 @@ layers:
         assert_eq!(layer.kinds[Kind::Point as usize], 1);
         assert_eq!(layer.kinds().collect::<Vec<_>>(), [Kind::Box, Kind::Point]);
         assert!(layer.vectors);
+        // A class column gives the items a class id; none gives an object id.
+        assert!(layer.classed && !layer.objects);
+        let mut bare = Layer {
+            all: read("cx,cy,w,h\n5,5,2,2\n"),
+            ..Default::default()
+        };
+        bare.summarise();
+        assert!(!bare.classed && !bare.objects);
         for k in Kind::ALL {
             assert_eq!(Kind::parse(k.token()), Some(k));
         }
