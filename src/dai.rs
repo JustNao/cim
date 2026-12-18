@@ -1452,12 +1452,17 @@ pub struct DaiDone {
 /// The single worker thread that finds and parses DAI files.
 pub type DaiLoader = KeyedWorker<LoadJob, DaiDone>;
 
-/// Start the DAI thread; `ctx` is woken when a lookup lands, or has more to
+/// How many media's DAI lookups run at once: they wait on the file system
+/// (a folder of thousands of small files, often over the network) more than
+/// they compute, and one queue made a media wait for every one before it.
+const LOOKUPS_AT_ONCE: usize = 4;
+
+/// Start the DAI threads; `ctx` is woken when a lookup lands, or has more to
 /// show.
 pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
     use std::sync::atomic::Ordering;
     let wake = ctx.clone();
-    KeyedWorker::new(ctx, move |job: LoadJob| {
+    KeyedWorker::pool(ctx, LOOKUPS_AT_ONCE, move |job: LoadJob| {
         let progress = &job.progress;
         progress.total.store(job.paths.len(), Ordering::Relaxed);
         let folder = job.file.as_deref().filter(|f| f.is_dir());

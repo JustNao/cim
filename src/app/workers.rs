@@ -44,6 +44,10 @@ pub(super) struct Workers {
     /// partial results are shown (`CimApp::pump_dai`). Dropping one abandons
     /// its lookup.
     pub dai_progress: HashMap<u64, (std::sync::Arc<crate::dai::Progress>, bool)>,
+    /// Panes whose DAI is another's lookup (follower id → that pane's id): a
+    /// replica (`-r`), or any pane of the same files and named DAI, asked
+    /// while that lookup runs. They take what it reads, as it reads it.
+    pub dai_follow: HashMap<u64, u64>,
     /// Which frames pass the DAI filter (`CimApp::refresh_dai_filter`), by
     /// pane id.
     pub dai_filter: crate::worker::KeyedWorker<super::dai_filter::Job, super::dai_filter::Done>,
@@ -96,6 +100,7 @@ impl Workers {
             watch_polled_at: f64::NEG_INFINITY,
             dai: crate::dai::loader(ctx.clone()),
             dai_progress: HashMap::new(),
+            dai_follow: HashMap::new(),
             dai_filter: crate::worker::KeyedWorker::new(ctx.clone(), super::dai_filter::run),
             layers: crate::layers::loader(ctx.clone()),
             layer_watch: crate::worker::KeyedWorker::new(
@@ -154,6 +159,7 @@ impl Workers {
         self.watcher.cancel(id);
         self.dai.cancel(id);
         self.dai_progress.remove(&id);
+        self.dai_follow.remove(&id);
         self.dai_filter.cancel(id);
         self.layers.cancel(id);
         self.layer_watch.cancel(id);

@@ -46,6 +46,19 @@ impl<J: Send + 'static, T: Send + 'static, K: Copy + Eq + Hash + Send + 'static>
     /// Start the thread, which runs `work` on each job in queue order. `ctx` is
     /// woken when a result lands, so the UI drains it on the next update.
     pub fn new(ctx: eframe::egui::Context, work: impl Fn(J) -> T + Send + 'static) -> Self {
+        // One thread: the lock is never contended, and makes `work` shareable.
+        let work = Mutex::new(work);
+        Self::pool(ctx, 1, move |job| (work.lock().unwrap())(job))
+    }
+
+    /// [`Self::new`] with `threads` threads taking the jobs from the one
+    /// queue, so as many keys are worked on at once — for jobs that wait on
+    /// I/O more than they compute (the DAI lookups of several media).
+    pub fn pool(
+        ctx: eframe::egui::Context,
+        threads: usize,
+        work: impl Fn(J) -> T + Send + Sync + 'static,
+    ) -> Self {
         let queue: Shared<K, J> = Arc::new((
             Mutex::new(Queue {
                 jobs: VecDeque::new(),
@@ -54,7 +67,31 @@ impl<J: Send + 'static, T: Send + 'static, K: Copy + Eq + Hash + Send + 'static>
             Condvar::new(),
         ));
         let (done_tx, done_rx) = channel();
-        let q = Arc::clone(&queue);
+        let work = Arc::new(work);
+        for _ in 0..threads.max(1) {
+            let (q, done_tx, ctx, work) = (
+                Arc::clone(&queue),
+                done_tx.clone(),
+                ctx.clone(),
+                Arc::clone(&work),
+            );
+            Self::spawn(q, done_tx, ctx, work);
+        }
+        Self {
+            queue,
+            done_rx,
+            gen: 0,
+            latest: HashMap::new(),
+        }
+    }
+
+    /// One thread of the worker: runs the queue's jobs until it closes.
+    fn spawn(
+        q: Shared<K, J>,
+        done_tx: std::sync::mpsc::Sender<(K, u64, T)>,
+        ctx: eframe::egui::Context,
+        work: Arc<impl Fn(J) -> T + Send + Sync + 'static>,
+    ) {
         thread::spawn(move || loop {
             let (key, gen, job) = {
                 let (lock, cv) = &*q;
@@ -74,12 +111,6 @@ impl<J: Send + 'static, T: Send + 'static, K: Copy + Eq + Hash + Send + 'static>
             }
             ctx.request_repaint();
         });
-        Self {
-            queue,
-            done_rx,
-            gen: 0,
-            latest: HashMap::new(),
-        }
     }
 
     fn push(&mut self, key: K, job: J, front: bool) {
@@ -211,6 +242,32 @@ mod tests {
         got.sort();
         assert_eq!(got, vec![(1, 20), (2, 30)]);
         assert!(!w.in_flight(1) && !w.in_flight(2));
+    }
+
+    /// A pool works on several keys at once: two jobs that each wait for the
+    /// other to have started both finish (one thread would run them in turn,
+    /// and the first would give up waiting).
+    #[test]
+    fn a_pool_runs_its_jobs_at_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let started = Arc::new(AtomicUsize::new(0));
+        let s = Arc::clone(&started);
+        let mut w = KeyedWorker::pool(eframe::egui::Context::default(), 2, move |j: u32| {
+            s.fetch_add(1, Ordering::SeqCst);
+            let from = Instant::now();
+            while s.load(Ordering::SeqCst) < 2 {
+                if from.elapsed() > Duration::from_secs(2) {
+                    return 0; // alone: the other never started
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            j
+        });
+        w.request(1, 1);
+        w.request(2, 2);
+        let mut got = drain_until(&mut w, 2);
+        got.sort();
+        assert_eq!(got, vec![(1, 1), (2, 2)]);
     }
 
     /// Urgent jobs run first; a cancelled queued job never runs.

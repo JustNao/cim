@@ -135,10 +135,19 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
     loop. Runs under a pixel apart merge (`Pass::spans`). A limit is a dashed line, dragged on
     the graph. The **Filter** toggle (window toolbar, and the frame bar once a condition is
     set, as the window may be closed) switches it off and keeps the conditions.
-- **Off the UI thread:** `DaiLoader` (one worker, the `OffsetScanner` pattern) is given the
-  pane's **paths** only; a `worker::KeyedWorker`, so only the answer to a pane's latest
-  request lands (`in_flight` says one is pending), requested by `add_pane` and `reload` (a re-listed folder may bring new
-  files). A reload keeps the old DAI until the new one lands, so the rotation doesn't flick.
+- **Off the UI thread:** `DaiLoader` is given the pane's **paths** only; a
+  `worker::KeyedWorker` **pool** (`KeyedWorker::pool`, `LOOKUPS_AT_ONCE` = 4 threads on one
+  queue), so several media's lookups run at once — one thread made each wait for every
+  lookup before it (a minute behind a 6000-file media) — and only the answer to a pane's
+  latest request lands (`in_flight` says one is pending), requested by `add_pane` and
+  `reload` (a re-listed folder may bring new files). A reload keeps the old DAI until the new
+  one lands, so the rotation doesn't flick.
+- **One lookup for the same files:** a pane asking while another's lookup runs over the same
+  files, kind and named DAI — a replica (`-r`) asks right after its media pane — follows that
+  lookup instead (`Workers::dai_follow`, follower → leader): `pump_dai` gives it the leader's
+  partial reads and result, the same `Arc`, so every replica gets the rotation at the same
+  moment. A follower whose leader ends without an answer (closed, asked anew) looks for itself
+  (`a_replica_takes_its_media_panes_dai`).
   Headless export waits for every lookup (`headless_settled`).
 - **Lazy:** a media may have thousands of DAI files (a yaml per image), so a lookup is shown
   as it reads. `dai::load_with` reads the file holding the shown frame first (`LoadJob.start`),

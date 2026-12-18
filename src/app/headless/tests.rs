@@ -1357,6 +1357,46 @@ fn rewritten_layer_files_are_read_again() {
     screen.clock.set(None);
 }
 
+/// A replica's DAI is its media pane's: one lookup, followed rather than
+/// queued behind it (6000+ files took a minute before the replica's began,
+/// and it had no rotation meanwhile), landing in both panes at once.
+#[test]
+fn a_replica_takes_its_media_panes_dai() {
+    let dir = testutil::fixture_dir("dai_replica");
+    let tif = dir.join("seq.tif");
+    testutil::write_multipage_tiff_u16(&tif, &[[32, 24]; 3]);
+    std::fs::write(dir.join("seq.csv"), "camRotation;\n0;\n0.1;\n0.2;\n").unwrap();
+    let args = vec![tif.display().to_string(), "-r".into(), "2".into()];
+    let cli::Cli::Run { inputs, view } = cli::parse(args) else {
+        panic!("a run");
+    };
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    assert_eq!(app.panes.len(), 2);
+    let (a, b) = (app.panes[0].id, app.panes[1].id);
+    assert!(
+        !app.work.dai.in_flight(b),
+        "the replica has no lookup of its own"
+    );
+    let from = Instant::now();
+    while app.panes.iter().any(|p| p.dai.is_none()) {
+        assert!(from.elapsed() < Duration::from_secs(10), "no DAI");
+        assert!(!app.work.dai.in_flight(b));
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (da, db) = (
+        app.panes[0].dai.clone().unwrap(),
+        app.panes[1].dai.clone().unwrap(),
+    );
+    assert!(std::sync::Arc::ptr_eq(&da, &db), "one DAI, read once");
+    assert!(da.has_rotation(None));
+    assert!(app.work.dai_follow.is_empty() && !app.work.dai.in_flight(a));
+}
+
 /// `-r` shows one sequence in a pane per layer: each pane its own layer, the
 /// frames decoded once — the replica's are its media pane's very frames —
 /// and the view command replays the replica as `mirror:0`.

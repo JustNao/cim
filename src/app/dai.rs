@@ -30,15 +30,38 @@ impl CimApp {
             .local_file(frame)
             .and_then(|(path, _)| paths.iter().position(|q| q == path))
             .unwrap_or(0);
+        let (id, sequence, file) = (p.id, p.media.is_sequence(), p.dai_file.clone());
+        // The same files and named DAI as a pane whose lookup is running (a
+        // replica, `-r`): take that one's, rather than read them all again
+        // after it.
+        let leader = self.panes.iter().find(|q| {
+            q.id != id
+                && self.work.dai.in_flight(q.id)
+                && q.dai_file == file
+                && q.media.is_sequence() == sequence
+                && match &q.source {
+                    Source::File(path, _) => paths.len() == 1 && paths[0] == *path,
+                    Source::Sequence { files, .. } => *files == paths,
+                    Source::Computed => false,
+                }
+        });
+        if let Some(leader) = leader.map(|q| q.id) {
+            self.work.dai.cancel(id);
+            self.work.dai_progress.remove(&id);
+            self.work.dai_follow.insert(id, leader);
+            return;
+        }
+        self.work.dai_follow.remove(&id);
         let progress = Arc::new(crate::dai::Progress::default());
         let job = crate::dai::LoadJob {
             paths,
-            sequence: p.media.is_sequence(),
-            file: p.dai_file.clone(),
+            sequence,
+            file,
             start,
             progress: Arc::clone(&progress),
         };
         // Replacing the previous lookup's progress abandons it.
+        let p = &self.panes[i];
         self.work
             .dai_progress
             .insert(p.id, (progress, p.dai.is_none()));
@@ -84,22 +107,53 @@ impl CimApp {
     /// progress has read so far (when its pane shows it), then the finished
     /// ones. A file that was found but couldn't be read is worth a status note;
     /// a media with no DAI at all is the ordinary case and says nothing.
+    ///
+    /// A pane following another's lookup (`Workers::dai_follow`) takes the
+    /// same: the partial reads while it has no DAI yet, then the result.
     pub(super) fn pump_dai(&mut self) {
-        for p in &mut self.panes {
+        let follow = &self.work.dai_follow;
+        let lead_of = |id: u64| follow.get(&id).copied().unwrap_or(id);
+        let mut partial = HashMap::new();
+        for p in &self.panes {
             if let Some((progress, true)) = self.work.dai_progress.get(&p.id) {
                 if let Some(dai) = progress.take() {
-                    p.dai = Some(dai);
+                    partial.insert(p.id, dai);
+                }
+            }
+        }
+        for p in &mut self.panes {
+            let own = !follow.contains_key(&p.id);
+            if let Some(dai) = partial.get(&lead_of(p.id)) {
+                if own || p.dai.is_none() {
+                    p.dai = Some(Arc::clone(dai));
                 }
             }
         }
         for (id, done) in self.work.dai.drain() {
             self.work.dai_progress.remove(&id);
-            let Some(i) = self.panes.iter().position(|p| p.id == id) else {
-                continue; // pane closed
-            };
-            self.panes[i].dai = done.dai;
+            for p in &mut self.panes {
+                if p.id == id || self.work.dai_follow.get(&p.id) == Some(&id) {
+                    p.dai = done.dai.clone();
+                }
+            }
+            self.work.dai_follow.retain(|_, lead| *lead != id);
             if let Some(err) = done.errors.first() {
                 self.status.set(t!("status.dai_read_failed", err = err));
+            }
+        }
+        // A lookup followed that ended without an answer (its pane closed,
+        // or asked anew for other files): the followers look for themselves.
+        let orphans: Vec<u64> = self
+            .work
+            .dai_follow
+            .iter()
+            .filter(|(_, lead)| !self.work.dai.in_flight(**lead))
+            .map(|(f, _)| *f)
+            .collect();
+        for f in orphans {
+            self.work.dai_follow.remove(&f);
+            if let Some(i) = self.pane_idx(f) {
+                self.request_dai(i);
             }
         }
     }
