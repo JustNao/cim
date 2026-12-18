@@ -21,6 +21,12 @@ pub struct Preload {
     /// An agent's `open` (§19.4): answered once its panes exist, its errors
     /// told to the agent rather than in a popup.
     pub(super) reply: Option<crate::channel::Reply>,
+    /// The agent said to open past `SEQ_WARN_LIMIT` sequences: no one is
+    /// there to answer the confirmation an open asks for beyond it.
+    pub(super) confirm: bool,
+    /// The agent asked for the new sequences' lengths to be found at once
+    /// ("Load offsets"), not as the frames are reached.
+    pub(super) discover: bool,
 }
 
 /// Loaded items in input order, and each failed input's error.
@@ -46,6 +52,8 @@ impl Preload {
             waker,
             inputs: n_inputs,
             reply: None,
+            confirm: false,
+            discover: false,
         }
     }
 
@@ -954,19 +962,45 @@ impl CimApp {
         while self.opening.front().is_some_and(|p| p.thread.is_finished()) {
             let mut preload = self.opening.pop_front().expect("checked above");
             let reply = preload.reply.take();
+            let (confirm, discover) = (preload.confirm, preload.discover);
             let loaded = preload.join();
             // The startup open is the first to land (opens are drained oldest
             // first); it is the only one that can end the app.
             let startup = std::mem::take(&mut self.startup_open);
             if let Some(reply) = reply {
+                // An agent's open never waits on the confirmation: no one is
+                // there to answer it. Past the limit it is refused, unless the
+                // agent said to open anyway.
+                let total = self.sequences_after(&loaded.items);
+                if total > SEQ_WARN_LIMIT && !confirm {
+                    self.pending_view = None;
+                    reply.fail(format!(
+                        "that would leave {total} sequences open, more than {SEQ_WARN_LIMIT}: \
+                         heavy on CPU and memory, much slower over a network mount. Pass \
+                         confirm: true to open them anyway{}",
+                        match loaded.errors.is_empty() {
+                            true => String::new(),
+                            false => format!(" (and: {})", loaded.errors.join("; ")),
+                        }
+                    ));
+                    continue;
+                }
                 let base = self.panes.len();
-                self.gate_open(loaded.items);
-                let added: Vec<usize> = (base..self.panes.len()).collect();
-                if added.is_empty() && self.pending_open.is_some() {
-                    reply.fail("waiting for the user to confirm opening that many sequences");
-                } else if added.is_empty() {
-                    reply.fail(loaded.errors.join("; "));
+                if loaded.items.is_empty() {
+                    self.pending_view = None;
                 } else {
+                    self.commit_open(loaded.items);
+                }
+                let added: Vec<usize> = (base..self.panes.len()).collect();
+                if added.is_empty() {
+                    reply.fail(match loaded.errors.is_empty() {
+                        true => "nothing opened".to_string(),
+                        false => loaded.errors.join("; "),
+                    });
+                } else {
+                    if discover {
+                        self.load_offsets();
+                    }
                     reply.ok(serde_json::json!({"panes": added, "errors": loaded.errors}));
                 }
                 continue;
@@ -988,14 +1022,7 @@ impl CimApp {
     /// `SEQ_WARN_LIMIT` sequences open, in which case they wait in
     /// `pending_open` behind a confirmation.
     fn gate_open(&mut self, loaded: Vec<OpenItem>) {
-        let open_seqs = self.panes.iter().filter(|p| p.media.is_sequence()).count();
-        let waiting_seqs = self
-            .pending_open
-            .as_ref()
-            .map(|b| b.iter().filter(|it| it.is_sequence()).count())
-            .unwrap_or(0);
-        let opening = loaded.iter().filter(|it| it.is_sequence()).count();
-        if open_seqs + waiting_seqs + opening > SEQ_WARN_LIMIT {
+        if self.sequences_after(&loaded) > SEQ_WARN_LIMIT {
             match &mut self.pending_open {
                 Some(pend) => pend.extend(loaded),
                 None => self.pending_open = Some(loaded),
@@ -1003,6 +1030,18 @@ impl CimApp {
             return;
         }
         self.commit_open(loaded);
+    }
+
+    /// How many sequences would be open once `loaded` is added: those open,
+    /// those waiting on the confirmation, and its own.
+    fn sequences_after(&self, loaded: &[OpenItem]) -> usize {
+        let open_seqs = self.panes.iter().filter(|p| p.media.is_sequence()).count();
+        let waiting_seqs = self
+            .pending_open
+            .as_ref()
+            .map(|b| b.iter().filter(|it| it.is_sequence()).count())
+            .unwrap_or(0);
+        open_seqs + waiting_seqs + loaded.iter().filter(|it| it.is_sequence()).count()
     }
 
     /// Add a batch of already-loaded media as panes and re-settle the view

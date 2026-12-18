@@ -1772,6 +1772,136 @@ fn an_agent_drives_cim_over_the_channel() {
     assert_eq!(app.panes.len(), 1);
 }
 
+/// An agent hears what it got (§19.4): the frame a `goto_frame` reached, a
+/// refusal past the sequences' limit it can lift with `confirm` (never a
+/// confirmation left waiting), the error of a bad path, the marks that can't
+/// be drawn or don't show, its layer read back, a pane closed, and `state`'s
+/// paths, sample type and tone.
+#[test]
+fn an_agent_is_told_what_it_got() {
+    use crate::channel::{self, Opened};
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_told");
+    // Nine folders of three images: nine sequences, one past the limit.
+    let seqs: Vec<PathBuf> = (0..9)
+        .map(|k| {
+            let d = dir.join(format!("s{k}"));
+            std::fs::create_dir_all(&d).unwrap();
+            testutil::write_png_run(&d, 3, 32, 24);
+            d
+        })
+        .collect();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let inputs = cli::inputs_for_path(seqs[0].clone());
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let ep = channel::Endpoint {
+        path: dir.join("run").join("cim-test.sock"),
+    };
+    let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
+        panic!("the channel opens");
+    };
+    app.channel = Some(server);
+    let ask = |app: &mut CimApp, req: serde_json::Value| {
+        let ep = ep.clone();
+        let asked = std::thread::spawn(move || channel::request(&ep, &req).unwrap());
+        let from = Instant::now();
+        while !asked.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(20), "no answer");
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        asked.join().unwrap()
+    };
+
+    let went = ask(&mut app, json!({"op": "goto_frame", "frame": 99}));
+    assert_eq!(went["frame"], 2, "{went}");
+    assert_eq!(
+        (&went["asked"], &went["clamped"]),
+        (&json!(99), &json!(true))
+    );
+    let went = ask(&mut app, json!({"op": "goto_frame", "frame": 1}));
+    assert_eq!(went["frame"], 1, "{went}");
+    assert!(went["clamped"].is_null());
+
+    let state = ask(&mut app, json!({"op": "state"}));
+    let pane = &state["panes"][0];
+    assert_eq!(pane["dtype"], "uint8", "{pane}");
+    assert_eq!(pane["frames"], 3);
+    assert_eq!(pane["frames_known"], true);
+    assert!(
+        pane["first_file"].as_str().unwrap().ends_with(".png"),
+        "{pane}"
+    );
+    assert!(std::path::Path::new(pane["first_file"].as_str().unwrap()).is_absolute());
+    assert_eq!(pane["tone"]["mode"], "linear", "{pane}");
+
+    let paths = |r: std::ops::Range<usize>| -> Vec<String> {
+        seqs[r].iter().map(|d| d.display().to_string()).collect()
+    };
+    let refused = ask(&mut app, json!({"op": "open", "args": paths(1..9)}));
+    assert_eq!(refused["ok"], false);
+    assert!(
+        refused["error"].as_str().unwrap().contains("confirm"),
+        "{refused}"
+    );
+    assert!(
+        app.pending_open.is_none(),
+        "nothing waits on a confirmation"
+    );
+    let missing = dir.join("does_not_exist.tif").display().to_string();
+    let bad = ask(&mut app, json!({"op": "open", "args": [missing]}));
+    assert_eq!(bad["ok"], false);
+    assert!(
+        !bad["error"].as_str().unwrap().contains("confirm"),
+        "the open's own error: {bad}"
+    );
+    let opened = ask(
+        &mut app,
+        json!({"op": "open", "args": paths(1..9), "confirm": true}),
+    );
+    assert_eq!(opened["panes"].as_array().unwrap().len(), 8, "{opened}");
+    let closed = ask(&mut app, json!({"op": "close", "pane": 8}));
+    assert_eq!(closed["panes"], 8, "{closed}");
+
+    let broken = json!({"frames": [{"frame_index": 0, "annotations": [
+        {"data": {"type": "polygon", "coordinates": "POLYGON ((10 10, 20 20"}},
+        {"data": {"type": "rect", "coordinates": [1, 2, 3, 4]}}]}]});
+    let refused = ask(
+        &mut app,
+        json!({"op": "set_layer", "pane": 0, "name": "m", "doc": broken}),
+    );
+    let why = refused["error"].as_str().unwrap();
+    assert!(
+        why.contains("frames[0].annotations[0]") && why.contains("frames[0].annotations[1]"),
+        "{why}"
+    );
+    let doc = json!({"annotations": [
+        {"data": {"type": "bbox", "coordinates": [16, 12, 8, 8]}},
+        {"data": {"type": "bbox", "coordinates": [-50, -50, 2000, 2000]}},
+        {"data": {"type": "cross", "coordinates": [500, 500]}}]});
+    let set = ask(
+        &mut app,
+        json!({"op": "set_layer", "pane": 0, "name": "m", "doc": doc}),
+    );
+    assert_eq!(set["items"], 3, "{set}");
+    assert_eq!(
+        set["outside"],
+        json!(["annotations[1]", "annotations[2]"]),
+        "{set}"
+    );
+    let got = ask(&mut app, json!({"op": "get_layer", "name": "m"}));
+    let got = &got["panes"][0];
+    assert_eq!(got["items"], 3, "{got}");
+    assert_eq!(got["doc"], doc);
+}
+
 /// Bits turned off: the pane renders `v & keep` over the kept bits' range,
 /// the view command carries the mask, and the replay renders the same.
 #[test]

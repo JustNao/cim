@@ -14,6 +14,8 @@ use serde_json::{json, Value as Json};
 #[derive(Default)]
 pub(super) struct Agent {
     captures: Vec<(Option<u32>, Reply)>,
+    /// The `goto_frame`s waiting for their seek to land (the frame asked).
+    seeks: Vec<(usize, Reply)>,
 }
 
 /// A capture's height when none is asked: the view's, in pixels, within these.
@@ -52,11 +54,14 @@ impl CimApp {
                 "open" => self.agent_open(&body, reply, ctx),
                 "goto_frame" => match body.get("frame").and_then(Json::as_u64) {
                     Some(f) => {
+                        let f = usize::try_from(f).unwrap_or(usize::MAX);
                         self.apply_view_state(cli::ViewState {
-                            frame: Some(f as usize),
+                            frame: Some(f),
                             ..Default::default()
                         });
-                        reply.ok(json!({"frame": f}));
+                        // Answered once the seek lands, with the frame it
+                        // reached: past the end, the last.
+                        self.agent.seeks.push((f, reply));
                     }
                     None => reply.fail("goto_frame needs a frame"),
                 },
@@ -74,6 +79,15 @@ impl CimApp {
                     reply.ok(json!({}));
                 }
                 "set_layer" => self.agent_set_layer(&body, reply),
+                "get_layer" => self.agent_get_layer(&body, reply),
+                "close" => match body.get("pane").and_then(Json::as_u64) {
+                    Some(i) if (i as usize) < self.panes.len() => {
+                        self.remove_media(i as usize);
+                        reply.ok(json!({"closed": i, "panes": self.panes.len()}));
+                    }
+                    Some(i) => reply.fail(format!("no pane {i}")),
+                    None => reply.fail("close needs a pane"),
+                },
                 "capture" => {
                     let height = body.get("height").and_then(Json::as_u64);
                     self.agent.captures.push((height.map(|h| h as u32), reply));
@@ -81,29 +95,37 @@ impl CimApp {
                 _ => reply.fail(format!("unknown op {op:?}")),
             }
         }
+        self.drive_seeks(ctx);
         self.drive_captures(ctx);
     }
 
-    /// What is open: the panes (index, name, frames, size, layers), the
+    /// Answer the `goto_frame`s whose seek has landed: the frame shown, and
+    /// whether it isn't the one asked (the timeline ends before it).
+    fn drive_seeks(&mut self, ctx: &egui::Context) {
+        if self.agent.seeks.is_empty() {
+            return;
+        }
+        if self.pending_seek.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        let frame = self.shared_frame;
+        let frames =
+            (!self.panes.is_empty()).then(|| self.panes[self.loop_control()].media.frame_count());
+        for (asked, reply) in std::mem::take(&mut self.agent.seeks) {
+            let mut answer = json!({"frame": frame, "asked": asked, "frames": frames});
+            if frame != asked {
+                answer["clamped"] = json!(true);
+            }
+            reply.ok(answer);
+        }
+    }
+
+    /// What is open: the panes (index, name, where its files are, frames and
+    /// whether that is all of them, size, sample type, tone, layers), the
     /// layout, the selected pane and the frame shown.
     fn agent_state(&self) -> Json {
-        let panes: Vec<Json> = (0..self.panes.len())
-            .map(|i| {
-                let p = &self.panes[i];
-                let layers: Vec<String> = p
-                    .layer_files
-                    .iter()
-                    .map(|f| f.display().to_string())
-                    .collect();
-                json!({
-                    "index": i,
-                    "name": self.pane_name(i),
-                    "frames": p.media.frame_count(),
-                    "size": self.disp_size(i),
-                    "layers": layers,
-                })
-            })
-            .collect();
+        let panes: Vec<Json> = (0..self.panes.len()).map(|i| self.pane_state(i)).collect();
         json!({
             "panes": panes,
             "mode": mode_name(self.mode),
@@ -111,6 +133,64 @@ impl CimApp {
             "frame": self.shared_frame,
             "opening": !self.opening.is_empty(),
         })
+    }
+
+    /// Pane `i` as `state` tells it. The sample type and tone are those of the
+    /// frame it shows, once decoded.
+    fn pane_state(&self, i: usize) -> Json {
+        let p = &self.panes[i];
+        let abs = |f: &PathBuf| {
+            std::path::absolute(f)
+                .unwrap_or_else(|_| f.clone())
+                .display()
+                .to_string()
+        };
+        let layers: Vec<String> = p
+            .layer_files
+            .iter()
+            .map(|f| f.display().to_string())
+            .collect();
+        let mut out = json!({
+            "index": i,
+            "name": self.pane_name(i),
+            "frames": p.media.frame_count(),
+            "frames_known": p.media.at_end(),
+            "size": self.disp_size(i),
+            "layers": layers,
+        });
+        match &p.source {
+            Source::File(f, _) => out["path"] = json!(abs(f)),
+            Source::Sequence { token, files } => {
+                out["token"] = json!(token);
+                out["files"] = json!(files.len());
+                if let (Some(a), Some(b)) = (files.first(), files.last()) {
+                    out["first_file"] = json!(abs(a));
+                    out["last_file"] = json!(abs(b));
+                }
+            }
+            Source::Computed => out["computed"] = json!(true),
+        }
+        if let Some(frame) = p.media.resident(self.frame_disp(i)) {
+            out["dtype"] = json!(frame.kind_label());
+            out["channels"] = json!(frame.channels);
+            let mode = match self.visual(i).contrast {
+                ContrastMode::Linear => "linear",
+                ContrastMode::LutAlpha => "lutalpha",
+                ContrastMode::Boost => "boost",
+                ContrastMode::Raw => "raw",
+                ContrastMode::Colormap => "colormap",
+            };
+            let curve = self.tone_curve(i, &frame);
+            // The window: the sample values shown black and white (a bent
+            // curve's ends), in the frame's own units.
+            out["tone"] = json!({
+                "mode": mode,
+                "window": [curve.lo(), curve.hi()],
+                "linear": curve.is_linear(),
+                "invert": self.visual(i).tone.invert,
+            });
+        }
+        out
     }
 
     /// `open`: the media of `args` (paths, sequence tokens, folders, and any
@@ -124,7 +204,8 @@ impl CimApp {
         if inputs.is_empty() {
             return reply.fail("open names no media");
         }
-        if body.get("replace").and_then(Json::as_bool) == Some(true) {
+        let flag = |key: &str| body.get(key).and_then(Json::as_bool) == Some(true);
+        if flag("replace") {
             while !self.panes.is_empty() {
                 self.remove_media(self.panes.len() - 1);
             }
@@ -133,6 +214,8 @@ impl CimApp {
         self.pending_view = Some(view);
         let mut preload = lifecycle::Preload::start(inputs);
         preload.reply = Some(reply);
+        preload.confirm = flag("confirm");
+        preload.discover = flag("discover");
         preload.set_waker(ctx);
         self.opening.push_back(preload);
     }
@@ -178,7 +261,94 @@ impl CimApp {
             }
             self.request_layers(i);
         }
-        reply.ok(json!({"layer": base.display().to_string(), "panes": targets}));
+        let mut answer = json!({"layer": base.display().to_string(), "panes": targets});
+        if text.is_some() {
+            answer["items"] = body.get("items").cloned().unwrap_or(Json::Null);
+            let outside = self.marks_outside(body, &targets);
+            if !outside.is_empty() {
+                answer["outside"] = json!(outside);
+                answer["warning"] = json!(
+                    "nothing of these marks shows on any pane named: they lie wholly outside \
+                     the image, or are boxes whose outline runs all round outside it"
+                );
+            }
+        }
+        reply.ok(answer);
+    }
+
+    /// The marks of a `set_layer` (`body["marks"]`: each its place in the
+    /// document, extent and whether an upright box, as the channel read them)
+    /// of which nothing shows on any pane in `panes`: wholly outside the
+    /// image, or a box whose outline runs all round outside it.
+    fn marks_outside(&self, body: &Json, panes: &[usize]) -> Vec<String> {
+        let sizes: Vec<[usize; 2]> = panes.iter().map(|&i| self.disp_size(i)).collect();
+        let marks = body.get("marks").and_then(Json::as_array);
+        marks
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let m = m.as_array()?;
+                let at = m.first()?.as_str()?;
+                let e: Vec<f64> = m.get(1..5)?.iter().filter_map(Json::as_f64).collect();
+                let &[x0, y0, x1, y1] = e.as_slice() else {
+                    return None;
+                };
+                let upright = m.get(5).and_then(Json::as_bool) == Some(true);
+                let off = |[w, h]: [usize; 2]| {
+                    let (w, h) = (w as f64, h as f64);
+                    let outside = x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h;
+                    let around = upright && x0 < 0.0 && y0 < 0.0 && x1 > w && y1 > h;
+                    outside || around
+                };
+                sizes.iter().all(|&s| off(s)).then(|| at.to_string())
+            })
+            .collect()
+    }
+
+    /// `get_layer`: layer `agent:<name>` as cim holds it, on each pane that
+    /// has it (or pane `pane`): the document, and what was read of it — its
+    /// items, its errors — once read.
+    fn agent_get_layer(&self, body: &Json, reply: Reply) {
+        let name = body.get("name").and_then(Json::as_str).unwrap_or_default();
+        let base = PathBuf::from(format!("{}{name}", crate::layers::INLINE));
+        let only = body.get("pane").and_then(Json::as_u64).map(|i| i as usize);
+        if let Some(i) = only.filter(|&i| i >= self.panes.len()) {
+            return reply.fail(format!("no pane {i}"));
+        }
+        let mut found = Vec::new();
+        for (i, p) in self.panes.iter().enumerate() {
+            if only.is_some_and(|o| o != i) {
+                continue;
+            }
+            let Some(text) = p.layer_inline.get(&base) else {
+                continue;
+            };
+            let ours = |f: &PathBuf| crate::layers::split_group(f).0 == base;
+            let reading = self.work.layers.in_flight(p.id);
+            let read: Vec<&crate::layers::Layer> = p
+                .layer_files
+                .iter()
+                .zip(&p.layers)
+                .filter(|(f, _)| ours(f))
+                .map(|(_, l)| &**l)
+                .collect();
+            let mut out = json!({
+                "pane": i,
+                "doc": serde_json::from_str::<Json>(text).unwrap_or(Json::Null),
+                "hidden": p.layer_files.iter().any(|f| ours(f) && p.layer_hidden.contains(f)),
+                "reading": reading,
+            });
+            if !reading {
+                out["items"] = json!(read.iter().map(|l| l.len()).sum::<usize>());
+                let errors: Vec<&String> = read.iter().flat_map(|l| &l.errors).collect();
+                out["errors"] = json!(errors);
+            }
+            found.push(out);
+        }
+        if found.is_empty() {
+            return reply.fail(format!("no layer {name:?}"));
+        }
+        reply.ok(json!({"layer": base.display().to_string(), "panes": found}));
     }
 
     /// Run the captures waiting, once nothing they should show is still on

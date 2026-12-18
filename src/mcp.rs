@@ -29,9 +29,10 @@ const PROTOCOL: &str = "2025-06-18";
 /// What the client is told of cim on `initialize`.
 const INSTRUCTIONS: &str = "cim is the user's image and video comparison viewer, \
 on their screen. Open media (images, TIFF sequences, videos, folders) with `open`, \
-look at what is open with `state`, move with `goto_frame` and `set_view`, draw marks \
-over the images with `set_layer` (boxes, polygons, points, lines, arrows, crosses, \
-circles, texts, in image pixel coordinates), and see the result with `capture`. Paths \
+look at what is open with `state`, move with `goto_frame` and `set_view`, close a pane \
+with `close`, draw marks over the images with `set_layer` (boxes, polygons, points, \
+lines, arrows, crosses, circles, texts, in image pixel coordinates), read them back with \
+`get_layer`, and see the result with `capture`. Paths \
 are this machine's. Texts are drawn in cim's own fonts: keep them to plain text \
 (letters, digits, common punctuation) - no emoji, symbols or other scripts, which \
 may show as boxes.";
@@ -166,26 +167,47 @@ impl Bridge {
             "open" => {
                 let mut all = list("media");
                 all.extend(list("flags"));
-                json!({"op": "open", "args": all, "replace": args.get("replace").cloned().unwrap_or(json!(false))})
+                let flag = |key: &str| args.get(key).cloned().unwrap_or(json!(false));
+                json!({
+                    "op": "open",
+                    "args": all,
+                    "replace": flag("replace"),
+                    "confirm": flag("confirm"),
+                    "discover": flag("discover"),
+                })
             }
             "goto_frame" => {
                 json!({"op": "goto_frame", "frame": args.get("frame").cloned().unwrap_or(Json::Null)})
             }
             "set_view" => json!({"op": "set_view", "args": list("flags")}),
-            "set_layer" => {
-                let layer = args.get("name").and_then(Json::as_str).unwrap_or_default();
-                if layer.trim().is_empty() || layer.contains(['#', '@']) {
-                    return Err("set_layer needs a name, without '#' or '@'".into());
+            "set_layer" | "get_layer" => {
+                let given = args.get("name").and_then(Json::as_str).unwrap_or_default();
+                let layer = match self.layer_name(given) {
+                    Some(n) => format!("{n}@{}", self.tag),
+                    // Another session's layer may be read, not replaced.
+                    None if name == "get_layer" => given
+                        .strip_prefix(crate::layers::INLINE)
+                        .unwrap_or(given)
+                        .to_string(),
+                    None => {
+                        return Err(format!(
+                            "{name} needs a name without '#' or '@' (or a handle of this \
+                             session's, agent:NAME@{})",
+                            self.tag
+                        ))
+                    }
+                };
+                let mut req = json!({"op": name, "name": layer});
+                if name == "set_layer" {
+                    req["doc"] = args.get("doc").cloned().unwrap_or(Json::Null);
                 }
-                let mut req = json!({
-                    "op": "set_layer",
-                    "name": format!("{layer}@{}", self.tag),
-                    "doc": args.get("doc").cloned().unwrap_or(Json::Null),
-                });
                 if let Some(p) = args.get("pane") {
                     req["pane"] = p.clone();
                 }
                 req
+            }
+            "close" => {
+                json!({"op": "close", "pane": args.get("pane").cloned().unwrap_or(Json::Null)})
             }
             "capture" => {
                 let mut req = json!({"op": "capture"});
@@ -211,7 +233,63 @@ impl Bridge {
         if let Some(o) = answer.as_object_mut() {
             o.remove("ok");
         }
+        self.name_layers(&mut answer);
         Ok(json!([{"type": "text", "text": answer.to_string()}]))
+    }
+
+    /// The name an agent gave a layer of this session's, from what it may
+    /// address it by: the name itself, or the handle cim shows
+    /// (`agent:NAME@TAG`, or `NAME@TAG`) when TAG is this session's. `None`
+    /// for anything else.
+    fn layer_name<'a>(&self, given: &'a str) -> Option<&'a str> {
+        let bare = given.strip_prefix(crate::layers::INLINE).unwrap_or(given);
+        let name = match bare.split_once('@') {
+            Some((n, tag)) if tag == self.tag => n,
+            Some(_) => return None,
+            None => bare,
+        };
+        (!name.trim().is_empty() && !name.contains(['#', '@'])).then_some(name)
+    }
+
+    /// Put the names the agent gave beside the handles cim shows: each of the
+    /// answer's layers (a `state`'s per pane, a `set_layer`'s or `get_layer`'s
+    /// `layer`) becomes `{"handle", "name" (this session's only), "mine"}`.
+    fn name_layers(&self, answer: &mut Json) {
+        let named = |handle: &str| {
+            let (path, group) = match handle.split_once('#') {
+                Some((p, g)) => (p, Some(g)),
+                None => (handle, None),
+            };
+            let mine = path
+                .strip_prefix(crate::layers::INLINE)
+                .and_then(|n| n.strip_suffix(&format!("@{}", self.tag)))
+                .filter(|n| !n.contains('@'));
+            let mut out = json!({"handle": handle, "mine": mine.is_some()});
+            if let Some(n) = mine {
+                out["name"] = json!(n);
+            }
+            if let Some(g) = group {
+                out["group"] = json!(g);
+            }
+            out
+        };
+        if let Some(h) = answer.get("layer").and_then(Json::as_str) {
+            answer["layer"] = named(h);
+        }
+        for pane in answer
+            .get_mut("panes")
+            .and_then(Json::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(layers) = pane.get_mut("layers").and_then(Json::as_array_mut) {
+                for l in layers.iter_mut() {
+                    if let Some(h) = l.as_str() {
+                        *l = named(h);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -221,21 +299,23 @@ fn tools() -> Json {
     json!([
         {
             "name": "state",
-            "description": "What cim has open: the panes (index, name, frame count, size in pixels, layers), the layout (grid, single, ab), the selected pane and the frame shown.",
+            "description": "What cim has open: the panes (index, name, its file's absolute path or its sequence token with its first and last files, frame count and whether that is the whole length (frames_known: a TIFF's pages are counted as they are reached unless open was asked to discover them), size in pixels, the shown frame's sample type (dtype, channels) and tone (mode, and the display window: the sample values shown black and white), layers (each its handle, and its name when it is this session's)), the layout (grid, single, ab), the selected pane and the frame shown.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
             "name": "open",
-            "description": "Open media in cim, each a pane: image files, a folder (its images as one sequence), a multi-page TIFF, a video, or a numbered run as PREFIX%0Nu SUFFIX,START,END (e.g. 'img_%04u.png,0,99'). Added beside what is open unless replace is true. Answers once loaded, with the new panes' indices.",
+            "description": "Open media in cim, each a pane: image files, a folder (its images as one sequence), a multi-page TIFF, a video, or a numbered run as PREFIX%0Nu SUFFIX,START,END (e.g. 'img_%04u.png,0,99'). Added beside what is open unless replace is true. Answers once loaded, with the new panes' indices. More than 8 sequences open at once is refused unless confirm is true (heavy on memory, slow over a network mount).",
             "inputSchema": {"type": "object", "properties": {
                 "media": {"type": "array", "items": {"type": "string"}, "description": "Paths or sequence tokens, as on cim's command line."},
                 "flags": {"type": "array", "items": {"type": "string"}, "description": "Optional view flags applied once open (see set_view); pane indices count every pane."},
                 "replace": {"type": "boolean", "description": "Close what is open first."},
+                "confirm": {"type": "boolean", "description": "Open even past 8 sequences open at once."},
+                "discover": {"type": "boolean", "description": "Find every sequence's length now, from the files' headers (no pixels decoded), rather than as frames are reached; state's frames_known turns true once done."},
             }, "required": ["media"]},
         },
         {
             "name": "goto_frame",
-            "description": "Show frame N (0-based) of the timeline.",
+            "description": "Show frame N (0-based) of the timeline. Answers once there with the frame shown (frame), the one asked (asked) and the timeline's length (frames); past the end it shows the last frame and says clamped: true.",
             "inputSchema": {"type": "object", "properties": {
                 "frame": {"type": "integer", "minimum": 0},
             }, "required": ["frame"]},
@@ -247,12 +327,27 @@ fn tools() -> Json {
         },
         {
             "name": "set_layer",
-            "description": "Draw marks over the images: a layer of this session's, by name, replacing the one of that name (doc null removes it). On pane `pane`, else on every media. doc is an annotation document: {\"annotations\": [...]} for every frame, or {\"frames\": [{\"frame_index\": N, \"annotations\": [...]}]} per frame. An annotation: {\"class_id\": ..., \"data\": {\"type\": T, \"coordinates\": C}, \"attributes\": {...}} in image pixels (x right, y down). Types: bbox [xc, yc, w, h]; obbox [xc, yc, w, h, degrees]; polygon WKT 'POLYGON ((x y, ...))'; keypoint [x, y]; line WKT 'LINESTRING (x y, ...)' or [x1, y1, x2, y2, ...] (its length shows on hover); arrow [x1, y1, x2, y2] (head at the second point); cross [x, y]; circle [xc, yc, radius]; text [x, y] with \"text\": \"...\" in data (its bottom-left at the point; plain text only); classification (no coordinates: a label of the image). The class picks the colour; attributes show on hover.",
+            "description": "Draw marks over the images: a layer of this session's, by name (or its handle, as state shows it), replacing the one of that name (doc null removes it). Refused, naming each, when an annotation can't be drawn (a truncated WKT, missing coordinates, an unknown type); marks of which nothing shows on the image are listed in the answer's outside. The answer counts the items. On pane `pane`, else on every media. doc is an annotation document: {\"annotations\": [...]} for every frame, or {\"frames\": [{\"frame_index\": N, \"annotations\": [...]}]} per frame. An annotation: {\"class_id\": ..., \"data\": {\"type\": T, \"coordinates\": C}, \"attributes\": {...}} in image pixels (x right, y down). Types: bbox [xc, yc, w, h]; obbox [xc, yc, w, h, degrees]; polygon WKT 'POLYGON ((x y, ...))'; keypoint [x, y]; line WKT 'LINESTRING (x y, ...)' or [x1, y1, x2, y2, ...] (its length shows on hover); arrow [x1, y1, x2, y2] (head at the second point); cross [x, y]; circle [xc, yc, radius]; text [x, y] with \"text\": \"...\" in data (its bottom-left at the point; plain text only); classification (no coordinates: a label of the image). The class picks the colour; attributes show on hover.",
             "inputSchema": {"type": "object", "properties": {
-                "name": {"type": "string", "description": "The layer's name (no '#' or '@')."},
+                "name": {"type": "string", "description": "The layer's name (no '#' or '@'), or its handle."},
                 "doc": {"type": ["object", "null"], "description": "The annotation document, or null to remove the layer."},
                 "pane": {"type": "integer", "minimum": 0, "description": "Optional pane index."},
             }, "required": ["name", "doc"]},
+        },
+        {
+            "name": "get_layer",
+            "description": "Read a layer back as cim holds it, on each pane that has it (or pane `pane`): the document, the items cim read of it, its errors, whether it is hidden. By name (this session's) or handle (any agent layer).",
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "The layer's name, or its handle."},
+                "pane": {"type": "integer", "minimum": 0, "description": "Optional pane index."},
+            }, "required": ["name"]},
+        },
+        {
+            "name": "close",
+            "description": "Close pane `pane`; the panes after it move down one index.",
+            "inputSchema": {"type": "object", "properties": {
+                "pane": {"type": "integer", "minimum": 0},
+            }, "required": ["pane"]},
         },
         {
             "name": "capture",
@@ -309,10 +404,10 @@ mod tests {
         let Opened::Listening(server) = channel::listen_at(endpoint.clone(), None) else {
             panic!("listening");
         };
-        // The app: answers four requests, then tells what it was asked.
+        // The app: answers five requests, then tells what it was asked.
         let app = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            while seen.len() < 4 {
+            while seen.len() < 5 {
                 for req in server.requests() {
                     seen.push(req.body.clone());
                     match req.op.as_str() {
@@ -372,6 +467,8 @@ mod tests {
                 "goto_frame",
                 "set_view",
                 "set_layer",
+                "get_layer",
+                "close",
                 "capture"
             ]
         );
@@ -399,12 +496,59 @@ mod tests {
             "set_layer",
             json!({"name": "marks", "doc": null, "pane": 1}),
         );
+        let theirs = call(
+            &b,
+            "set_layer",
+            json!({"name": "agent:x@other", "doc": null}),
+        );
+        assert_eq!(
+            theirs["isError"], true,
+            "another session's layer isn't replaced"
+        );
+        // The handle `state` shows addresses the same layer as the name.
+        call(
+            &b,
+            "set_layer",
+            json!({"name": "agent:marks@t", "doc": null}),
+        );
 
         let seen = app.join().unwrap();
         assert_eq!(seen[0]["args"], json!(["a.tif", "--frame", "2"]));
         assert_eq!(seen[1]["height"], 100);
         assert_eq!(seen[3]["name"], "marks@t", "the session's own layer");
         assert_eq!(seen[3]["pane"], 1);
+        assert_eq!(seen[4]["name"], "marks@t", "by its handle");
+    }
+
+    /// The layers in an answer carry the agent's own name beside cim's
+    /// handle, and say which are this session's.
+    #[test]
+    fn layers_are_named_as_the_agent_named_them() {
+        let b = Bridge {
+            endpoint: Endpoint {
+                path: std::path::PathBuf::from("unused"),
+            },
+            tag: "t".into(),
+            launch: false,
+        };
+        let mut state = json!({"panes": [{"layers": [
+            "agent:marks@t", "agent:marks@t#gt", "agent:x@9", "/data/det.csv"
+        ]}]});
+        b.name_layers(&mut state);
+        assert_eq!(
+            state["panes"][0]["layers"],
+            json!([
+                {"handle": "agent:marks@t", "name": "marks", "mine": true},
+                {"handle": "agent:marks@t#gt", "name": "marks", "group": "gt", "mine": true},
+                {"handle": "agent:x@9", "mine": false},
+                {"handle": "/data/det.csv", "mine": false},
+            ])
+        );
+        assert_eq!(b.layer_name("marks"), Some("marks"));
+        assert_eq!(b.layer_name("agent:marks@t"), Some("marks"));
+        assert_eq!(b.layer_name("marks@t"), Some("marks"));
+        assert_eq!(b.layer_name("agent:marks@u"), None);
+        assert_eq!(b.layer_name("a#b"), None);
     }
 
     #[test]

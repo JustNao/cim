@@ -63,6 +63,31 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// The image-space rect the shape spans, `[x0, y0, x1, y1]`; `None` for a
+    /// label (no geometry). A text counts as its anchor point.
+    pub fn extent(&self) -> Option<[f32; 4]> {
+        let span = |pts: &mut dyn Iterator<Item = [f32; 2]>| {
+            pts.fold(None, |e: Option<[f32; 4]>, [x, y]| {
+                Some(match e {
+                    None => [x, y, x, y],
+                    Some([x0, y0, x1, y1]) => [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
+                })
+            })
+        };
+        match self {
+            Shape::Box { .. } => span(&mut self.corners()?.into_iter()),
+            Shape::Point { x, y, .. } | Shape::Cross { x, y } | Shape::Text { x, y, .. } => {
+                Some([*x, *y, *x, *y])
+            }
+            Shape::Polygon { rings } => span(&mut rings.iter().flatten().copied()),
+            Shape::Points { pts } => span(&mut pts.iter().copied()),
+            Shape::Line { parts } => span(&mut parts.iter().flatten().copied()),
+            Shape::Arrow { from, to } => span(&mut [*from, *to].into_iter()),
+            Shape::Circle { cx, cy, r } => Some([cx - r, cy - r, cx + r, cy + r]),
+            Shape::Label => None,
+        }
+    }
+
     /// A box's four corners in image coordinates, clockwise on screen from
     /// the top-left one of the unrotated box.
     pub fn corners(&self) -> Option<[[f32; 2]; 4]> {
@@ -1146,10 +1171,38 @@ fn is_json(p: &Path, text: &str) -> bool {
         || text.trim_start().starts_with(['{', '['])
 }
 
+/// An agent's JSON annotation document, checked (§19.4): its items counted,
+/// and where each drawn mark lies (its place in the document, its extent,
+/// whether it is an upright box).
+pub struct Checked {
+    pub items: usize,
+    pub marks: Vec<(String, [f32; 4], bool)>,
+}
+
+/// How many unreadable marks a refusal lists by name.
+const UNREAD_LISTED: usize = 10;
+
 /// Check an agent's JSON annotation document (§19.4) before it is held: it
-/// reads, its items counted.
-pub fn check_json(text: &str) -> Result<usize, String> {
-    json::read_json(text, &schema(), None).map(|doc| doc.items.len())
+/// reads, and so does every mark of it — an agent would otherwise report
+/// marks drawn that cim skipped. A refusal names the marks at fault.
+pub fn check_json(text: &str) -> Result<Checked, String> {
+    let doc = json::read_json(text, &schema(), None)?;
+    let audit = json::audit(text)?;
+    if !audit.unread.is_empty() {
+        let n = audit.unread.len();
+        let mut listed: Vec<String> = audit.unread.into_iter().take(UNREAD_LISTED).collect();
+        if n > UNREAD_LISTED {
+            listed.push(format!("and {} more", n - UNREAD_LISTED));
+        }
+        return Err(format!(
+            "{n} annotation(s) can't be drawn: {}",
+            listed.join("; ")
+        ));
+    }
+    Ok(Checked {
+        items: doc.items.len(),
+        marks: audit.marks,
+    })
 }
 
 /// What an agent's layer path starts with (`agent:<name>`, §19.4): a JSON

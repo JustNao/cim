@@ -178,6 +178,8 @@ pub const OPS: &[&str] = &[
     "goto_frame",
     "set_view",
     "set_layer",
+    "get_layer",
+    "close",
     "capture",
 ];
 
@@ -396,8 +398,15 @@ fn check_layer(req: &mut Json) -> Result<(), String> {
         Some(Json::String(s)) => s.clone(),
         Some(doc) => doc.to_string(),
     };
-    crate::layers::check_json(&text)?;
+    let checked = crate::layers::check_json(&text)?;
     req["text"] = json!(text);
+    req["items"] = json!(checked.items);
+    // Where the marks lie, for the app to tell those off every image.
+    req["marks"] = checked
+        .marks
+        .into_iter()
+        .map(|(at, [x0, y0, x1, y1], upright)| json!([at, x0, y0, x1, y1, upright]))
+        .collect();
     Ok(())
 }
 

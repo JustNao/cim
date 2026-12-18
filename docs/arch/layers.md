@@ -369,18 +369,23 @@ the data it reads and writes is in the container, at paths the host doesn't have
   | `op` | Takes | Does / answers |
   |---|---|---|
   | `hello` | — | `version`, `pid` (answered by the channel thread) |
-  | `state` | — | `panes` (index, name, frames, size, layers), `mode`, `current`, `frame`, `opening` |
-  | `open` | `args` (a command line's media and view flags, `cli::parse_args`), `replace` | a background open (`Preload.reply`), answered once its panes exist: `panes` (their indices), `errors` — told the agent, no popup |
-  | `goto_frame` | `frame` | the command line's `--frame` |
+  | `state` | — | `panes` (index, name, `path` — absolute — or `token` + `first_file` / `last_file`, `frames`, `frames_known` (`Media::at_end`), size, the shown frame's `dtype` / `channels` and `tone` (`mode`, `window`: the curve's ends, `linear`, `invert`), layers), `mode`, `current`, `frame`, `opening` (`pane_state`) |
+  | `open` | `args` (a command line's media and view flags, `cli::parse_args`), `replace`, `confirm`, `discover` | a background open (`Preload.reply`), answered once its panes exist: `panes` (their indices), `errors` — told the agent, no popup. **Never queued behind the many-sequences confirmation** (no one is there to answer it; a queued one once wedged every later open): past `SEQ_WARN_LIMIT` it is refused, saying so, unless `confirm`. `discover` runs "Load offsets" once open |
+  | `goto_frame` | `frame` | the command line's `--frame`, **answered once the seek lands** (`Agent.seeks`, `drive_seeks`): `frame` (reached), `asked`, `frames`, `clamped` when they differ — an echo of the request let an agent reason from a frame not shown |
+  | `close` | `pane` | `remove_media` |
+  | `get_layer` | `name`, `pane` | per pane holding it: the `doc`, `hidden`, and once read (`reading` false) its `items` and `errors` |
   | `set_view` | `args` (view flags only) | `apply_view_state`, as Import settings |
-  | `set_layer` | `name`, `doc` (a JSON document or group, §19.2.6 / 19.2.7; `null` removes), `pane` (else every media) | the layer `agent:<name>`, in place of the one so named (its place and eye kept) |
+  | `set_layer` | `name`, `doc` (a JSON document or group, §19.2.6 / 19.2.7; `null` removes), `pane` (else every media) | the layer `agent:<name>`, in place of the one so named (its place and eye kept); `items`, and `outside`: the marks of which nothing shows on any pane named (wholly off the image, or an upright box all round it). **Refused, naming each mark** (`frames[2].annotations[0]`), when one can't be drawn: a file's reader skips those leniently, an agent's (`json::audit`, on the channel's thread) must not, or it reports marks cim never drew |
   | `capture` | `height` (else the view's, 64 to 4096) | `png` (base64), `width`, `height`, `frame` |
 
 - **The bridge** (8c, `src/mcp.rs`, `cim --mcp`): MCP's JSON-RPC, one message a line
   (`initialize` — with `instructions`, the plain-text rule among them — `ping`,
   `tools/list`, `tools/call`); the tools `state`, `open` (`media` + `flags`,
-  `replace`), `goto_frame`, `set_view` (`flags`), `set_layer`, `capture` (answered as
-  an MCP **image**). Each call connects to the endpoint; when nothing answers it
+  `replace`, `confirm`, `discover`), `goto_frame`, `set_view` (`flags`), `set_layer`,
+  `get_layer`, `close`, `capture` (answered as an MCP **image**). A layer is named in
+  an answer as `{handle, name, mine}` (`name_layers`: the agent's own name beside cim's
+  `agent:NAME@TAG`), and addressed by either (`layer_name`); another session's may be
+  read, not replaced. Each call connects to the endpoint; when nothing answers it
   starts this same executable, detached (its own process group, so it outlives the
   session), and waits up to `LAUNCH_WAIT` (10 s) for the channel, else the tool
   fails saying so. A layer the agent names `marks` is `agent:marks@<tag>`, the tag

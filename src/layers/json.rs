@@ -57,6 +57,98 @@ pub fn parse_wkt_lines(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
     wkt_lists(text, 2)
 }
 
+/// The geometries drawn, as [`shape`] reads them.
+const DRAWN: &[&str] = &[
+    "bbox",
+    "obbox",
+    "polygon",
+    "keypoint",
+    "skeleton",
+    "classification",
+    "line",
+    "arrow",
+    "cross",
+    "circle",
+    "text",
+];
+
+/// The annotations a document may hold that are counted, not drawn.
+const NOT_DRAWN: &[&str] = &["issue", "timestamp", "time_segment"];
+
+/// An agent's document checked mark by mark (§19.4): where it doesn't read,
+/// and where each drawn mark lies — each named by its place in the document
+/// (`frames[2].annotations[0]`).
+#[derive(Default)]
+pub(super) struct Audit {
+    pub unread: Vec<String>,
+    /// Each drawn mark: its place, its extent, and whether it is an upright
+    /// box (drawn as its outline: one holding the whole image shows nothing).
+    pub marks: Vec<(String, [f32; 4], bool)>,
+}
+
+/// Check `text` mark by mark: [`read_json`] leaves out what doesn't read, as
+/// a file may hold geometries it doesn't draw, but an agent must hear of a
+/// mark it meant to draw (a truncated WKT, a missing coordinate, a typo'd
+/// type).
+pub(super) fn audit(text: &str) -> Result<Audit, String> {
+    let doc: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let (groups, named): (Vec<&Json>, bool) =
+        match doc.get("annotation_groups").and_then(Json::as_array) {
+            Some(g) => (g.iter().collect(), true),
+            None => (vec![&doc], false),
+        };
+    let mut out = Audit::default();
+    let take = |anns: Option<&Json>, at: &str, out: &mut Audit| {
+        for (k, a) in anns
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let path = format!("{at}annotations[{k}]");
+            let data = a.get("data");
+            let ty = data.and_then(|d| d.get("type")).and_then(Json::as_str);
+            match (data.and_then(shape), ty) {
+                (Some(s), _) => {
+                    let upright = matches!(s, Shape::Box { angle, .. } if angle == 0.0);
+                    if let Some(e) = s.extent() {
+                        out.marks.push((path, e, upright));
+                    }
+                }
+                (None, None) => out.unread.push(format!("{path}: no data.type")),
+                (None, Some(t)) if NOT_DRAWN.contains(&t) => {}
+                (None, Some(t)) if DRAWN.contains(&t) => out.unread.push(format!(
+                    "{path}: a {t} whose coordinates (or text) don't read"
+                )),
+                (None, Some(t)) => out.unread.push(format!("{path}: unknown type {t:?}")),
+            }
+        }
+    };
+    for (gi, g) in groups.into_iter().enumerate() {
+        let base = match named {
+            true => format!("annotation_groups[{gi}]."),
+            false => String::new(),
+        };
+        take(g.get("annotations"), &base, &mut out);
+        for (fi, f) in g
+            .get("frames")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let at = format!("{base}frames[{fi}].");
+            if f.get("frame_index").and_then(Json::as_u64).is_none() {
+                out.unread
+                    .push(format!("{at}frame_index: missing or not a whole number"));
+                continue;
+            }
+            take(f.get("annotations"), &at, &mut out);
+        }
+    }
+    Ok(out)
+}
+
 /// Every innermost parenthesised list of `x y` pairs in `text` holding at
 /// least `min` of them.
 fn wkt_lists(text: &str, min: usize) -> Option<Vec<Vec<[f32; 2]>>> {
