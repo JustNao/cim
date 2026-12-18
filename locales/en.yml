@@ -924,6 +924,7 @@ cli.help: |
                                  numbered files collapse into the compact
                                  PREFIX%0Xu SUFFIX,START,END form)
           --complete-dai <WORD>  The same for --dai's argument: DAI files
+          --complete-file <WORD> The same for --layer's argument: any file
           --completions <SHELL>  Print a completion script for SHELL to stdout
                                  (bash | powershell)
           --mcp                  Serve an agent's MCP tools on stdin / stdout,
@@ -941,6 +942,23 @@ cli.help: |
           --frame <N>              Timeline frame to show
           --pane <N>               Focused pane
           --ab <A,B,SPLIT>         A/B operands and 0..1 divider position
+          --show <B,B,...>         Per-pane visibility / show-hide (1/0)
+          --scale <B,B,...>        Per-pane scale to the Control media's size (1/0)
+          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation, flip) (1/0)
+          --rotate <D,D,...>       Per-pane display rotation in degrees (-180..180)
+          --flip <F,F,...>         Per-pane display flip: - | h | v | hv (before the rotation)
+          --control <N>            Control media: shared clip source (+ timeline if a sequence)
+          --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
+          --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
+          --stats-region <X,Y,W,H> Statistics region, in image pixels
+          --dock <SPEC>            Open a window docked (repeatable):
+                                 SIDE=THICK:WIN[/WEIGHT],... on a side (right,
+                                 top, bottom), or view=AT:WIN in a cell
+
+  TRANSFORMATIONS:
+      Per-pane tone and operators: the Transformations panel. A list gives one
+      value per pane, in pane order.
+
           --tone <T,T,...>         Per-pane tone: linear | lutalpha | boost | raw |
                                  colormap[:viridis|turbo|diverging]
           --clip <C,C,...>         Per-pane Linear clip: off | PERCENT (each tail)
@@ -953,26 +971,31 @@ cli.help: |
           --op-params <N=OP:K=V>   Pane N's operator parameters, e.g. 0=lut_alpha:gamma=0.6,out=0/255;
                                    or from a named preset, 0=lut_alpha[Bright] or
                                    0=lut_alpha[Bright]:gamma=0.6 (only what differs); repeat per pane
-          --show <B,B,...>         Per-pane visibility / show-hide (1/0)
-          --scale <B,B,...>        Per-pane scale to the Control media's size (1/0)
           --tsync <B,B,...>        Per-pane Visualization-sync toggles (1/0)
-          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation, flip) (1/0)
-          --rotate <D,D,...>       Per-pane display rotation in degrees (-180..180)
-          --flip <F,F,...>         Per-pane display flip: - | h | v | hv (before the rotation)
-          --dai-rotate <B,B,...>   Per-pane add the DAI camera rotation (1/0, default 1)
+          --region-tone <1|0>      Tone computed over the statistics region
+
+  DAI:
+      Auxiliary per-image information (the DAI window).
+
           --dai <[N=]PATH>         Read pane N's DAI from PATH (csv / yaml / dai /
                                  dai2) instead of looking for it (repeatable);
                                  without N=, every media's. A numbered token
                                  (PREFIX%0Xu SUFFIX,START,END) gives one DAI
                                  file per media file, in order
+          --dai-rotate <B,B,...>   Per-pane add the DAI camera rotation (1/0, default 1)
           --dai-column <NAME>      Pin the DAI column NAME (repeat, in lane order)
           --dai-filter <K=SPEC>    DAI filter on the K-th --dai-column (0-based):
                                  inside:LO:HI, outside:LO:HI (either limit may be
                                  empty), value:TEXT (repeat per value), text:TEXT
-          --layer <[N=]PATH>       Draw the boxes / points of the csv PATH (or of a
-                                 folder of per-image csv, by name, or of a .txt
-                                 list of csv, by line) over pane N (repeatable,
-                                 one layer each); without N=, over every media.
+
+  LAYERS:
+      Marks drawn over the images (the Layers window).
+
+          --layer <[N=]PATH>       Draw the marks of the csv or JSON file PATH, of
+                                 any extension (or of a folder of per-image
+                                 files, by name, or of a .txt list of them, by
+                                 line) over pane N (repeatable, one layer each);
+                                 without N=, over every media.
                                  Columns: proprietary.yaml
           --layer-off <N=K>        Hide pane N's K-th layer (0-based)
           --layer-hide-class <NAME> Hide the class NAME (repeatable; "" for items
@@ -986,14 +1009,6 @@ cli.help: |
           -r, --replicate [X]      Show the last media in one pane per --layer given
                                  without N= (each layer in its own pane), or in
                                  X panes in all; its frames decoded once
-          --control <N>            Control media: shared clip source (+ timeline if a sequence)
-          --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
-          --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
-          --stats-region <X,Y,W,H> Statistics region, in image pixels
-          --region-tone <1|0>      Tone computed over the statistics region
-          --dock <SPEC>            Open a window docked (repeatable):
-                                 SIDE=THICK:WIN[/WEIGHT],... on a side (right,
-                                 top, bottom), or view=AT:WIN in a cell
 
   EXPORT:
       Normally generated for you by the Export panel's "Command" button, which

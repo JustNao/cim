@@ -952,6 +952,7 @@ cli.help: |
                                  fichiers numérotés consécutifs sont regroupés
                                  sous la forme PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN)
           --complete-dai <MOT>   Idem pour l'argument de --dai : fichiers DAI
+          --complete-file <MOT>  Idem pour l'argument de --layer : tout fichier
           --completions <SHELL>  Afficher un script de complétion pour SHELL
                                  (bash | powershell)
           --mcp                  Servir les outils MCP d'un agent sur stdin /
@@ -970,6 +971,27 @@ cli.help: |
           --frame <N>              Image de la timeline à afficher
           --pane <N>               Panneau sélectionné
           --ab <A,B,SPLIT>         Opérandes A/B et position 0..1 du séparateur
+          --show <B,B,...>         Visibilité par panneau (1/0)
+          --scale <B,B,...>        Mise à la taille du média Contrôle par panneau (1/0)
+          --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
+          --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
+                                 (-180..180)
+          --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
+                                 (avant la rotation)
+          --control <N>            Média Contrôle : source des bornes partagées
+                                 (+ timeline si c'est une séquence)
+          --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
+          --name <N=TEXTE>         Nomme le panneau N (à partir de 0) TEXTE ;
+                                 à répéter par panneau renommé
+          --stats-region <X,Y,L,H> Région de statistiques, en pixels image
+          --dock <SPEC>            Ouvrir une fenêtre ancrée (à répéter) :
+                                 CÔTÉ=ÉPAIS:FEN[/POIDS],... sur un côté (right,
+                                 top, bottom), ou view=PLACE:FEN dans une case
+
+  TRANSFORMATIONS :
+      Ton et opérateurs par média : le panneau Transformations. Une liste donne
+      une valeur par média, dans l'ordre des panneaux.
+
           --tone <T,T,...>         Rendu par panneau : linear | lutalpha | boost | raw |
                                  colormap[:viridis|turbo|diverging]
           --clip <C,C,...>         Écrêtage linéaire par panneau : off | POURCENT
@@ -982,30 +1004,33 @@ cli.help: |
           --op-params <N=OP:K=V>   Paramètres d'opérateur du panneau N, ex. 0=lut_alpha:gamma=0.6,out=0/255 ;
                                    ou depuis un préréglage nommé, 0=lut_alpha[Bright] ou
                                    0=lut_alpha[Bright]:gamma=0.6 (seules les différences) ; à répéter par panneau
-          --show <B,B,...>         Visibilité par panneau (1/0)
-          --scale <B,B,...>        Mise à la taille du média Contrôle par panneau (1/0)
           --tsync <B,B,...>        Sync Visualisation par panneau (1/0)
-          --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
-          --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
-                                 (-180..180)
-          --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
-                                 (avant la rotation)
-          --dai-rotate <B,B,...>   Ajout de la rotation caméra DAI par panneau
-                                 (1/0, défaut 1)
+          --region-tone <1|0>      Rendu calculé sur la région de statistiques
+
+  DAI :
+      Informations auxiliaires par image (la fenêtre DAI).
+
           --dai <[N=]CHEMIN>       Lire la DAI du panneau N dans CHEMIN (csv / yaml /
                                  dai / dai2) au lieu de la chercher (répétable) ;
                                  sans N=, celle de tous les médias. Un motif
                                  numéroté (PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN) donne
                                  un fichier DAI par fichier du média, dans l'ordre
+          --dai-rotate <B,B,...>   Ajout de la rotation caméra DAI par panneau
+                                 (1/0, défaut 1)
           --dai-column <NOM>       Épingler la colonne DAI NOM (à répéter, dans l'ordre)
           --dai-filter <K=SPEC>    Filtre DAI sur la K-ième --dai-column (à partir de 0) :
                                  inside:BAS:HAUT, outside:BAS:HAUT (une limite peut
                                  être vide), value:TEXTE (une par valeur), text:TEXTE
-          --layer <[N=]CHEMIN>     Dessiner les boîtes / points du csv CHEMIN (ou
-                                 d'un dossier de csv par image, par nom, ou d'une
-                                 liste .txt de csv, par ligne) sur le panneau N
-                                 (répétable, un calque chacun) ; sans N=, sur tous
-                                 les médias. Colonnes : proprietary.yaml
+
+  CALQUES :
+      Marques dessinées sur les images (la fenêtre Calques).
+
+          --layer <[N=]CHEMIN>     Dessiner les marques du fichier csv ou JSON
+                                 CHEMIN, quelle que soit son extension (ou d'un
+                                 dossier de fichiers par image, par nom, ou d'une
+                                 liste .txt de fichiers, par ligne) sur le
+                                 panneau N (répétable, un calque chacun) ; sans
+                                 N=, sur tous les médias. Colonnes : proprietary.yaml
           --layer-off <N=K>        Masquer le K-ième calque du panneau N (à partir de 0)
           --layer-hide-class <NOM> Masquer la classe NOM (répétable ; "" pour les
                                  éléments sans classe)
@@ -1018,16 +1043,6 @@ cli.help: |
           -r, --replicate [X]      Montrer le dernier média dans un panneau par --layer
                                  donné sans N= (chaque calque dans le sien), ou
                                  dans X panneaux en tout ; ses images décodées une fois
-          --control <N>            Média Contrôle : source des bornes partagées
-                                 (+ timeline si c'est une séquence)
-          --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
-          --name <N=TEXTE>         Nomme le panneau N (à partir de 0) TEXTE ;
-                                 à répéter par panneau renommé
-          --stats-region <X,Y,L,H> Région de statistiques, en pixels image
-          --region-tone <1|0>      Rendu calculé sur la région de statistiques
-          --dock <SPEC>            Ouvrir une fenêtre ancrée (à répéter) :
-                                 CÔTÉ=ÉPAIS:FEN[/POIDS],... sur un côté (right,
-                                 top, bottom), ou view=PLACE:FEN dans une case
 
   EXPORT :
       Normalement générées par le bouton « Commande » du panneau Export, qui
