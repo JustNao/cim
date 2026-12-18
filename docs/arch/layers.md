@@ -67,6 +67,12 @@ The user's annotations are **csv**, in two layouts:
 
 - **one csv per image**, one row per detection — matched to its image by name
   (same stem; the folder given with `--layer`);
+
+No extension is asked for, at the user's request (Dec 2026): a layer file is a JSON
+document if named `.json` or if it starts with `{` / `[`, else a csv, whatever its name
+(`is_json`); a folder binds every file in it but hidden ones and media files
+(`is_layer_file`); the file dialogs have no filter, and `--layer`, `--layer-ontology`,
+`--layer-mapping` complete any file (`cli::complete_file`).
 - **one csv per sequence**, with a **frame index** column and an **object id**
   column tracking an object through the sequence.
 

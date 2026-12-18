@@ -791,10 +791,8 @@ impl CimApp {
                 .on_hover_text(t!("layers.add_hover", name = to))
                 .clicked()
             {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("csv, json, txt", &["csv", "json", "txt", "lst"])
-                    .pick_file()
-                {
+                // No filter: a layer is read by its content, whatever its name.
+                if let Some(path) = rfd::FileDialog::new().pick_file() {
                     self.add_layer(cur, path);
                 }
             }
@@ -842,10 +840,7 @@ impl CimApp {
                     ui.label(label).on_hover_text(hover.as_ref());
                     ui.horizontal(|ui| {
                         if ui.small_button(t!("layers.choose")).clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("csv", &["csv", "txt"])
-                                .pick_file()
-                            {
+                            if let Some(path) = rfd::FileDialog::new().pick_file() {
                                 *file = Some(path);
                             }
                         }

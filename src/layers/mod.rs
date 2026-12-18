@@ -1126,17 +1126,24 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
     Ok(out)
 }
 
-/// A file a layer folder binds by stem: a csv, or a JSON document.
+/// A file a layer folder binds by stem: any file but a hidden one or a
+/// media file (a folder may hold the images beside their annotations). The
+/// extension isn't asked for: a csv may be named anything, read by content.
 fn is_layer_file(p: &Path) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("json"))
+    p.is_file()
+        && !p
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        && crate::media::Format::of(p).is_none()
 }
 
-fn is_json(p: &Path) -> bool {
+/// Whether a layer file is a JSON document: by its extension, else by its
+/// first character (an object or an array), whatever it is named.
+fn is_json(p: &Path, text: &str) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        || text.trim_start().starts_with(['{', '['])
 }
 
 /// Check an agent's JSON annotation document (§19.4) before it is held: it
@@ -1195,7 +1202,7 @@ fn read_file(
             .map(|b| crate::dai::decode_text(&b))
             .map_err(|e| e.to_string())?,
     };
-    if inline.is_some() || is_json(path) {
+    if inline.is_some() || is_json(path, &text) {
         let doc = json::read_json(&text, schema, group)?;
         return Ok(Read {
             items: doc.items,
@@ -1726,6 +1733,36 @@ layers:
         assert_eq!(layer.items(5, Some("IMG_0002"), None).count(), 2);
         assert_eq!(layer.items(0, Some("img_0001"), None).count(), 1);
         assert_eq!(layer.items(0, Some("other"), None).count(), 0);
+    }
+
+    /// A layer's file is read whatever it is named: a csv by any extension,
+    /// a JSON document by its content; a folder binds them all by stem but
+    /// its media files and hidden ones.
+    #[test]
+    fn a_layer_reads_whatever_its_extension() {
+        let dir = crate::testutil::fixture_dir("layer_any_ext");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("img_0001.det"), "cx,cy,w,h\n1,1,2,2\n").unwrap();
+        std::fs::write(
+            dir.join("img_0002"),
+            r#"{"annotation_groups": [{"group_id": "g", "annotations": [
+                {"data": {"type": "bbox", "coordinates": [0, 0, 2, 2]}},
+                {"data": {"type": "bbox", "coordinates": [3, 3, 2, 2]}}]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("img_0001.tif"), b"").unwrap();
+        std::fs::write(dir.join(".hidden"), "junk").unwrap();
+        let load_at = |p: &Path| load(p, &Schema::builtin(), None, &ClassTables::default(), None);
+        let one = load_at(&dir.join("img_0001.det"));
+        assert!(one.errors.is_empty(), "{:?}", one.errors);
+        assert_eq!(one.items(0, None, None).count(), 1);
+        let json = load_at(&dir.join("img_0002"));
+        assert!(json.errors.is_empty(), "{:?}", json.errors);
+        assert_eq!(json.items(0, None, None).count(), 2);
+        let folder = load_at(&dir);
+        assert!(folder.errors.is_empty(), "{:?}", folder.errors);
+        assert_eq!(folder.items(0, Some("img_0001"), None).count(), 1);
+        assert_eq!(folder.items(0, Some("img_0002"), None).count(), 2);
     }
 
     /// A layer list binds its lines by rank, not by name: line `k` to
