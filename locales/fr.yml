@@ -973,11 +973,6 @@ cli.help: |
           --ab <A,B,SPLIT>         Opérandes A/B et position 0..1 du séparateur
           --show <B,B,...>         Visibilité par panneau (1/0)
           --scale <B,B,...>        Mise à la taille du média Contrôle par panneau (1/0)
-          --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
-          --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
-                                 (-180..180)
-          --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
-                                 (avant la rotation)
           --control <N>            Média Contrôle : source des bornes partagées
                                  (+ timeline si c'est une séquence)
           --loop <LO,HI>           Plage de boucle inclusive (à partir de 0 ; LO, = jusqu'à la fin)
@@ -1007,6 +1002,11 @@ cli.help: |
           --tsync <B,B,...>        Sync Visualisation par panneau (1/0)
           --region-tone <1|0>      Rendu calculé sur la région de statistiques
 
+          --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
+          --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
+                                 (-180..180)
+          --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
+                                 (avant la rotation)
   DAI :
       Informations auxiliaires par image (la fenêtre DAI).
 

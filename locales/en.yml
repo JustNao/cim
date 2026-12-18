@@ -944,9 +944,6 @@ cli.help: |
           --ab <A,B,SPLIT>         A/B operands and 0..1 divider position
           --show <B,B,...>         Per-pane visibility / show-hide (1/0)
           --scale <B,B,...>        Per-pane scale to the Control media's size (1/0)
-          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation, flip) (1/0)
-          --rotate <D,D,...>       Per-pane display rotation in degrees (-180..180)
-          --flip <F,F,...>         Per-pane display flip: - | h | v | hv (before the rotation)
           --control <N>            Control media: shared clip source (+ timeline if a sequence)
           --loop <LO,HI>           Inclusive playback loop range (0-based; LO, = to the end)
           --name <N=TEXT>          Name pane N (0-based) TEXT; repeat per renamed pane
@@ -974,6 +971,9 @@ cli.help: |
           --tsync <B,B,...>        Per-pane Visualization-sync toggles (1/0)
           --region-tone <1|0>      Tone computed over the statistics region
 
+          --gsync <B,B,...>        Per-pane Geometry-sync toggles (rotation, flip) (1/0)
+          --rotate <D,D,...>       Per-pane display rotation in degrees (-180..180)
+          --flip <F,F,...>         Per-pane display flip: - | h | v | hv (before the rotation)
   DAI:
       Auxiliary per-image information (the DAI window).
 
