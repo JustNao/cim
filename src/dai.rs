@@ -794,10 +794,24 @@ pub fn load(paths: &[PathBuf], sequence: bool) -> Loaded {
 /// and handing `progress` what is read so far as it goes: right after the
 /// first file with DAI, then at most every [`PUBLISH_EVERY`]. `progress`
 /// returning `false` abandons the lookup (nobody waits for it any more).
+#[cfg(test)]
 pub fn load_with(
     paths: &[PathBuf],
     sequence: bool,
     start: usize,
+    progress: &mut dyn FnMut(&Dai) -> bool,
+) -> Loaded {
+    load_in(paths, sequence, start, None, progress)
+}
+
+/// [`load_with`], looking in `folder` alone when given (`--dai FOLDER`): its
+/// files of the DAI extensions ([`named_dai`]) matched to the media's by
+/// name, as beside them.
+pub fn load_in(
+    paths: &[PathBuf],
+    sequence: bool,
+    start: usize,
+    folder: Option<&Path>,
     progress: &mut dyn FnMut(&Dai) -> bool,
 ) -> Loaded {
     let mut listings: HashMap<(PathBuf, Rule), Listing> = HashMap::new();
@@ -814,6 +828,12 @@ pub fn load_with(
         // Beside the file first; then, for an `img_` file, the sibling `DAI`
         // folder.
         let mut search = |path: &Path| {
+            if let Some(folder) = folder {
+                let candidates = listings
+                    .entry((folder.to_path_buf(), Rule::Beside))
+                    .or_insert_with(|| Listing::new(folder_dai(folder), Rule::Beside));
+                return Some((best_match(path, candidates, sequence)?, Rule::Beside));
+            }
             [Rule::Beside, Rule::Sibling].into_iter().find_map(|rule| {
                 rule.media_key(stem_of(path))?;
                 let dir = rule.dir(path);
@@ -1046,13 +1066,30 @@ fn list_dai(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The files of `folder` a `--dai FOLDER` reads ([`named_dai`]), sorted.
+fn folder_dai(folder: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| named_dai(p) && p.is_file())
+        .collect();
+    out.sort();
+    out
+}
+
 fn read_table(path: &Path) -> Result<Table, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let text = decode_text(&bytes);
     match Kind::of(path) {
         Some(Kind::Csv) => Table::parse_csv(path.to_path_buf(), &text),
         Some(Kind::Yaml) => Table::parse_yaml(path.to_path_buf(), &text),
-        None => Err("not a DAI file".into()),
+        // An extension `proprietary.yaml` lists but cim doesn't know: a csv
+        // when it reads as one, else a yaml.
+        None => Table::parse_csv(path.to_path_buf(), &text)
+            .or_else(|_| Table::parse_yaml(path.to_path_buf(), &text)),
     }
 }
 
@@ -1184,7 +1221,7 @@ fn best_match(path: &Path, candidates: &Listing, sequence: bool) -> Option<PathB
         .filter(|c| c.as_path() != path)
         .filter_map(|c| {
             let score = affinity(stem, rule.dai_key(c.file_stem()?.to_str()?)?)?;
-            Some(((score, Kind::of(c)? == preferred), c))
+            Some(((score, Kind::of(c) == Some(preferred)), c))
         })
         // `max_by_key` keeps the last of equals; candidates are sorted, so
         // reverse to keep the first.
@@ -1360,9 +1397,20 @@ fn load_run(dai: &[PathBuf], paths: &[PathBuf]) -> Loaded {
 }
 
 /// Whether `path` is named like a DAI file (`.csv`, `.yaml`/`.yml`,
-/// `.dai`/`.dai2`) — what `--dai` completes to.
+/// `.dai`/`.dai2`).
 pub fn is_dai_file(path: &Path) -> bool {
     Kind::of(path).is_some()
+}
+
+/// Whether `path` is a DAI file the user names: one of `proprietary.yaml`'s
+/// `dai.extensions` when it lists any, else [`is_dai_file`] — what `--dai`
+/// completes to and what a `--dai FOLDER` reads.
+pub fn named_dai(path: &Path) -> bool {
+    let exts = &crate::proprietary::get().dai_extensions;
+    match exts.is_empty() {
+        true => is_dai_file(path),
+        false => crate::proprietary::has_extension(path, exts),
+    }
 }
 
 /// A DAI lookup for one pane's files.
@@ -1412,9 +1460,10 @@ pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
     KeyedWorker::new(ctx, move |job: LoadJob| {
         let progress = &job.progress;
         progress.total.store(job.paths.len(), Ordering::Relaxed);
+        let folder = job.file.as_deref().filter(|f| f.is_dir());
         let Loaded { dai, errors } = match &job.file {
-            Some(f) => load_file(f, &job.paths),
-            None => load_with(&job.paths, job.sequence, job.start, &mut |dai| {
+            Some(f) if folder.is_none() => load_file(f, &job.paths),
+            _ => load_in(&job.paths, job.sequence, job.start, folder, &mut |dai| {
                 if Arc::strong_count(progress) <= 1 {
                     return false;
                 }
@@ -1916,6 +1965,39 @@ after: 7
             }
         }
         assert_eq!(l.calls, 1 + files.len());
+    }
+
+    /// `--dai FOLDER`: the folder's DAI files matched to the media's by name,
+    /// as beside them — not the ones beside the media, nor its other files.
+    #[test]
+    fn a_named_folder_is_matched_by_name() {
+        let dir = fixture_dir("dai_folder");
+        let files = write_png_run(&dir, 2, 4, 4);
+        let stem = |k: usize| files[k].file_stem().unwrap().to_str().unwrap().to_string();
+        // Beside the media: not looked at.
+        std::fs::write(dir.join(format!("{}.yaml", stem(0))), "cam:\n  roll: 9\n").unwrap();
+        let folder = dir.join("dai");
+        std::fs::create_dir_all(&folder).unwrap();
+        for k in 0..2 {
+            std::fs::write(
+                folder.join(format!("{}.dai2", stem(k))),
+                format!("cam:\n  roll: {}\n", k + 1),
+            )
+            .unwrap();
+        }
+        std::fs::write(folder.join(format!("{}.txt", stem(0))), "junk").unwrap();
+        let media = crate::media::load_sequence(&files, "run".into()).unwrap();
+        let dai = load_in(&files, false, 0, Some(&folder), &mut |_| true)
+            .dai
+            .unwrap();
+        for k in 0..2 {
+            assert_eq!(
+                dai.rotation_deg(&media, k, None),
+                Some(((k + 1) as f64).to_degrees() as f32),
+                "frame {k}"
+            );
+        }
+        assert!(dai.tables.iter().all(|t| t.path.starts_with(&folder)));
     }
 
     /// A numbered still run: per-image yamls win over a run-wide csv, and with

@@ -1718,12 +1718,7 @@ fn complete_as(word: &str, want: Want) -> Vec<String> {
                 videos.push(format!("{dir_disp}{name}"));
             }
         } else if want == Want::Dai {
-            let exts = &crate::proprietary::get().dai_extensions;
-            let dai = match exts.is_empty() {
-                true => crate::dai::is_dai_file(&path),
-                false => crate::proprietary::has_extension(&path, exts),
-            };
-            if dai {
+            if crate::dai::named_dai(&path) {
                 files.push(name);
             }
         } else if is_video(&full) {

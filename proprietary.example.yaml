@@ -14,14 +14,16 @@ dai:
   # yaml keys holding the camera rotation (radians); nested keys as `a.b`.
   yaml_rotation:
     - camera_roll
-  # The extensions --dai's argument completes to (Tab); without the list, the
-  # DAI files cim reads (csv, yaml, dai, dai2).
+  # The extensions --dai's argument completes to (Tab), and the only files a
+  # `--dai FOLDER` reads; without the list, the DAI files cim reads (csv, yaml,
+  # dai, dai2). One cim doesn't know is read as a csv, else a yaml.
   extensions: [csv, yaml, dai, dai2]
 
 layers:
   # The extensions --layer's argument (and --layer-ontology / --layer-mapping's)
-  # completes to (Tab); without the list, any file. Only the completion: a
-  # layer of any name is read.
+  # completes to (Tab), and the only files a layer folder reads; without the
+  # list, any file (a folder: all but media files). A file named by hand is
+  # read whatever its extension.
   extensions: [csv, json, txt]
   # Layer csv columns (--layer, docs/arch/layers.md §19.2):
   # a list of names per field, the first in the header wins; then geometry

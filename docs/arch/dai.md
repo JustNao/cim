@@ -192,7 +192,11 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
 - **Named by hand** (`--dai [N=]PATH`, `Pane.dai_file`, kept across reloads): `load_file`
   binds that one file to the whole media — csv row `k` = frame `k` across all its files,
   a yaml for every frame — instead of the lookup by name; without `N=` it is every
-  media's. A named file that can't be read is reported, unlike the lookup's silence. The
+  media's. A named **folder** (`load_in`'s `folder`) is the lookup by name, in that folder
+  alone (`Rule::Beside`), over its files `named_dai` accepts — `proprietary.yaml`'s
+  `dai.extensions` when listed (one cim doesn't know reads as a csv, else a yaml:
+  `read_table`), else the DAI kinds (`a_named_folder_is_matched_by_name`).
+  A named file that can't be read is reported, unlike the lookup's silence. The
   view command emits one `--dai PATH` when every media shares it, else one per pane.
 - **Directory:** `dai_dir` — the file's own folder, or `.` for a bare file name, whose
   parent is the *empty* path, which `read_dir` refuses (`cim seq.tif` from the file's own

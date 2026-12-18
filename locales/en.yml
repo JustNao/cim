@@ -983,7 +983,8 @@ cli.help: |
                                  dai2) instead of looking for it (repeatable);
                                  without N=, every media's. A numbered token
                                  (PREFIX%0Xu SUFFIX,START,END) gives one DAI
-                                 file per media file, in order
+                                 file per media file, in order; a folder, its
+                                 DAI files matched to the media's by name
           --dai-rotate <B,B,...>   Per-pane add the DAI camera rotation (1/0, default 1)
           --dai-column <NAME>      Pin the DAI column NAME (repeat, in lane order)
           --dai-filter <K=SPEC>    DAI filter on the K-th --dai-column (0-based):

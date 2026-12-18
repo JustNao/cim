@@ -1016,7 +1016,9 @@ cli.help: |
                                  dai / dai2) au lieu de la chercher (répétable) ;
                                  sans N=, celle de tous les médias. Un motif
                                  numéroté (PRÉFIXE%0Xu SUFFIXE,DÉBUT,FIN) donne
-                                 un fichier DAI par fichier du média, dans l'ordre
+                                 un fichier DAI par fichier du média, dans
+                                 l'ordre ; un dossier, ses fichiers DAI associés
+                                 à ceux du média par leur nom
           --dai-rotate <B,B,...>   Ajout de la rotation caméra DAI par panneau
                                  (1/0, défaut 1)
           --dai-column <NOM>       Épingler la colonne DAI NOM (à répéter, dans l'ordre)

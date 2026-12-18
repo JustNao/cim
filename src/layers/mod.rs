@@ -1151,15 +1151,20 @@ pub fn read_csv(text: &str, schema: &Schema) -> Result<Vec<(Option<usize>, Item)
     Ok(out)
 }
 
-/// A file a layer folder binds by stem: any file but a hidden one or a
-/// media file (a folder may hold the images beside their annotations). The
-/// extension isn't asked for: a csv may be named anything, read by content.
+/// A file a layer folder binds by stem: one of `proprietary.yaml`'s
+/// `layers.extensions` when it lists any; else any file but a hidden one or a
+/// media file (a folder may hold the images beside their annotations) — a
+/// csv may be named anything, read by content.
 fn is_layer_file(p: &Path) -> bool {
+    let exts = &crate::proprietary::get().layer_extensions;
     p.is_file()
         && !p
             .file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        && crate::media::Format::of(p).is_none()
+        && match exts.is_empty() {
+            true => crate::media::Format::of(p).is_none(),
+            false => crate::proprietary::has_extension(p, exts),
+        }
 }
 
 /// Whether a layer file is a JSON document: by its extension, else by its
