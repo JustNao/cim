@@ -1250,6 +1250,82 @@ fn a_layer_list_follows_the_media_list_by_rank() {
     assert!(with != export(&mut app));
 }
 
+/// Panes sharing a view move together, on the same frame: a drag on the
+/// grid's second pane moves the first one's image as much as its own (the
+/// first, painted before the second's input, trailed it by a frame).
+#[test]
+fn synced_panes_move_together_on_the_frame_of_the_drag() {
+    let dir = testutil::fixture_dir("synced_drag");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let inputs = vec![
+        cli::Input::Single(pngs[0].clone()),
+        cli::Input::Single(pngs[0].clone()),
+    ];
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(inputs),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.export.show = false;
+    app.show_chrome = false;
+    app.mode = Mode::Grid;
+    assert!(app.panes.iter().all(|p| p.sync_spatial));
+    screen.pass(&mut app, |_, _| {});
+    // Each pane's image (its textured meshes' bounds), left to right.
+    let images = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Rect> {
+        let mut rects: Vec<Rect> = Vec::new();
+        for c in shapes {
+            if let egui::Shape::Mesh(m) = &c.shape {
+                if m.texture_id != egui::TextureId::default() {
+                    let b = m.calc_bounds();
+                    if !rects
+                        .iter()
+                        .any(|r| r.center().x.round() == b.center().x.round())
+                    {
+                        rects.push(b);
+                    }
+                }
+            }
+        }
+        rects.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+        rects
+    };
+    let cells = app.grid_cells(&app.visible_indices(), app.last_area);
+    let a = cells[1].1.center();
+    let before =
+        images(&screen.pass_shapes(&mut app, vec![egui::Event::PointerMoved(a)], |_, _| {}));
+    assert_eq!(before.len(), 2, "two images");
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    screen.pass_with(&mut app, vec![button(a, true)], |_, _| {});
+    let mut last = before;
+    for step in 1..=3 {
+        let p = a + Vec2::new(20.0, 12.0) * step as f32;
+        let now =
+            images(&screen.pass_shapes(&mut app, vec![egui::Event::PointerMoved(p)], |_, _| {}));
+        let moved = |k: usize| now[k].min - last[k].min;
+        assert!(
+            moved(1) != Vec2::ZERO,
+            "step {step}: the dragged pane moved"
+        );
+        assert!(
+            (moved(0) - moved(1)).length() < 0.01,
+            "step {step}: both panes moved alike ({:?} vs {:?})",
+            moved(0),
+            moved(1)
+        );
+        last = now;
+    }
+}
+
 /// A drag moves the image and its layers together, on the same frame:
 /// the image is painted with the view the frame's input left, as the marks
 /// over it are (it was painted before the pan, a frame behind them).

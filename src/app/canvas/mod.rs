@@ -451,9 +451,15 @@ impl CimApp {
         }
         let layer = ui.layer_id();
         let mut lifted = None;
-        for (k, &(idx, cell)) in cells.iter().enumerate() {
+        // Every pane's input first: a view several share is then where this
+        // frame's pan or zoom left it for all of them when they paint.
+        let inputs: Vec<Option<PaneInput>> = cells
+            .iter()
+            .map(|&(idx, cell)| self.pane_input(ui, ctx, idx, cell))
+            .collect();
+        for (k, (&(idx, cell), input)) in cells.iter().zip(inputs).enumerate() {
             let start = shapes_mark(ui);
-            self.draw_pane(ui, ctx, idx, cell);
+            self.paint_pane(ui, ctx, idx, cell, input);
             let end = shapes_mark(ui);
             let (target, time) = moves[k];
             let at = glide_to(
@@ -609,6 +615,8 @@ impl CimApp {
         r
     }
 
+    /// Pane `idx` in `cell`: its input, then its picture with the view the
+    /// input left.
     pub(super) fn draw_pane(
         &mut self,
         ui: &mut egui::Ui,
@@ -616,6 +624,23 @@ impl CimApp {
         idx: usize,
         cell: Rect,
     ) {
+        let input = self.pane_input(ui, ctx, idx, cell);
+        self.paint_pane(ui, ctx, idx, cell, input);
+    }
+
+    /// Pane `idx`'s input in `cell` — pan, zoom, rotation, a reorder or a tool
+    /// starting, a click selecting it — painting nothing; `None` for a Surface
+    /// pane, whose input is its drawing's. The grid runs every pane's before
+    /// painting any, so panes sharing a view all paint the one this frame's
+    /// input left: painted in turn, a pane before the one dragged showed the
+    /// view a frame behind it.
+    pub(super) fn pane_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        idx: usize,
+        cell: Rect,
+    ) -> Option<PaneInput> {
         // The image fills the whole cell; the header/footer bars float over its
         // top/bottom strips (when shown), so hiding them never moves the image.
         let img_area = cell;
@@ -625,8 +650,7 @@ impl CimApp {
         // A computed Surface pane is a 3D view, not an image: it has its own
         // drawing and input (canvas/surface_ui.rs).
         if self.is_surface(idx) {
-            self.draw_surface_pane(ui, ctx, idx, cell);
-            return;
+            return None;
         }
 
         // Interaction: left-drag pans and the wheel zooms — allowed even while
@@ -746,6 +770,35 @@ impl CimApp {
             self.current = idx;
             self.tool_click(ctx, &resp, idx, img_area);
         }
+        Some(PaneInput {
+            resp,
+            header_strip,
+            footer_strip,
+            bot_in,
+        })
+    }
+
+    /// Pane `idx`'s picture in `cell`, after its input (`input`, from
+    /// [`Self::pane_input`]): the image, what is drawn over it, its bars.
+    pub(super) fn paint_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        idx: usize,
+        cell: Rect,
+        input: Option<PaneInput>,
+    ) {
+        let Some(PaneInput {
+            resp,
+            header_strip,
+            footer_strip,
+            bot_in,
+        }) = input
+        else {
+            self.draw_surface_pane(ui, ctx, idx, cell);
+            return;
+        };
+        let img_area = cell;
 
         // The image is painted after the input, with the view it left: it then
         // moves with the pointer on the same frame as what is drawn over it
@@ -868,6 +921,16 @@ impl CimApp {
     }
 
     // ---- compute pane controls -------------------------------------------
+}
+
+/// What a pane's input hands its painting ([`CimApp::pane_input`]): the
+/// pane's response, and where its header and footer bars go.
+pub(super) struct PaneInput {
+    resp: egui::Response,
+    header_strip: Rect,
+    footer_strip: Rect,
+    /// How far the footer is pushed up by a window-wide bar under it.
+    bot_in: f32,
 }
 
 /// The slot a held item would land in: left open, tinted and outlined.

@@ -21,6 +21,11 @@ everything over it are painted with the view they left. Painted before, the imag
 lagged a frame behind what is drawn after the input (layers, kept probes, the
 zone) while dragging. `ui.interact` paints nothing, so the paint order is unchanged.
 Guarded by `headless::a_dragged_image_and_its_layers_move_together`.
+The grid runs **every pane's input before painting any** (`pane_input`, then
+`paint_pane`): panes sharing a view (`shared_view`) then all paint the one this
+frame's pan or zoom left. Painted in turn, a pane before the one dragged showed the
+view a frame behind it. Guarded by
+`headless::synced_panes_move_together_on_the_frame_of_the_drag`.
 
 **Live drag-to-reorder** (the pane grid, the panels docked in the view, the Media manager rows,
 the DAI lanes; the motion in `util.rs`, the look and the grid's slot picker in `reorder.rs` — use
