@@ -46,7 +46,7 @@ rail.lens_hover: "Magnify each image under the cursor (the wheel sets the factor
 rail.dai: DAI
 rail.dai_hover: Browse the auxiliary information (DAI) of the selected media
 rail.layers: Layers
-rail.layers_hover: "Boxes and points drawn over the media: annotations, algorithm outputs, agents' marks"
+rail.layers_hover: "Shapes drawn over the media: annotations, algorithm outputs, agents' marks"
 rail.export: Export
 rail.export_hover: Export the current view with ffmpeg
 rail.view_cmd: View cmd

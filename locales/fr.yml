@@ -45,7 +45,7 @@ rail.lens_hover: "Agrandir chaque image sous le curseur (la molette règle le fa
 rail.dai: DAI
 rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
 rail.layers: Calques
-rail.layers_hover: "Boîtes et points dessinés sur les médias : annotations, sorties d'algorithmes, marques des agents"
+rail.layers_hover: "Formes dessinées sur les médias : annotations, sorties d'algorithmes, marques des agents"
 rail.export: Export
 rail.export_hover: Exporter la vue courante avec ffmpeg
 rail.view_cmd: Commande
