@@ -738,6 +738,9 @@ impl CimApp {
         {
             let d = resp.drag_delta();
             self.view_mut(idx).pan(d);
+            if d != Vec2::ZERO {
+                self.panned_at = ctx.input(|i| i.time);
+            }
         }
         if !self.export.selecting && !over_chrome && resp.clicked() {
             self.current = idx;

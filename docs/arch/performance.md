@@ -105,6 +105,12 @@ minus its update, i.e. tessellation, the **texture uploads** and the draw, on th
 (`paint_upload` / `paint_idle`): if only the first swings, the uploads are the cost; if
 both do, it is the draw or the driver — some drivers take the vsync wait inside a draw call
 once their queue of pending frames is full, which then reads as paint, not as the swap.
+**Frame interval** (`Metrics::interval`: wall time between two updates' starts, gaps over
+`debug::INTERVAL_MAX` = 0.25 s left out as idling) and **Present** (that interval less the
+previous update and paint: the swap and any other wait — on a software GL the drawing
+itself, so CPU taken by workers shows here) time the frame *rate*: a drag that stutters
+while every stage above stays small shows up in these two (added Dec 2026 for the operator
+drag, which did exactly that).
 Below the table, the texture data handed to egui per update (`Metrics::uploaded`, MiB) and
 the frames waiting in the upload queue (§7.4). The `⏱ Debug` window (`draw_debug`)
 tabulates them — last / avg / **std** / min / max over the recent samples, plus a lifetime

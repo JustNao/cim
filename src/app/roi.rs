@@ -756,6 +756,21 @@ impl CimApp {
             // render. The key is filed with the job and handed back when it
             // lands, so a result never has to be re-derived from the geometry
             // it was rendered at.
+            // An operator region waits for a drag to pause: mid-drag each is
+            // stale before it lands (the view has moved past its margin), and
+            // the cores it takes are the ones drawing the frame — the drag then
+            // stuttered. The pane shows its last region over its base meanwhile.
+            // Not while playing: each frame needs its region, and the commit
+            // waits on it.
+            if heavy && !ahead && !self.playback.playing {
+                let since = ctx.input(|i| i.time) - self.panned_at;
+                if since < super::PAN_SETTLE {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                        super::PAN_SETTLE - since,
+                    ));
+                    return false;
+                }
+            }
             let what = super::workers::Flown::Region(key);
             if !self.work.in_flight(id, &what) && (ahead || !self.work.next_busy(id, true)) {
                 let job = crate::renderer::RenderJob {

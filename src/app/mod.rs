@@ -108,6 +108,10 @@ const DAI_NOTE_DELAY: f64 = 0.3;
 /// playing): enough to pick up landed results, far below monitor rate so we
 /// don't busy-spin — the dominant idle cost over VNC. ~30 fps.
 const DECODE_POLL: std::time::Duration = std::time::Duration::from_millis(33);
+/// How long the view must hold still after a drag's pan before an operator
+/// pane renders the region it shows (s): mid-drag, each would be stale
+/// before it landed, and the cores it took are the drawing's.
+const PAN_SETTLE: f64 = 0.12;
 
 /// Renders producing at least this many **output texels** run their plain LUT
 /// **off-thread** (on the pane's render worker) instead of synchronously in
@@ -1648,6 +1652,11 @@ pub struct CimApp {
     /// pointer angle at grab, pane rotation° at grab). Photoshop-style — the pane
     /// spins to follow the cursor around its centre.
     rotate_drag: Option<(usize, Pos2, f32, f32)>,
+    /// When a drag last panned a pane (`ctx` time, s): an operator pane's
+    /// regions wait for the view to settle (`PAN_SETTLE`).
+    panned_at: f64,
+    /// When the last update started (debug timing: `Metrics::interval`).
+    update_at: Option<std::time::Instant>,
     /// Row being dragged to reorder in the ☰ Media manager (a pane vec index).
     manager_drag: Option<usize>,
     /// The pointer's height below the dragged row's top.
@@ -1986,6 +1995,8 @@ impl CimApp {
             drag_grab: Vec2::ZERO,
             drag_settle: 0.0,
             rotate_drag: None,
+            panned_at: f64::NEG_INFINITY,
+            update_at: None,
             manager_drag: None,
             manager_grab: 0.0,
             manager_settle: 0.0,
@@ -3190,6 +3201,18 @@ impl eframe::App for CimApp {
             {
                 let paint = (f64::from(total) * 1e3 - update).max(0.0);
                 self.metrics.paint.record_value(paint);
+                // The interval since the last update began, and what of it
+                // neither that update nor its paint took: the swap.
+                let now = std::time::Instant::now();
+                if let Some(at) = self.update_at {
+                    let dt = now.duration_since(at).as_secs_f64();
+                    if dt < crate::debug::INTERVAL_MAX {
+                        self.metrics.interval.record_value(dt * 1e3);
+                        let present = dt * 1e3 - update - paint;
+                        self.metrics.present.record_value(present.max(0.0));
+                    }
+                }
+                self.update_at = Some(now);
                 // `uploaded_last` is still that frame's: set at its end.
                 if self.uploaded_last > 0 {
                     self.metrics.paint_upload.record_value(paint);

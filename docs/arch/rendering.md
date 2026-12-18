@@ -160,6 +160,13 @@ Pacing playback on the work it takes is what decode and the heavy operators alre
 non-adaptive pane, or one whose frame isn't decoded (already reported by `stage`), reports
 ready with no region.
 
+**An operator region waits for a drag to pause** (`render_region`, not while playing): a
+pan sets `CimApp::panned_at`, and until the view has held still `PAN_SETTLE` (0.12 s) no
+operator region job starts — the pane keeps its last region over its base, and a repaint is
+asked for when the wait ends. With no pan runway (`COVER_PLAYING`) each region was stale
+before it landed, and the jobs took the cores a software GL draws with: the drag stuttered
+while no stage of the Debug table grew (Present / Frame interval show it).
+
 **Rendering** routes like `stage`: operators (whose instances belong to the pane's worker) and
 any output ≥ `ASYNC_RENDER_PIXELS` go off-thread as a `RenderJob` carrying the region; a
 small plain region renders inline. The job is filed in `Workers` (`render`, `Flown::Region`)

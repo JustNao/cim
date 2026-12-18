@@ -244,6 +244,8 @@ impl CimApp {
                         row(ui, t!("debug.stage_paint_upload"), &m.paint_upload);
                         row(ui, t!("debug.stage_paint_idle"), &m.paint_idle);
                         row(ui, t!("debug.stage_update"), &m.frame);
+                        row(ui, t!("debug.stage_present"), &m.present);
+                        row(ui, t!("debug.stage_interval"), &m.interval);
                     });
 
                 // The texture data behind the paint row, and how much of it the

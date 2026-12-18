@@ -136,4 +136,15 @@ pub struct Metrics {
     /// The whole `update` call: input, decode/render bookkeeping, and building
     /// the egui UI (CPU-side frame cost; excludes the GPU paint eframe does after).
     pub frame: Stage,
+    /// Wall time from one update's start to the next's, while frames come
+    /// back to back (a gap over [`INTERVAL_MAX`] is the app idling, not a
+    /// frame): what sets the frame rate a drag is drawn at.
+    pub interval: Stage,
+    /// That interval less the update and the paint: the swap that presents
+    /// the frame (a vsync wait; on a software GL, the drawing itself) and
+    /// anything else the main thread waited on. Nothing above times it.
+    pub present: Stage,
 }
+
+/// The longest gap between two updates counted as a frame interval (s).
+pub const INTERVAL_MAX: f64 = 0.25;

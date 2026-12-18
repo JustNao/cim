@@ -611,6 +611,8 @@ debug.stage_update: Mise à jour globale
 debug.stage_paint: Dessin (envoi des textures compris)
 debug.stage_paint_upload: Dessin après un envoi
 debug.stage_paint_idle: Dessin sans rien envoyer
+debug.stage_present: Présentation (échange, attentes)
+debug.stage_interval: Intervalle entre images
 debug.regions: "Régions adaptatives : %{mb} Mio de textures en cache"
 debug.uploaded: "Données de texture par mise à jour : %{last} Mio dernière, %{avg} moy., %{max} max ; %{queued} images rendues en attente d'envoi"
 debug.steps_waited: "Pas de lecture ayant attendu une image : %{waited} sur %{steps}"
@@ -1000,13 +1002,13 @@ cli.help: |
                                    ou depuis un préréglage nommé, 0=lut_alpha[Bright] ou
                                    0=lut_alpha[Bright]:gamma=0.6 (seules les différences) ; à répéter par panneau
           --tsync <B,B,...>        Sync Visualisation par panneau (1/0)
-          --region-tone <1|0>      Rendu calculé sur la région de statistiques
-
           --gsync <B,B,...>        Sync Géométrie (rotation, miroir) par panneau (1/0)
           --rotate <D,D,...>       Rotation d'affichage par panneau, en degrés
                                  (-180..180)
           --flip <F,F,...>         Miroir d'affichage par panneau : - | h | v | hv
                                  (avant la rotation)
+          --region-tone <1|0>      Rendu calculé sur la région de statistiques
+
   DAI :
       Informations auxiliaires par image (la fenêtre DAI).
 
