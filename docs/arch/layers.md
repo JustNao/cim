@@ -156,7 +156,9 @@ tab); a decimal comma is read when the separator is `;`.
   which), a cross removing it; **Add csv… / Add folder…** for the selected pane
   (`rfd`, `add_layer`).
 - `CimApp.layer_view: layers::Display` — one for every pane: hidden classes
-  (`""` = items without one), `min_score` (an unscored item always shows),
+  (`""` = items without one), `min_score` (an unscored item always shows; the
+  slider's last value is kept across runs, `Config::layer_min_score`, so the view
+  command says it whenever it or that isn't 0),
   `vector_scale`, `colour: ColourBy` (class else object, or object else class;
   `layers::key_of`). `Display::keeps` is the filter `draw_layers` applies.
 - What the panel lists is summed once per layer at load (`Layer::summarise`:

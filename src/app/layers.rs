@@ -891,7 +891,12 @@ impl CimApp {
                 if scored {
                     ui.label(t!("layers.min_score"))
                         .on_hover_text(t!("layers.min_score_hover"));
-                    ui.add(egui::Slider::new(&mut d.min_score, 0.0..=1.0).fixed_decimals(2));
+                    let slider =
+                        ui.add(egui::Slider::new(&mut d.min_score, 0.0..=1.0).fixed_decimals(2));
+                    if slider.changed() {
+                        // Kept across runs: the next one starts at it.
+                        self.config.layer_min_score = d.min_score;
+                    }
                     ui.end_row();
                 }
                 if vectors {

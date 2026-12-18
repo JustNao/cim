@@ -685,7 +685,9 @@ impl CimApp {
                     name.replace('"', "\\\"")
                 ));
             }
-            if d.min_score != def.min_score {
+            // A run starts at the threshold last chosen, not the default: said
+            // whenever either isn't the default, so a replay lands on it.
+            if d.min_score != def.min_score || self.config.layer_min_score != def.min_score {
                 parts.push(format!("--layer-min-score {}", d.min_score));
             }
             if d.vector_scale != def.vector_scale {

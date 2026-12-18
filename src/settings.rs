@@ -888,6 +888,10 @@ pub struct Config {
     /// open — kept across runs.
     #[serde(default)]
     pub lut_editor: bool,
+    /// The layers' score threshold the user last chose (the Layers window's
+    /// slider) — kept across runs; `--layer-min-score` overrides it.
+    #[serde(default)]
+    pub layer_min_score: f64,
     /// The tool rail stays open instead of hiding (its pin) — kept across runs.
     /// Pinned by default, so the rail is seen.
     #[serde(default = "default_true")]
@@ -1061,6 +1065,7 @@ impl Default for Config {
             export: ExportSettings::default(),
             layer_tag: Default::default(),
             lut_editor: false,
+            layer_min_score: 0.0,
             rail_pinned: true,
             step: default_step(),
             windows: BTreeMap::new(),

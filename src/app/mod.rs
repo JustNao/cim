@@ -1814,6 +1814,7 @@ impl CimApp {
         preload: lifecycle::Preload,
         view: cli::ViewState,
     ) -> Self {
+        let min_score = config.layer_min_score;
         let mut style = (*ctx.global_style()).clone();
         style.visuals = egui::Visuals::dark();
         // The chrome bars (toolbar / frame bar) fill with `panel_fill`, and every
@@ -1909,7 +1910,10 @@ impl CimApp {
             show_viewcmd: false,
             viewcmd: ViewCmdOpts::default(),
             show_layers: false,
-            layer_view: crate::layers::Display::default(),
+            layer_view: crate::layers::Display {
+                min_score,
+                ..Default::default()
+            },
             layer_classes: Default::default(),
             show_help: false,
             docked: Vec::new(),
