@@ -3585,6 +3585,125 @@ fn the_transform_panel_does_not_grow() {
     );
 }
 
+/// The Agent window holds its height, floating and docked on the right —
+/// its thread takes what the composer leaves, never a guess the window
+/// grows to fit — and its message field has a width to type in.
+#[test]
+fn the_agent_window_does_not_grow() {
+    use super::dock::PanelKind;
+    use super::side_dock::Side;
+    let dir = testutil::fixture_dir("headless_agent_height");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.chats.show = true;
+    let id = egui::Id::unique(super::chat::AGENT_WINDOW);
+    for docked in [false, true] {
+        if docked {
+            app.sided = vec![(PanelKind::Agent, Side::Right)];
+        }
+        let mut heights = Vec::new();
+        for _ in 0..40 {
+            screen.pass(&mut app, |_, ctx| {
+                if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+                    heights.push(r.height());
+                }
+            });
+        }
+        let (first, last) = (heights[4], *heights.last().unwrap());
+        assert!(
+            (last - first).abs() < 1.0,
+            "docked {docked}: height drifted {first} -> {last}: {heights:?}"
+        );
+        let chat = app.chats.active.expect("General");
+        // Lines written, then taken back: the field follows, the window not.
+        for (draft, rows) in [("a\nb\nc", 3.0), ("", 1.0)] {
+            app.chats.get_mut(chat).unwrap().draft = draft.into();
+            for _ in 0..3 {
+                screen.pass(&mut app, |_, ctx| {
+                    if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+                        heights.push(r.height());
+                    }
+                });
+            }
+            let f = screen
+                .ctx
+                .read_response(egui::Id::unique(("chat_draft", chat)))
+                .unwrap();
+            let row = 12.0;
+            assert!(
+                f.rect.height() > rows * row && f.rect.height() < (rows + 1.0) * row * 1.5,
+                "{rows} rows: field {:?}",
+                f.rect
+            );
+        }
+        let last = *heights.last().unwrap();
+        assert!(
+            (last - first).abs() < 1.0,
+            "docked {docked}: lines grew the window {first} -> {last}: {heights:?}"
+        );
+        let field = screen
+            .ctx
+            .read_response(egui::Id::unique(("chat_draft", chat)))
+            .expect("the message field is drawn");
+        assert!(
+            field.rect.width() > 150.0,
+            "docked {docked}: field {:?}",
+            field.rect
+        );
+    }
+}
+
+/// No window grows by itself: each panel opened alone, floating, keeps
+/// every window's width and height over 40 frames (AGENTS.md: content
+/// sized from a window must fit it; once the histogram chips, then the
+/// Agent window's thread did not).
+#[test]
+fn no_window_grows_by_itself() {
+    use super::dock::PanelKind;
+    let dir = testutil::fixture_dir("headless_no_growth");
+    let pngs = testutil::write_png_run(&dir, 1, 96, 64);
+    let mut grew = Vec::new();
+    for kind in PanelKind::ALL {
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![cli::Input::Single(pngs[0].clone())]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        app.open_panel(kind);
+        let mut seen: HashMap<egui::Id, Vec<Vec2>> = HashMap::new();
+        for _ in 0..40 {
+            screen.pass(&mut app, |_, ctx| {
+                ctx.memory(|m| {
+                    for layer in m.areas().visible_layer_ids() {
+                        if let Some(r) = m.area_rect(layer.id) {
+                            seen.entry(layer.id).or_default().push(r.size());
+                        }
+                    }
+                })
+            });
+        }
+        for sizes in seen.values().filter(|v| v.len() > 8) {
+            let (first, last) = (sizes[6], *sizes.last().unwrap());
+            if (last - first).abs().max_elem() >= 1.0 {
+                grew.push(format!("{kind:?}: {first:?} -> {last:?}"));
+            }
+        }
+    }
+    assert!(grew.is_empty(), "windows grew: {grew:#?}");
+}
+
 /// The Layers window holds its width over its layers, options and
 /// classes (§14).
 #[test]

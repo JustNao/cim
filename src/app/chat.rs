@@ -34,7 +34,7 @@ const PANEL_W: f32 = 360.0;
 /// The most lines the composer grows to before it scrolls.
 const DRAFT_ROWS: usize = 6;
 /// The window's egui id.
-pub(super) const AGENT_WINDOW: &str = "cim_agent_panel";
+pub(in crate::app) const AGENT_WINDOW: &str = "cim_agent_panel";
 
 /// What a chat is about.
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +143,8 @@ pub(super) struct Chats {
     pub menu_on: Option<AnnotTarget>,
     /// Scroll the thread to its end next time it is drawn.
     pub scroll_end: bool,
+    /// The message field's height as last drawn: its row's.
+    pub field_h: f32,
 }
 
 impl Chats {
@@ -768,99 +770,115 @@ impl CimApp {
             );
         }
         ui.separator();
-        // The composer's height, kept clear below the thread: one line of
-        // text, and one more per line written (up to `DRAFT_ROWS`, then it
-        // scrolls).
-        let rows = self
-            .chats
-            .get(id)
-            .map_or(1, |c| c.draft.split('\n').count().clamp(1, DRAFT_ROWS));
+        // The composer as a bottom panel inside the window, sized by what it
+        // holds, and the thread as the central panel, in exactly what is
+        // left: nothing claims the whole window, nothing is guessed, so the
+        // window never grows to fit (AGENTS.md: content sized from the window
+        // must fit it).
         let row_h = ui.text_style_height(&egui::TextStyle::Body);
-        let queued = self.chats.queued();
-        let note_h = if queued > 0 && !self.chats.listening() {
-            18.0
-        } else {
-            0.0
-        };
-        let composer_h = 40.0 + rows as f32 * row_h + note_h;
-        let thread_h = (ui.available_height() - composer_h).max(80.0);
-        let scroll_end = std::mem::take(&mut self.chats.scroll_end);
-        egui::ScrollArea::vertical()
-            .id_salt(("chat_thread", id))
-            .max_height(thread_h)
-            .min_scrolled_height(thread_h)
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                let Some(c) = self.chats.get(id) else {
-                    return;
-                };
-                if c.msgs.is_empty() {
-                    ui.label(egui::RichText::new(t!("chat.empty")).color(MUTED));
-                }
-                let w = ui.available_width();
-                for m in &c.msgs {
-                    message(ui, m, w);
-                }
-                if scroll_end {
-                    ui.scroll_to_cursor(Some(egui::Align::Max));
-                }
-            });
-        ui.separator();
-        // The composer.
-        let (with, _) = self.chat_view();
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(t!("chat.sent_with"))
-                    .size(11.0)
-                    .color(MUTED),
-            );
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(with)
-                        .monospace()
-                        .size(11.0)
-                        .color(MUTED),
-                )
-                .truncate(),
-            );
-        });
         let field = Id::unique(("chat_draft", id));
         // Enter sends: taken before the field would break the line with it.
         let enter = ui.memory(|m| m.has_focus(field))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut send = enter;
-        // Send at the field's bottom edge: it stays put as the field grows.
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
-            let Some(c) = self.chats.get_mut(id) else {
-                return;
-            };
-            let send_w = 56.0;
-            egui::ScrollArea::vertical()
-                .id_salt(("chat_draft_scroll", id))
-                .max_height(DRAFT_ROWS as f32 * row_h + 8.0)
-                .max_width(ui.available_width() - send_w - 8.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
+        let queued = self.chats.queued();
+        let listening = self.chats.listening();
+        let (with, _) = self.chat_view();
+        let scroll_end = std::mem::take(&mut self.chats.scroll_end);
+        let send_w = 56.0;
+        egui::Panel::bottom(("chat_composer", id))
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(t!("chat.sent_with"))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
                     ui.add(
-                        egui::TextEdit::multiline(&mut c.draft)
-                            .id(field)
-                            .desired_rows(1)
-                            .desired_width(f32::INFINITY)
-                            .hint_text(t!("chat.hint")),
+                        egui::Label::new(
+                            egui::RichText::new(with)
+                                .monospace()
+                                .size(11.0)
+                                .color(MUTED),
+                        )
+                        .truncate(),
                     );
                 });
-            send |= ui
-                .add_sized([send_w, 24.0], egui::Button::new(t!("chat.send")))
-                .clicked();
-        });
-        if queued > 0 && !self.chats.listening() {
-            ui.label(
-                egui::RichText::new(t!("chat.queued", n = queued))
-                    .size(11.0)
-                    .color(MUTED),
-            );
-        }
+                // The field, one line high and a line more per line written
+                // (up to `DRAFT_ROWS`, then it scrolls); Send at its bottom
+                // edge, so it stays put as the field grows. The row as high as
+                // the field last was (a layout given the rest would claim it).
+                let field_w =
+                    (ui.available_width() - send_w - ui.spacing().item_spacing.x).max(60.0);
+                let row = self.chats.field_h.max(24.0);
+                let field_h = &mut self.chats.field_h;
+                let Some(c) = self.chats.list.iter_mut().find(|c| c.id == id) else {
+                    return;
+                };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), row),
+                    egui::Layout::left_to_right(egui::Align::Max),
+                    |ui| {
+                        let shown = ui.allocate_ui_with_layout(
+                            Vec2::new(field_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(field_w);
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("chat_draft_scroll", id))
+                                    .max_height(DRAFT_ROWS as f32 * row_h + 8.0)
+                                    .auto_shrink([false, true])
+                                    .stick_to_bottom(true)
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::TextEdit::multiline(&mut c.draft)
+                                                .id(field)
+                                                .desired_rows(1)
+                                                .desired_width(ui.available_width())
+                                                .hint_text(t!("chat.hint")),
+                                        );
+                                    });
+                            },
+                        );
+                        *field_h = shown.response.rect.height();
+                        send |= ui
+                            .add_sized([send_w, 24.0], egui::Button::new(t!("chat.send")))
+                            .clicked();
+                    },
+                );
+                if queued > 0 && !listening {
+                    ui.label(
+                        egui::RichText::new(t!("chat.queued", n = queued))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                }
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("chat_thread", id))
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        let Some(c) = self.chats.get(id) else {
+                            return;
+                        };
+                        if c.msgs.is_empty() {
+                            ui.label(egui::RichText::new(t!("chat.empty")).color(MUTED));
+                        }
+                        let w = ui.available_width();
+                        for m in &c.msgs {
+                            message(ui, m, w);
+                        }
+                        if scroll_end {
+                            ui.scroll_to_cursor(Some(egui::Align::Max));
+                        }
+                    });
+            });
         if send {
             self.send_chat(id);
             ui.memory_mut(|m| m.request_focus(field));

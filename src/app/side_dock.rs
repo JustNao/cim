@@ -517,7 +517,7 @@ impl CimApp {
     /// Open window `kind` (and the one it sits beside, for a side panel). The
     /// operator parameters follow their tone and pane, so they are only
     /// placed: they show there once opened.
-    fn open_panel(&mut self, kind: PanelKind) {
+    pub(super) fn open_panel(&mut self, kind: PanelKind) {
         match kind {
             PanelKind::Manager => self.show_manager = true,
             PanelKind::Transform | PanelKind::OpParams => self.show_transform = true,

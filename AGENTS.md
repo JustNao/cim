@@ -386,7 +386,12 @@ being one level deeper). Many CimApp fields are grouped into sub-structs —
   px widens the window, which widens the row again: the window grows every frame and
   can't be resized (the histogram chips once did this, 8 px/frame, by leaving their
   1 px `Frame` stroke out of the width). Subtract `Frame::total_margin()` (margin **and**
-  stroke). Guarded by `headless::the_transform_panel_does_not_grow`.
+  stroke). Heights too: a resizable window whose content fills `available_height` (or a
+  guess at what is left) grows a pixel or more a frame — the Agent window's thread did.
+  Split a window's height with `Panel::bottom(..).show(ui, ..)` for what is sized by its
+  content and `CentralPanel::default().show(ui, ..)` for the rest. Guarded by
+  `headless::the_transform_panel_does_not_grow`, `the_agent_window_does_not_grow` and
+  `no_window_grows_by_itself` (every panel, alone, 40 frames).
 - Every `egui::Window` is built with `.fade_in(false).fade_out(false)`, and every
   floating `egui::Area` (LUT editor, export preview, op params, compute controls,
   toolbar/frame-bar overlays, tool rail, timeline preview) with `.fade_in(false)`: panels
