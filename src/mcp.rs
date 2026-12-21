@@ -198,11 +198,12 @@ impl Bridge {
                     }
                 };
                 let mut req = json!({"op": name, "name": layer});
-                if name == "set_layer" {
-                    req["doc"] = args.get("doc").cloned().unwrap_or(Json::Null);
-                }
-                if let Some(p) = args.get("pane") {
-                    req["pane"] = p.clone();
+                // An absent doc keeps the document (to change hidden or
+                // opacity only); null removes the layer.
+                for key in ["doc", "pane", "hidden", "opacity"] {
+                    if let Some(v) = args.get(key) {
+                        req[key] = v.clone();
+                    }
                 }
                 req
             }
@@ -330,13 +331,15 @@ fn tools() -> Json {
             "description": "Draw marks over the images: a layer of this session's, by name (or its handle, as state shows it), replacing the one of that name (doc null removes it). Refused, naming each, when an annotation can't be drawn (a truncated WKT, missing coordinates, an unknown type); marks of which nothing shows on the image are listed in the answer's outside. The answer counts the items. On pane `pane`, else on every media. doc is an annotation document: {\"annotations\": [...]} for every frame, or {\"frames\": [{\"frame_index\": N, \"annotations\": [...]}]} per frame. An annotation: {\"class_id\": ..., \"data\": {\"type\": T, \"coordinates\": C}, \"attributes\": {...}} in image pixels (x right, y down). Types: bbox [xc, yc, w, h]; obbox [xc, yc, w, h, degrees]; polygon WKT 'POLYGON ((x y, ...))'; keypoint [x, y]; line WKT 'LINESTRING (x y, ...)' or [x1, y1, x2, y2, ...] (its length shows on hover); arrow [x1, y1, x2, y2] (head at the second point); cross [x, y]; circle [xc, yc, radius]; text [x, y] with \"text\": \"...\" in data (its bottom-left at the point; plain text only); classification (no coordinates: a label of the image). The class picks the colour; attributes show on hover.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "The layer's name (no '#' or '@'), or its handle."},
-                "doc": {"type": ["object", "null"], "description": "The annotation document, or null to remove the layer."},
+                "doc": {"type": ["object", "null"], "description": "The annotation document, or null to remove the layer. Left out, the document is kept: to change hidden or opacity only."},
                 "pane": {"type": "integer", "minimum": 0, "description": "Optional pane index."},
-            }, "required": ["name", "doc"]},
+                "hidden": {"type": "boolean", "description": "Optional: hide the layer (true) or show it (false); kept as it was when left out."},
+                "opacity": {"type": "number", "minimum": 0, "maximum": 1, "description": "Optional: draw the layer at this opacity; kept as it was when left out."},
+            }, "required": ["name"]},
         },
         {
             "name": "get_layer",
-            "description": "Read a layer back as cim holds it, on each pane that has it (or pane `pane`): the document, the items cim read of it, its errors, whether it is hidden. By name (this session's) or handle (any agent layer).",
+            "description": "Read a layer back as cim holds it, on each pane that has it (or pane `pane`): the document, the items cim read of it (the whole document), its errors, whether it is hidden, its opacity, and for the frame shown (frame) the items on it (on_frame) and those drawn (shown: the layers' display filters applied - set_view's --layer-hide-class, --layer-min-score - and none while hidden). The --layer-* display flags apply to every layer, an agent's too; shown is how to see their effect. By name (this session's) or handle (any agent layer).",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "The layer's name, or its handle."},
                 "pane": {"type": "integer", "minimum": 0, "description": "Optional pane index."},

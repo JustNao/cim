@@ -241,18 +241,17 @@ impl CimApp {
                 self.request_layers(i);
             }
         }
+        // A layer by its place among the pane's layer *files*, as the view
+        // command numbers them: an agent's layers aren't in a command (a
+        // replay has nothing to read), so counting them would shift the rest.
         for &(i, k) in &vs.layer_off {
-            if let Some(p) = self.panes.get_mut(i) {
-                if let Some(path) = p.layer_files.get(k).cloned() {
-                    p.layer_hidden.insert(path);
-                }
+            if let Some(path) = self.panes.get(i).and_then(|p| layer_file(p, k)) {
+                self.panes[i].layer_hidden.insert(path);
             }
         }
         for &(i, k, v) in &vs.layer_opacity {
-            if let Some(p) = self.panes.get_mut(i) {
-                if let Some(path) = p.layer_files.get(k).cloned() {
-                    p.layer_alpha.insert(path, v);
-                }
+            if let Some(path) = self.panes.get(i).and_then(|p| layer_file(p, k)) {
+                self.panes[i].layer_alpha.insert(path, v);
             }
         }
         let d = &mut self.layer_view;
@@ -1569,6 +1568,16 @@ pub(super) struct PaneFlag {
     /// The flag is written into the view command only when some pane differs
     /// from this.
     default: bool,
+}
+
+/// Pane `p`'s `k`-th layer file (`--layer-off N=K`), an agent's in-memory
+/// layers not counted.
+pub(super) fn layer_file(p: &Pane, k: usize) -> Option<PathBuf> {
+    p.layer_files
+        .iter()
+        .filter(|f| !crate::layers::is_inline(f))
+        .nth(k)
+        .cloned()
 }
 
 /// The table, for what walks it: tests, and `state`'s readback.

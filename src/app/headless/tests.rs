@@ -5151,3 +5151,68 @@ fn a_compute_pane_says_what_it_computes() {
     assert_eq!(mean["frames"], 1);
     assert!(mean["dtype"].is_string(), "{mean}");
 }
+
+/// An agent's layer is hidden, shown and faded through `set_layer` without
+/// sending its document again, the layers' display flags act on it, and
+/// `get_layer` says what the shown frame draws of it (F6 of the agent
+/// review: the filters looked dead). `--layer-off` counts layer files as
+/// the view command numbers them, an agent's layer not among them.
+#[test]
+fn an_agents_layer_reads_back_what_it_draws() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_layer_display");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let a = testutil::write_png_run(&a, 1, 64, 48).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a)]);
+    let doc = json!({"annotations": [
+        {"class_id": "car", "data": {"type": "bbox", "coordinates": [20, 20, 10, 10]}},
+        {"class_id": "car", "data": {"type": "cross", "coordinates": [40, 30]}},
+        {"class_id": "tree", "data": {"type": "keypoint", "coordinates": [10, 10]},
+         "attributes": {"score": 0.2}},
+    ]});
+    let set = rig.ask(json!({"op": "set_layer", "name": "m", "doc": doc}));
+    assert_eq!(set["ok"], true, "{set}");
+    let read = |rig: &mut AgentRig| {
+        let got = rig.ask(json!({"op": "get_layer", "name": "m"}));
+        assert_eq!(got["ok"], true, "{got}");
+        got["panes"][0].clone()
+    };
+    let got = read(&mut rig);
+    assert_eq!(
+        (&got["items"], &got["on_frame"], &got["shown"]),
+        (&json!(3), &json!(3), &json!(3)),
+        "{got}"
+    );
+
+    assert_eq!(rig.set_view(&["--layer-hide-class", "car"])["ok"], true);
+    assert_eq!(read(&mut rig)["shown"], 1, "a class hidden");
+    let off = rig.set_view(&["--layer-off", "0=0"]);
+    assert_eq!(off["ok"], false, "no layer file to hide: {off}");
+
+    let hidden = rig.ask(json!({"op": "set_layer", "name": "m", "hidden": true, "opacity": 0.5}));
+    assert_eq!(hidden["ok"], true, "{hidden}");
+    let got = read(&mut rig);
+    assert_eq!(
+        (&got["hidden"], &got["opacity"], &got["shown"]),
+        (&json!(true), &json!(0.5), &json!(0)),
+        "{got}"
+    );
+    assert_eq!(got["items"], 3, "the document kept");
+    let shown = rig.ask(json!({"op": "set_layer", "name": "m", "hidden": false}));
+    assert_eq!(shown["ok"], true, "{shown}");
+    let got = read(&mut rig);
+    assert_eq!(
+        (&got["hidden"], &got["opacity"]),
+        (&json!(false), &json!(0.5)),
+        "{got}"
+    );
+    let bad = rig.ask(json!({"op": "set_layer", "name": "m", "opacity": 2}));
+    assert_eq!(bad["ok"], false);
+    let none = rig.ask(json!({"op": "set_layer", "name": "nope", "hidden": true}));
+    assert_eq!(none["ok"], false);
+    // Replacing the document keeps how it is shown.
+    let again = rig.ask(json!({"op": "set_layer", "name": "m", "doc": doc}));
+    assert_eq!(again["ok"], true);
+    assert_eq!(read(&mut rig)["opacity"], 0.5);
+}

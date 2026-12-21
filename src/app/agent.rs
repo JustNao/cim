@@ -149,13 +149,23 @@ impl CimApp {
             }
         }
         // Layers by their place in the pane's list.
-        let layers = |i: usize| self.panes.get(i).map_or(0, |p| p.layer_files.len());
+        let layers = |i: usize| {
+            self.panes.get(i).map_or(0, |p| {
+                p.layer_files
+                    .iter()
+                    .filter(|f| !crate::layers::is_inline(f))
+                    .count()
+            })
+        };
         for &(i, k) in &view.layer_off {
             if i < n && k >= layers(i) {
                 out.push(cli::Rejected::new(
                     "--layer-off",
                     Some(&format!("{i}={k}")),
-                    format!("pane {i} has {} layer(s)", layers(i)),
+                    format!(
+                        "pane {i} has {} layer file(s); an agent's layers: set_layer's hidden and opacity",
+                        layers(i)
+                    ),
                 ));
             }
         }
@@ -164,7 +174,10 @@ impl CimApp {
                 out.push(cli::Rejected::new(
                     "--layer-opacity",
                     Some(&format!("{i}={k}={a}")),
-                    format!("pane {i} has {} layer(s)", layers(i)),
+                    format!(
+                        "pane {i} has {} layer file(s); an agent's layers: set_layer's hidden and opacity",
+                        layers(i)
+                    ),
                 ));
             }
         }
@@ -588,44 +601,96 @@ impl CimApp {
 
     /// `set_layer`: hold the agent's JSON document (`text`, checked by the
     /// channel) as layer `agent:<name>` of pane `pane`, or of every media
-    /// without one — in place of the layer of that name, keeping its place
-    /// and whether it is hidden; no document removes it.
+    /// without one — in place of the layer of that name, keeping its place,
+    /// whether it is hidden and its opacity; `doc` null removes it, and no
+    /// `doc` at all keeps the document, to change only `hidden` / `opacity`.
     fn agent_set_layer(&mut self, body: &Json, reply: Reply) {
         let name = body.get("name").and_then(Json::as_str).unwrap_or_default();
         let text = body.get("text").and_then(Json::as_str);
+        let keep = body.get("doc").is_none();
         let base = PathBuf::from(format!("{}{name}", crate::layers::INLINE));
+        let hide = body.get("hidden").and_then(Json::as_bool);
+        let opacity = match body.get("opacity") {
+            None | Some(Json::Null) => None,
+            Some(v) => match v.as_f64().filter(|a| (0.0..=1.0).contains(a)) {
+                Some(a) => Some(a as f32),
+                None => return reply.fail(format!("opacity {v} isn't between 0 and 1")),
+            },
+        };
+        let ours = |f: &PathBuf| crate::layers::split_group(f).0 == base;
         let targets: Vec<usize> = match body.get("pane").and_then(Json::as_u64) {
             Some(i) if (i as usize) < self.panes.len() => vec![i as usize],
             Some(i) => return reply.fail(format!("no pane {i}")),
+            None if keep => (0..self.panes.len())
+                .filter(|&i| self.panes[i].layer_files.iter().any(ours))
+                .collect(),
             None => (0..self.panes.len())
                 .filter(|&i| !matches!(self.panes[i].source, Source::Computed))
                 .collect(),
         };
-        if targets.is_empty() {
+        if keep {
+            if hide.is_none() && opacity.is_none() {
+                return reply.fail("set_layer needs a doc (null removes the layer), or hidden or opacity to change");
+            }
+            if !targets
+                .iter()
+                .any(|&i| self.panes[i].layer_files.iter().any(ours))
+            {
+                return reply.fail(format!("no layer {name:?}"));
+            }
+        } else if targets.is_empty() {
             return reply.fail("no media open");
         }
         for &i in &targets {
             let p = &mut self.panes[i];
             // The layer of that name, and its groups once split.
-            let ours = |f: &PathBuf| crate::layers::split_group(f).0 == base;
             let at = p.layer_files.iter().position(ours);
             let hidden = p
                 .layer_files
                 .iter()
                 .any(|f| ours(f) && p.layer_hidden.contains(f));
-            p.layer_files.retain(|f| !ours(f));
-            p.layer_hidden.retain(|f| !ours(f));
-            p.layer_inline.remove(&base);
-            if let Some(text) = text {
-                p.layer_inline
-                    .insert(base.clone(), std::sync::Arc::from(text));
-                p.layer_files
-                    .insert(at.unwrap_or(p.layer_files.len()), base.clone());
-                if hidden {
-                    p.layer_hidden.insert(base.clone());
+            let alpha = p
+                .layer_files
+                .iter()
+                .find(|f| ours(f))
+                .and_then(|f| p.layer_alpha.get(f).copied());
+            if !keep {
+                p.layer_files.retain(|f| !ours(f));
+                p.layer_hidden.retain(|f| !ours(f));
+                p.layer_alpha.retain(|f, _| !ours(f));
+                p.layer_inline.remove(&base);
+                if let Some(text) = text {
+                    p.layer_inline
+                        .insert(base.clone(), std::sync::Arc::from(text));
+                    p.layer_files
+                        .insert(at.unwrap_or(p.layer_files.len()), base.clone());
+                    if hidden {
+                        p.layer_hidden.insert(base.clone());
+                    }
+                    if let Some(a) = alpha {
+                        p.layer_alpha.insert(base.clone(), a);
+                    }
                 }
             }
-            self.request_layers(i);
+            // Shown or not, and how opaque: on each of its groups.
+            let files: Vec<PathBuf> = p.layer_files.iter().filter(|f| ours(f)).cloned().collect();
+            for f in files {
+                match hide {
+                    Some(true) => {
+                        p.layer_hidden.insert(f.clone());
+                    }
+                    Some(false) => {
+                        p.layer_hidden.remove(&f);
+                    }
+                    None => {}
+                }
+                if let Some(a) = opacity {
+                    p.layer_alpha.insert(f, a);
+                }
+            }
+            if !keep {
+                self.request_layers(i);
+            }
         }
         let mut answer = json!({"layer": base.display().to_string(), "panes": targets});
         if text.is_some() {
@@ -638,6 +703,12 @@ impl CimApp {
                      the image, or are boxes whose outline runs all round outside it"
                 );
             }
+        }
+        if let Some(h) = hide {
+            answer["hidden"] = json!(h);
+        }
+        if let Some(a) = opacity {
+            answer["opacity"] = json!(a);
         }
         reply.ok(answer);
     }
@@ -698,16 +769,46 @@ impl CimApp {
                 .filter(|(f, _)| ours(f))
                 .map(|(_, l)| &**l)
                 .collect();
+            let hidden = p
+                .layer_files
+                .iter()
+                .any(|f| ours(f) && p.layer_hidden.contains(f));
+            let opacity = p
+                .layer_files
+                .iter()
+                .find(|f| ours(f))
+                .and_then(|f| p.layer_alpha.get(f).copied())
+                .unwrap_or(1.0);
             let mut out = json!({
                 "pane": i,
                 "doc": serde_json::from_str::<Json>(text).unwrap_or(Json::Null),
-                "hidden": p.layer_files.iter().any(|f| ours(f) && p.layer_hidden.contains(f)),
+                "hidden": hidden,
+                "opacity": opacity,
                 "reading": reading,
             });
             if !reading {
                 out["items"] = json!(read.iter().map(|l| l.len()).sum::<usize>());
                 let errors: Vec<&String> = read.iter().flat_map(|l| &l.errors).collect();
                 out["errors"] = json!(errors);
+                // What the shown frame has of it, and what of that is drawn:
+                // the layers' display (hidden classes, min score) applied,
+                // none while the layer is hidden or faded out.
+                let frame = self.frame_disp(i);
+                let stem = self.layer_stem(i, frame);
+                let on_frame: Vec<&crate::layers::Item> = read
+                    .iter()
+                    .flat_map(|l| l.items(frame, stem.as_deref(), self.layer_entry(i, frame, l)))
+                    .collect();
+                let drawn = match hidden || opacity <= 0.0 {
+                    true => 0,
+                    false => on_frame
+                        .iter()
+                        .filter(|it| self.layer_view.keeps(it))
+                        .count(),
+                };
+                out["frame"] = json!(frame);
+                out["on_frame"] = json!(on_frame.len());
+                out["shown"] = json!(drawn);
             }
             found.push(out);
         }

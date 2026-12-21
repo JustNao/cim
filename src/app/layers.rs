@@ -177,7 +177,7 @@ impl CimApp {
 
     /// The lowercased stem of the image file pane `idx` shows at `frame` — what
     /// a folder of per-image csv binds by.
-    fn layer_stem(&self, idx: usize, frame: usize) -> Option<String> {
+    pub(in crate::app) fn layer_stem(&self, idx: usize, frame: usize) -> Option<String> {
         let p = &self.panes[idx];
         let path = match p.media.local_file(frame) {
             Some((path, _)) => path,
