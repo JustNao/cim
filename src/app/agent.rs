@@ -653,6 +653,28 @@ impl CimApp {
         }
     }
 
+    /// The part of pane `i`'s image (image pixels) seen through the screen
+    /// rect `seen`, mapped through `area` shifted by `off`, as
+    /// `[x0, y0, x1, y1]` — `None` when none of it is.
+    pub(super) fn image_seen(&self, i: usize, seen: Rect, area: Rect, off: Vec2) -> Option<Rect> {
+        let corners = [
+            seen.left_top(),
+            seen.right_top(),
+            seen.right_bottom(),
+            seen.left_bottom(),
+        ];
+        let mut r = Rect::NOTHING;
+        for c in corners {
+            r.extend_with(self.rot_screen_to_img(i, c - off, area).to_pos2());
+        }
+        let [w, h] = self.disp_size(i);
+        let r = r.intersect(Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(w as f32, h as f32),
+        ));
+        (r.width() > 0.0 && r.height() > 0.0).then_some(r)
+    }
+
     /// What is open: the panes (index, name, where its files are, frames and
     /// whether that is all of them, size, sample type, tone, layers), the
     /// layout, the selected pane and the frame shown.

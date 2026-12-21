@@ -5531,7 +5531,8 @@ fn the_user_chats_with_the_agent_over_the_channel() {
     );
     assert!(text.contains("Why is it dark here?"), "{text}");
     assert!(
-        text.contains("frame 0") && text.contains("zoom"),
+        text.contains("frame 0")
+            && text.contains("fitted to its cell, showing x 0 to 128, y 0 to 96"),
         "the view: {text}"
     );
     assert!(

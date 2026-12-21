@@ -1147,7 +1147,8 @@ chat.tab_new: "%{title} (new)"
 chat.close_hover: Close this chat; it is kept, and the same right-click brings it back
 chat.empty: No messages yet.
 chat.sent_with: Sent with
-chat.with_view: "frame %{frame}, x%{zoom}, pane %{pane}"
+chat.with_view: "frame %{frame}, %{zoom}, pane %{pane}"
+chat.fit: fit
 chat.with_nothing: nothing open
 chat.waiting: "%{with}, waiting for the agent"
 chat.hint: Message the agent

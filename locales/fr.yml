@@ -1185,7 +1185,8 @@ chat.tab_new: "%{title} (nouveau)"
 chat.close_hover: Fermer cette discussion ; elle est gardée, et le même clic droit la rouvre
 chat.empty: Aucun message pour l'instant.
 chat.sent_with: Envoyé avec
-chat.with_view: "image %{frame}, x%{zoom}, volet %{pane}"
+chat.with_view: "image %{frame}, %{zoom}, volet %{pane}"
+chat.fit: ajusté
 chat.with_nothing: rien d'ouvert
 chat.waiting: "%{with}, en attente de l'agent"
 chat.hint: Écrire à l'agent

@@ -168,16 +168,25 @@ impl Chats {
         }
         self.next += 1;
         let id = self.next;
-        self.list.push(Chat {
-            id,
-            about,
-            title,
-            subject,
-            msgs: Vec::new(),
-            draft: String::new(),
-            open: false,
-            unread: false,
-        });
+        // General is always the first tab; the others follow as opened.
+        let at = if about == About::General {
+            0
+        } else {
+            self.list.len()
+        };
+        self.list.insert(
+            at,
+            Chat {
+                id,
+                about,
+                title,
+                subject,
+                msgs: Vec::new(),
+                draft: String::new(),
+                open: false,
+                unread: false,
+            },
+        );
         id
     }
 
@@ -498,15 +507,42 @@ impl CimApp {
             );
         }
         let i = self.current.min(self.panes.len() - 1);
-        let zoom = num(self.view_ref(i).zoom);
+        // `zoom` is relative to fit, as `--zoom` sets it: 1 is "fit".
+        let z = self.view_ref(i).zoom;
+        let fit = (z - 1.0).abs() < 1e-3;
+        let zoom = if fit {
+            t!("chat.fit").to_string()
+        } else {
+            format!("x{}", num(z))
+        };
         let mode = match self.mode {
             Mode::Grid => "grid",
             Mode::Single => "single",
             Mode::Ab => "A/B",
         };
         let short = t!("chat.with_view", frame = frame, zoom = zoom, pane = i).to_string();
+        let scale = if fit {
+            "fitted to its cell".to_string()
+        } else {
+            format!("zoomed x{} from fitted", num(z))
+        };
+        let cell = self.panes[i].cell;
+        let seen = if self.is_surface(i) || cell.width() <= 0.0 {
+            String::new()
+        } else {
+            match self.image_seen(i, cell, cell, Vec2::ZERO) {
+                Some(r) => format!(
+                    ", showing x {} to {}, y {} to {} of the image",
+                    num(r.min.x),
+                    num(r.max.x),
+                    num(r.min.y),
+                    num(r.max.y)
+                ),
+                None => String::new(),
+            }
+        };
         let full = format!(
-            "View: frame {frame}, {mode} layout, pane {i} ({:?}) selected, at zoom {zoom}.",
+            "View: frame {frame}, {mode} layout, pane {i} ({:?}) selected, {scale}{seen}.",
             self.pane_name(i)
         );
         (short, full)
@@ -900,6 +936,14 @@ mod tests {
         let mut chats = Chats::default();
         let id = chats.ensure(about, "Zone 2".into(), "zone probe 2".into());
         (chats, id)
+    }
+
+    #[test]
+    fn general_is_the_first_tab_whenever_it_opens() {
+        let (mut chats, zone) = chats_with(About::Probe(1));
+        let general = chats.ensure(About::General, "General".into(), "the view".into());
+        let ids: Vec<u32> = chats.list.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [general, zone]);
     }
 
     #[test]
