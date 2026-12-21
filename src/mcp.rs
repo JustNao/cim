@@ -32,10 +32,17 @@ on their screen. Open media (images, TIFF sequences, videos, folders) with `open
 look at what is open with `state`, move with `goto_frame` and `set_view`, close a pane \
 with `close`, draw marks over the images with `set_layer` (boxes, polygons, points, \
 lines, arrows, crosses, circles, texts, in image pixel coordinates), read them back with \
-`get_layer`, and see the result with `capture`. Paths \
+`get_layer`, and see the result with `capture` (an image, and the same in words). \
+Ask `capabilities` what this cim can do, play or step with `playback`, and write the \
+view to a file for the user with `export`. `set_view` is all or nothing and says what \
+it refused; `state`'s view.command is a snapshot `set_view` restores. Paths \
 are this machine's. Texts are drawn in cim's own fonts: keep them to plain text \
 (letters, digits, common punctuation) - no emoji, symbols or other scripts, which \
-may show as boxes.";
+may show as boxes. Recipes: to compare media fairly, give them one display window - \
+set_view [\"--control\", \"0\", \"--share-clip\", \"1,1,...\"] (one value a pane) - then check \
+every pane's tone.window in state equals pane 0's; a fixed window is \
+[\"--curve\", \"LO:0/HI:255,...\"]; the tone over a patch only is \
+[\"--stats-region\", \"X,Y,W,H\", \"--region-tone\", \"1\"].";
 
 /// The bridge's state: where cim listens, the session's layer tag, and
 /// whether it may start cim.
