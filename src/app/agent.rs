@@ -487,13 +487,10 @@ impl CimApp {
         let started = match incomplete {
             true => Err(
                 "the frames asked for aren't all known yet: open with discover \
-                         (or wait for state's frames_known) before exporting them"
+                 (or wait for state's frames_known) before exporting them"
                     .to_string(),
             ),
-            false => self.export_path().map(|out| {
-                self.start_export(ctx);
-                out
-            }),
+            false => self.export_path().inspect(|_| self.start_export(ctx)),
         };
         (
             self.export.mode,
