@@ -1568,9 +1568,8 @@ pub(super) struct PaneFlag {
     default: bool,
 }
 
-/// The table, for tests that walk it.
-#[cfg(test)]
-pub(super) fn pane_flags() -> &'static [PaneFlag] {
+/// The table, for what walks it: tests, and `state`'s readback.
+pub(super) fn pane_flag_table() -> &'static [PaneFlag] {
     PANE_FLAGS
 }
 

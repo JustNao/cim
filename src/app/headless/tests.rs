@@ -882,11 +882,11 @@ fn pane_flags_round_trip_through_the_view_command() {
     };
     let mut live = open(cli::ViewState::default());
     live.panes[1].sync_tone = false;
-    for flag in super::super::lifecycle::pane_flags() {
+    for flag in super::super::lifecycle::pane_flag_table() {
         let on = !(flag.get)(&live, 1);
         (flag.set)(&mut live.panes[1], on);
     }
-    let want: Vec<bool> = super::super::lifecycle::pane_flags()
+    let want: Vec<bool> = super::super::lifecycle::pane_flag_table()
         .iter()
         .map(|f| (f.get)(&live, 1))
         .collect();
@@ -896,7 +896,7 @@ fn pane_flags_round_trip_through_the_view_command() {
         panic!("the command parses: {cmd}");
     };
     let replay = open(view);
-    let got: Vec<bool> = super::super::lifecycle::pane_flags()
+    let got: Vec<bool> = super::super::lifecycle::pane_flag_table()
         .iter()
         .map(|f| (f.get)(&replay, 1))
         .collect();
@@ -4958,4 +4958,101 @@ fn set_view_refuses_what_wont_apply() {
         bad["error"].as_str().unwrap().contains("compute:KIND:A"),
         "an arity error, not a decode one: {bad}"
     );
+}
+
+/// `state` reads back what `set_view` set (F3 of the agent review), and
+/// `view.command` is a snapshot: changed views put back by `set_view` with
+/// it read the same again.
+#[test]
+fn state_reads_the_view_back_and_its_command_restores_it() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_snapshot");
+    let (da, db) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&da).unwrap();
+    std::fs::create_dir_all(&db).unwrap();
+    testutil::write_png_run(&da, 4, 32, 24);
+    testutil::write_png_run(&db, 4, 32, 24);
+    let mut inputs = cli::inputs_for_path(da);
+    inputs.extend(cli::inputs_for_path(db));
+    let mut rig = AgentRig::new(&dir, inputs);
+    let set = rig.set_view(&[
+        "--mode",
+        "ab",
+        "--ab",
+        "1,0,0.25",
+        "--zoom",
+        "3",
+        "--center",
+        "10,12",
+        "--cols",
+        "3",
+        "--tone",
+        "linear,colormap:turbo",
+        "--rotate",
+        "0,90",
+        "--flip",
+        "h,-",
+        "--loop",
+        "1,2",
+        "--name",
+        "0=first one",
+        "--show",
+        "1,0",
+        "--layer-min-score",
+        "0.5",
+        "--control",
+        "1",
+    ]);
+    assert_eq!(set["ok"], true, "{set}");
+    let state = rig.ask(json!({"op": "state"}));
+    let view = &state["view"];
+    assert_eq!(view["zoom"], 3.0, "{view}");
+    assert_eq!(view["center"], json!([10.0, 12.0]));
+    assert_eq!(view["cols"], 3);
+    assert_eq!(view["ab"], json!([1, 0, 0.25]));
+    assert_eq!(view["loop"], json!([1, 2]));
+    assert_eq!(view["control"], 1);
+    assert_eq!(view["layers"]["min_score"], 0.5);
+    let pane = &state["panes"][1];
+    assert_eq!(pane["tone"]["mode"], "colormap", "{pane}");
+    assert_eq!(pane["tone"]["palette"], "turbo");
+    assert_eq!(
+        (&pane["rotate"], &pane["show"]),
+        (&json!(90.0), &json!(false))
+    );
+    assert_eq!(state["panes"][0]["flip"], "h");
+    assert_eq!(state["panes"][0]["name"], "first one");
+
+    let snapshot = view["command"].clone();
+    let other = rig.set_view(&[
+        "--mode",
+        "grid",
+        "--zoom",
+        "1",
+        "--center",
+        "0,0",
+        "--cols",
+        "2",
+        "--tone",
+        "raw,raw",
+        "--rotate",
+        "0,0",
+        "--flip",
+        "-,-",
+        "--loop",
+        "0,3",
+        "--name",
+        "0=x",
+        "--show",
+        "1,1",
+        "--control",
+        "0",
+    ]);
+    assert_eq!(other["ok"], true, "{other}");
+    let restored = rig.ask(json!({"op": "set_view", "args": snapshot}));
+    assert_eq!(restored["ok"], true, "{restored}");
+    let again = rig.ask(json!({"op": "state"}));
+    assert_eq!(again["view"], state["view"]);
+    assert_eq!(again["panes"], state["panes"]);
+    assert_eq!(again["mode"], state["mode"]);
 }

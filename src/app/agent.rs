@@ -349,7 +349,90 @@ impl CimApp {
             "current": self.current,
             "frame": self.shared_frame,
             "opening": !self.opening.is_empty(),
+            "view": self.view_json(),
         })
+    }
+
+    /// The shared view as `state` reads it back — everything `set_view` sets
+    /// that isn't a pane's own — and `command`: the view as flags, the
+    /// snapshot that `set_view` re-applies (the media and the files a layer
+    /// or a DAI is read from left out, so a restore reads nothing again).
+    fn view_json(&self) -> Json {
+        let v = self.shared_view;
+        let d = &self.layer_view;
+        let def = crate::layers::Display::default();
+        let sizes: serde_json::Map<String, Json> = crate::layers::Kind::ALL
+            .into_iter()
+            .filter(|&k| d.size(k) != def.size(k))
+            .map(|k| (k.token().to_string(), json!(d.size(k))))
+            .collect();
+        let loop_range = self.playback.loop_range.map(|(lo, hi)| match hi {
+            usize::MAX => json!([lo, null]),
+            hi => json!([lo, hi]),
+        });
+        let tool = match self.tool {
+            Tool::Pan => "pan",
+            Tool::Zone => "zone",
+            Tool::Line => "line",
+            Tool::Pipette => "pipette",
+        };
+        json!({
+            "zoom": v.zoom,
+            "center": [v.center.x, v.center.y],
+            "fit": v.needs_fit,
+            "cols": self.config.max_columns,
+            "control": self.control,
+            "timeline": self.timeline_len(),
+            "ab": [self.slot_a, self.slot_b, self.ab_split],
+            "playing": self.playback.playing,
+            "fps": self.playback.fps,
+            "loop": loop_range,
+            "stats_region": self.stats_region.map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
+            "tool": tool,
+            "layers": {
+                "hidden_classes": d.hidden,
+                "min_score": d.min_score,
+                "vector_scale": d.vector_scale,
+                "sizes": sizes,
+                "colour": d.colour.token(),
+                "classes": d.classes.token(),
+            },
+            "dai": {
+                "columns": self.dai_panel.columns,
+                "filter_on": !self.dai_filter.off && !self.dai_filter.conds.is_empty(),
+            },
+            "docks": self.dock_specs().iter().map(|d| d.token()).collect::<Vec<_>>(),
+            "command": self.view_snapshot(),
+        })
+    }
+
+    /// The view as `set_view` flags (`view_command_parts`, exact, with the
+    /// docks), without the media and the flags that read a file (`--layer`,
+    /// `--dai`, the classes' ontology and mapping): re-applied, it puts the
+    /// view back as it was.
+    fn view_snapshot(&self) -> Vec<String> {
+        let mut parts = self.view_command_parts(true, &CmdStart::default());
+        parts.extend(
+            self.dock_specs()
+                .iter()
+                .map(|d| format!("--dock {}", d.token())),
+        );
+        let args: Vec<String> = parts
+            .iter()
+            .skip_while(|p| !p.starts_with("--"))
+            .flat_map(|p| cli::split_command(p))
+            .collect();
+        let reads = ["--layer", "--dai", "--layer-ontology", "--layer-mapping"];
+        let mut out = Vec::new();
+        let mut it = args.into_iter();
+        while let Some(a) = it.next() {
+            if reads.contains(&a.as_str()) {
+                it.next();
+            } else {
+                out.push(a);
+            }
+        }
+        out
     }
 
     /// Pane `i` as `state` tells it. The sample type and tone are those of the
@@ -387,26 +470,51 @@ impl CimApp {
             }
             Source::Computed => out["computed"] = json!(true),
         }
-        if let Some(frame) = p.media.resident(self.frame_disp(i)) {
-            out["dtype"] = json!(frame.kind_label());
-            out["channels"] = json!(frame.channels);
-            let mode = match self.visual(i).contrast {
+        // The pane's own settings: the per-pane flags (their effective
+        // value, the shared one where synced), orientation, syncs.
+        for flag in super::lifecycle::pane_flag_table() {
+            out[flag.name.replace('-', "_")] = json!((flag.get)(self, i));
+        }
+        out["rotate"] = json!(self.rotation_of(i));
+        out["flip"] = json!(cli::flip_token(self.flip_of(i)));
+        out["tsync"] = json!(p.sync_tone);
+        out["gsync"] = json!(p.sync_geometry);
+        out["region_tone"] = json!(p.region_tone);
+        let frame = p.media.resident(self.frame_disp(i));
+        // Whether the frame shown is decoded: until it is, its sample type
+        // and tone aren't known (and aren't given).
+        out["decoded"] = json!(frame.is_some());
+        let vis = self.visual(i);
+        let tone = &vis.tone;
+        let mut t = json!({
+            "mode": match vis.contrast {
                 ContrastMode::Linear => "linear",
                 ContrastMode::LutAlpha => "lutalpha",
                 ContrastMode::Boost => "boost",
                 ContrastMode::Raw => "raw",
                 ContrastMode::Colormap => "colormap",
-            };
+            },
+            "invert": tone.invert,
+            "clip": match tone.clip.enabled {
+                true => json!(tone.clip.percent),
+                false => json!("off"),
+            },
+            "curve": cli::curve_arg(tone.curve.as_ref()),
+            "bits_off": format!("0x{:04x}", tone.bits_off),
+        });
+        if vis.contrast == ContrastMode::Colormap {
+            t["palette"] = json!(tone.palette.token());
+        }
+        if let Some(frame) = frame {
+            out["dtype"] = json!(frame.kind_label());
+            out["channels"] = json!(frame.channels);
             let curve = self.tone_curve(i, &frame);
             // The window: the sample values shown black and white (a bent
             // curve's ends), in the frame's own units.
-            out["tone"] = json!({
-                "mode": mode,
-                "window": [curve.lo(), curve.hi()],
-                "linear": curve.is_linear(),
-                "invert": self.visual(i).tone.invert,
-            });
+            t["window"] = json!([curve.lo(), curve.hi()]);
+            t["linear"] = json!(curve.is_linear());
         }
+        out["tone"] = t;
         out
     }
 
