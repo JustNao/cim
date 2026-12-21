@@ -13,7 +13,8 @@ use serde_json::{json, Value as Json};
 /// seek still going).
 #[derive(Default)]
 pub(super) struct Agent {
-    captures: Vec<(Option<u32>, Reply)>,
+    /// Each with its height asked and its image region, if any.
+    captures: Vec<(Option<u32>, Option<Rect>, Reply)>,
     /// The `goto_frame`s waiting for their seek to land (the frame asked).
     seeks: Vec<(usize, Reply)>,
     /// The `playback` steps waiting for theirs.
@@ -37,6 +38,24 @@ fn tenth(v: f32) -> f64 {
 /// `v` rounded to a thousandth: a scale.
 fn thousandth(v: f32) -> f64 {
     (v as f64 * 1000.0).round() / 1000.0
+}
+
+/// The image area of probe `shape` a capture shows: a zone's rect, a line's
+/// bounds with a margin (a tenth of its length, 16 px at least), a pinned
+/// pixel's square grown to 64 px round it.
+fn probe_area(shape: super::probes::Shape) -> Rect {
+    use super::probes::Shape;
+    match shape {
+        Shape::Zone(r) => r,
+        Shape::Line(l) => {
+            let m = (l.a.distance(l.b) * 0.1).max(16.0);
+            Rect::from_two_pos(l.a, l.b).expand(m)
+        }
+        Shape::Pixel(r, [x, y]) => {
+            let c = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+            r.union(Rect::from_center_size(c, Vec2::splat(64.0)))
+        }
+    }
 }
 
 /// A capture's height, in pixels: within these.
@@ -416,7 +435,14 @@ impl CimApp {
                 "export" => self.agent_export(&body, reply, ctx),
                 "capture" => {
                     let height = body.get("height").and_then(Json::as_u64);
-                    self.agent.captures.push((height.map(|h| h as u32), reply));
+                    match self.capture_region(&body) {
+                        Ok(region) => {
+                            self.agent
+                                .captures
+                                .push((height.map(|h| h as u32), region, reply))
+                        }
+                        Err(e) => reply.fail(e),
+                    }
                 }
                 "chat_wait" => self.chat_wait(reply, ctx),
                 "chat_reply" => self.chat_reply(&body, reply),
@@ -1267,9 +1293,70 @@ impl CimApp {
             ctx.request_repaint();
             return;
         }
-        for (height, reply) in std::mem::take(&mut self.agent.captures) {
-            self.capture(ctx, height, reply);
+        for (height, region, reply) in std::mem::take(&mut self.agent.captures) {
+            self.capture(ctx, height, region, reply);
         }
+    }
+
+    /// The image region a capture asks for, in image pixels: `region`
+    /// (`[x, y, w, h]`), or probe `probe`'s area — a zone's rect, a line's
+    /// with a margin round it, a pinned pixel with its neighbourhood. `None`
+    /// for the whole view; refused when it is no region of what is open.
+    fn capture_region(&self, body: &Json) -> Result<Option<Rect>, String> {
+        let asked = match (body.get("region"), body.get("probe")) {
+            (Some(_), Some(_)) => return Err("give region or probe, not both".into()),
+            (Some(r), None) => {
+                let v: Vec<f32> = r
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_f64().map(|v| v as f32))
+                    .collect();
+                let &[x, y, w, h] = v.as_slice() else {
+                    return Err("region is [x, y, w, h], in image pixels".into());
+                };
+                if w <= 0.0 || h <= 0.0 {
+                    return Err(format!("region {x},{y},{w},{h} has no area"));
+                }
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+            }
+            (None, Some(n)) => {
+                let Some(n) = n.as_u64() else {
+                    return Err("probe is a probe's number".into());
+                };
+                let kept: Vec<u32> = self.probes.items.iter().map(|k| k.n).collect();
+                let Some(k) = self.probes.get(n as u32) else {
+                    return Err(match kept.is_empty() {
+                        true => format!("no probe {n}: none drawn"),
+                        false => format!(
+                            "no probe {n}: the probes are {}",
+                            kept.iter()
+                                .map(u32::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    });
+                };
+                probe_area(k.shape)
+            }
+            (None, None) => return Ok(None),
+        };
+        // Within the largest image open: the crop applies to every pane.
+        let (w, h) = (0..self.panes.len())
+            .filter(|&i| !self.is_surface(i))
+            .map(|i| self.disp_size(i))
+            .fold((0usize, 0usize), |(w, h), [a, b]| (w.max(a), h.max(b)));
+        let inside = asked.intersect(Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(w as f32, h as f32),
+        ));
+        if inside.width() < 1.0 || inside.height() < 1.0 {
+            return Err(format!(
+                "the region x {} to {}, y {} to {} is outside the images ({w} x {h})",
+                asked.min.x, asked.max.x, asked.min.y, asked.max.y
+            ));
+        }
+        Ok(Some(inside))
     }
 
     /// `capture`: the view — its layout, the frame shown, the layers — as the
@@ -1278,7 +1365,13 @@ impl CimApp {
     /// its marks and tags no smaller than on screen, answered as a base64
     /// PNG. The plan is built
     /// here; the decode, render and encode run on a thread of their own.
-    fn capture(&mut self, ctx: &egui::Context, height: Option<u32>, reply: Reply) {
+    fn capture(
+        &mut self,
+        ctx: &egui::Context,
+        height: Option<u32>,
+        region: Option<Rect>,
+        reply: Reply,
+    ) {
         // The export panel's own settings stay as the user left them.
         let saved = (
             self.export.mode,
@@ -1287,12 +1380,15 @@ impl CimApp {
             self.export.mark_scale,
         );
         self.export.mode = self.mode;
-        self.export.region = None;
+        self.export.region = region;
         let canvas = self.export_canvas();
+        // The canvas's pixels: the screen's for the view, the image's for a
+        // region (each pane's crop at 1:1).
+        let px = if region.is_some() { 1.0 } else { self.ppp };
         let height = height
             .unwrap_or_else(|| {
-                let view_h = canvas.height() * self.ppp;
-                let side = canvas.width().max(canvas.height()) * self.ppp;
+                let view_h = canvas.height() * px;
+                let side = canvas.width().max(canvas.height()) * px;
                 (view_h * (CAPTURE_SIDE / side.max(1.0)).min(1.0)).round() as u32
             })
             .clamp(CAPTURE_MIN, CAPTURE_MAX);
@@ -1300,7 +1396,7 @@ impl CimApp {
         // Marks and tags no smaller than the screen shows them, in pixels,
         // so a capture smaller than the view still reads.
         let k = height as f32 / canvas.height().max(1.0);
-        self.export.mark_scale = (self.ppp / k).max(1.0);
+        self.export.mark_scale = (px / k).max(1.0);
         let plan = self.build_export_plan(ctx);
         (
             self.export.mode,

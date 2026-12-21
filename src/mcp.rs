@@ -250,8 +250,10 @@ impl Bridge {
             }),
             "capture" => {
                 let mut req = json!({"op": "capture"});
-                if let Some(h) = args.get("height") {
-                    req["height"] = h.clone();
+                for key in ["height", "region", "probe"] {
+                    if let Some(v) = args.get(key) {
+                        req[key] = v.clone();
+                    }
                 }
                 req
             }
@@ -445,9 +447,11 @@ fn tools() -> Json {
         },
         {
             "name": "capture",
-            "description": "A PNG of cim's view as shown - layout, frame, tone and layers - as cim's export composes it, and the same in words: each pane drawn with its place in the picture (rect: x, y, w, h in its pixels), media, frame, zoom (picture pixels per image pixel), the image rect seen (unturned panes), rotation, flip, tone (mode, window) and layers (items on the frame, and drawn). Waits for an open, a layer or a Compute result still on its way.",
+            "description": "A PNG of cim's view as shown - layout, frame, tone and layers - as cim's export composes it, and the same in words: each pane drawn with its place in the picture (rect: x, y, w, h in its pixels), media, frame, zoom (picture pixels per image pixel), the image rect seen (unturned panes), rotation, flip, tone (mode, window) and layers (items on the frame, and drawn). Waits for an open, a layer or a Compute result still on its way. With region or probe, only that part of the images, on every pane shown, at its own resolution - the user's view is left as it is.",
             "inputSchema": {"type": "object", "properties": {
                 "height": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Height in pixels; by default the view's own, with the longest side at most 1568. Marks and tags are drawn no smaller than on screen."},
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x, y, w, h] in image pixels: capture that part of the images only, 1:1 by default (longest side at most 1568)."},
+                "probe": {"type": "integer", "minimum": 1, "description": "A probe's number (as a chat about it names it): capture its area only - a zone's rect, a line with a margin round it, a pinned pixel with 64 px round it."},
             }},
         },
         {

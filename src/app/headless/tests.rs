@@ -5287,6 +5287,80 @@ fn a_capture_is_at_most_1568_on_its_longest_side() {
     assert!((1566..=1568).contains(&w.max(h)), "{w}x{h}");
 }
 
+/// A capture of a region, or of a probe's area, shows that part of the
+/// images only — the user's view left as it is — and a probe not there or a
+/// region off the images is refused, saying why.
+#[test]
+fn a_capture_takes_a_region_or_a_probe() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_capture_region");
+    let png = testutil::write_png_run(&dir, 1, 128, 96).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(png)]);
+    let view = rig.app.view_ref(0).zoom;
+    let rect_of = |shot: &serde_json::Value| -> Vec<f64> {
+        shot["shows"]["panes"][0]["image_rect"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect()
+    };
+
+    let shot = rig.ask(json!({"op": "capture", "region": [40, 20, 32, 24]}));
+    assert_eq!(shot["ok"], true, "{}", shot["error"]);
+    let r = rect_of(&shot);
+    assert!(
+        (r[0] - 40.0).abs() < 0.6 && (r[1] - 20.0).abs() < 0.6,
+        "{r:?}"
+    );
+    assert!(
+        (r[2] - 32.0).abs() < 0.6 && (r[3] - 24.0).abs() < 0.6,
+        "{r:?}"
+    );
+    // Its own shape: 32 x 24, at least 64 high (the export's even width).
+    assert_eq!(shot["height"], 64);
+    assert!(
+        (84..=86).contains(&shot["width"].as_u64().unwrap()),
+        "{}",
+        shot["width"]
+    );
+    assert_eq!(rig.app.view_ref(0).zoom, view, "the user's view untouched");
+    assert!(rig.app.export.region.is_none());
+
+    // A zone probe: its rect.
+    rig.app.set_stats_region(Some(Rect::from_min_max(
+        Pos2::new(10.0, 12.0),
+        Pos2::new(42.0, 36.0),
+    )));
+    rig.screen.pass(&mut rig.app, |_, _| {});
+    let n = rig.app.probes.zone.expect("a zone probe");
+    let shot = rig.ask(json!({"op": "capture", "probe": n}));
+    assert_eq!(shot["ok"], true, "{}", shot["error"]);
+    let r = rect_of(&shot);
+    assert!(
+        (r[0] - 10.0).abs() < 0.6 && (r[2] - 32.0).abs() < 0.6,
+        "{r:?}"
+    );
+
+    let none = rig.ask(json!({"op": "capture", "probe": 9}));
+    assert_eq!(none["ok"], false);
+    assert!(
+        none["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("the probes are {n}")),
+        "{none}"
+    );
+    let off = rig.ask(json!({"op": "capture", "region": [500, 500, 10, 10]}));
+    assert!(
+        off["error"]
+            .as_str()
+            .unwrap()
+            .contains("outside the images"),
+        "{off}"
+    );
+}
+
 /// `capabilities` tells an agent what it can ask for: the version, whether
 /// the video tools run, the formats, operators, Compute kinds and every view
 /// flag with the value it takes (F7c / F7d of the agent review).
