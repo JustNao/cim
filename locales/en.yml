@@ -1153,7 +1153,6 @@ chat.with_nothing: nothing open
 chat.waiting: "%{with}, waiting for the agent"
 chat.hint: Message the agent
 chat.send: Send
-chat.keys: Enter sends, Shift+Enter breaks the line.
 chat.queued: "%{n} waiting for the agent"
 chat.start: Chat with the agent
 chat.show: Show the chat

@@ -31,6 +31,8 @@ const WAIT: Duration = Duration::from_secs(25);
 const HEARD: Duration = Duration::from_secs(5);
 /// The panel's width when it opens.
 const PANEL_W: f32 = 360.0;
+/// The most lines the composer grows to before it scrolls.
+const DRAFT_ROWS: usize = 6;
 /// The window's egui id.
 pub(super) const AGENT_WINDOW: &str = "cim_agent_panel";
 
@@ -676,7 +678,7 @@ impl CimApp {
 
     /// The **Agent** panel: the open chats as tabs, the one chosen — what it
     /// is about, its messages, the agent's answers and requests — and a field
-    /// to write in. Enter sends, Shift+Enter breaks the line.
+    /// to write in. Enter sends, Shift+Enter breaks the line (Help says so).
     pub(super) fn draw_agent_panel(&mut self, ctx: &egui::Context) {
         let general = self.general_chat();
         if self.chats.active.is_none() {
@@ -747,23 +749,40 @@ impl CimApp {
         let Some(id) = self.chats.active.filter(|&id| self.chats.get(id).is_some()) else {
             return;
         };
+        // What a probe's or an annotation's chat is about; General's is the
+        // view, which needs no saying.
         let subject = self
             .chats
             .get(id)
-            .map(|c| c.subject.clone())
-            .unwrap_or_default();
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(subject)
-                    .monospace()
-                    .size(11.0)
-                    .color(MUTED),
-            )
-            .truncate(),
-        );
+            .filter(|c| c.about != About::General)
+            .map(|c| c.subject.clone());
+        if let Some(subject) = subject {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(subject)
+                        .monospace()
+                        .size(11.0)
+                        .color(MUTED),
+                )
+                .truncate(),
+            );
+        }
         ui.separator();
-        // The composer's height, kept clear below the thread.
-        let composer_h = 92.0;
+        // The composer's height, kept clear below the thread: one line of
+        // text, and one more per line written (up to `DRAFT_ROWS`, then it
+        // scrolls).
+        let rows = self
+            .chats
+            .get(id)
+            .map_or(1, |c| c.draft.split('\n').count().clamp(1, DRAFT_ROWS));
+        let row_h = ui.text_style_height(&egui::TextStyle::Body);
+        let queued = self.chats.queued();
+        let note_h = if queued > 0 && !self.chats.listening() {
+            18.0
+        } else {
+            0.0
+        };
+        let composer_h = 40.0 + rows as f32 * row_h + note_h;
         let thread_h = (ui.available_height() - composer_h).max(80.0);
         let scroll_end = std::mem::take(&mut self.chats.scroll_end);
         egui::ScrollArea::vertical()
@@ -811,31 +830,36 @@ impl CimApp {
         let enter = ui.memory(|m| m.has_focus(field))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut send = enter;
-        ui.horizontal(|ui| {
+        // Send at the field's bottom edge: it stays put as the field grows.
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
             let Some(c) = self.chats.get_mut(id) else {
                 return;
             };
             let send_w = 56.0;
-            ui.add(
-                egui::TextEdit::multiline(&mut c.draft)
-                    .id(field)
-                    .desired_rows(2)
-                    .desired_width(ui.available_width() - send_w - 8.0)
-                    .hint_text(t!("chat.hint")),
-            );
+            egui::ScrollArea::vertical()
+                .id_salt(("chat_draft_scroll", id))
+                .max_height(DRAFT_ROWS as f32 * row_h + 8.0)
+                .max_width(ui.available_width() - send_w - 8.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut c.draft)
+                            .id(field)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(t!("chat.hint")),
+                    );
+                });
             send |= ui
                 .add_sized([send_w, 24.0], egui::Button::new(t!("chat.send")))
                 .clicked();
         });
-        let queued = self.chats.queued();
         if queued > 0 && !self.chats.listening() {
             ui.label(
                 egui::RichText::new(t!("chat.queued", n = queued))
                     .size(11.0)
                     .color(MUTED),
             );
-        } else {
-            ui.label(egui::RichText::new(t!("chat.keys")).size(11.0).color(MUTED));
         }
         if send {
             self.send_chat(id);

@@ -1191,7 +1191,6 @@ chat.with_nothing: rien d'ouvert
 chat.waiting: "%{with}, en attente de l'agent"
 chat.hint: Écrire à l'agent
 chat.send: Envoyer
-chat.keys: Entrée envoie, Maj+Entrée passe à la ligne.
 chat.queued: "%{n} en attente de l'agent"
 chat.start: Discuter avec l'agent
 chat.show: Afficher la discussion
