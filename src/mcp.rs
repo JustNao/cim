@@ -92,6 +92,7 @@ impl Bridge {
             use std::os::windows::process::CommandExt;
             const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
             cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+            keep_stdio_to_self();
         }
         cmd.spawn()
             .map_err(|e| format!("could not start cim: {e}"))?;
@@ -317,6 +318,33 @@ impl Bridge {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Make this process's stdin, stdout and stderr — the MCP client's pipes —
+/// uninheritable, so the cim the bridge starts doesn't hold them open: Windows
+/// hands a child every inheritable handle (std starts it so), whatever its
+/// own stdio is set to, and the client would wait on the pipes for as long
+/// as that cim runs. Unix closes them in the child (Rust opens every other
+/// file descriptor close-on-exec, and the child's 0–2 are replaced).
+#[cfg(windows)]
+fn keep_stdio_to_self() {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for handle in [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ] {
+        if !handle.is_null() {
+            // SAFETY: a handle of this process's own, open for its life; only
+            // its inherit flag changes. A failure leaves it as it was.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
         }
     }
 }

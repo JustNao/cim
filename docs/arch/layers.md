@@ -421,7 +421,12 @@ the data it reads and writes is in the container, at paths the host doesn't have
   read, not replaced. Each call connects to the endpoint; when nothing answers it
   starts this same executable, detached (its own process group, so it outlives the
   session), and waits up to `LAUNCH_WAIT` (10 s) for the channel, else the tool
-  fails saying so. A layer the agent names `marks` is `agent:marks@<tag>`, the tag
+  fails saying so. On Windows the bridge first makes its own stdin / stdout / stderr
+  uninheritable (`keep_stdio_to_self`): a child gets every inheritable handle whatever
+  its stdio is set to, so the cim it started held the MCP client's pipes open, and a
+  client reading them to their end waited until the user closed that cim (seen
+  trying the bridge, Dec 2026). Unix needs nothing: the child's 0–2 are replaced and
+  Rust opens every other descriptor close-on-exec. A layer the agent names `marks` is `agent:marks@<tag>`, the tag
   `$CIM_AGENT` (stable across sessions) or the bridge's pid. Tool errors come back as
   `isError` results the agent reads. Guarded by `mcp::tests`. Registering it, e.g.:
   `claude mcp add cim -- cim --mcp`.
