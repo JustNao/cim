@@ -164,6 +164,7 @@ impl Bridge {
         };
         let req = match name {
             "state" => json!({"op": "state"}),
+            "capabilities" => json!({"op": "capabilities"}),
             "open" => {
                 let mut all = list("media");
                 all.extend(list("flags"));
@@ -302,6 +303,11 @@ fn tools() -> Json {
         {
             "name": "state",
             "description": "What cim has open: the panes (index, name, kind (still, tiff, concat: a run of TIFFs as one timeline of their pages, with pages per file as far as known, files: one frame a file, video, computed), discovering (its length still being found), its file's absolute path or its sequence token with its first and last files, frame count and whether that is the whole length (frames_known: a TIFF's pages are counted as they are reached unless open was asked to discover them), size in pixels, the shown frame's sample type (dtype, channels) and tone (mode, and the display window: the sample values shown black and white), layers (each its handle, and its name when it is this session's)), the layout (grid, single, ab), the selected pane and the frame shown. Per pane also its own settings (show, scale, detail, invert, share_clip, global_stats, dai_rotate, rotate, flip, tsync, gsync, region_tone, and tone's clip, curve, bits_off and colormap palette) and decoded: whether the frame shown is decoded yet (until then dtype and the tone's window are absent). view: zoom, center, fit, cols, control, timeline length, ab, playing, fps, loop, stats_region, tool, the layers' display (hidden classes, min_score, vector_scale, sizes, colour, classes), DAI columns and filter, docks, and command: the whole view as set_view flags, a snapshot that set_view restores.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "capabilities",
+            "description": "What this cim can do, to ask rather than guess: its version, whether ffmpeg and ffprobe run (video needs them), the file types it opens, the layouts, tones and colormap palettes, the tone operators (available or not) with their presets, user presets and parameters for --op-params, the Compute kinds and how many sources each takes, the most sequences open before open needs confirm, the capture heights, and every set_view flag with the value it takes.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -467,6 +473,7 @@ mod tests {
             names,
             [
                 "state",
+                "capabilities",
                 "open",
                 "goto_frame",
                 "set_view",

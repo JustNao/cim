@@ -181,6 +181,7 @@ pub const OPS: &[&str] = &[
     "get_layer",
     "close",
     "capture",
+    "capabilities",
 ];
 
 /// How long a connection waits for the app's answer: an `open` waits for its
@@ -368,6 +369,10 @@ fn handle(
             return error(e);
         }
     }
+    // The external tools video needs, looked for here, off the UI thread.
+    if op == "capabilities" {
+        req["tools"] = tools_found();
+    }
     let (tx, rx) = mpsc::channel();
     let sent = app.send(Request {
         op,
@@ -382,6 +387,25 @@ fn handle(
     }
     rx.recv_timeout(ANSWER_WAIT)
         .unwrap_or_else(|_| error("cim did not answer".into()))
+}
+
+/// Whether `ffmpeg` (export to video, video frames) and `ffprobe` (opening
+/// a video) run, asked once a process.
+fn tools_found() -> Json {
+    static FOUND: std::sync::OnceLock<Json> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let runs = |tool: &str| {
+                std::process::Command::new(tool)
+                    .arg("-version")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+            json!({"ffmpeg": runs("ffmpeg"), "ffprobe": runs("ffprobe")})
+        })
+        .clone()
 }
 
 /// Check a `set_layer` request here, off the UI thread: a name (no `#`,

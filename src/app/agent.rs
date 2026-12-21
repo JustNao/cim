@@ -260,6 +260,70 @@ impl CimApp {
         out
     }
 
+    /// `capabilities`: what this cim can do, for an agent to ask rather than
+    /// guess — its version, the tools video needs (`body["tools"]`, found by
+    /// the channel's thread), what it opens, the operators with their
+    /// presets and parameters, the tones, Compute kinds and view flags.
+    fn capabilities(&self, body: &Json) -> Json {
+        use crate::imageproc::Op;
+        let operators: Vec<Json> = Op::ALL
+            .iter()
+            .map(|&op| {
+                let schema = crate::imageproc::schema(op);
+                let presets: Vec<&str> = schema
+                    .iter()
+                    .flat_map(|s| s.presets.iter().map(|p| p.name.as_str()))
+                    .collect();
+                let params: Vec<&str> = schema
+                    .iter()
+                    .flat_map(|s| s.params.iter().map(|p| p.key.as_str()))
+                    .collect();
+                let user: Vec<&str> = self
+                    .op_presets
+                    .of(op.id())
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect();
+                json!({
+                    "id": op.id(),
+                    "name": op.name(),
+                    "available": op.available(),
+                    "presets": presets,
+                    "user_presets": user,
+                    "params": params,
+                })
+            })
+            .collect();
+        let compute: Vec<Json> = crate::media::Reduce::ALL
+            .iter()
+            .map(|k| json!({"kind": k.token(), "sources": if k.is_binary() { 2 } else { 1 }}))
+            .collect();
+        let flags: serde_json::Map<String, Json> = cli::VIEW_FLAGS
+            .iter()
+            .map(|(f, takes)| (f.to_string(), json!(takes)))
+            .collect();
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "tools": body.get("tools").cloned().unwrap_or(Json::Null),
+            "opens": {
+                "images": crate::media::LOADABLE_EXTS,
+                "videos": crate::media::VIDEO_EXTS,
+            },
+            "layouts": ["grid", "single", "ab"],
+            "tones": ["linear", "lutalpha", "boost", "raw", "colormap"],
+            "palettes": [
+                crate::palette::Palette::Viridis.token(),
+                crate::palette::Palette::Turbo.token(),
+                crate::palette::Palette::Diverging.token(),
+            ],
+            "operators": operators,
+            "compute": compute,
+            "max_sequences": SEQ_WARN_LIMIT,
+            "capture_height": [CAPTURE_MIN, CAPTURE_MAX],
+            "view_flags": flags,
+        })
+    }
+
     /// Answer the requests the channel brought since last frame, and the
     /// captures whose view has settled.
     pub(super) fn drain_channel(&mut self, ctx: &egui::Context) {
@@ -318,6 +382,7 @@ impl CimApp {
                     Some(i) => reply.fail(format!("no pane {i}")),
                     None => reply.fail("close needs a pane"),
                 },
+                "capabilities" => reply.ok(self.capabilities(&body)),
                 "capture" => {
                     let height = body.get("height").and_then(Json::as_u64);
                     self.agent.captures.push((height.map(|h| h as u32), reply));

@@ -5275,3 +5275,33 @@ fn a_capture_says_what_it_shows() {
     let cx = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() / 2.0;
     assert!((cx - 32.0).abs() < 0.5, "centred on x 32: {}", panes[0]);
 }
+
+/// `capabilities` tells an agent what it can ask for: the version, whether
+/// the video tools run, the formats, operators, Compute kinds and every view
+/// flag with the value it takes (F7c / F7d of the agent review).
+#[test]
+fn capabilities_say_what_cim_can_do() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_capabilities");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let a = testutil::write_png_run(&a, 1, 16, 12).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a)]);
+    let caps = rig.ask(json!({"op": "capabilities"}));
+    assert_eq!(caps["ok"], true, "{caps}");
+    assert_eq!(caps["version"], env!("CARGO_PKG_VERSION"));
+    assert!(caps["tools"]["ffmpeg"].is_boolean(), "{caps}");
+    assert!(caps["opens"]["images"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("tif")));
+    assert_eq!(caps["operators"].as_array().unwrap().len(), 3);
+    let sub = caps["compute"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "sub")
+        .cloned();
+    assert_eq!(sub, Some(json!({"kind": "sub", "sources": 2})));
+    assert_eq!(caps["view_flags"]["--mode"], "grid|single|ab");
+}
