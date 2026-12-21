@@ -223,26 +223,13 @@ impl CimApp {
         if p.layers.is_empty() || self.is_surface(idx) {
             return;
         }
-        let frame = self.frame_disp(idx);
-        let stem = self.layer_stem(idx, frame);
         let painter = ui.painter_at(clip);
         let pointer = ui
             .ctx()
             .pointer_hover_pos()
             .filter(|&q| here && clip.contains(q));
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
-        let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
-        let (shapes, hovered) = layer_shapes(
-            shown_layers(p).map(|(k, l, a)| (&**l, self.layer_entry(idx, frame, l), k, a)),
-            frame,
-            stem.as_deref(),
-            &self.layer_view,
-            &self.config.layer_tag,
-            &to_screen,
-            clip,
-            pointer,
-            &layout,
-        );
+        let (shapes, hovered) = self.pane_layer_shapes(&painter, idx, &to_screen, clip, pointer);
         painter.extend(shapes);
         if let Some(item) = hovered {
             // The class as the tables read it, then the row's own cells (but
@@ -274,6 +261,35 @@ impl CimApp {
                 });
             });
         }
+    }
+
+    /// Pane `idx`'s layers on the frame it shows, as shapes (the one
+    /// drawing, [`layer_shapes`]): `to_screen` maps an image point, `clip`
+    /// is the rect they are seen in, and the item under `pointer` comes
+    /// back with them. What the view paints, and the export preview.
+    pub(in crate::app) fn pane_layer_shapes<'a>(
+        &'a self,
+        painter: &egui::Painter,
+        idx: usize,
+        to_screen: &dyn Fn(f32, f32) -> Pos2,
+        clip: Rect,
+        pointer: Option<Pos2>,
+    ) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
+        let p = &self.panes[idx];
+        let frame = self.frame_disp(idx);
+        let stem = self.layer_stem(idx, frame);
+        let layout = |text: String| Some(painter.layout_no_wrap(text, tag_font(), TAG_INK));
+        layer_shapes(
+            shown_layers(p).map(|(k, l, a)| (&**l, self.layer_entry(idx, frame, l), k, a)),
+            frame,
+            stem.as_deref(),
+            &self.layer_view,
+            &self.config.layer_tag,
+            to_screen,
+            clip,
+            pointer,
+            &layout,
+        )
     }
 
     /// Pane `idx`'s layers as the export draws them (§10's parity rule):

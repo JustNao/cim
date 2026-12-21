@@ -5409,3 +5409,54 @@ fn an_agent_exports_the_view() {
         assert_eq!(answer["ok"], false, "{bad}: {answer}");
     }
 }
+
+/// The export preview draws the layers, as the export burns them in: a
+/// circle on the image shows in the preview box too, at the image's scale
+/// there, and its stroke scaled with it, as the export's is (drawn in the
+/// view's units, rasterised at the output's pixels per unit).
+#[test]
+fn the_export_preview_draws_the_layers() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("preview_layers");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let a = testutil::write_png_run(&a, 1, 64, 48).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a)]);
+    let doc = json!({"annotations": [{"class_id": 3, "data": {"type": "circle", "coordinates": [32, 24, 12]}}]});
+    assert_eq!(
+        rig.ask(json!({"op": "set_layer", "name": "m", "doc": doc}))["ok"],
+        true
+    );
+    let circles = |rig: &mut AgentRig| -> Vec<(f32, f32)> {
+        rig.screen
+            .pass_shapes(&mut rig.app, vec![], |_, _| {})
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Circle(s) if s.stroke.color == theme::layer_color(3) => {
+                    Some((s.radius, s.stroke.width))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    rig.app.export.show = false;
+    rig.screen.pass(&mut rig.app, |_, _| {});
+    let view = circles(&mut rig);
+    assert_eq!(view.len(), 1, "the view's: {view:?}");
+    let (r, w) = view[0];
+    let zoom = rig.app.shared_view.zoom;
+    assert!((r - 12.0 * zoom).abs() < 0.5, "{view:?} at zoom {zoom}");
+
+    rig.app.export.show = true;
+    rig.screen.pass(&mut rig.app, |_, _| {});
+    let both = circles(&mut rig);
+    assert_eq!(both.len(), 2, "the view's and the preview's: {both:?}");
+    let (pr, pw) = *both
+        .iter()
+        .find(|&&(rr, _)| (rr - r).abs() > 0.5)
+        .unwrap_or_else(|| panic!("a preview circle of another size: {both:?}"));
+    assert!(
+        ((pw / pr) - (w / r)).abs() < 0.01,
+        "its stroke scaled with it: {both:?}"
+    );
+}

@@ -301,7 +301,11 @@ radius, an empty text) is skipped like an unknown type:
 
 - One drawing for both: `layer_shapes` (`app/layers.rs`) builds the shapes of a
   frame's items — outlines, circles, arrows, tags — and the view paints them
-  (`draw_layers`, adding the hover) while the export rasterises them.
+  (`draw_layers`, adding the hover) while the export rasterises them. The export
+  preview draws them too (`pane_layer_shapes`, shared with `draw_layers`): in the
+  cell's composition units through the image's turn, then scaled into the box
+  (`TSTransform`, as a Surface's drawing), so outlines and tags keep the size
+  relative to the image the export gives them (`the_export_preview_draws_the_layers`).
 - `CimApp::export_layers` snapshots a pane's shown layers and `layer_view` into an
   `export::LayerDraw` (`ExportPane.layers`), laying out on the UI thread the tag of
   every item the filter keeps (a class and a two-digit score make few); the plan

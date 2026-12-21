@@ -1686,6 +1686,26 @@ impl CimApp {
                 painter.rect_filled(dest, 0.0, Color32::from_gray(60));
             }
         };
+        // The layers, as the export burns them in: drawn in the cell's
+        // composition units (`ExportPlan::draw_layers` rasterises those at the
+        // output's pixels per unit) — so outlines and tags keep their size
+        // relative to the image — through the same turn as the image, then
+        // scaled into the box, as a Surface's drawing is.
+        if !self.is_surface(idx) && !self.panes[idx].layers.is_empty() {
+            let to_comp = |x: f32, y: f32| {
+                let q = orient.apply(img_to_prev(Pos2::new(x, y)), pivot);
+                g.label.min + (q - rect.min) / k.x
+            };
+            let (mut shapes, _) = self.pane_layer_shapes(&painter, idx, &to_comp, g.label, None);
+            let to = egui::emath::TSTransform::new(
+                rect.min.to_vec2() - g.label.min.to_vec2() * k.x,
+                k.x,
+            );
+            for s in &mut shapes {
+                s.transform(to);
+            }
+            painter.extend(shapes);
+        }
 
         if !self.config.export.labels_on {
             return;

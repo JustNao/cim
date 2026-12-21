@@ -284,7 +284,7 @@ none — it is written uncompressed and has no frame rate. `save_image` takes th
   *Preview* header holding the media picker. (As a column inside the resizable panel it left
   a wide gap between settings and preview.) It shows the chosen media's live texture, **turned by `pane_theta`** about the image centre exactly as `ExportPane`'s
   `unrotate` turns the export (the whole image drawn rotated and clipped to the cell; its
-  corners are **black** background, as in the output — unturned, the image fills the box), with — when Add names is on — the label drawn by
+  corners are **black** background, as in the output — unturned, the image fills the box), the pane's **layers** over it (`pane_layer_shapes`, drawn in the cell's composition units and scaled into the box, as the export rasterises them; §19.2.3), with — when Add names is on — the label drawn by
   the ordinary egui painter using the same anchor/margin/padding maths scaled by the
   preview's share of the output height — a faithful mock, not a re-run of the compositor.
   Its geometry comes from **`preview_geom(idx)` → `PreviewGeom`**, the live mirror of
