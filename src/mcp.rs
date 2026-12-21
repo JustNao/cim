@@ -46,7 +46,9 @@ every pane's tone.window in state equals pane 0's; a fixed window is \
 to you from cim's Agent panel: such a message comes as the user's, starting [cim chat \
 cN, about ...], with the view it was sent from and what it is about (the view, a probe \
 or an annotation, in image pixels). Answer it with `reply` in that chat (cN) - the user \
-reads it in cim, not here - and use the other tools as you would.";
+reads it in cim, not here - and use the other tools as you would. A reply is a text \
+message in a narrow panel: one or two short sentences, the answer first, no preamble, \
+lists or headings; anything longer belongs in this conversation.";
 
 /// The bridge's state: where cim listens, the session's layer tag, and
 /// whether it may start cim.
@@ -450,7 +452,7 @@ fn tools() -> Json {
         },
         {
             "name": "reply",
-            "description": "Answer the user in one of their chats in cim's Agent panel: a message that began [cim chat cN, about ...] is answered in chat cN, where the user reads it. Plain text only (cim's fonts), short and to the point; say what you changed in the view or drew, if anything. Answers with the chat and whether the user has it in front of them.",
+            "description": "Answer the user in one of their chats in cim's Agent panel: a message that began [cim chat cN, about ...] is answered in chat cN, where the user reads it. Write it like a text message: one or two short sentences (under about 200 characters), the answer first, no greeting, preamble, lists, headings or markdown - the chat is a narrow panel of bubbles. Plain text only (cim's fonts). Say what you changed in the view or drew, if anything; put anything longer in the conversation instead. Answers with the chat and whether the user has it in front of them.",
             "inputSchema": {"type": "object", "properties": {
                 "chat": {"type": "string", "description": "The chat's id, as the message gave it: c1, c2..."},
                 "text": {"type": "string", "description": "The answer."},

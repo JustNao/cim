@@ -258,7 +258,7 @@ impl Chats {
         let line = c.msgs.len();
         let header = format!("[cim chat {}, about {}]", c.tag(), c.title);
         let footer = format!(
-            "(From the user, in cim. {context} Answer with cim's reply tool, chat \"{}\".)",
+            "(From the user, in cim. {context} Answer with cim's reply tool, chat \"{}\", like a text message: a sentence or two.)",
             c.tag()
         );
         c.msgs.push(Msg {

@@ -487,7 +487,12 @@ sends each into the agent's conversation as the user's own message.
   says *listening* while one is held or was within 5 s. A message handed to a
   wait whose harness has just died is lost (the connection is only found closed
   on writing): marked sent, never seen.
-- **The agent's side**: the bridge's `reply` tool (`chat_reply`); its other
+- **The agent's side**: the bridge's `reply` tool (`chat_reply`), its answers
+  **SMS-style** (user, Dec 2026): one or two short sentences, the answer first, no
+  preamble, lists or markdown — the panel is narrow and a long bubble buries the
+  thread; anything longer goes in the agent's own conversation. Said where the
+  agent reads it: `reply`'s description, the bridge's instructions, and each
+  message's closing line; its other
   requests, while it answers a message, show in that chat as tool lines
   (`chat::tool_line`, the session's layer tag left out). An answer opens the
   panel, and the chat's tab, marked *new* unless it is the one shown.

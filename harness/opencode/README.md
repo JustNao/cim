@@ -55,6 +55,9 @@ See `docs/arch/layers.md` §19.4.1 for how it works.
   view it was sent from (frame, zoom, pane) and what the chat is about (the
   probe's place, the annotation's layer, class and shape). If the agent is busy,
   opencode queues it.
+- The agent is told to answer SMS-style: a sentence or two, the answer first,
+  no lists or markdown, so the bubbles stay small. Anything longer it writes in
+  the opencode conversation.
 
 ## Limits
 
