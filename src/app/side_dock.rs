@@ -9,7 +9,8 @@
 //! (`CimApp::side_weight`), changed by dragging the seam between two of them;
 //! one dropped on a side that has some goes before or after them by where
 //! along the side it is dropped, and takes half the side. A side a window
-//! opens takes half of what the panes had. The toolbar and frame bar stay where they are: the docks run
+//! opens on the left or right is as wide as the window was floating; on the
+//! top or bottom, it takes half of what the panes had. The toolbar and frame bar stay where they are: the docks run
 //! under them, as the panes do (`chrome_insets`).
 //!
 //! Left and right docks run the view's whole height, top and bottom ones
@@ -269,15 +270,18 @@ pub(super) fn side_target(
 }
 
 /// What a window docking on `side` beside the docks `base` (it left out)
-/// starts at: the side's thickness, half of what the panes had, when it
-/// opens the side; and its weight, the others' on that side together, so
-/// that it takes half the side.
+/// starts at: the side's thickness when it opens the side — on the left or
+/// right, the window's own `width` as it floated (`None`: half of what the
+/// panes had), on the top or bottom, half of what the panes had — within
+/// `MIN_SIDE` and what leaves the panes `MIN_REST`; and its weight, the
+/// others' on that side together, so that it takes half the side.
 pub(super) fn joining(
     full: Rect,
     base: &[(PanelKind, Side)],
     size: [f32; 4],
     weights: &Weights,
     side: Side,
+    width: Option<f32>,
 ) -> (Option<f32>, f32) {
     let others: Vec<PanelKind> = base.iter().filter(|x| x.1 == side).map(|x| x.0).collect();
     if others.is_empty() {
@@ -287,7 +291,12 @@ pub(super) fn joining(
         } else {
             rest.height()
         };
-        return (Some((room / 2.0).round().max(MIN_SIDE)), 1.0);
+        let want = match width.filter(|&w| side.upright() && w > 0.0) {
+            Some(w) => w,
+            None => room / 2.0,
+        };
+        let most = (room - MIN_REST).max(MIN_SIDE);
+        return (Some(want.round().clamp(MIN_SIDE, most)), 1.0);
     }
     (None, others.iter().map(|&k| weight_of(weights, k)).sum())
 }
@@ -336,7 +345,8 @@ impl CimApp {
             let mut base = self.side_open();
             base.retain(|x| Some(x.0) != kind);
             if !self.side_drag.is_some_and(|d| d.from_view) || !self.is_sided_on(kind, s) {
-                let (thick, w) = joining(self.full_area, &base, size, &weights, s);
+                let width = self.side_drag.map(|d| d.size.x);
+                let (thick, w) = joining(self.full_area, &base, size, &weights, s, width);
                 if let Some(t) = thick {
                     size[s.index()] = t;
                 }
@@ -801,8 +811,9 @@ impl CimApp {
                 // A window in one of the view's cells leaves it.
                 self.docked.retain(|x| x.0 != d.kind);
                 let open: Vec<PanelKind> = self.side_open().iter().map(|x| x.0).collect();
-                // A side it opens takes half of what the panes had; a side it
-                // joins, half of the side. Put back where it was, it keeps
+                // A side it opens on the left or right takes its width as it
+                // floated, on the top or bottom half of what the panes had; a
+                // side it joins, half of the side. Put back where it was, it keeps
                 // its share.
                 if !(d.from_view && self.is_sided_on(Some(d.kind), t.0)) {
                     let (thick, w) = joining(
@@ -811,6 +822,7 @@ impl CimApp {
                         self.side_size,
                         &self.side_weight,
                         t.0,
+                        Some(d.size.x),
                     );
                     if let Some(thick) = thick {
                         self.side_size[t.0.index()] = thick;
@@ -1278,6 +1290,21 @@ mod tests {
         assert_eq!(split_seam(0.0, 0.0, 5.0, 0.0, 2.0), None);
     }
 
+    /// A window opening the left or right side keeps its floating width,
+    /// within the side's least and what the panes need; the top or bottom
+    /// ignores it.
+    #[test]
+    fn a_window_docked_right_keeps_its_width() {
+        let w = Weights::new();
+        let none: [(PanelKind, Side); 0] = [];
+        let open = |side, width| joining(full(), &none, DEFAULT_SIDE_SIZE, &w, side, Some(width)).0;
+        assert_eq!(open(Side::Right, 360.0), Some(360.0));
+        assert_eq!(open(Side::Left, 360.0), Some(360.0));
+        assert_eq!(open(Side::Bottom, 360.0), Some(400.0));
+        assert_eq!(open(Side::Right, 40.0), Some(MIN_SIDE));
+        assert_eq!(open(Side::Right, 5000.0), Some(full().width() - MIN_REST));
+    }
+
     /// A window opening a side takes half the panes' room; one joining a side
     /// takes half the side.
     #[test]
@@ -1285,18 +1312,18 @@ mod tests {
         let w = Weights::new();
         let none: [(PanelKind, Side); 0] = [];
         assert_eq!(
-            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Right),
+            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Right, None),
             (Some(640.0), 1.0)
         );
         assert_eq!(
-            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Bottom),
+            joining(full(), &none, DEFAULT_SIDE_SIZE, &w, Side::Bottom, None),
             (Some(400.0), 1.0)
         );
         let two = [
             (PanelKind::Probe, Side::Right),
             (PanelKind::Help, Side::Right),
         ];
-        let (thick, weight) = joining(full(), &two, DEFAULT_SIDE_SIZE, &w, Side::Right);
+        let (thick, weight) = joining(full(), &two, DEFAULT_SIDE_SIZE, &w, Side::Right, None);
         assert_eq!((thick, weight), (None, 2.0));
         let mut docks = two.to_vec();
         docks.push((PanelKind::Dai, Side::Right));

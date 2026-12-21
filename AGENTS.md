@@ -575,7 +575,9 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   windows, before or after them by where along it (`side_target`). Left and right run the whole
   height, top and bottom between them; a side's windows divide it by their weights
   (`side_weight`, `side_dock::Weights`), and the seam between two of them (`split_seam`) shares
-  what they had anew. A side a window opens takes half of what the panes had, and a window
+  what they had anew. A side a window opens on the left or right is as wide as the window was
+  floating (user, Dec 2026; within `MIN_SIDE` and `MIN_REST`), on the top or bottom
+  half of what the panes had, and a window
   joining a side takes half of it — the others' weights together (`joining`; previewed by
   `side_preview` while held); put back on its own side it keeps its share. Then the side's seam
   with the panes (an `Area` on the middle order, over the docks) resizes it (`side_size`). A docked window draws
