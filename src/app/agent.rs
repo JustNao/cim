@@ -40,7 +40,213 @@ fn strings(body: &Json, key: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// A refused `set_view`'s error: each flag rejected, its value and why.
+pub(super) fn refusal(rejected: &[cli::Rejected]) -> String {
+    let each: Vec<String> = rejected.iter().map(rejected_text).collect();
+    format!(
+        "{} flag(s) refused, nothing applied: {}",
+        rejected.len(),
+        each.join("; ")
+    )
+}
+
+/// One rejected flag as text: `--pane 9: no pane 9 (2 open)`.
+fn rejected_text(r: &cli::Rejected) -> String {
+    match &r.value {
+        Some(v) => format!("{} {v}: {}", r.flag, r.why),
+        None => format!("{}: {}", r.flag, r.why),
+    }
+}
+
+/// The rejected flags as the answer's `rejected` list.
+pub(super) fn rejected_json(rejected: &[cli::Rejected]) -> Json {
+    json!(rejected
+        .iter()
+        .map(|r| json!({"flag": r.flag, "value": r.value, "why": r.why}))
+        .collect::<Vec<_>>())
+}
+
 impl CimApp {
+    /// What of `view` can't apply to what is open, besides the values that
+    /// didn't read (`view.rejected`): a pane, layer or column index past the
+    /// end, a list naming more panes than are open, a frame past the known
+    /// end, an operator or preset this build doesn't have.
+    /// `apply_view_state` would clamp or skip each silently — fine for a
+    /// replayed command, not for an agent acting on what it believes it set.
+    pub(super) fn check_view(&self, view: &cli::ViewState) -> Vec<cli::Rejected> {
+        let n = self.panes.len();
+        let mut out = view.rejected.clone();
+        let mut no_pane = |flag: &str, value: String, i: usize| {
+            if i >= n {
+                out.push(cli::Rejected::new(
+                    flag,
+                    Some(&value),
+                    format!("no pane {i} ({n} open)"),
+                ));
+            }
+        };
+        if let Some(p) = view.pane {
+            no_pane("--pane", p.to_string(), p);
+        }
+        if let Some(c) = view.control {
+            no_pane("--control", c.to_string(), c);
+        }
+        if let Some((a, b, split)) = view.ab {
+            let value = format!("{a},{b},{split}");
+            no_pane("--ab", value.clone(), a);
+            no_pane("--ab", value, b);
+        }
+        for (i, name) in &view.names {
+            no_pane("--name", format!("{i}={name}"), *i);
+        }
+        for (i, path) in &view.dai_files {
+            no_pane("--dai", format!("{i}={}", path.display()), *i);
+        }
+        for (i, path) in &view.layer_files {
+            if let Some(i) = i {
+                no_pane("--layer", format!("{i}={}", path.display()), *i);
+            }
+        }
+        for (i, spec) in &view.op_params {
+            no_pane("--op-params", format!("{i}={}", spec.op), *i);
+        }
+        for &(i, k) in &view.layer_off {
+            no_pane("--layer-off", format!("{i}={k}"), i);
+        }
+        for &(i, k, a) in &view.layer_opacity {
+            no_pane("--layer-opacity", format!("{i}={k}={a}"), i);
+        }
+        // The per-pane lists: more values than panes is a list meant for
+        // another set of media.
+        let mut lists: Vec<(String, usize)> = vec![
+            ("--tone".into(), view.tones.as_ref().map_or(0, Vec::len)),
+            ("--clip".into(), view.clips.as_ref().map_or(0, Vec::len)),
+            ("--curve".into(), view.curves.as_ref().map_or(0, Vec::len)),
+            (
+                "--bits-off".into(),
+                view.bits_off.as_ref().map_or(0, Vec::len),
+            ),
+            ("--tsync".into(), view.tsync.as_ref().map_or(0, Vec::len)),
+            ("--gsync".into(), view.gsync.as_ref().map_or(0, Vec::len)),
+            (
+                "--rotate".into(),
+                view.rotations.as_ref().map_or(0, Vec::len),
+            ),
+            ("--flip".into(), view.flips.as_ref().map_or(0, Vec::len)),
+        ];
+        lists.extend(
+            view.pane_flags
+                .iter()
+                .map(|(f, v)| (format!("--{f}"), v.len())),
+        );
+        for (flag, len) in lists {
+            if len > n {
+                out.push(cli::Rejected::new(
+                    &flag,
+                    None,
+                    format!("{len} values for {n} pane(s) open"),
+                ));
+            }
+        }
+        // Layers by their place in the pane's list.
+        let layers = |i: usize| self.panes.get(i).map_or(0, |p| p.layer_files.len());
+        for &(i, k) in &view.layer_off {
+            if i < n && k >= layers(i) {
+                out.push(cli::Rejected::new(
+                    "--layer-off",
+                    Some(&format!("{i}={k}")),
+                    format!("pane {i} has {} layer(s)", layers(i)),
+                ));
+            }
+        }
+        for &(i, k, a) in &view.layer_opacity {
+            if i < n && k >= layers(i) {
+                out.push(cli::Rejected::new(
+                    "--layer-opacity",
+                    Some(&format!("{i}={k}={a}")),
+                    format!("pane {i} has {} layer(s)", layers(i)),
+                ));
+            }
+        }
+        for (k, cond) in &view.dai_filters {
+            if *k >= view.dai_columns.len() {
+                out.push(cli::Rejected::new(
+                    "--dai-filter",
+                    Some(&format!("{k}={}", cond.token())),
+                    format!(
+                        "no column {k}: {} --dai-column given",
+                        view.dai_columns.len()
+                    ),
+                ));
+            }
+        }
+        // A frame past a known end (one still discovered may yet exist).
+        if let Some(f) = view.frame {
+            let len = self.timeline_len();
+            let known = self
+                .panes
+                .get(self.loop_control())
+                .is_none_or(|p| p.media.at_end());
+            if known && f >= len {
+                out.push(cli::Rejected::new(
+                    "--frame",
+                    Some(&f.to_string()),
+                    format!("the timeline has {len} frame(s)"),
+                ));
+            }
+        }
+        // Operators and their presets, as this build has them.
+        for (i, spec) in &view.op_params {
+            let text = format!("{i}={}", spec.op);
+            let Some(op) = crate::imageproc::Op::from_id(&spec.op) else {
+                let ids: Vec<&str> = crate::imageproc::Op::ALL.iter().map(|o| o.id()).collect();
+                out.push(cli::Rejected::new(
+                    "--op-params",
+                    Some(&text),
+                    format!("no operator {:?}: {}", spec.op, ids.join(", ")),
+                ));
+                continue;
+            };
+            let Some(schema) = crate::imageproc::schema(op) else {
+                out.push(cli::Rejected::new(
+                    "--op-params",
+                    Some(&text),
+                    format!("operator {} isn't loaded", op.id()),
+                ));
+                continue;
+            };
+            let user = self.op_presets.of(op.id());
+            if let Some(name) = &spec.preset {
+                let known = schema.presets.iter().any(|p| &p.name == name)
+                    || user.iter().any(|p| &p.name == name);
+                if !known {
+                    let names: Vec<&str> = schema
+                        .presets
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .chain(user.iter().map(|p| p.name.as_str()))
+                        .collect();
+                    out.push(cli::Rejected::new(
+                        "--op-params",
+                        Some(&text),
+                        format!("no preset {name:?}: {}", names.join(", ")),
+                    ));
+                }
+            }
+            for key in spec.params.keys() {
+                if !schema.params.iter().any(|p| &p.key == key) {
+                    let keys: Vec<&str> = schema.params.iter().map(|p| p.key.as_str()).collect();
+                    out.push(cli::Rejected::new(
+                        "--op-params",
+                        Some(&text),
+                        format!("no parameter {key:?}: {}", keys.join(", ")),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     /// Answer the requests the channel brought since last frame, and the
     /// captures whose view has settled.
     pub(super) fn drain_channel(&mut self, ctx: &egui::Context) {
@@ -75,8 +281,19 @@ impl CimApp {
                         reply.fail("set_view takes view flags only: media go through open");
                         continue;
                     }
+                    let mut rejected = self.check_view(&view);
+                    for f in ["--export", "--open"] {
+                        if view.given.iter().any(|g| g == f) {
+                            rejected.push(cli::Rejected::new(f, None, "set_view doesn't export"));
+                        }
+                    }
+                    if !rejected.is_empty() {
+                        reply.fail(refusal(&rejected));
+                        continue;
+                    }
+                    let applied = view.given.clone();
                     self.apply_view_state(view);
-                    reply.ok(json!({}));
+                    reply.ok(json!({"applied": applied}));
                 }
                 "set_layer" => self.agent_set_layer(&body, reply),
                 "get_layer" => self.agent_get_layer(&body, reply),

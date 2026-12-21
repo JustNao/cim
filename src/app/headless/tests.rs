@@ -4842,3 +4842,120 @@ fn the_media_manager_shows_ten_rows_then_scrolls() {
     many.manager_list_h = None;
     assert!((height(&mut many) - tall).abs() < 1.0);
 }
+
+/// An app answering an agent's channel at an endpoint of the test's own, as
+/// the agent tests drive it: `ask` sends a request from another thread, as
+/// the bridge would, passing frames until it is answered.
+struct AgentRig {
+    screen: Screen,
+    app: CimApp,
+    ep: crate::channel::Endpoint,
+}
+
+impl AgentRig {
+    fn new(dir: &Path, inputs: Vec<cli::Input>) -> Self {
+        use crate::channel::{self, Opened};
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(inputs),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        assert!(screen.prepare(&mut app, false));
+        let ep = channel::Endpoint {
+            path: dir.join("run").join("cim-test.sock"),
+        };
+        let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
+            panic!("the channel opens");
+        };
+        app.channel = Some(server);
+        AgentRig { screen, app, ep }
+    }
+
+    fn ask(&mut self, req: serde_json::Value) -> serde_json::Value {
+        let ep = self.ep.clone();
+        let asked = std::thread::spawn(move || crate::channel::request(&ep, &req).unwrap());
+        let from = Instant::now();
+        while !asked.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(20), "no answer");
+            self.screen.pass(&mut self.app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        asked.join().unwrap()
+    }
+
+    /// `set_view` with `flags`.
+    fn set_view(&mut self, flags: &[&str]) -> serde_json::Value {
+        self.ask(serde_json::json!({"op": "set_view", "args": flags}))
+    }
+}
+
+/// `set_view` refuses what wouldn't apply (F2 of the agent review), naming
+/// each flag, and applies nothing of it: a value that doesn't read, a pane,
+/// layer or column past the end, a list for more panes than are open, a
+/// frame past the known end, an unknown operator. What it applies, it lists.
+/// `open`'s own flags are checked once its panes exist.
+#[test]
+fn set_view_refuses_what_wont_apply() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_set_view");
+    let (da, db) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&da).unwrap();
+    std::fs::create_dir_all(&db).unwrap();
+    testutil::write_png_run(&da, 3, 32, 24);
+    let b = testutil::write_png_run(&db, 1, 32, 24).remove(0);
+    let mut rig = AgentRig::new(&dir, cli::inputs_for_path(da.clone()));
+    let opened = rig.ask(json!({"op": "open", "args": [b.display().to_string()]}));
+    assert_eq!(opened["panes"], json!([1]), "{opened}");
+
+    let before = (rig.app.mode, rig.app.current, rig.app.config.max_columns);
+    for bad in [
+        &["--mode", "banana"][..],
+        &["--cols", "abc"],
+        &["--zoom", "-3"],
+        &["--pane", "9"],
+        &["--frame", "abc"],
+        &["--frame", "3"],
+        &["--ab", "0,9,0.5"],
+        &["--tone"],
+        &["--show", "1,0,1"],
+        &["--show", "maybe"],
+        &["--layer-off", "1=0"],
+        &["--dai-filter", "0=value:x"],
+        &["--op-params", "0=nope:k=1"],
+        &["--export", "out.png"],
+        &["--mode", "single", "--pane", "9"],
+    ] {
+        let answer = rig.set_view(bad);
+        assert_eq!(answer["ok"], false, "{bad:?}: {answer}");
+        let error = answer["error"].as_str().unwrap();
+        let named = bad.iter().rev().find(|a| a.starts_with("--")).unwrap();
+        assert!(error.contains(named), "{bad:?} names {named}: {error}");
+    }
+    assert!(
+        (rig.app.mode, rig.app.current, rig.app.config.max_columns) == before,
+        "nothing of a refused set_view applies"
+    );
+
+    let answer = rig.set_view(&["--mode", "single", "--pane", "1", "--cols", "2"]);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["applied"], json!(["--mode", "--pane", "--cols"]));
+    assert!(rig.app.mode == Mode::Single && rig.app.current == 1);
+
+    let c = dir.join("c");
+    std::fs::create_dir_all(&c).unwrap();
+    let c = testutil::write_png_run(&c, 1, 32, 24).remove(0);
+    let opened = rig.ask(json!({"op": "open", "args": [c.display().to_string(), "--pane", "7"]}));
+    assert_eq!(opened["ok"], true, "the media open: {opened}");
+    assert_eq!(opened["rejected"][0]["flag"], "--pane", "{opened}");
+    assert_eq!(rig.app.current, 1, "its flags didn't apply");
+
+    let bad = rig.ask(json!({"op": "open", "args": ["compute:mean:0,1"]}));
+    assert_eq!(bad["ok"], false);
+    assert!(
+        bad["error"].as_str().unwrap().contains("compute:KIND:A"),
+        "an arity error, not a decode one: {bad}"
+    );
+}

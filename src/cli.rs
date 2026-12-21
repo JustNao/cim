@@ -41,6 +41,9 @@ pub enum Cli {
 #[derive(Clone)]
 pub enum Input {
     Single(PathBuf),
+    /// An argument that names nothing cim can open, and why (a malformed
+    /// `compute:` token): reported as the open's error.
+    Invalid(String),
     /// A numbered still sequence: `token` is the original compact argument (so
     /// the view-command panel can round-trip it) and `files` are its frames.
     Sequence {
@@ -215,6 +218,12 @@ pub struct ViewState {
     /// The export panel's settings (`--export-*`, label flags, `--canvas`), and
     /// the output that makes this a windowless export run (`--export`).
     pub export: ExportArgs,
+    /// The flags whose value couldn't be read, each left unset
+    /// ([`parse_flag`]). A launch carries on without them; an agent's
+    /// `set_view` is refused, naming them.
+    pub rejected: Vec<Rejected>,
+    /// Every flag read, in order (the agent's `set_view` answers with them).
+    pub given: Vec<String>,
 }
 
 /// One piece of a DAI filter condition (`--dai-filter K=SPEC`): a column's
@@ -490,10 +499,12 @@ fn replicate(inputs: &mut Vec<Input>, view: &mut ViewState) {
     let Some(count) = view.replicate.take() else {
         return;
     };
-    let Some(last) = inputs
-        .iter()
-        .rposition(|i| !matches!(i, Input::Compute { .. } | Input::Mirror(_)))
-    else {
+    let Some(last) = inputs.iter().rposition(|i| {
+        !matches!(
+            i,
+            Input::Compute { .. } | Input::Mirror(_) | Input::Invalid(_)
+        )
+    }) else {
         return;
     };
     let spread = count.is_none();
@@ -509,113 +520,191 @@ fn replicate(inputs: &mut Vec<Input>, view: &mut ViewState) {
     }
 }
 
+/// A view / export flag whose value couldn't be read (`ViewState::rejected`):
+/// the flag, the value given (`None`: none followed it) and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rejected {
+    pub flag: String,
+    pub value: Option<String>,
+    pub why: String,
+}
+
+impl Rejected {
+    pub fn new(flag: &str, value: Option<&str>, why: impl Into<String>) -> Self {
+        Rejected {
+            flag: flag.to_owned(),
+            value: value.map(str::to_owned),
+            why: why.into(),
+        }
+    }
+}
+
+/// Every view / export flag [`parse_flag`] reads, with the value it takes
+/// (`""`: none) — the grammar a rejected value is told, and what an agent's
+/// `capabilities` lists. Guarded against [`parse_flag`] by
+/// `every_listed_flag_is_read`.
+pub const VIEW_FLAGS: &[(&str, &str)] = &[
+    ("--mode", "grid|single|ab"),
+    ("--cols", "N, 1 to 8"),
+    ("--zoom", "F > 0 (image pixels per screen point)"),
+    ("--center", "X,Y (image pixels)"),
+    ("--frame", "N (0-based)"),
+    ("--pane", "N (pane index)"),
+    ("--ab", "A,B,SPLIT (pane indices, divider 0 to 1)"),
+    (
+        "--tone",
+        "T,... per pane: linear|lutalpha|boost|raw|colormap[:viridis|turbo|diverging]",
+    ),
+    ("--clip", "C,... per pane: off or a percentile per tail"),
+    (
+        "--curve",
+        "C,... per pane: auto or VALUE:LEVEL/VALUE:LEVEL...",
+    ),
+    ("--bits-off", "M,... per pane: hex masks (0x00f0)"),
+    ("--share-clip", "1|0,... per pane"),
+    ("--global-stats", "1|0,... per pane"),
+    ("--invert", "1|0,... per pane"),
+    ("--detail", "1|0,... per pane"),
+    ("--show", "1|0,... per pane"),
+    ("--scale", "1|0,... per pane"),
+    ("--dai-rotate", "1|0,... per pane"),
+    ("--tsync", "1|0,... per pane"),
+    ("--gsync", "1|0,... per pane"),
+    ("--rotate", "DEGREES,... per pane"),
+    ("--flip", "-|h|v|hv,... per pane"),
+    ("--control", "N (pane index)"),
+    ("--loop", "LO,HI or LO, (0-based, inclusive)"),
+    ("--name", "N=TEXT"),
+    ("--op-params", "N=OP[PRESET]:KEY=v/v,KEY=v"),
+    ("--dai", "PATH or N=PATH"),
+    ("--replicate", "[X]"),
+    ("--layer", "PATH or N=PATH"),
+    ("--layer-off", "N=K (pane N's K-th layer)"),
+    ("--layer-hide-class", "NAME"),
+    ("--layer-min-score", "F"),
+    ("--layer-vector-scale", "F > 0"),
+    (
+        "--layer-size",
+        "KIND=F (box|polygon|line|point|skeleton|mark; F > 0)",
+    ),
+    ("--layer-opacity", "N=K=F (F 0 to 1)"),
+    ("--layer-colour", "class|object|layer"),
+    ("--layer-ontology", "PATH"),
+    ("--layer-mapping", "PATH"),
+    ("--layer-classes", "id|name|group"),
+    ("--dai-column", "NAME"),
+    (
+        "--dai-filter",
+        "K=inside:LO:HI|outside:LO:HI|value:TEXT|text:TEXT",
+    ),
+    ("--dock", "SIDE=THICK:KEY/WEIGHT,... or view=AT:KEY"),
+    ("--stats-region", "X,Y,W,H (image pixels, W and H > 0)"),
+    ("--region-tone", "1|0"),
+    ("--export", "PATH"),
+    ("--open", ""),
+    ("--export-layout", "grid|single|ab"),
+    ("--export-region", "X,Y,W,H or full"),
+    ("--export-lut", "global|local"),
+    ("--export-frames", "FROM,TO or all"),
+    ("--export-height", "N (pixels)"),
+    ("--fps", "F"),
+    ("--crf", "N"),
+    ("--jpeg-quality", "N, 1 to 100"),
+    ("--png-bg", "transparent|black"),
+    ("--labels", "1|0"),
+    ("--label-size", "PX"),
+    ("--label-color", "RRGGBBAA"),
+    ("--label-bg", "1|0"),
+    ("--label-bg-color", "RRGGBBAA"),
+    (
+        "--label-anchor",
+        "top-left|top|top-right|left|center|right|bottom-left|bottom|bottom-right",
+    ),
+    ("--label-margin", "PX"),
+    ("--canvas", "W,H[,PPP]"),
+    ("--parents", "N"),
+];
+
+/// Set `slot` to `v`, a value read; whether there was one.
+fn set<T>(slot: &mut Option<T>, v: Option<T>) -> bool {
+    let ok = v.is_some();
+    *slot = v;
+    ok
+}
+
 /// Apply the view / export flag at `args[*i]` to `view`, advancing `*i` onto
 /// its value (the caller steps past it). `false` when `args[*i]` is not such a
 /// flag — a positional input. Shared by [`parse`] and [`parse_command`], so a
 /// command pasted into a running cim reads exactly as it does on a launch.
+/// A value that doesn't read (or is missing) leaves the setting unset, as it
+/// always has, and is noted in `view.rejected` for whoever reports it (an
+/// agent's `set_view`).
 fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
+    let flag = args[*i].as_str();
     // Flags that take a value read the following argument and skip it.
-    let next = |i: usize| args.get(i + 1).map(String::as_str);
-    match args[*i].as_str() {
-        "--mode" => {
-            view.mode = next(*i).and_then(parse_mode);
-            *i += 1;
-        }
-        "--cols" => {
-            view.cols = next(*i).and_then(|s| s.parse().ok());
-            *i += 1;
-        }
-        "--zoom" => {
-            view.zoom = next(*i).and_then(|s| s.parse().ok());
-            *i += 1;
-        }
-        "--center" => {
-            view.center = next(*i).and_then(parse_pair);
-            *i += 1;
-        }
-        "--frame" => {
-            view.frame = next(*i).and_then(|s| s.parse().ok());
-            *i += 1;
-        }
-        "--pane" => {
-            view.pane = next(*i).and_then(|s| s.parse().ok());
-            *i += 1;
-        }
-        "--ab" => {
-            view.ab = next(*i).and_then(parse_ab);
-            *i += 1;
-        }
-        "--tone" => {
-            view.tones = next(*i).and_then(parse_tones);
-            *i += 1;
-        }
-        "--clip" => {
-            view.clips = next(*i).and_then(parse_clips);
-            *i += 1;
-        }
-        "--curve" => {
-            view.curves = next(*i).and_then(parse_curves);
-            *i += 1;
-        }
-        "--bits-off" => {
-            view.bits_off = next(*i).and_then(parse_bit_masks);
-            *i += 1;
-        }
+    let value = args.get(*i + 1).map(String::as_str);
+    let ok = match flag {
+        "--mode" => set(&mut view.mode, value.and_then(parse_mode)),
+        "--cols" => set(
+            &mut view.cols,
+            value
+                .and_then(|s| s.trim().parse().ok())
+                .filter(|c| (1..=8).contains(c)),
+        ),
+        "--zoom" => set(
+            &mut view.zoom,
+            value
+                .and_then(|s| s.trim().parse().ok())
+                .filter(|z: &f32| z.is_finite() && *z > 0.0),
+        ),
+        "--center" => set(&mut view.center, value.and_then(parse_pair)),
+        "--frame" => set(&mut view.frame, value.and_then(|s| s.trim().parse().ok())),
+        "--pane" => set(&mut view.pane, value.and_then(|s| s.trim().parse().ok())),
+        "--ab" => set(&mut view.ab, value.and_then(parse_ab)),
+        "--tone" => set(&mut view.tones, value.and_then(parse_tones)),
+        "--clip" => set(&mut view.clips, value.and_then(parse_clips)),
+        "--curve" => set(&mut view.curves, value.and_then(parse_curves)),
+        "--bits-off" => set(&mut view.bits_off, value.and_then(parse_bit_masks)),
         f if f
             .strip_prefix("--")
             .is_some_and(|n| PANE_FLAGS.contains(&n)) =>
         {
             let name = PANE_FLAGS[PANE_FLAGS.iter().position(|n| f[2..] == **n).unwrap()];
             view.pane_flags.retain(|(n, _)| *n != name); // the last one given wins
-            if let Some(on) = next(*i).and_then(parse_details) {
-                view.pane_flags.push((name, on));
-            }
-            *i += 1;
+            let on = value.and_then(parse_details);
+            let ok = on.is_some();
+            view.pane_flags.extend(on.map(|on| (name, on)));
+            ok
         }
-        "--tsync" => {
-            view.tsync = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--gsync" => {
-            view.gsync = next(*i).and_then(parse_details);
-            *i += 1;
-        }
-        "--rotate" => {
-            view.rotations = next(*i).and_then(parse_floats);
-            *i += 1;
-        }
-        "--flip" => {
-            view.flips = next(*i).and_then(parse_flips);
-            *i += 1;
-        }
-        "--control" => {
-            view.control = next(*i).and_then(|s| s.parse().ok());
-            *i += 1;
-        }
-        "--loop" => {
-            view.loop_range = next(*i).and_then(parse_loop);
-            *i += 1;
-        }
+        "--tsync" => set(&mut view.tsync, value.and_then(parse_details)),
+        "--gsync" => set(&mut view.gsync, value.and_then(parse_details)),
+        "--rotate" => set(&mut view.rotations, value.and_then(parse_floats)),
+        "--flip" => set(&mut view.flips, value.and_then(parse_flips)),
+        "--control" => set(&mut view.control, value.and_then(|s| s.trim().parse().ok())),
+        "--loop" => set(&mut view.loop_range, value.and_then(parse_loop)),
         "--name" => {
-            if let Some((n, name)) = next(*i).and_then(|s| s.split_once('=')) {
-                if let Ok(n) = n.trim().parse() {
-                    view.names.push((n, name.to_string()));
-                }
-            }
-            *i += 1;
+            let name = value
+                .and_then(|s| s.split_once('='))
+                .and_then(|(n, name)| Some((n.trim().parse().ok()?, name.to_string())));
+            let ok = name.is_some();
+            view.names.extend(name);
+            ok
         }
         "--op-params" => {
-            if let Some((n, rest)) = next(*i).and_then(|s| s.split_once('=')) {
-                if let (Ok(n), Ok(spec)) = (n.trim().parse(), crate::op_params::Spec::parse(rest)) {
-                    view.op_params.push((n, spec));
-                }
-            }
-            *i += 1;
+            let spec = value.and_then(|s| s.split_once('=')).and_then(|(n, rest)| {
+                Some((
+                    n.trim().parse().ok()?,
+                    crate::op_params::Spec::parse(rest).ok()?,
+                ))
+            });
+            let ok = spec.is_some();
+            view.op_params.extend(spec);
+            ok
         }
         "--dai" => {
             // `N=PATH` for pane N, else the whole argument is a path for every
             // media — so a path holding an `=` is still a path.
-            if let Some(arg) = next(*i) {
+            if let Some(arg) = value {
                 match arg
                     .split_once('=')
                     .and_then(|(n, p)| Some((n.trim().parse().ok()?, p)))
@@ -624,20 +713,22 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                     None => view.dai_all = Some(PathBuf::from(arg)),
                 }
             }
-            *i += 1;
+            value.is_some()
         }
         // Layers (§19).
         "-r" | "--replicate" => {
             // An optional count: the next argument, when it is a number.
-            let count = next(*i).and_then(|s| s.trim().parse::<usize>().ok());
+            let count = value.and_then(|s| s.trim().parse::<usize>().ok());
             view.replicate = Some(count);
-            if count.is_some() {
-                *i += 1;
+            if count.is_none() {
+                view.given.push(flag.to_owned());
+                return true; // nothing to step past
             }
+            true
         }
         "--layer" => {
             // As `--dai`: `N=PATH` for pane N, else a path for every media.
-            if let Some(arg) = next(*i) {
+            if let Some(arg) = value {
                 let pane = arg
                     .split_once('=')
                     .and_then(|(n, p)| Some((n.trim().parse().ok()?, p)));
@@ -646,191 +737,172 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                     None => (None, PathBuf::from(arg)),
                 });
             }
-            *i += 1;
+            value.is_some()
         }
         "--layer-off" => {
-            if let Some((n, k)) = next(*i).and_then(|s| s.split_once('=')) {
-                if let (Ok(n), Ok(k)) = (n.trim().parse(), k.trim().parse()) {
-                    view.layer_off.push((n, k));
-                }
-            }
-            *i += 1;
+            let at = value
+                .and_then(|s| s.split_once('='))
+                .and_then(|(n, k)| Some((n.trim().parse().ok()?, k.trim().parse().ok()?)));
+            let ok = at.is_some();
+            view.layer_off.extend(at);
+            ok
         }
         "--layer-hide-class" => {
-            if let Some(name) = next(*i) {
-                view.layer_hidden_classes.push(name.to_string());
-            }
-            *i += 1;
+            view.layer_hidden_classes.extend(value.map(str::to_string));
+            value.is_some()
         }
-        "--layer-min-score" => {
-            view.layer_min_score = next(*i)
+        "--layer-min-score" => set(
+            &mut view.layer_min_score,
+            value
                 .and_then(|s| s.trim().parse().ok())
-                .filter(|v: &f64| v.is_finite());
-            *i += 1;
-        }
-        "--layer-vector-scale" => {
-            view.layer_vector_scale = next(*i)
+                .filter(|v: &f64| v.is_finite()),
+        ),
+        "--layer-vector-scale" => set(
+            &mut view.layer_vector_scale,
+            value
                 .and_then(|s| s.trim().parse().ok())
-                .filter(|v: &f32| v.is_finite() && *v > 0.0);
-            *i += 1;
-        }
+                .filter(|v: &f32| v.is_finite() && *v > 0.0),
+        ),
         "--layer-size" => {
-            let size = next(*i).and_then(|s| s.split_once('=')).and_then(|(k, v)| {
+            let size = value.and_then(|s| s.split_once('=')).and_then(|(k, v)| {
                 let k = crate::layers::Kind::parse(k)?;
                 let v: f32 = v.trim().parse().ok()?;
                 (k.default_size().is_some() && v.is_finite() && v > 0.0).then_some((k, v))
             });
+            let ok = size.is_some();
             view.layer_sizes.extend(size);
-            *i += 1;
+            ok
         }
         "--layer-opacity" => {
-            let mut parts = next(*i).unwrap_or_default().splitn(3, '=');
+            let mut parts = value.unwrap_or_default().splitn(3, '=');
             let (n, k, v) = (parts.next(), parts.next(), parts.next());
             let num = |s: Option<&str>| s.and_then(|s| s.trim().parse::<usize>().ok());
-            let v = v.and_then(|v| v.trim().parse::<f32>().ok());
-            if let (Some(n), Some(k), Some(v)) = (num(n), num(k), v) {
-                if (0.0..=1.0).contains(&v) {
-                    view.layer_opacity.push((n, k, v));
-                }
-            }
-            *i += 1;
+            let v = v
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| (0.0..=1.0).contains(v));
+            let at = (|| Some((num(n)?, num(k)?, v?)))();
+            let ok = at.is_some();
+            view.layer_opacity.extend(at);
+            ok
         }
-        "--layer-colour" => {
-            view.layer_colour = next(*i).and_then(crate::layers::ColourBy::parse);
-            *i += 1;
-        }
-        "--layer-ontology" => {
-            view.layer_ontology = next(*i).map(PathBuf::from);
-            *i += 1;
-        }
-        "--layer-mapping" => {
-            view.layer_mapping = next(*i).map(PathBuf::from);
-            *i += 1;
-        }
-        "--layer-classes" => {
-            view.layer_classes = next(*i).and_then(crate::layers::ClassSet::parse);
-            *i += 1;
-        }
+        "--layer-colour" => set(
+            &mut view.layer_colour,
+            value.and_then(crate::layers::ColourBy::parse),
+        ),
+        "--layer-ontology" => set(&mut view.layer_ontology, value.map(PathBuf::from)),
+        "--layer-mapping" => set(&mut view.layer_mapping, value.map(PathBuf::from)),
+        "--layer-classes" => set(
+            &mut view.layer_classes,
+            value.and_then(crate::layers::ClassSet::parse),
+        ),
         "--dai-column" => {
-            if let Some(name) = next(*i) {
-                view.dai_columns.push(name.to_string());
-            }
-            *i += 1;
+            view.dai_columns.extend(value.map(str::to_string));
+            value.is_some()
         }
         "--dai-filter" => {
-            if let Some((k, spec)) = next(*i).and_then(|s| s.split_once('=')) {
-                if let (Ok(k), Some(cond)) = (k.trim().parse(), DaiCond::parse(spec)) {
-                    view.dai_filters.push((k, cond));
-                }
-            }
-            *i += 1;
+            let cond = value
+                .and_then(|s| s.split_once('='))
+                .and_then(|(k, spec)| Some((k.trim().parse().ok()?, DaiCond::parse(spec)?)));
+            let ok = cond.is_some();
+            view.dai_filters.extend(cond);
+            ok
         }
         "--dock" => {
-            if let Some(spec) = next(*i).and_then(DockSpec::parse) {
-                view.docks.push(spec);
-            }
-            *i += 1;
+            let spec = value.and_then(DockSpec::parse);
+            let ok = spec.is_some();
+            view.docks.extend(spec);
+            ok
         }
-        "--stats-region" => {
-            view.stats_region = next(*i).and_then(parse_rect);
-            *i += 1;
+        "--stats-region" => set(&mut view.stats_region, value.and_then(parse_rect)),
+        "--region-tone" => set(&mut view.region_tone, value.and_then(parse_switch)),
+        "--export" => set(&mut view.export.output, value.map(str::to_owned)),
+        "--open" => {
+            view.export.open = true;
+            view.given.push(flag.to_owned());
+            return true;
         }
-        "--region-tone" => {
-            view.region_tone = next(*i).map(parse_bool);
-            *i += 1;
-        }
-        "--export" => {
-            view.export.output = next(*i).map(str::to_owned);
-            *i += 1;
-        }
-        "--open" => view.export.open = true,
-        "--export-layout" => {
-            view.export.mode = next(*i).and_then(parse_mode);
-            *i += 1;
-        }
-        "--export-region" => {
-            view.export.region = next(*i).and_then(|s| match s.trim() {
+        "--export-layout" => set(&mut view.export.mode, value.and_then(parse_mode)),
+        "--export-region" => set(
+            &mut view.export.region,
+            value.and_then(|s| match s.trim() {
                 "full" | "none" => Some(None),
                 s => parse_rect(s).map(Some),
-            });
-            *i += 1;
-        }
-        "--export-lut" => {
-            view.export.local = next(*i).and_then(|s| match s.trim() {
+            }),
+        ),
+        "--export-lut" => set(
+            &mut view.export.local,
+            value.and_then(|s| match s.trim() {
                 "local" => Some(true),
                 "global" => Some(false),
                 _ => None,
-            });
-            *i += 1;
-        }
-        "--export-frames" => {
-            view.export.range = next(*i).and_then(|s| match s.trim() {
+            }),
+        ),
+        "--export-frames" => set(
+            &mut view.export.range,
+            value.and_then(|s| match s.trim() {
                 "all" => Some(None),
                 s => parse_uint_pair(s).map(Some),
-            });
-            *i += 1;
-        }
-        "--export-height" => {
-            view.export.height = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--fps" => {
-            view.export.fps = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--crf" => {
-            view.export.crf = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--jpeg-quality" => {
-            view.export.jpeg_quality = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--png-bg" => {
-            view.export.png_transparent = next(*i).and_then(|s| match s.trim() {
+            }),
+        ),
+        "--export-height" => set(
+            &mut view.export.height,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--fps" => set(
+            &mut view.export.fps,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--crf" => set(
+            &mut view.export.crf,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--jpeg-quality" => set(
+            &mut view.export.jpeg_quality,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--png-bg" => set(
+            &mut view.export.png_transparent,
+            value.and_then(|s| match s.trim() {
                 "transparent" => Some(true),
                 "black" => Some(false),
                 _ => None,
-            });
-            *i += 1;
-        }
-        "--labels" => {
-            view.export.labels = next(*i).map(parse_bool);
-            *i += 1;
-        }
-        "--label-size" => {
-            view.export.label_size = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--label-color" => {
-            view.export.label_color = next(*i).and_then(parse_rgba);
-            *i += 1;
-        }
-        "--label-bg" => {
-            view.export.label_bg = next(*i).map(parse_bool);
-            *i += 1;
-        }
-        "--label-bg-color" => {
-            view.export.label_bg_color = next(*i).and_then(parse_rgba);
-            *i += 1;
-        }
-        "--label-anchor" => {
-            view.export.label_anchor = next(*i).and_then(crate::export::LabelAnchor::from_token);
-            *i += 1;
-        }
-        "--label-margin" => {
-            view.export.label_margin = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
-        "--canvas" => {
-            view.export.canvas = next(*i).and_then(parse_canvas);
-            *i += 1;
-        }
-        "--parents" => {
-            view.export.parents = next(*i).and_then(|s| s.trim().parse().ok());
-            *i += 1;
-        }
+            }),
+        ),
+        "--labels" => set(&mut view.export.labels, value.and_then(parse_switch)),
+        "--label-size" => set(
+            &mut view.export.label_size,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--label-color" => set(&mut view.export.label_color, value.and_then(parse_rgba)),
+        "--label-bg" => set(&mut view.export.label_bg, value.and_then(parse_switch)),
+        "--label-bg-color" => set(&mut view.export.label_bg_color, value.and_then(parse_rgba)),
+        "--label-anchor" => set(
+            &mut view.export.label_anchor,
+            value.and_then(crate::export::LabelAnchor::from_token),
+        ),
+        "--label-margin" => set(
+            &mut view.export.label_margin,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--canvas" => set(&mut view.export.canvas, value.and_then(parse_canvas)),
+        "--parents" => set(
+            &mut view.export.parents,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
         _ => return false,
+    };
+    *i += 1;
+    view.given.push(flag.to_owned());
+    if !ok {
+        let takes = VIEW_FLAGS
+            .iter()
+            .find(|(f, _)| *f == flag)
+            .map_or("", |(_, v)| *v);
+        let why = match value {
+            None => format!("needs a value: {takes}"),
+            Some(_) => format!("takes {takes}"),
+        };
+        view.rejected.push(Rejected::new(flag, value, why));
     }
     true
 }
@@ -947,11 +1019,6 @@ fn parse_rgba(s: &str) -> Option<[u8; 4]> {
 /// The `RRGGBBAA` token [`parse_rgba`] reads.
 pub fn rgba_arg(c: [u8; 4]) -> String {
     format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
-}
-
-/// One on/off flag value (`1`/`true`/`on`).
-fn parse_bool(s: &str) -> bool {
-    matches!(s.trim(), "1" | "true" | "on")
 }
 
 /// Parse a `--mode` value (case-insensitive).
@@ -1109,11 +1176,16 @@ fn parse_flips(s: &str) -> Option<Vec<[bool; 2]>> {
 /// Parse a comma-separated per-pane on/off list (`1`/`0`), shared by the
 /// [`PANE_FLAGS`], `--tsync` and `--gsync`.
 fn parse_details(s: &str) -> Option<Vec<bool>> {
-    Some(
-        s.split(',')
-            .map(|t| matches!(t.trim(), "1" | "true" | "on"))
-            .collect(),
-    )
+    s.split(',').map(parse_switch).collect()
+}
+
+/// One on/off value: `1` / `true` / `on`, `0` / `false` / `off`.
+fn parse_switch(s: &str) -> Option<bool> {
+    match s.trim() {
+        "1" | "true" | "on" => Some(true),
+        "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 /// The `--help` page, translated. The body lives in `locales/*.yml` under
@@ -1143,6 +1215,14 @@ fn expand_arg(arg: &str, out: &mut Vec<Input>) {
     // it reaches us.)
     if let Some(input) = parse_compute_token(arg) {
         out.push(input);
+        return;
+    }
+    // One that doesn't read is no file either: say what the token takes
+    // rather than failing to decode a file of that name.
+    if arg.starts_with("compute:") {
+        out.push(Input::Invalid(
+            t!("error.bad_compute", token = arg).into_owned(),
+        ));
         return;
     }
     // `mirror:K`: a replica of pane K (the view command's, for `-r`).
@@ -2022,6 +2102,42 @@ mod tests {
         }
     }
 
+    /// Every flag [`VIEW_FLAGS`] lists is one [`parse_flag`] reads, and the
+    /// ones taking a value say so when it is missing — so an agent told a
+    /// flag's grammar is told one cim reads.
+    #[test]
+    fn every_listed_flag_is_read() {
+        for (flag, takes) in VIEW_FLAGS {
+            let args = vec![flag.to_string()];
+            let mut view = ViewState::default();
+            let mut i = 0;
+            assert!(parse_flag(&args, &mut i, &mut view), "{flag} is read");
+            assert_eq!(view.given, vec![flag.to_string()]);
+            let wants = !takes.is_empty() && !takes.starts_with('[');
+            assert_eq!(view.rejected.len(), wants as usize, "{flag}");
+        }
+    }
+
+    /// A value that doesn't read leaves its setting unset, as it always has,
+    /// and is noted with the flag, the value and the grammar it takes.
+    #[test]
+    fn a_value_that_does_not_read_is_noted() {
+        let (_, view) = run("--mode banana --cols abc --zoom -3 --show maybe --name x --cols 9");
+        let flags: Vec<&str> = view.rejected.iter().map(|r| r.flag.as_str()).collect();
+        assert_eq!(
+            flags,
+            ["--mode", "--cols", "--zoom", "--show", "--name", "--cols"]
+        );
+        assert!(view.mode.is_none() && view.cols.is_none() && view.zoom.is_none());
+        assert_eq!(view.rejected[0].value.as_deref(), Some("banana"));
+        assert!(view.rejected[0].why.contains("grid|single|ab"));
+        let (_, view) = run("--mode ab --cols 2 --zoom 1.5 --show 1,off,true");
+        assert!(view.rejected.is_empty());
+        assert_eq!(view.pane_flag("show"), Some(&[true, false, true][..]));
+        let (inputs, _) = run("compute:mean:0,1");
+        assert!(matches!(&inputs[..], [Input::Invalid(_)]));
+    }
+
     /// Parse arguments given one by one, expecting a run.
     fn run_args(args: &[&str]) -> (Vec<Input>, ViewState) {
         match parse(args.iter().map(|s| s.to_string()).collect()) {
@@ -2407,9 +2523,9 @@ mod tests {
             }
             _ => panic!("not a surface"),
         }
-        // A malformed token isn't silently turned into a phantom pane — it just
-        // falls through to a (non-existent) path Single, like any other arg.
-        assert!(matches!(run("compute:bogus:0").0[0], Input::Single(_)));
+        // A malformed token isn't silently turned into a phantom pane, nor
+        // tried as a file: it is an input that fails, saying what it takes.
+        assert!(matches!(run("compute:bogus:0").0[0], Input::Invalid(_)));
     }
 
     /// `--op-params` and `--name` take one `N=…` value each, may repeat, and

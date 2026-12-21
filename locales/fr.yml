@@ -886,6 +886,7 @@ error.save_extension: "format « .%{ext} » non pris en charge — utilisez %{ex
 error.image_too_large: >-
   Cette image fait %{w}×%{h}, au-delà de la limite de texture de %{limit} pixels
   de cet affichage. Dézoomez pour la voir, ou désactivez les opérateurs du volet.
+error.bad_compute: "%{token} n'est pas un jeton Compute : compute:KIND:A pour mean, median, std, div, surface ou fft (un indice de panneau), compute:KIND:A,B pour add ou sub (deux)"
 error.mirror_of_compute: "une réplique (mirror:K) ne peut montrer qu'un média, pas un panneau Compute ni une boucle de répliques"
 error.jp2_read: "impossible de lire %{path} : %{err}"
 error.jp2_decode: "impossible de décoder l'image JPEG 2000 %{path} : %{err}"

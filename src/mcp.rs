@@ -307,7 +307,7 @@ fn tools() -> Json {
             "description": "Open media in cim, each a pane: image files, a folder (its images as one sequence), a multi-page TIFF, a video, or a numbered run as PREFIX%0Nu SUFFIX,START,END (e.g. 'img_%04u.png,0,99'). Added beside what is open unless replace is true. Answers once loaded, with the new panes' indices. More than 8 sequences open at once is refused unless confirm is true (heavy on memory, slow over a network mount).",
             "inputSchema": {"type": "object", "properties": {
                 "media": {"type": "array", "items": {"type": "string"}, "description": "Paths or sequence tokens, as on cim's command line."},
-                "flags": {"type": "array", "items": {"type": "string"}, "description": "Optional view flags applied once open (see set_view); pane indices count every pane."},
+                "flags": {"type": "array", "items": {"type": "string"}, "description": "Optional view flags applied once open (see set_view); pane indices count every pane. Checked as set_view checks them: if any is refused none applies, the media stay open, and the answer lists them in rejected."},
                 "replace": {"type": "boolean", "description": "Close what is open first."},
                 "confirm": {"type": "boolean", "description": "Open even past 8 sequences open at once."},
                 "discover": {"type": "boolean", "description": "Find every sequence's length now, from the files' headers (no pixels decoded), rather than as frames are reached; state's frames_known turns true once done."},
@@ -322,7 +322,7 @@ fn tools() -> Json {
         },
         {
             "name": "set_view",
-            "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all.",
+            "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all. All or nothing: a value that doesn't read, a pane, layer or column index past what is open, a per-pane list longer than the panes, a frame past the known end or an unknown operator or preset refuses the whole call, naming each flag, its value and what it takes; otherwise the answer lists the flags applied.",
             "inputSchema": {"type": "object", "properties": {"flags": strings}, "required": ["flags"]},
         },
         {

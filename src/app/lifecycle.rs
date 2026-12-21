@@ -138,6 +138,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
             media::load_sequence_ready(&files, token.clone()),
             Source::Sequence { token, files },
         ),
+        cli::Input::Invalid(why) => return Err(why),
         // Resolved to its media's input by `load_inputs`: a loop of replicas.
         cli::Input::Mirror(_) => return Err(t!("error.mirror_of_compute").into_owned()),
         // No media to load: its sources are wired by `commit_open` once every
@@ -1004,10 +1005,19 @@ impl CimApp {
                     continue;
                 }
                 let base = self.panes.len();
-                if loaded.items.is_empty() {
-                    self.pending_view = None;
-                } else {
+                // Its view flags are checked once its panes exist: what
+                // doesn't apply is refused, all of it, and said in the answer.
+                let view = self.pending_view.take();
+                if !loaded.items.is_empty() {
                     self.commit_open(loaded.items);
+                }
+                let rejected = view
+                    .as_ref()
+                    .map(|v| self.check_view(v))
+                    .unwrap_or_default();
+                if let Some(view) = view.filter(|_| rejected.is_empty() && self.panes.len() > base)
+                {
+                    self.apply_view_state(view);
                 }
                 let added: Vec<usize> = (base..self.panes.len()).collect();
                 if added.is_empty() {
@@ -1019,7 +1029,12 @@ impl CimApp {
                     if discover {
                         self.load_offsets();
                     }
-                    reply.ok(serde_json::json!({"panes": added, "errors": loaded.errors}));
+                    let mut answer = serde_json::json!({"panes": added, "errors": loaded.errors});
+                    if !rejected.is_empty() {
+                        answer["rejected"] = agent::rejected_json(&rejected);
+                        answer["warning"] = serde_json::json!(agent::refusal(&rejected));
+                    }
+                    reply.ok(answer);
                 }
                 continue;
             }

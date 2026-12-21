@@ -864,6 +864,7 @@ error.save_extension: "unsupported format '.%{ext}' — use %{exts}"
 error.image_too_large: >-
   This image is %{w}×%{h}, larger than the %{limit}-pixel texture limit of this
   display. Zoom out to view it, or turn off the per-pane operators.
+error.bad_compute: "%{token} is not a Compute token: compute:KIND:A for mean, median, std, div, surface or fft (one pane index), compute:KIND:A,B for add or sub (two)"
 error.mirror_of_compute: "a replica (mirror:K) can only show a media, not a Compute pane or another replica loop"
 error.jp2_read: "cannot read %{path}: %{err}"
 error.jp2_decode: "cannot decode the JPEG 2000 image %{path}: %{err}"
