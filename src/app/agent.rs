@@ -327,10 +327,16 @@ impl CimApp {
             return;
         }
         let frame = self.shared_frame;
-        let frames =
-            (!self.panes.is_empty()).then(|| self.panes[self.loop_control()].media.frame_count());
+        let control = (!self.panes.is_empty()).then(|| &self.panes[self.loop_control()].media);
+        let frames = control.map(|m| m.frame_count());
+        let known = control.is_none_or(|m| m.at_end());
         for (asked, reply) in std::mem::take(&mut self.agent.seeks) {
-            let mut answer = json!({"frame": frame, "asked": asked, "frames": frames});
+            let mut answer = json!({
+                "frame": frame,
+                "asked": asked,
+                "frames": frames,
+                "frames_known": known,
+            });
             if frame != asked {
                 answer["clamped"] = json!(true);
             }
@@ -453,8 +459,13 @@ impl CimApp {
         let mut out = json!({
             "index": i,
             "name": self.pane_name(i),
+            "kind": p.media.kind_name(),
             "frames": p.media.frame_count(),
             "frames_known": p.media.at_end(),
+            // Its length still being found: a bulk load (`discover`) or a
+            // header scan on its way.
+            "discovering": !p.media.at_end()
+                && (p.eager != Eager::Off || self.work.scanner.in_flight(p.id)),
             "size": self.disp_size(i),
             "layers": layers,
         });
@@ -463,6 +474,9 @@ impl CimApp {
             Source::Sequence { token, files } => {
                 out["token"] = json!(token);
                 out["files"] = json!(files.len());
+                if let Some(pages) = p.media.pages_known() {
+                    out["pages"] = json!(pages);
+                }
                 if let (Some(a), Some(b)) = (files.first(), files.last()) {
                     out["first_file"] = json!(abs(a));
                     out["last_file"] = json!(abs(b));

@@ -993,10 +993,11 @@ impl CimApp {
                 let total = self.sequences_after(&loaded.items);
                 if total > SEQ_WARN_LIMIT && !confirm {
                     self.pending_view = None;
+                    let room = SEQ_WARN_LIMIT.saturating_sub(self.sequences_after(&[]));
                     reply.fail(format!(
-                        "that would leave {total} sequences open, more than {SEQ_WARN_LIMIT}: \
-                         heavy on CPU and memory, much slower over a network mount. Pass \
-                         confirm: true to open them anyway{}",
+                        "that would leave {total} sequences open, more than {SEQ_WARN_LIMIT} \
+                         ({room} more would fit now): heavy on CPU and memory, much slower over \
+                         a network mount. Pass confirm: true to open them anyway{}",
                         match loaded.errors.is_empty() {
                             true => String::new(),
                             false => format!(" (and: {})", loaded.errors.join("; ")),

@@ -825,6 +825,31 @@ impl Media {
         }
     }
 
+    /// The kind of source, as an agent's `state` names it.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Media::Still(_) => "still",
+            Media::TiffSeq(_) => "tiff",
+            Media::FileSeq(_) => "files",
+            Media::ConcatSeq(_) => "concat",
+            Media::Video(_) => "video",
+            Media::Computed(_) => "computed",
+        }
+    }
+
+    /// A concatenation's pages per file, as far as discovered (a file not
+    /// reached yet counts 0, the one being walked what is known of it).
+    pub fn pages_known(&self) -> Option<Vec<usize>> {
+        let Media::ConcatSeq(c) = self else {
+            return None;
+        };
+        let mut pages = vec![0; c.files.len()];
+        for &(file, _) in &c.map {
+            pages[file] += 1;
+        }
+        Some(pages)
+    }
+
     /// True once we've confirmed there is no page beyond what we already know.
     /// Always true for a still or a numbered still sequence (length is known);
     /// discovered lazily for a TIFF or a concatenation.

@@ -5056,3 +5056,55 @@ fn state_reads_the_view_back_and_its_command_restores_it() {
     assert_eq!(again["panes"], state["panes"]);
     assert_eq!(again["mode"], state["mode"]);
 }
+
+/// A numbered run of multi-page TIFFs is one timeline of every file's pages
+/// (F4 of the agent review: read as "frames past the files"): `state` says
+/// it is a concatenation, which files' pages are known, and while `discover`
+/// runs that it is discovering; once done, `frames` is every page and a
+/// `goto_frame` past them clamps.
+#[test]
+fn a_run_of_tiffs_is_one_timeline_of_their_pages() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_concat");
+    let s = dir.join("s");
+    std::fs::create_dir_all(&s).unwrap();
+    for k in 0..4 {
+        testutil::write_multipage_tiff_u16(&s.join(format!("p_{k:02}.tif")), &[[16, 12]; 3]);
+    }
+    let still = dir.join("still");
+    std::fs::create_dir_all(&still).unwrap();
+    let first = testutil::write_png_run(&still, 1, 16, 12).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(first)]);
+    let token = format!("{}/p_%02u.tif,0,3", s.display());
+    let opened = rig.ask(json!({"op": "open", "args": [token], "discover": true}));
+    assert_eq!(opened["panes"], json!([1]), "{opened}");
+    let pane = |rig: &mut AgentRig| rig.ask(json!({"op": "state"}))["panes"][1].clone();
+    let p = pane(&mut rig);
+    assert_eq!(
+        (&p["kind"], &p["files"]),
+        (&json!("concat"), &json!(4)),
+        "{p}"
+    );
+    let from = Instant::now();
+    let p = loop {
+        let p = pane(&mut rig);
+        if p["frames_known"] == true {
+            break p;
+        }
+        assert_eq!(p["discovering"], true, "{p}");
+        assert!(
+            from.elapsed() < Duration::from_secs(20),
+            "discovery stalled: {p}"
+        );
+    };
+    assert_eq!(p["frames"], 12, "{p}");
+    assert_eq!(p["pages"], json!([3, 3, 3, 3]));
+    assert_eq!(p["discovering"], false);
+    let went = rig.ask(json!({"op": "goto_frame", "frame": 20}));
+    assert_eq!(
+        (&went["frame"], &went["clamped"]),
+        (&json!(11), &json!(true)),
+        "{went}"
+    );
+    assert_eq!(went["frames_known"], true);
+}
