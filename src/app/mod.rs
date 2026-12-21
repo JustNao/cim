@@ -14,6 +14,7 @@
 
 mod agent;
 mod canvas;
+mod chat;
 mod compute;
 mod dai;
 mod dai_filter;
@@ -1517,6 +1518,8 @@ pub struct CimApp {
     probe: probe::Probe,
     /// The right-click menu open on a probe drawn on the images (`probes`).
     probe_menu: Option<probes::ProbeMenu>,
+    /// The user's chats with the agent, and the Agent panel (`chat`, §19.4).
+    chats: chat::Chats,
     /// Every zone, line and pinned pixel drawn, numbered (`probes`).
     probes: probes::ProbeList,
     /// The Over time tab's per-frame measurements (`measure`).
@@ -1960,6 +1963,7 @@ impl CimApp {
             pending_recompute: None,
             probe: Default::default(),
             probe_menu: None,
+            chats: Default::default(),
             probes: Default::default(),
             zone_log: false,
             zone_zoom: Default::default(),
@@ -3367,6 +3371,9 @@ impl CimApp {
         }
         if self.show_layers {
             self.draw_layers_panel(ctx);
+        }
+        if self.chats.show {
+            self.draw_agent_panel(ctx);
         }
         if self.show_debug {
             self.draw_debug(ctx);

@@ -231,7 +231,7 @@ impl CimApp {
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let (shapes, hovered) = self.pane_layer_shapes(&painter, idx, &to_screen, clip, pointer);
         painter.extend(shapes);
-        if let Some(item) = hovered {
+        if let Some((item, _)) = hovered {
             // The class as the tables read it, then the row's own cells (but
             // its coordinates, which the drawing shows).
             let named = [
@@ -266,7 +266,7 @@ impl CimApp {
     /// Pane `idx`'s layers on the frame it shows, as shapes (the one
     /// drawing, [`layer_shapes`]): `to_screen` maps an image point, `clip`
     /// is the rect they are seen in, and the item under `pointer` comes
-    /// back with them. What the view paints, and the export preview.
+    /// back with them, with its layer's place (its rank in `layer_files`). What the view paints, and the export preview.
     pub(in crate::app) fn pane_layer_shapes<'a>(
         &'a self,
         painter: &egui::Painter,
@@ -274,7 +274,7 @@ impl CimApp {
         to_screen: &dyn Fn(f32, f32) -> Pos2,
         clip: Rect,
         pointer: Option<Pos2>,
-    ) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
+    ) -> (Vec<egui::Shape>, Option<(&'a crate::layers::Item, usize)>) {
         let p = &self.panes[idx];
         let frame = self.frame_disp(idx);
         let stem = self.layer_stem(idx, frame);
@@ -290,6 +290,87 @@ impl CimApp {
             pointer,
             &layout,
         )
+    }
+
+    /// The annotation at screen point `p` of pane `idx` (`coord_area`
+    /// mapping it) — the top one, as hovering finds it — as a chat with the
+    /// agent knows it: its key, and the chat's title and subject.
+    pub(in crate::app) fn annotation_at(
+        &self,
+        idx: usize,
+        coord_area: Rect,
+        p: Pos2,
+    ) -> Option<chat::AnnotTarget> {
+        let pane = &self.panes[idx];
+        if pane.layers.is_empty() || self.is_surface(idx) {
+            return None;
+        }
+        let frame = self.frame_disp(idx);
+        let stem = self.layer_stem(idx, frame);
+        let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
+        let (_, hit) = layer_shapes(
+            shown_layers(pane).map(|(k, l, a)| (&**l, self.layer_entry(idx, frame, l), k, a)),
+            frame,
+            stem.as_deref(),
+            &self.layer_view,
+            &self.config.layer_tag,
+            &to_screen,
+            coord_area,
+            Some(p),
+            &|_| None,
+        );
+        let (item, rank) = hit?;
+        let path = pane.layer_files.get(rank)?.clone();
+        let layer = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let class = item.label(self.layer_view.classes);
+        let shape = chat::shape_words(&item.shape);
+        let title = match class {
+            Some(c) => format!("{c} ({layer})"),
+            None => t!("chat.annotation", layer = layer).to_string(),
+        };
+        let mut subject = format!(
+            "annotation of layer {layer:?} on pane {idx} ({:?}), frame {frame}: ",
+            self.pane_name(idx)
+        );
+        if let Some(c) = class {
+            subject.push_str(&format!("class {c:?}, "));
+        }
+        subject.push_str(&format!("{shape}, in image pixels"));
+        let cells: Vec<String> = item
+            .row
+            .pairs()
+            .take(8)
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        if !cells.is_empty() {
+            subject.push_str(&format!("; its row: {}", cells.join(", ")));
+        }
+        let sig = format!("{} {shape}", class.unwrap_or(""));
+        Some(chat::AnnotTarget {
+            key: chat::AnnotKey {
+                pane: pane.id,
+                layer: path,
+                sig,
+            },
+            title,
+            subject,
+        })
+    }
+
+    /// Open the menu of the annotation at screen point `p` of pane `idx`, if
+    /// any (a right-click off the probes) — while the agent's channel is
+    /// open, as its one item is a chat with the agent.
+    pub(in crate::app) fn annotation_menu_at(&mut self, idx: usize, coord_area: Rect, p: Pos2) {
+        if self.channel.is_none() {
+            return;
+        }
+        if let Some(target) = self.annotation_at(idx, coord_area, p) {
+            self.chats.menu_on = Some(target);
+            self.open_probe_menu(p, probes::MenuOn::Annotation);
+        }
     }
 
     /// Pane `idx`'s layers as the export draws them (§10's parity rule):
@@ -439,7 +520,7 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 /// layer with its place in the pane's list and its opacity) that
 /// `d` keeps — boxes, points and their vectors, each with its tag (`fields`)
 /// — with `to_screen` mapping an image point and `clip` the rect they are seen
-/// in; and the item under `pointer`: the **top** one where several overlap
+/// in; and the item under `pointer` with its layer's rank: the **top** one where several overlap
 /// (the last drawn), alone drawn thicker and last, so it is the one seen on
 /// top. The one drawing of the layers: the view paints it and the export
 /// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag).
@@ -454,7 +535,7 @@ pub(super) fn layer_shapes<'a>(
     clip: Rect,
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
-) -> (Vec<egui::Shape>, Option<&'a crate::layers::Item>) {
+) -> (Vec<egui::Shape>, Option<(&'a crate::layers::Item, usize)>) {
     use crate::layers::{Kind, Shape};
     // Each item kept, with its layer's place and opacity and its outline on
     // screen.
@@ -612,7 +693,7 @@ pub(super) fn layer_shapes<'a>(
             tag(&mut out, anchor, galley, col, *alpha, lit, clip);
         }
     }
-    (out, top.map(|k| items[k].0))
+    (out, top.map(|k| (items[k].0, items[k].1 .0)))
 }
 
 /// What an item is drawn and hovered as, on screen.
@@ -1660,10 +1741,13 @@ mod tests {
                 .collect()
         };
         let (shapes, hovered) = shapes_at(Pos2::new(10.0, 10.0));
-        assert_eq!(hovered.and_then(|it| it.class.as_deref()), Some("small"));
+        assert_eq!(
+            hovered.and_then(|(it, _)| it.class.as_deref()),
+            Some("small")
+        );
         assert_eq!(widths(&shapes), [1.5, 1.5, 2.5], "one thick, drawn last");
         let (shapes, hovered) = shapes_at(Pos2::new(1.0, 1.0));
-        assert_eq!(hovered.and_then(|it| it.class.as_deref()), Some("big"));
+        assert_eq!(hovered.and_then(|(it, _)| it.class.as_deref()), Some("big"));
         assert_eq!(widths(&shapes).iter().filter(|&&w| w > 2.0).count(), 1);
         let (shapes, hovered) = shapes_at(Pos2::new(90.0, 90.0));
         assert!(hovered.is_none() && widths(&shapes).iter().all(|&w| w < 2.0));

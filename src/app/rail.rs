@@ -76,6 +76,8 @@ enum RailIcon {
     Lens,
     Dai,
     Layers,
+    /// The Agent panel: a speech box.
+    Agent,
     Export,
     ViewCmd,
     Pin,
@@ -186,6 +188,17 @@ impl RailIcon {
                 &[(6.5, 6.5), (10.0, 3.0), (13.5, 6.5)],
                 &[(3.5, 11.5), (3.5, 16.5), (16.5, 16.5), (16.5, 11.5)],
             ],
+            // A speech box, its tail at the bottom-left.
+            RailIcon::Agent => &[&[
+                (3.0, 4.0),
+                (17.0, 4.0),
+                (17.0, 13.0),
+                (9.0, 13.0),
+                (5.0, 16.5),
+                (6.0, 13.0),
+                (3.0, 13.0),
+                (3.0, 4.0),
+            ]],
             RailIcon::ViewCmd => &[
                 &[
                     (2.5, 4.0),
@@ -424,6 +437,13 @@ impl CimApp {
             let hint = self.hover_for(Action::ToggleLayers, &t!("rail.layers_hover"));
             if rail_button(ui, RailIcon::Layers, self.show_layers, &name, &hint) {
                 self.show_layers = !self.show_layers;
+            }
+        }
+        // While this cim holds the agent's channel: the chats with it.
+        if self.channel.is_some() {
+            let (name, hint) = (t!("rail.agent"), t!("rail.agent_hover"));
+            if rail_button(ui, RailIcon::Agent, self.chats.show, &name, &hint) {
+                self.chats.show = !self.chats.show;
             }
         }
 

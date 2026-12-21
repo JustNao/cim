@@ -343,6 +343,10 @@ impl CimApp {
             None => return,
         };
         for Request { op, body, reply } in requests {
+            // While the agent works on an answer, its requests show in that chat.
+            if let Some(line) = chat::tool_line(&op, &body) {
+                self.chats.log_tool(line);
+            }
             match op.as_str() {
                 "state" => reply.ok(self.agent_state()),
                 "open" => self.agent_open(&body, reply, ctx),
@@ -400,9 +404,12 @@ impl CimApp {
                     let height = body.get("height").and_then(Json::as_u64);
                     self.agent.captures.push((height.map(|h| h as u32), reply));
                 }
+                "chat_wait" => self.chat_wait(reply, ctx),
+                "chat_reply" => self.chat_reply(&body, reply),
                 _ => reply.fail(format!("unknown op {op:?}")),
             }
         }
+        self.pump_chats(ctx);
         self.drive_seeks(ctx);
         self.drive_captures(ctx);
         self.drive_export(ctx);

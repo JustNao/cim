@@ -410,12 +410,14 @@ the data it reads and writes is in the container, at paths the host doesn't have
   | `set_layer` | `name`, `doc` (a JSON document or group, §19.2.6 / 19.2.7; `null` removes), `pane` (else every media) | the layer `agent:<name>`, in place of the one so named (its place, eye and opacity kept); `hidden` / `opacity` set how it shows, and with no `doc` at all only they change (an agent's layer isn't in the view command, so `--layer-off N=K` / `--layer-opacity N=K=F` count layer **files** only, `lifecycle::layer_file`, as the command numbers them); `items`, and `outside`: the marks of which nothing shows on any pane named (wholly off the image, or an upright box all round it). **Refused, naming each mark** (`frames[2].annotations[0]`), when one can't be drawn: a file's reader skips those leniently, an agent's (`json::audit`, on the channel's thread) must not, or it reports marks cim never drew |
   | `capabilities` | — | `version`, `tools` (`ffmpeg` / `ffprobe` run: `channel::tools_found`, asked once on the connection's thread, off the UI thread), `opens` (the extensions), layouts, tones, palettes, `operators` (id, name, available, the library's presets, the user's, parameter keys), `compute` (kind, sources), `max_sequences`, `capture_height`, `view_flags` (`cli::VIEW_FLAGS`: each flag and the value it takes) |
   | `capture` | `height` (else the view's, 64 to 4096) | `png` (base64), `width`, `height`, `frame`, and `shows` (`describe`, from the plan composed: `ExportPlan::media` maps its panes back to the app's): per pane drawn its `rect` in the picture, media, frame, `zoom` (picture pixels per image pixel), `image_rect` (unturned panes), rotation, flip, tone, layers with `on_frame` / `shown` — for an agent that can't see the PNG; the bridge sends it as the text beside the image |
+  | `chat_wait` | — | the user's chat messages not yet handed over (`messages`: each `chat` id `cN`, `title`, `text` as the agent reads it), at once, else held until one is sent (25 s at most, then none) — for a harness (below) |
+  | `chat_reply` | `chat` (`cN`), `text` | the agent's answer, into that chat; `chat`, `title`, `shown` (the chat is in front of the user), or fails naming the chats there are |
 
 - **The bridge** (8c, `src/mcp.rs`, `cim --mcp`): MCP's JSON-RPC, one message a line
   (`initialize` — with `instructions`, the plain-text rule among them — `ping`,
   `tools/list`, `tools/call`); the tools `state`, `capabilities`, `playback`, `export`, `open` (`media` + `flags`,
   `replace`, `confirm`, `discover`), `goto_frame`, `set_view` (`flags`), `set_layer`,
-  `get_layer`, `close`, `capture` (answered as an MCP **image**). A layer is named in
+  `get_layer`, `close`, `reply` (19.4.1), `capture` (answered as an MCP **image**). A layer is named in
   an answer as `{handle, name, mine}` (`name_layers`: the agent's own name beside cim's
   `agent:NAME@TAG`), and addressed by either (`layer_name`); another session's may be
   read, not replaced. Each call connects to the endpoint; when nothing answers it
@@ -446,6 +448,51 @@ the data it reads and writes is in the container, at paths the host doesn't have
   `headless::an_agent_drives_cim_over_the_channel`. The agent runs on Linux, but the channel works on Windows too (the user's
   own tests): the pure-Rust `interprocess` crate gives both kinds of endpoint, since
   Windows' named pipes are not in `std`.
+
+### 19.4.1 The user's chats with the agent
+
+MCP lets the agent call cim, never the reverse, so the user can't start a
+conversation from cim through the bridge alone (decided with the user, Dec 2026,
+after Claude Code's channels were set aside — the user drives cim from
+**opencode**). cim keeps the chats; a **harness** of the agent's — an opencode
+plugin, `harness/opencode/cim-chat.ts` — fetches the messages over the channel and
+sends each into the agent's conversation as the user's own message.
+
+- **The Agent panel** (`app/chat.rs`, `PanelKind::Agent`; its rail button while
+  this cim holds the channel) shows the open chats as tabs: **General** (the view,
+  always there), and one per **probe** or **annotation**, opened from its
+  right-click menu (*Chat with the agent* — on a probe's menu wherever it opens; an
+  annotation's right-click, off every probe, opens a menu of its own,
+  `MenuOn::Annotation`, the item found as hovering finds it: `annotation_at`). A
+  chat's tab closes, the chat is **kept for the run** — messages and draft — and
+  the same right-click brings it back as it was, the item saying how many
+  messages it holds. A probe removed takes its chat. Nothing is saved.
+- **A message carries the view as sent** (decided with the user): frame, layout,
+  selected pane and its zoom, and what the chat is about — a probe's place, an
+  annotation's layer, pane, frame, class, shape and row — in image pixels. No
+  capture: the agent takes one if it wants to look. The agent reads it as
+  `[cim chat cN, about <title>] <words>` then the view and how to answer
+  (`reply`, chat `cN`); the panel shows the words, and under them what was sent
+  with them, or that it waits for the agent.
+- **Delivery**: `chat_wait` hands over the queued messages, or is held (its
+  `Reply` kept in `Chats::waiting`) until one is sent, 25 s at most; the panel
+  says *listening* while one is held or was within 5 s. A message handed to a
+  wait whose harness has just died is lost (the connection is only found closed
+  on writing): marked sent, never seen.
+- **The agent's side**: the bridge's `reply` tool (`chat_reply`); its other
+  requests, while it answers a message, show in that chat as tool lines
+  (`chat::tool_line`, the session's layer tag left out). An answer opens the
+  panel, and the chat's tab, marked *new* unless it is the one shown.
+- **The opencode plugin** (v2 server plugin API, `@opencode/plugin`): it learns
+  the session from its own tool hook (`ctx.tool.hook("execute.after")`: the
+  session whose agent last called a tool of the MCP server `cim`), then loops on
+  `chat_wait` and `ctx.session.prompt({ sessionID, text })`, so each message shows
+  in that conversation as the user's. It computes the endpoint as cim does
+  (option `endpoint` to override). Several sessions on one cim: the messages go to
+  whichever plugin's wait is first — one agent at a time.
+- Guarded by `chat::tests` and `headless::the_user_chats_with_the_agent_over_the_channel`.
+  The plugin has no test here (no opencode in the tree); it was written from
+  opencode's v2 plugin sources, not run.
 
 Agent marks are simple shapes (arrows, crosses, circles), never glyphs — the UI
 symbols policy (§18) is about cim's chrome; these are data. A `text` mark is drawn in

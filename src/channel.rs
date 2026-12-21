@@ -100,6 +100,29 @@ impl Endpoint {
         }
     }
 
+    /// An endpoint of a test's own, apart from the user's: a socket in
+    /// `dir`, or a pipe named after `dir`'s last part and this process.
+    #[cfg(test)]
+    pub fn for_test(dir: &std::path::Path) -> Endpoint {
+        #[cfg(unix)]
+        {
+            Endpoint {
+                path: dir.join("run").join("cim-test.sock"),
+            }
+        }
+        #[cfg(windows)]
+        {
+            let leaf = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            Endpoint {
+                pipe: format!(
+                    "cim-test-{}-{}",
+                    sanitise(&leaf.unwrap_or_default()),
+                    std::process::id()
+                ),
+            }
+        }
+    }
+
     /// Where it is, for a message.
     pub fn display(&self) -> String {
         #[cfg(unix)]
@@ -184,6 +207,8 @@ pub const OPS: &[&str] = &[
     "capabilities",
     "playback",
     "export",
+    "chat_wait",
+    "chat_reply",
 ];
 
 /// How long a connection waits for the app's answer: an `open` waits for its

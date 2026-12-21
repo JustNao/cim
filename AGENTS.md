@@ -176,7 +176,7 @@ src/
                  to the UI thread (Request / Reply).
   mcp.rs         `cim --mcp` (§19.4): the agent's MCP server on stdio, a bridge to
                  the channel — tools, capture as an image, starting cim when none
-                 answers, the session's layer tag.
+                 answers, the session's layer tag, `reply` into the user's chats.
   worker.rs      KeyedWorker: one thread answering keyed requests (a pane id,
                  or pane + job), newest wins (generation-stamped), urgent jobs
                  to the front, cancelled / superseded queued jobs never run —
@@ -225,6 +225,9 @@ src/
     agent.rs     An agent's channel requests (§19.4): open / state / set_view /
                  set_layer (an in-memory `agent:` layer) / capture (the export's
                  composition, off-thread, once the view settled).
+    chat.rs      The user's chats with the agent (§19.4): General / a probe's /
+                 an annotation's, kept when closed; the Agent panel; chat_wait
+                 (held for a harness) and chat_reply.
     lifecycle.rs Open (Preload: background, parallel) / add / remove / reload
                  media; view-state replay + "View cmd".
     workers.rs   Workers: the background pools + their in-flight bookkeeping,
@@ -336,6 +339,9 @@ src/
                  tests.rs is the headless suite.
     help.rs      The Help window: loads the **external** `help.md` and renders a
                  small Markdown subset (§12).
+harness/
+  opencode/      cim-chat.ts: an opencode plugin taking the user's chat messages
+                 into the session that drives cim (§19.4); its README.
 ```
 
 `CimApp`'s methods live in sibling `impl` blocks marked `pub(super)`; shared types

@@ -246,9 +246,13 @@ impl CimApp {
         };
         if (s - n).length() < MIN_DRAG_PX {
             // A right-click on a probe (the zone, a line, a kept one) opens
-            // its menu; off them it does nothing.
-            if self.region_sel.button == PointerButton::Secondary {
-                self.probe_menu_at(idx, area, s);
+            // its menu; else on an annotation, its own; off them it does
+            // nothing.
+            if self.region_sel.button == PointerButton::Secondary
+                && !self.probe_menu_at(idx, area, s)
+            {
+                // Off the probes, an annotation's: its chat with the agent.
+                self.annotation_menu_at(idx, area, s);
             }
             return;
         }

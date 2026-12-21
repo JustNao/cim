@@ -46,6 +46,8 @@ rail.dai: DAI
 rail.dai_hover: Explorer les informations auxiliaires (DAI) du média sélectionné
 rail.layers: Calques
 rail.layers_hover: "Formes dessinées sur les médias : annotations, sorties d'algorithmes, marques des agents"
+rail.agent: Agent
+rail.agent_hover: "Vos discussions avec l'agent : sur la vue, une sonde ou une annotation (clic droit dessus)"
 rail.export: Export
 rail.export_hover: Exporter la vue courante avec ffmpeg
 rail.view_cmd: Commande
@@ -1170,3 +1172,26 @@ layers.all_hover: Afficher les classes listées
 layers.none_hover: Masquer les classes listées
 layers.sort_name: A-Z
 layers.sort_count: Nombre
+
+# ---- discussions avec l'agent (panneau Agent, §19.4) ------------------------
+chat.title: Agent
+chat.general: Général
+chat.general_subject: La vue dans son ensemble
+chat.annotation: "Annotation (%{layer})"
+chat.listening: L'agent écoute
+chat.not_listening: "Aucun agent à l'écoute : les messages attendent ici que son harnais les demande"
+chat.no_channel: "Un autre cim tient le canal de l'agent : celui-ci ne peut pas discuter"
+chat.tab_new: "%{title} (nouveau)"
+chat.close_hover: Fermer cette discussion ; elle est gardée, et le même clic droit la rouvre
+chat.empty: Aucun message pour l'instant.
+chat.sent_with: Envoyé avec
+chat.with_view: "image %{frame}, x%{zoom}, volet %{pane}"
+chat.with_nothing: rien d'ouvert
+chat.waiting: "%{with}, en attente de l'agent"
+chat.hint: Écrire à l'agent
+chat.send: Envoyer
+chat.keys: Entrée envoie, Maj+Entrée passe à la ligne.
+chat.queued: "%{n} en attente de l'agent"
+chat.start: Discuter avec l'agent
+chat.show: Afficher la discussion
+chat.reopen: "Discuter avec l'agent (%{n} messages)"

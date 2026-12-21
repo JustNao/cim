@@ -42,7 +42,11 @@ may show as boxes. Recipes: to compare media fairly, give them one display windo
 set_view [\"--control\", \"0\", \"--share-clip\", \"1,1,...\"] (one value a pane) - then check \
 every pane's tone.window in state equals pane 0's; a fixed window is \
 [\"--curve\", \"LO:0/HI:255,...\"]; the tone over a patch only is \
-[\"--stats-region\", \"X,Y,W,H\", \"--region-tone\", \"1\"].";
+[\"--stats-region\", \"X,Y,W,H\", \"--region-tone\", \"1\"]. The user may also write \
+to you from cim's Agent panel: such a message comes as the user's, starting [cim chat \
+cN, about ...], with the view it was sent from and what it is about (the view, a probe \
+or an annotation, in image pixels). Answer it with `reply` in that chat (cN) - the user \
+reads it in cim, not here - and use the other tools as you would.";
 
 /// The bridge's state: where cim listens, the session's layer tag, and
 /// whether it may start cim.
@@ -237,6 +241,11 @@ impl Bridge {
             "close" => {
                 json!({"op": "close", "pane": args.get("pane").cloned().unwrap_or(Json::Null)})
             }
+            "reply" => json!({
+                "op": "chat_reply",
+                "chat": args.get("chat").cloned().unwrap_or(Json::Null),
+                "text": args.get("text").cloned().unwrap_or(Json::Null),
+            }),
             "capture" => {
                 let mut req = json!({"op": "capture"});
                 if let Some(h) = args.get("height") {
@@ -439,6 +448,14 @@ fn tools() -> Json {
                 "height": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Height in pixels; the view's own by default."},
             }},
         },
+        {
+            "name": "reply",
+            "description": "Answer the user in one of their chats in cim's Agent panel: a message that began [cim chat cN, about ...] is answered in chat cN, where the user reads it. Plain text only (cim's fonts), short and to the point; say what you changed in the view or drew, if anything. Answers with the chat and whether the user has it in front of them.",
+            "inputSchema": {"type": "object", "properties": {
+                "chat": {"type": "string", "description": "The chat's id, as the message gave it: c1, c2..."},
+                "text": {"type": "string", "description": "The answer."},
+            }, "required": ["chat", "text"]},
+        },
     ])
 }
 
@@ -555,7 +572,8 @@ mod tests {
                 "get_layer",
                 "close",
                 "export",
-                "capture"
+                "capture",
+                "reply"
             ]
         );
         let unknown = b

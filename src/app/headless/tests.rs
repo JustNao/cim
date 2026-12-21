@@ -1798,9 +1798,7 @@ fn an_agent_drives_cim_over_the_channel() {
     );
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
-    let ep = channel::Endpoint {
-        path: dir.join("run").join("cim-test.sock"),
-    };
+    let ep = channel::Endpoint::for_test(&dir);
     let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
         panic!("the channel opens");
     };
@@ -1926,9 +1924,7 @@ fn an_agent_is_told_what_it_got() {
     );
     app.headless = true;
     assert!(screen.prepare(&mut app, false));
-    let ep = channel::Endpoint {
-        path: dir.join("run").join("cim-test.sock"),
-    };
+    let ep = channel::Endpoint::for_test(&dir);
     let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
         panic!("the channel opens");
     };
@@ -4864,9 +4860,7 @@ impl AgentRig {
         );
         app.headless = true;
         assert!(screen.prepare(&mut app, false));
-        let ep = channel::Endpoint {
-            path: dir.join("run").join("cim-test.sock"),
-        };
+        let ep = channel::Endpoint::for_test(dir);
         let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
             panic!("the channel opens");
         };
@@ -5459,4 +5453,179 @@ fn the_export_preview_draws_the_layers() {
         ((pw / pr) - (w / r)).abs() < 0.01,
         "its stroke scaled with it: {both:?}"
     );
+}
+
+/// The user's chats with the agent, over a channel of the test's own (§19.4):
+/// a probe's chat sends its words with the view and the probe's place; the
+/// harness's `chat_wait` takes them — at once when queued, else as soon as
+/// one is sent while it waits; the agent's requests then show in that chat,
+/// and its `chat_reply` lands there. An annotation's right-click finds its
+/// chat again after it was closed, draft and messages kept.
+#[test]
+fn the_user_chats_with_the_agent_over_the_channel() {
+    use super::chat::{About, Who};
+    use crate::channel::{self, Opened};
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_chat");
+    let png = testutil::write_png_run(&dir, 1, 128, 96).remove(0);
+    let doc = dir.join("defects.json");
+    std::fs::write(
+        &doc,
+        r#"{"annotations": [{"class_id": "scratch", "data": {"type": "bbox", "coordinates": [90, 60, 20, 16]}}]}"#,
+    )
+    .unwrap();
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let view = cli::ViewState {
+        layer_files: vec![(None, doc.clone())],
+        ..Default::default()
+    };
+    let inputs = vec![cli::Input::Single(png)];
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let ep = channel::Endpoint::for_test(&dir);
+    let Opened::Listening(server) = channel::listen_at(ep.clone(), None) else {
+        panic!("the channel opens");
+    };
+    app.channel = Some(server);
+    let ask_in_thread = |req: serde_json::Value| {
+        let ep = ep.clone();
+        std::thread::spawn(move || channel::request(&ep, &req).unwrap())
+    };
+    let run = |app: &mut CimApp, asked: std::thread::JoinHandle<serde_json::Value>| {
+        let from = Instant::now();
+        while !asked.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(20), "no answer");
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        asked.join().unwrap()
+    };
+
+    // A zone probe and its chat, a message queued before anyone listens.
+    app.set_stats_region(Some(Rect::from_min_max(
+        Pos2::new(10.0, 12.0),
+        Pos2::new(40.0, 30.0),
+    )));
+    screen.pass(&mut app, |_, _| {});
+    let n = app.probes.zone.expect("the zone is a probe");
+    app.open_probe_chat(n);
+    let id = app.chats.find(&About::Probe(n)).unwrap().id;
+    assert_eq!(app.chats.active, Some(id));
+    assert!(app.chats.show, "the panel opens on it");
+    app.chats.get_mut(id).unwrap().draft = "Why is it dark here?".into();
+    app.send_chat(id);
+    assert_eq!(app.chats.queued(), 1);
+    assert!(!app.chats.listening());
+
+    let got = run(&mut app, ask_in_thread(json!({"op": "chat_wait"})));
+    assert_eq!(got["ok"], true, "{got}");
+    let msg = &got["messages"][0];
+    let tag = format!("c{id}");
+    assert_eq!(msg["chat"], tag);
+    let text = msg["text"].as_str().unwrap();
+    assert!(
+        text.starts_with(&format!("[cim chat {tag}, about ")),
+        "{text}"
+    );
+    assert!(text.contains("Why is it dark here?"), "{text}");
+    assert!(
+        text.contains("frame 0") && text.contains("zoom"),
+        "the view: {text}"
+    );
+    assert!(
+        text.contains("x 10 to 40, y 12 to 30"),
+        "the probe's place: {text}"
+    );
+    assert!(
+        text.contains(&format!("chat \"{tag}\"")),
+        "how to answer: {text}"
+    );
+    let c = app.chats.get(id).unwrap();
+    assert!(c.msgs[0].delivered && c.draft.is_empty());
+    assert_eq!(app.chats.queued(), 0);
+
+    // While the agent works on it, its requests show in that chat.
+    run(
+        &mut app,
+        ask_in_thread(json!({"op": "goto_frame", "frame": 0})),
+    );
+    let last = app.chats.get(id).unwrap().msgs.last().unwrap().clone();
+    assert_eq!((last.who, last.text.as_str()), (Who::Tool, "goto_frame  0"));
+
+    // Its answer lands in the chat; a chat that isn't there is refused.
+    let bad = run(
+        &mut app,
+        ask_in_thread(json!({"op": "chat_reply", "chat": "c99", "text": "hi"})),
+    );
+    assert_eq!(bad["ok"], false);
+    assert!(bad["error"].as_str().unwrap().contains(&tag), "{bad}");
+    let ok = run(
+        &mut app,
+        ask_in_thread(json!({"op": "chat_reply", "chat": tag, "text": "A shadow."})),
+    );
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert_eq!(ok["shown"], true);
+    let last = app.chats.get(id).unwrap().msgs.last().unwrap().clone();
+    assert_eq!((last.who, last.text.as_str()), (Who::Agent, "A shadow."));
+    // Now answering nothing: another request logs nowhere.
+    let before = app.chats.get(id).unwrap().msgs.len();
+    run(
+        &mut app,
+        ask_in_thread(json!({"op": "goto_frame", "frame": 0})),
+    );
+    assert_eq!(app.chats.get(id).unwrap().msgs.len(), before);
+
+    // A wait held, then answered as soon as the user sends.
+    let waiting = ask_in_thread(json!({"op": "chat_wait"}));
+    let from = Instant::now();
+    while !app.chats.held() {
+        assert!(
+            from.elapsed() < Duration::from_secs(20),
+            "the wait never came"
+        );
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!waiting.is_finished(), "held, with nothing to hand over");
+    app.chats.get_mut(id).unwrap().draft = "And here?".into();
+    app.send_chat(id);
+    let got = run(&mut app, waiting);
+    assert!(
+        got["messages"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("And here?"),
+        "{got}"
+    );
+
+    // An annotation: right-click finds it; its chat, closed, comes back as it was.
+    let at = app.rot_img_to_screen(0, Vec2::new(90.0, 60.0), app.last_area);
+    let target = app
+        .annotation_at(0, app.last_area, at)
+        .expect("the box is hit");
+    assert!(target.title.starts_with("scratch"), "{}", target.title);
+    assert!(
+        target
+            .subject
+            .contains("a box centred at (90, 60), 20 x 16"),
+        "{}",
+        target.subject
+    );
+    let off = app.rot_img_to_screen(0, Vec2::new(5.0, 90.0), app.last_area);
+    assert!(app.annotation_at(0, app.last_area, off).is_none());
+    app.open_annotation_chat(target.clone());
+    let annot = app.chats.active.unwrap();
+    assert_ne!(annot, id);
+    app.chats.get_mut(annot).unwrap().draft = "kept".into();
+    app.chats.close(annot);
+    app.open_annotation_chat(app.annotation_at(0, app.last_area, at).unwrap());
+    assert_eq!(app.chats.active, Some(annot), "the same chat");
+    assert_eq!(app.chats.get(annot).unwrap().draft, "kept");
+
+    // Removing the probe takes its chat with it.
+    app.remove_probe(n);
+    assert!(app.chats.find(&About::Probe(n)).is_none());
+    assert!(app.chats.get(annot).is_some());
 }

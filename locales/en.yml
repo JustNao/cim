@@ -47,6 +47,8 @@ rail.dai: DAI
 rail.dai_hover: Browse the auxiliary information (DAI) of the selected media
 rail.layers: Layers
 rail.layers_hover: "Shapes drawn over the media: annotations, algorithm outputs, agents' marks"
+rail.agent: Agent
+rail.agent_hover: "Your chats with the agent: about the view, a probe or an annotation (right-click one)"
 rail.export: Export
 rail.export_hover: Export the current view with ffmpeg
 rail.view_cmd: View cmd
@@ -1132,3 +1134,26 @@ layers.all_hover: Show the classes listed
 layers.none_hover: Hide the classes listed
 layers.sort_name: A-Z
 layers.sort_count: Count
+
+# ---- agent chats (Agent panel, §19.4) ---------------------------------------
+chat.title: Agent
+chat.general: General
+chat.general_subject: The view as a whole
+chat.annotation: "Annotation (%{layer})"
+chat.listening: The agent is listening
+chat.not_listening: "No agent listening: messages wait here until its harness asks for them"
+chat.no_channel: "Another cim holds the agent's channel: this one can't chat"
+chat.tab_new: "%{title} (new)"
+chat.close_hover: Close this chat; it is kept, and the same right-click brings it back
+chat.empty: No messages yet.
+chat.sent_with: Sent with
+chat.with_view: "frame %{frame}, x%{zoom}, pane %{pane}"
+chat.with_nothing: nothing open
+chat.waiting: "%{with}, waiting for the agent"
+chat.hint: Message the agent
+chat.send: Send
+chat.keys: Enter sends, Shift+Enter breaks the line.
+chat.queued: "%{n} waiting for the agent"
+chat.start: Chat with the agent
+chat.show: Show the chat
+chat.reopen: "Chat with the agent (%{n} messages)"

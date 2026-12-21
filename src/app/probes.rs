@@ -263,6 +263,8 @@ pub(super) enum MenuOn {
     Zone,
     /// A probe's tag.
     Probe(u32),
+    /// An annotation (`chats.menu_on`): its chat with the agent.
+    Annotation,
 }
 
 /// An open probe menu: where, and about what.
@@ -418,6 +420,7 @@ impl CimApp {
         self.probes
             .sync(self.stats_region, self.line_profile, self.pipette.pin);
         self.probes.remove(n);
+        self.chats.forget(|a| *a == chat::About::Probe(n));
         for p in &mut self.panes {
             p.probe_stats.remove(&n);
             p.probe_hist.remove(&n);
@@ -505,6 +508,7 @@ impl CimApp {
         self.probes.sync(None, None, None);
         self.probes.items.clear();
         self.probes.selected = None;
+        self.chats.forget(|a| matches!(a, chat::About::Probe(_)));
     }
 
     /// Start renaming probe `n` in the panel (opened for it).
@@ -530,6 +534,7 @@ impl CimApp {
         if ui.button(hide).clicked() {
             self.set_probe_hidden(n, !hidden);
         }
+        self.probe_chat_item(ui, n);
         let remove = egui::RichText::new(t!("probe.remove")).color(DANGER);
         if ui.button(remove).clicked() {
             self.remove_probe(n);
@@ -565,10 +570,12 @@ impl CimApp {
             match on {
                 MenuOn::Zone => self.zone_menu(ui),
                 MenuOn::Probe(n) => self.probe_menu_items(ui, n),
+                MenuOn::Annotation => self.annotation_menu(ui),
             }
         });
         if !open {
             self.probe_menu = None;
+            self.chats.menu_on = None;
         }
     }
 

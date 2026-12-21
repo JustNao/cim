@@ -151,3 +151,12 @@ pub(in crate::app) const SELECT_BAND: Color32 =
 /// reads as a range being selected.
 pub(in crate::app) const PASS_TINT: Color32 =
     Color32::from_rgba_unmultiplied_const(110, 200, 140, 36);
+
+/// Text saying something works or is ready (an agent listening, every
+/// operator library found): green, always beside words saying so.
+pub(in crate::app) const STATUS_OK: Color32 = Color32::from_rgb(120, 210, 120);
+
+/// An agent's message in a chat (the Agent panel): a chip's grey, beside the
+/// user's on the toggle's dim blue.
+pub(in crate::app) const CHAT_AGENT_FILL: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+pub(in crate::app) const CHAT_AGENT_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);

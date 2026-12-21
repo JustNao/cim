@@ -34,11 +34,13 @@ pub(super) enum PanelKind {
     Probe,
     /// The Layers window (§19): annotations, algorithm outputs, agent marks.
     Layers,
+    /// The Agent panel (§19.4): the user's chats with the agent.
+    Agent,
     Debug,
 }
 
 impl PanelKind {
-    pub(super) const ALL: [PanelKind; 15] = [
+    pub(super) const ALL: [PanelKind; 16] = [
         PanelKind::Manager,
         PanelKind::Transform,
         PanelKind::OpParams,
@@ -53,6 +55,7 @@ impl PanelKind {
         PanelKind::Dai,
         PanelKind::Probe,
         PanelKind::Layers,
+        PanelKind::Agent,
         PanelKind::Debug,
     ];
 
@@ -173,6 +176,7 @@ impl PanelKind {
             PanelKind::Dai => "dai",
             PanelKind::Probe => "probe",
             PanelKind::Layers => "layers",
+            PanelKind::Agent => "agent",
             PanelKind::Debug => "debug",
         }
     }
@@ -203,6 +207,7 @@ impl CimApp {
             PanelKind::Dai => self.dai_panel.show,
             PanelKind::Probe => self.probe.show,
             PanelKind::Layers => self.show_layers,
+            PanelKind::Agent => self.chats.show,
             PanelKind::Debug => self.show_debug,
         }
     }

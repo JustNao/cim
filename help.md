@@ -82,7 +82,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 ## Probe window
 
-- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row, a tag or the probe itself on an image to select it; double-click a row to rename it; its eye hides / shows it, its cross removes it. Right-click a probe (row, tag or shape): **Rename**, **Hide**, **Remove**. **Delete** / **Backspace** / **Esc** removes the selected one and selects the last left, so pressing again removes the next. A new probe takes the smallest free number.
+- Every zone, line or pinned pixel drawn is a new numbered **probe**, listed at the top and tagged on the images. Click a row, a tag or the probe itself on an image to select it; double-click a row to rename it; its eye hides / shows it, its cross removes it. Right-click a probe (row, tag or shape): **Rename**, **Hide**, **Chat with the agent** (Agent window), **Remove**. **Delete** / **Backspace** / **Esc** removes the selected one and selects the last left, so pressing again removes the next. A new probe takes the smallest free number.
 - **Frame**: every probe of the selected one's kind in this frame (pins' values, zones' histograms, lines' profiles). **Over time**: every probe in raw values. Both on one graph — pick the **Colour** (by media or by probe), and the **Statistic** over time. An outline on the image is drawn like its line.
 - Legend (one row per media, the selected probe's numbers): click a media to hide / show its curves, **All** to show them all again.
 - The Pipette pins the pixel clicked (a new probe); a pin stays on its image pixel on every frame.
@@ -107,6 +107,13 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - A JSON annotation document (annotation groups; boxes, oriented boxes, polygons, keypoints, skeletons, image labels) opens as one layer per group, `doc.json#group`; issues and time segments aren't drawn.
 - A layer file rewritten on disk (an algorithm run again) is read again by itself.
 - An export draws the layers shown, as on screen, on every exported frame.
+
+## Agent window
+
+- Shown while this cim holds the agent's channel (the rail's **Agent** button). Write to the agent from cim: **General** is about the view; right-click a probe (its shape, tag or row) or an annotation on the image and choose **Chat with the agent** for a chat about it, a tab of its own.
+- Each message goes with the view as it is when sent (frame, zoom, selected pane) and with what the chat is about (the probe's place, the annotation's layer, class and shape). The agent answers in the chat; what it does in cim meanwhile shows there as grey lines.
+- **Enter** sends, **Shift+Enter** breaks the line. A tab's cross closes the chat but keeps it, draft included, until cim closes: the same right-click brings it back, saying how many messages it holds. Removing a probe removes its chat.
+- The agent's harness must fetch the messages (with opencode: `harness/opencode`); until it does, they wait here.
 
 ## Frame bar
 

@@ -82,7 +82,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 ## Fenêtre Sonde
 
-- Chaque zone, ligne ou pixel épinglé tracé est une nouvelle **sonde** numérotée, listée en haut et étiquetée sur les images. Cliquez une ligne de la liste, une étiquette ou la sonde elle-même sur une image pour la sélectionner ; double-cliquez une ligne pour la renommer ; son œil la masque / l'affiche, sa croix la supprime. Clic droit sur une sonde (ligne, étiquette ou forme) : **Renommer**, **Masquer**, **Supprimer**. **Suppr** / **Retour arrière** / **Échap** supprime la sonde sélectionnée et sélectionne la dernière restante, pour supprimer la suivante en recommençant. Une nouvelle sonde prend le plus petit numéro libre.
+- Chaque zone, ligne ou pixel épinglé tracé est une nouvelle **sonde** numérotée, listée en haut et étiquetée sur les images. Cliquez une ligne de la liste, une étiquette ou la sonde elle-même sur une image pour la sélectionner ; double-cliquez une ligne pour la renommer ; son œil la masque / l'affiche, sa croix la supprime. Clic droit sur une sonde (ligne, étiquette ou forme) : **Renommer**, **Masquer**, **Discuter avec l'agent** (fenêtre Agent), **Supprimer**. **Suppr** / **Retour arrière** / **Échap** supprime la sonde sélectionnée et sélectionne la dernière restante, pour supprimer la suivante en recommençant. Une nouvelle sonde prend le plus petit numéro libre.
 - **Image** : toutes les sondes du type de la sélectionnée dans cette image (valeurs des épingles, histogrammes des zones, profils des lignes). **Dans le temps** : toutes les sondes en valeurs brutes. Les deux sur un seul graphe — choisissez la **Couleur** (par média ou par sonde), et la **Statistique** dans le temps. Un contour sur l'image est tracé comme sa courbe.
 - Légende (une ligne par média, les valeurs de la sonde sélectionnée) : cliquez un média pour masquer / afficher ses courbes, **Tous** pour toutes les réafficher.
 - La Pipette épingle le pixel cliqué (une nouvelle sonde) ; une épingle reste sur son pixel de l'image à chaque image.
@@ -107,6 +107,13 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Un document JSON d'annotations (groupes d'annotations ; boîtes, boîtes orientées, polygones, points clés, squelettes, étiquettes d'image) s'ouvre en un calque par groupe, `doc.json#groupe` ; les problèmes signalés et les segments temporels ne sont pas dessinés.
 - Un fichier de calque réécrit sur le disque (un algorithme relancé) est relu de lui-même.
 - Un export dessine les calques affichés, comme à l'écran, sur chaque image exportée.
+
+## Fenêtre Agent
+
+- Présente tant que ce cim tient le canal de l'agent (le bouton **Agent** du rail). Écrivez à l'agent depuis cim : **Général** porte sur la vue ; un clic droit sur une sonde (sa forme, son étiquette ou sa ligne) ou sur une annotation de l'image, puis **Discuter avec l'agent**, ouvre une discussion sur elle, dans son propre onglet.
+- Chaque message part avec la vue telle qu'au moment de l'envoi (image, zoom, volet sélectionné) et avec ce dont parle la discussion (la place de la sonde, le calque, la classe et la forme de l'annotation). L'agent répond dans la discussion ; ce qu'il fait dans cim entre-temps s'y affiche en lignes grises.
+- **Entrée** envoie, **Maj+Entrée** passe à la ligne. La croix d'un onglet ferme la discussion mais la garde, brouillon compris, jusqu'à la fermeture de cim : le même clic droit la rouvre, en disant combien de messages elle contient. Supprimer une sonde supprime sa discussion.
+- Le harnais de l'agent doit venir chercher les messages (avec opencode : `harness/opencode`) ; d'ici là, ils attendent ici.
 
 ## Barre des images
 

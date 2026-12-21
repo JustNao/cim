@@ -530,6 +530,7 @@ impl CimApp {
             PanelKind::Dai => self.dai_panel.show = true,
             PanelKind::Probe => self.probe.show = true,
             PanelKind::Layers => self.show_layers = true,
+            PanelKind::Agent => self.chats.show = true,
             PanelKind::Debug => self.show_debug = crate::debug::enabled(),
         }
     }
@@ -555,6 +556,7 @@ impl CimApp {
             PanelKind::Dai => self.dai_panel.show = false,
             PanelKind::Probe => self.probe.show = false,
             PanelKind::Layers => self.show_layers = false,
+            PanelKind::Agent => self.chats.show = false,
             PanelKind::Debug => self.show_debug = false,
         }
     }
