@@ -51,7 +51,7 @@ struct PreviewGeom {
 
 /// What the current output name exports to (chosen by its file extension).
 #[derive(PartialEq)]
-enum ExportFormat {
+pub(super) enum ExportFormat {
     Video, // .mp4 (or a bare name) → ffmpeg H.264
     Tiff,  // .tif / .tiff → one page per frame of the range (one page = a still)
     Image, // .png / .jpg / .jpeg → one composited still
@@ -1055,7 +1055,7 @@ impl CimApp {
 
     /// Format an export produces, decided by the output file's extension
     /// (defaulting to MP4 when none is given).
-    fn export_format(&self) -> ExportFormat {
+    pub(super) fn export_format(&self) -> ExportFormat {
         match self.export_ext().as_deref() {
             Some("png") | Some("jpg") | Some("jpeg") => ExportFormat::Image,
             Some("tif") | Some("tiff") => ExportFormat::Tiff,
@@ -1073,7 +1073,7 @@ impl CimApp {
 
     /// The file the export writes: the typed name with its format resolved and
     /// made absolute, or the reason it can't be used.
-    fn export_path(&self) -> Result<PathBuf, String> {
+    pub(super) fn export_path(&self) -> Result<PathBuf, String> {
         let name = self.export.name.trim();
         if name.is_empty() {
             return Err(t!("export.err_no_name").into_owned());

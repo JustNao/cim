@@ -5360,3 +5360,52 @@ fn an_agent_plays_pauses_and_steps() {
         assert_eq!(s["ok"], false, "{bad}: {s}");
     }
 }
+
+/// `export` writes the view to a file as the panel would — a still, a TIFF
+/// stack of a range — with export flags for that export alone: the panel's
+/// and the saved settings stay as they were. A view flag or a bad range is
+/// refused.
+#[test]
+fn an_agent_exports_the_view() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_export");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    testutil::write_png_run(&a, 4, 32, 24);
+    let mut rig = AgentRig::new(&dir, cli::inputs_for_path(a));
+    let name = rig.app.export.name.clone();
+    let (height, labels) = (rig.app.export.out_height, rig.app.config.export.labels_on);
+
+    let png = dir.join("out.png");
+    let done = rig.ask(json!({"op": "export", "path": png.display().to_string(),
+        "height": 120, "flags": ["--labels", if labels { "0" } else { "1" }]}));
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(done["path"], png.display().to_string());
+    assert!(image::open(&png).is_ok(), "a still written");
+
+    let tif = dir.join("out.tif");
+    let done =
+        rig.ask(json!({"op": "export", "path": tif.display().to_string(), "frames": [1, 3]}));
+    assert_eq!(done["ok"], true, "{done}");
+    let pages = tiff::decoder::Decoder::new(std::fs::File::open(&tif).unwrap())
+        .unwrap()
+        .seek_to_image(2)
+        .is_ok();
+    assert!(pages, "three pages written");
+
+    assert_eq!(rig.app.export.name, name, "the panel's name kept");
+    assert_eq!(rig.app.export.out_height, height);
+    assert_eq!(
+        rig.app.config.export.labels_on, labels,
+        "the saved setting kept"
+    );
+    for bad in [
+        json!({"op": "export", "path": dir.join("x.png").display().to_string(), "flags": ["--mode", "single"]}),
+        json!({"op": "export", "path": dir.join("x.tif").display().to_string(), "frames": [3, 1]}),
+        json!({"op": "export", "path": dir.join("x.gif").display().to_string()}),
+        json!({"op": "export"}),
+    ] {
+        let answer = rig.ask(bad.clone());
+        assert_eq!(answer["ok"], false, "{bad}: {answer}");
+    }
+}

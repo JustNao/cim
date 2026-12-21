@@ -165,6 +165,15 @@ impl Bridge {
         let req = match name {
             "state" => json!({"op": "state"}),
             "capabilities" => json!({"op": "capabilities"}),
+            "export" => {
+                let mut req = json!({"op": "export"});
+                for key in ["path", "frames", "height", "flags"] {
+                    if let Some(v) = args.get(key) {
+                        req[key] = v.clone();
+                    }
+                }
+                req
+            }
             "playback" => {
                 let mut req = json!({"op": "playback"});
                 for key in ["action", "by", "fps", "loop"] {
@@ -379,6 +388,16 @@ fn tools() -> Json {
             }, "required": ["pane"]},
         },
         {
+            "name": "export",
+            "description": "Write the view to a file as cim's export does, for a person to look at later: path .png or .jpg (the frame shown), .tif (a stack) or .mp4 (needs ffmpeg). In the view's layout, its tone and layers; frames [FROM, TO] (0-based, inclusive) or \"all\" (default for .tif and .mp4: the whole timeline, which must be known: open with discover first); height in pixels; flags: export flags only (--export-region X,Y,W,H, --labels 1, --fps F, --crf N, --jpeg-quality N, --png-bg, --label-*). Settings apply to this export alone. A relative path is from cim's working directory. Answers once the file is written, with its absolute path.",
+            "inputSchema": {"type": "object", "properties": {
+                "path": {"type": "string"},
+                "frames": {"description": "[FROM, TO] or \"all\"."},
+                "height": {"type": "integer", "minimum": 16},
+                "flags": strings,
+            }, "required": ["path"]},
+        },
+        {
             "name": "capture",
             "description": "A PNG of cim's view as shown - layout, frame, tone and layers - as cim's export composes it, and the same in words: each pane drawn with its place in the picture (rect: x, y, w, h in its pixels), media, frame, zoom (picture pixels per image pixel), the image rect seen (unturned panes), rotation, flip, tone (mode, window) and layers (items on the frame, and drawn). Waits for an open, a layer or a Compute result still on its way.",
             "inputSchema": {"type": "object", "properties": {
@@ -500,6 +519,7 @@ mod tests {
                 "set_layer",
                 "get_layer",
                 "close",
+                "export",
                 "capture"
             ]
         );

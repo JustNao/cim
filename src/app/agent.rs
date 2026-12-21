@@ -18,6 +18,15 @@ pub(super) struct Agent {
     seeks: Vec<(usize, Reply)>,
     /// The `playback` steps waiting for theirs.
     steps: Vec<Reply>,
+    /// The `export` writing its file, answered once it is written.
+    export: Option<(String, Reply)>,
+}
+
+/// The flags an `export` takes: the export panel's settings.
+fn export_flag(flag: &str) -> bool {
+    flag.starts_with("--export-")
+        || flag.starts_with("--label")
+        || ["--fps", "--crf", "--jpeg-quality", "--png-bg", "--parents"].contains(&flag)
 }
 
 /// A capture's height when none is asked: the view's, in pixels, within these.
@@ -386,6 +395,7 @@ impl CimApp {
                 },
                 "capabilities" => reply.ok(self.capabilities(&body)),
                 "playback" => self.agent_playback(&body, reply, ctx),
+                "export" => self.agent_export(&body, reply, ctx),
                 "capture" => {
                     let height = body.get("height").and_then(Json::as_u64);
                     self.agent.captures.push((height.map(|h| h as u32), reply));
@@ -395,6 +405,133 @@ impl CimApp {
         }
         self.drive_seeks(ctx);
         self.drive_captures(ctx);
+        self.drive_export(ctx);
+    }
+
+    /// `export`: write the view to `path` as the export panel would — a
+    /// still (`.png`, `.jpg`: the frame shown), a TIFF stack or an MP4 (the
+    /// `frames` range, else the whole timeline) — in the view's layout, with
+    /// the export flags given (`--export-region`, `--labels`, `--fps`…). The
+    /// panel's own settings, and the saved ones, are put back once it has
+    /// started. Answered once the file is written.
+    fn agent_export(&mut self, body: &Json, reply: Reply, ctx: &egui::Context) {
+        if self.export.run.is_some() || self.agent.export.is_some() {
+            return reply.fail("an export is already running");
+        }
+        if self.panes.is_empty() {
+            return reply.fail("no media open");
+        }
+        let Some(path) = body
+            .get("path")
+            .and_then(Json::as_str)
+            .filter(|p| !p.trim().is_empty())
+        else {
+            return reply.fail("export needs a path (.png, .jpg, .tif or .mp4)");
+        };
+        let flags = strings(body, "flags").unwrap_or_default();
+        let (inputs, view) = cli::parse_args(&flags);
+        let mut rejected = view.rejected.clone();
+        rejected.extend(
+            view.given
+                .iter()
+                .filter(|f| !export_flag(f))
+                .map(|f| cli::Rejected::new(f, None, "not an export flag: set_view sets the view")),
+        );
+        if !inputs.is_empty() {
+            return reply.fail("export takes export flags only: media go through open");
+        }
+        if !rejected.is_empty() {
+            return reply.fail(refusal(&rejected));
+        }
+        let range = match body.get("frames") {
+            None => None,
+            Some(v) if v == "all" => Some(None),
+            Some(v) => match (
+                v.get(0).and_then(Json::as_u64),
+                v.get(1).and_then(Json::as_u64),
+            ) {
+                (Some(a), Some(b)) if a <= b => Some(Some((a as usize, b as usize))),
+                _ => {
+                    return reply.fail(format!(
+                        "frames {v} isn't [FROM, TO] with FROM <= TO, or \"all\""
+                    ))
+                }
+            },
+        };
+        // The panel's settings, and the saved ones the flags may change, to
+        // put back once the export has its plan.
+        let saved = (
+            self.export.mode,
+            self.export.region,
+            self.export.range,
+            self.export.out_height,
+            self.export.name.clone(),
+            self.export.local,
+            self.export.primed,
+        );
+        let saved_config = (self.config.export, self.config.header_parents);
+        self.export.mode = self.mode;
+        self.export.region = None;
+        self.export.range = None;
+        if let Some(h) = body.get("height").and_then(Json::as_u64) {
+            self.export.out_height = h as u32;
+        }
+        self.apply_export_args(&view.export);
+        if let Some(r) = range {
+            self.export.range = r;
+        }
+        self.export.name = path.to_string();
+        // A still is the frame shown; a stack or a video needs its range known.
+        let still = self.export_format() == export_ui::ExportFormat::Image;
+        let incomplete = !still && self.export_range_incomplete();
+        let started = match incomplete {
+            true => Err(
+                "the frames asked for aren't all known yet: open with discover \
+                         (or wait for state's frames_known) before exporting them"
+                    .to_string(),
+            ),
+            false => self.export_path().map(|out| {
+                self.start_export(ctx);
+                out
+            }),
+        };
+        (
+            self.export.mode,
+            self.export.region,
+            self.export.range,
+            self.export.out_height,
+            self.export.name,
+            self.export.local,
+            self.export.primed,
+        ) = saved;
+        (self.config.export, self.config.header_parents) = saved_config;
+        let out = match started {
+            Ok(out) => out.display().to_string(),
+            Err(e) => return reply.fail(e),
+        };
+        // A still is written already; a stack or a video on its thread.
+        match self.export.run.is_some() {
+            true => self.agent.export = Some((out, reply)),
+            false if self.export.ok => reply.ok(json!({"path": out, "status": self.export.status})),
+            false => reply.fail(self.export.status.clone()),
+        }
+    }
+
+    /// Answer the `export` once its file is written (`export_tick` ended the
+    /// run), or failed.
+    fn drive_export(&mut self, ctx: &egui::Context) {
+        if self.agent.export.is_none() {
+            return;
+        }
+        if self.export.run.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            return;
+        }
+        let (out, reply) = self.agent.export.take().expect("checked above");
+        match self.export.ok {
+            true => reply.ok(json!({"path": out, "status": self.export.status})),
+            false => reply.fail(self.export.status.clone()),
+        }
     }
 
     /// `playback`: play, pause or step the timeline (`by` frames, back when
