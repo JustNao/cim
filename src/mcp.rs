@@ -165,6 +165,15 @@ impl Bridge {
         let req = match name {
             "state" => json!({"op": "state"}),
             "capabilities" => json!({"op": "capabilities"}),
+            "playback" => {
+                let mut req = json!({"op": "playback"});
+                for key in ["action", "by", "fps", "loop"] {
+                    if let Some(v) = args.get(key) {
+                        req[key] = v.clone();
+                    }
+                }
+                req
+            }
             "open" => {
                 let mut all = list("media");
                 all.extend(list("flags"));
@@ -329,6 +338,16 @@ fn tools() -> Json {
             }, "required": ["frame"]},
         },
         {
+            "name": "playback",
+            "description": "Play, pause or step the timeline, and set its rate and loop window. A step moves `by` frames (back when negative) within the loop window, as cim's Step buttons do, and answers once it has landed. Answers playing, frame, frames, fps and loop. Every argument is optional: with none it only reads the playback.",
+            "inputSchema": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["play", "pause", "step"]},
+                "by": {"type": "integer", "description": "Frames a step moves (default 1; negative: back)."},
+                "fps": {"type": "number", "minimum": 1, "description": "Playback rate, frames a second."},
+                "loop": {"type": ["array", "null"], "items": {"type": ["integer", "null"], "minimum": 0}, "description": "The loop window [LO, HI] (0-based, inclusive), [LO, null] to the end, or null for the whole timeline."},
+            }},
+        },
+        {
             "name": "set_view",
             "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all. All or nothing: a value that doesn't read, a pane, layer or column index past what is open, a per-pane list longer than the panes, a frame past the known end or an unknown operator or preset refuses the whole call, naming each flag, its value and what it takes; otherwise the answer lists the flags applied.",
             "inputSchema": {"type": "object", "properties": {"flags": strings}, "required": ["flags"]},
@@ -476,6 +495,7 @@ mod tests {
                 "capabilities",
                 "open",
                 "goto_frame",
+                "playback",
                 "set_view",
                 "set_layer",
                 "get_layer",

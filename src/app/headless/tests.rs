@@ -5305,3 +5305,58 @@ fn capabilities_say_what_cim_can_do() {
     assert_eq!(sub, Some(json!({"kind": "sub", "sources": 2})));
     assert_eq!(caps["view_flags"]["--mode"], "grid|single|ab");
 }
+
+/// `playback` plays, pauses and steps the timeline and sets its rate and
+/// loop window, refusing values that don't fit.
+#[test]
+fn an_agent_plays_pauses_and_steps() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_playback");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    testutil::write_png_run(&a, 6, 16, 12);
+    let mut rig = AgentRig::new(&dir, cli::inputs_for_path(a));
+    let play = |rig: &mut AgentRig, req: serde_json::Value| {
+        let mut req = req;
+        req["op"] = json!("playback");
+        rig.ask(req)
+    };
+    let s = play(&mut rig, json!({"action": "step", "by": 2}));
+    assert_eq!((&s["ok"], &s["frame"]), (&json!(true), &json!(2)), "{s}");
+    let s = play(&mut rig, json!({"action": "step", "by": -1}));
+    assert_eq!(s["frame"], 1, "{s}");
+    let s = play(&mut rig, json!({"fps": 50, "loop": [1, 3]}));
+    assert_eq!(
+        (&s["fps"], &s["loop"], &s["playing"]),
+        (&json!(50.0), &json!([1, 3]), &json!(false)),
+        "{s}"
+    );
+    let s = play(&mut rig, json!({"action": "play"}));
+    assert_eq!(s["playing"], true);
+    let from = Instant::now();
+    let mut seen = std::collections::BTreeSet::new();
+    while from.elapsed() < Duration::from_millis(600) {
+        rig.screen.pass(&mut rig.app, |_, _| {});
+        seen.insert(rig.app.shared_frame);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        seen.len() > 1 && seen.iter().all(|f| (1..=3).contains(f)),
+        "{seen:?}"
+    );
+    let s = play(&mut rig, json!({"action": "pause", "loop": null}));
+    assert_eq!(
+        (&s["playing"], &s["loop"]),
+        (&json!(false), &json!(null)),
+        "{s}"
+    );
+    for bad in [
+        json!({"fps": 0}),
+        json!({"loop": [3, 1]}),
+        json!({"action": "rewind"}),
+        json!({"action": "step", "by": 0}),
+    ] {
+        let s = play(&mut rig, bad.clone());
+        assert_eq!(s["ok"], false, "{bad}: {s}");
+    }
+}

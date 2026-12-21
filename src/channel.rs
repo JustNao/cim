@@ -182,6 +182,7 @@ pub const OPS: &[&str] = &[
     "close",
     "capture",
     "capabilities",
+    "playback",
 ];
 
 /// How long a connection waits for the app's answer: an `open` waits for its

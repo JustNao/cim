@@ -16,6 +16,8 @@ pub(super) struct Agent {
     captures: Vec<(Option<u32>, Reply)>,
     /// The `goto_frame`s waiting for their seek to land (the frame asked).
     seeks: Vec<(usize, Reply)>,
+    /// The `playback` steps waiting for theirs.
+    steps: Vec<Reply>,
 }
 
 /// A capture's height when none is asked: the view's, in pixels, within these.
@@ -383,6 +385,7 @@ impl CimApp {
                     None => reply.fail("close needs a pane"),
                 },
                 "capabilities" => reply.ok(self.capabilities(&body)),
+                "playback" => self.agent_playback(&body, reply, ctx),
                 "capture" => {
                     let height = body.get("height").and_then(Json::as_u64);
                     self.agent.captures.push((height.map(|h| h as u32), reply));
@@ -394,15 +397,102 @@ impl CimApp {
         self.drive_captures(ctx);
     }
 
+    /// `playback`: play, pause or step the timeline (`by` frames, back when
+    /// negative, through the loop window as the Step buttons do), and set
+    /// the rate and the loop window. Answered with the playback's state — a
+    /// step once it has landed.
+    fn agent_playback(&mut self, body: &Json, reply: Reply, ctx: &egui::Context) {
+        let action = body.get("action").and_then(Json::as_str);
+        let fps = match body.get("fps") {
+            None | Some(Json::Null) => None,
+            Some(v) => match v
+                .as_f64()
+                .filter(|f| (1.0..=MAX_PLAY_FPS as f64).contains(f))
+            {
+                Some(f) => Some(f as f32),
+                None => return reply.fail(format!("fps {v} isn't between 1 and {MAX_PLAY_FPS}")),
+            },
+        };
+        // `loop`: [lo, hi], [lo, null] (to the end), or null to clear it.
+        let window = match body.get("loop") {
+            None => None,
+            Some(Json::Null) => Some(None),
+            Some(v) => {
+                let lo = v.get(0).and_then(Json::as_u64);
+                let hi = v.get(1).map(|h| h.as_u64());
+                match (lo, hi) {
+                    (Some(lo), Some(None)) if v.get(1) == Some(&Json::Null) => {
+                        Some(Some((lo as usize, usize::MAX)))
+                    }
+                    (Some(lo), Some(Some(hi))) if lo <= hi => {
+                        Some(Some((lo as usize, hi as usize)))
+                    }
+                    _ => {
+                        return reply.fail(format!(
+                            "loop {v} isn't [LO, HI] with LO <= HI, [LO, null] or null"
+                        ))
+                    }
+                }
+            }
+        };
+        let by = body.get("by").and_then(Json::as_i64).unwrap_or(1);
+        match action {
+            None | Some("play" | "pause" | "step") => {}
+            Some(a) => return reply.fail(format!("no action {a:?}: play, pause or step")),
+        }
+        if action == Some("step") && by == 0 {
+            return reply.fail("a step of 0 frames");
+        }
+        if let Some(f) = fps {
+            self.playback.fps = f;
+        }
+        if let Some(w) = window {
+            self.playback.loop_range = w;
+        }
+        match action {
+            Some("play") => self.playback.playing = !self.panes.is_empty(),
+            Some("pause") => self.playback.playing = false,
+            Some("step") => {
+                self.playback.playing = false;
+                self.step_frames(by.unsigned_abs() as usize, by > 0);
+                self.agent.steps.push(reply);
+                ctx.request_repaint();
+                return;
+            }
+            _ => {}
+        }
+        ctx.request_repaint();
+        reply.ok(self.playback_state());
+    }
+
+    /// The playback as `playback` answers it.
+    fn playback_state(&self) -> Json {
+        let loop_range = self.playback.loop_range.map(|(lo, hi)| match hi {
+            usize::MAX => json!([lo, null]),
+            hi => json!([lo, hi]),
+        });
+        json!({
+            "playing": self.playback.playing,
+            "frame": self.shared_frame,
+            "frames": self.timeline_len(),
+            "fps": self.playback.fps,
+            "loop": loop_range,
+        })
+    }
+
     /// Answer the `goto_frame`s whose seek has landed: the frame shown, and
-    /// whether it isn't the one asked (the timeline ends before it).
+    /// whether it isn't the one asked (the timeline ends before it); and the
+    /// `playback` steps likewise.
     fn drive_seeks(&mut self, ctx: &egui::Context) {
-        if self.agent.seeks.is_empty() {
+        if self.agent.seeks.is_empty() && self.agent.steps.is_empty() {
             return;
         }
         if self.pending_seek.is_some() {
             ctx.request_repaint();
             return;
+        }
+        for reply in std::mem::take(&mut self.agent.steps) {
+            reply.ok(self.playback_state());
         }
         let frame = self.shared_frame;
         let control = (!self.panes.is_empty()).then(|| &self.panes[self.loop_control()].media);
@@ -450,10 +540,7 @@ impl CimApp {
             .filter(|&k| d.size(k) != def.size(k))
             .map(|k| (k.token().to_string(), json!(d.size(k))))
             .collect();
-        let loop_range = self.playback.loop_range.map(|(lo, hi)| match hi {
-            usize::MAX => json!([lo, null]),
-            hi => json!([lo, hi]),
-        });
+        let loop_range = self.playback_state()["loop"].take();
         let tool = match self.tool {
             Tool::Pan => "pan",
             Tool::Zone => "zone",
