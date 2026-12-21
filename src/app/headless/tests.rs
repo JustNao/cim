@@ -5108,3 +5108,46 @@ fn a_run_of_tiffs_is_one_timeline_of_their_pages() {
     );
     assert_eq!(went["frames_known"], true);
 }
+
+/// A Compute pane says what it is (F5 of the agent review): its kind, token
+/// and sources, and whether its result is there — never the placeholder's
+/// size and samples. A capture waits for the result, so state read after it
+/// has the real one, named from its sources.
+#[test]
+fn a_compute_pane_says_what_it_computes() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_compute");
+    let (da, db) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&da).unwrap();
+    std::fs::create_dir_all(&db).unwrap();
+    testutil::write_png_run(&da, 3, 40, 30);
+    testutil::write_png_run(&db, 3, 40, 30);
+    let mut inputs = cli::inputs_for_path(da);
+    inputs.extend(cli::inputs_for_path(db));
+    let mut rig = AgentRig::new(&dir, inputs);
+    let opened = rig.ask(json!({"op": "open", "args": ["compute:sub:0,1", "compute:mean:0"]}));
+    assert_eq!(opened["panes"], json!([2, 3]), "{opened}");
+    let state = rig.ask(json!({"op": "state"}));
+    for pane in &state["panes"].as_array().unwrap()[2..] {
+        if pane["compute"]["computed"] == false {
+            assert!(pane["size"].is_null() && pane["dtype"].is_null(), "{pane}");
+            assert_eq!(pane["decoded"], false);
+        }
+    }
+    let shot = rig.ask(json!({"op": "capture", "height": 64}));
+    assert_eq!(shot["ok"], true, "{shot}");
+    let state = rig.ask(json!({"op": "state"}));
+    let sub = &state["panes"][2];
+    assert_eq!(sub["compute"]["kind"], "sub", "{sub}");
+    assert_eq!(sub["compute"]["sources"], json!([0, 1]));
+    assert_eq!(sub["compute"]["token"], "compute:sub:0,1");
+    assert_eq!(sub["compute"]["computed"], true);
+    assert_eq!(sub["size"], json!([40, 30]));
+    assert_ne!(sub["name"], "Compute");
+    let mean = &state["panes"][3];
+    assert_eq!(mean["compute"]["kind"], "mean", "{mean}");
+    assert_eq!(mean["compute"]["sources"], json!([0]));
+    assert_eq!(mean["compute"]["computed"], true);
+    assert_eq!(mean["frames"], 1);
+    assert!(mean["dtype"].is_string(), "{mean}");
+}

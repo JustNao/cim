@@ -484,6 +484,33 @@ impl CimApp {
             }
             Source::Computed => out["computed"] = json!(true),
         }
+        // A Compute pane: what it computes, from which panes, and whether its
+        // result is there — until it is, the pane shows the form over a
+        // placeholder whose size and samples are nobody's.
+        let pending = match &p.compute {
+            Some(c) => {
+                let src = |id: Option<u64>| id.and_then(|id| self.pane_idx(id));
+                let sources: Vec<Option<usize>> = match c.kind.is_binary() {
+                    true => vec![src(c.source_id), src(c.source_b)],
+                    false => vec![src(c.source_id)],
+                };
+                out["compute"] = json!({
+                    "kind": c.kind.token(),
+                    "token": self.compute_token(p),
+                    "sources": sources,
+                    "computed": c.computed,
+                    "working": self.computing(i) || c.filling,
+                    "status": c.status,
+                });
+                !c.computed
+            }
+            None => false,
+        };
+        if pending {
+            out.as_object_mut().map(|o| o.remove("size"));
+            out["decoded"] = json!(false);
+            return out;
+        }
         // The pane's own settings: the per-pane flags (their effective
         // value, the shared one where synced), orientation, syncs.
         for flag in super::lifecycle::pane_flag_table() {
@@ -698,7 +725,11 @@ impl CimApp {
         }
         let settling = !self.opening.is_empty()
             || self.pending_seek.is_some()
-            || self.panes.iter().any(|p| self.work.layers.in_flight(p.id));
+            || (0..self.panes.len()).any(|i| {
+                let p = &self.panes[i];
+                let filling = p.compute.as_ref().is_some_and(|c| c.filling);
+                self.work.layers.in_flight(p.id) || self.computing(i) || filling
+            });
         if settling {
             ctx.request_repaint();
             return;

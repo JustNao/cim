@@ -1082,9 +1082,11 @@ impl CimApp {
     /// selectors. Shared by the immediate path and the confirmed ">8 sequences"
     /// path (`update`), so both run the same post-open fixups.
     pub(super) fn commit_open(&mut self, loaded: Vec<OpenItem>) {
-        // Pane indices are 0-based over the whole (fresh) pane list, so record the
-        // offset in case we're appending to existing panes (a runtime drop never
-        // carries Compute items, but keep the arithmetic honest).
+        // A replica's index is 0-based over these inputs (`-r` appends them
+        // after the media they show), so record the offset of where they land.
+        // A Compute pane's sources are over the whole pane list instead: the
+        // same on a fresh launch, and an agent's open names the panes open by
+        // the indices `state` gives them (a drop never carries Compute items).
         let base = self.panes.len();
         // Pass 1: create every pane in order, so a Compute pane lands at its
         // original index. Its sources (given as indices) are resolved in pass 2,
@@ -1125,8 +1127,8 @@ impl CimApp {
         // would close a cycle — a hand-edited view command can name one, and a
         // cycle would recompute forever.
         for &(i, a, b) in &computes {
-            let a_id = self.compute_source_id(i, base + a);
-            let b_id = b.and_then(|b| self.compute_source_id(i, base + b));
+            let a_id = self.compute_source_id(i, a);
+            let b_id = b.and_then(|b| self.compute_source_id(i, b));
             if let Some(c) = self.panes[i].compute.as_mut() {
                 c.source_id = a_id;
                 c.source_b = b_id;
