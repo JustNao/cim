@@ -536,8 +536,21 @@ impl CimApp {
         out["region_tone"] = json!(p.region_tone);
         let frame = p.media.resident(self.frame_disp(i));
         // Whether the frame shown is decoded: until it is, its sample type
-        // and tone aren't known (and aren't given).
+        // and tone window aren't known (and aren't given).
         out["decoded"] = json!(frame.is_some());
+        if let Some(frame) = &frame {
+            out["dtype"] = json!(frame.kind_label());
+            out["channels"] = json!(frame.channels);
+        }
+        out["tone"] = self.tone_state(i);
+        out
+    }
+
+    /// Pane `i`'s tone as `state` and `capture` tell it: its mode, clip,
+    /// curve and bits, and once the frame shown is decoded the window — the
+    /// sample values shown black and white (a bent curve's ends), in the
+    /// frame's own units.
+    fn tone_state(&self, i: usize) -> Json {
         let vis = self.visual(i);
         let tone = &vis.tone;
         let mut t = json!({
@@ -559,17 +572,106 @@ impl CimApp {
         if vis.contrast == ContrastMode::Colormap {
             t["palette"] = json!(tone.palette.token());
         }
-        if let Some(frame) = frame {
-            out["dtype"] = json!(frame.kind_label());
-            out["channels"] = json!(frame.channels);
+        if let Some(frame) = self.panes[i].media.resident(self.frame_disp(i)) {
             let curve = self.tone_curve(i, &frame);
-            // The window: the sample values shown black and white (a bent
-            // curve's ends), in the frame's own units.
             t["window"] = json!([curve.lo(), curve.hi()]);
             t["linear"] = json!(curve.is_linear());
         }
-        out["tone"] = t;
-        out
+        t
+    }
+
+    /// Pane `i`'s layers on the frame it shows, each its handle (a file's
+    /// path, an agent's `agent:NAME`), whether hidden, its opacity, its items
+    /// there and those drawn (the layers' display applied; none hidden).
+    fn layers_drawn(&self, i: usize) -> Vec<Json> {
+        let p = &self.panes[i];
+        let frame = self.frame_disp(i);
+        let stem = self.layer_stem(i, frame);
+        p.layer_files
+            .iter()
+            .zip(&p.layers)
+            .map(|(f, l)| {
+                let hidden = p.layer_hidden.contains(f);
+                let alpha = p.layer_alpha.get(f).copied().unwrap_or(1.0);
+                let items: Vec<&crate::layers::Item> = l
+                    .items(frame, stem.as_deref(), self.layer_entry(i, frame, l))
+                    .collect();
+                let shown = match hidden || alpha <= 0.0 {
+                    true => 0,
+                    false => items.iter().filter(|it| self.layer_view.keeps(it)).count(),
+                };
+                json!({
+                    "handle": f.display().to_string(),
+                    "hidden": hidden,
+                    "opacity": alpha,
+                    "on_frame": items.len(),
+                    "shown": shown,
+                })
+            })
+            .collect()
+    }
+
+    /// What a capture's picture shows, for a caller that can't see it: its
+    /// size, and each pane drawn — where in the picture (pixels), which
+    /// media, the frame, the zoom (picture pixels per image pixel), the
+    /// image rect seen when unturned, the rotation, tone and layers.
+    fn describe(&self, plan: &crate::export::ExportPlan) -> Json {
+        use crate::export::ExportLayout;
+        let region = plan.region;
+        let k = plan.out_w as f32 / region.width().max(1e-6);
+        let out = |r: Rect| {
+            let [x0, y0] = [(r.min.x - region.min.x) * k, (r.min.y - region.min.y) * k];
+            [
+                x0.round(),
+                y0.round(),
+                (r.width() * k).round(),
+                (r.height() * k).round(),
+            ]
+        };
+        // Each plan pane: where it lands, and the screen area its view maps.
+        let placed: Vec<(usize, Rect, Rect, Rect)> = match &plan.layout {
+            ExportLayout::Grid(cells) => cells
+                .iter()
+                .map(|c| (c.pane, c.place, c.area, c.content))
+                .collect(),
+            ExportLayout::Single(p, r) => vec![(*p, *r, *r, *r)],
+            ExportLayout::Ab { a, b, img, split_x } => {
+                let left = Rect::from_min_max(img.min, Pos2::new(*split_x, img.max.y));
+                let right = Rect::from_min_max(Pos2::new(*split_x, img.min.y), img.max);
+                vec![(*a, left, *img, left), (*b, right, *img, right)]
+            }
+        };
+        let panes: Vec<Json> = placed
+            .into_iter()
+            .filter_map(|(k_pane, place, area, content)| {
+                let i = *plan.media.get(k_pane)?;
+                let ep = plan.panes.get(k_pane)?;
+                let mut d = json!({
+                    "pane": i,
+                    "name": self.pane_name(i),
+                    "rect": out(place),
+                    "frame": self.frame_disp(i),
+                    "zoom": ep.view.zoom * k,
+                    "rotate": self.rotation_of(i),
+                    "flip": cli::flip_token(self.flip_of(i)),
+                    "tone": self.tone_state(i),
+                    "layers": self.layers_drawn(i),
+                });
+                if ep.rotation == 0.0 && self.flip_of(i) == [false; 2] {
+                    let a = ep.view.screen_to_img(content.min, area);
+                    let b = ep.view.screen_to_img(content.max, area);
+                    d["image_rect"] = json!([a.x, a.y, b.x - a.x, b.y - a.y]);
+                }
+                Some(d)
+            })
+            .collect();
+        json!({
+            "width": plan.out_w,
+            "height": plan.out_h,
+            "mode": mode_name(self.mode),
+            "labels": self.config.export.labels_on,
+            "panes": panes,
+        })
     }
 
     /// `open`: the media of `args` (paths, sequence tokens, folders, and any
@@ -861,6 +963,7 @@ impl CimApp {
         plan.start = self.shared_frame;
         plan.total = 1;
         let frame = self.shared_frame;
+        let shows = self.describe(&plan);
         // Without a thread, the reply goes with the closure: the connection
         // hears that cim did not answer.
         let _ = std::thread::Builder::new()
@@ -881,6 +984,7 @@ impl CimApp {
                         "width": w,
                         "height": h,
                         "frame": frame,
+                        "shows": shows,
                     })),
                     Err(e) => reply.fail(e),
                 }

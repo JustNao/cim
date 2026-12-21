@@ -899,6 +899,7 @@ impl CimApp {
         // Labels are pushed alongside `panes` in every arm below, so the two
         // vectors stay index-aligned by construction.
         let mut labels: Vec<Option<LabelBitmap>> = Vec::new();
+        let mut media: Vec<usize> = Vec::new();
         let layout = match self.export.mode {
             Mode::Grid => {
                 let vis = self.visible_indices();
@@ -917,6 +918,7 @@ impl CimApp {
                             reg.size(),
                         );
                         panes.push(cropped(idx, cell, reg));
+                        media.push(idx);
                         labels.push(self.export_label(ctx, idx));
                         // Crop already fills the cell 1:1: place = area = content.
                         v.push(GridCell {
@@ -934,6 +936,7 @@ impl CimApp {
                         .ok_or_else(|| t!("export.err_no_visible").into_owned())?;
                     for (k, mut cell) in packed.into_iter().enumerate() {
                         panes.push(self.export_pane_in(ctx, cell.pane, cell.area, scale));
+                        media.push(cell.pane);
                         labels.push(self.export_label(ctx, cell.pane));
                         cell.pane = k; // remap media index → plan-pane index
                         v.push(cell);
@@ -951,6 +954,7 @@ impl CimApp {
                     Some(reg) => cropped(idx, cell, reg),
                     None => self.export_pane_in(ctx, idx, cell, scale),
                 });
+                media.push(idx);
                 labels.push(self.export_label(ctx, idx));
                 ExportLayout::Single(0, cell)
             }
@@ -968,6 +972,7 @@ impl CimApp {
                         None => self.export_pane_in(ctx, idx, img, scale),
                     });
                 }
+                media.extend([a, b]);
                 labels.push(self.export_label(ctx, a));
                 labels.push(self.export_label(ctx, b));
                 let split_x = img.min.x + self.ab_split.clamp(0.02, 0.98) * img.width();
@@ -990,6 +995,7 @@ impl CimApp {
             });
         let mut plan = ExportPlan {
             panes,
+            media,
             layout,
             control: None,
             region,

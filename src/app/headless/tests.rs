@@ -5216,3 +5216,62 @@ fn an_agents_layer_reads_back_what_it_draws() {
     assert_eq!(again["ok"], true);
     assert_eq!(read(&mut rig)["opacity"], 0.5);
 }
+
+/// A capture says what its picture shows (F1 of the agent review: an agent
+/// without eyes got a PNG alone): each pane drawn, where in the picture,
+/// its zoom and image rect, tone and layers — in grid and single layouts.
+#[test]
+fn a_capture_says_what_it_shows() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_capture_text");
+    let (da, db) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&da).unwrap();
+    std::fs::create_dir_all(&db).unwrap();
+    let a = testutil::write_png_run(&da, 1, 64, 48).remove(0);
+    let b = testutil::write_png_run(&db, 1, 64, 48).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a), cli::Input::Single(b)]);
+    let doc = json!({"annotations": [{"class_id": 1, "data": {"type": "cross", "coordinates": [10, 10]}}]});
+    assert_eq!(
+        rig.ask(json!({"op": "set_layer", "name": "m", "pane": 1, "doc": doc}))["ok"],
+        true
+    );
+    let shot = rig.ask(json!({"op": "capture", "height": 200}));
+    let shows = &shot["shows"];
+    assert_eq!(
+        (&shows["mode"], &shows["height"]),
+        (&json!("grid"), &json!(200)),
+        "{shows}"
+    );
+    let panes = shows["panes"].as_array().unwrap();
+    assert_eq!(panes.len(), 2, "{shows}");
+    let (w, h) = (shows["width"].as_f64().unwrap(), 200.0);
+    for p in panes {
+        let r: Vec<f64> = p["rect"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert!(
+            r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w + 1.0 && r[1] + r[3] <= h + 1.0,
+            "{p}"
+        );
+        assert!(p["zoom"].as_f64().unwrap() > 0.0, "{p}");
+        assert_eq!(p["tone"]["mode"], "linear");
+    }
+    assert_eq!(panes[1]["layers"][0]["shown"], 1, "{}", panes[1]);
+    assert_eq!(panes[0]["layers"], json!([]));
+
+    let single = rig.set_view(&[
+        "--mode", "single", "--pane", "0", "--zoom", "2", "--center", "32,24",
+    ]);
+    assert_eq!(single["ok"], true, "{single}");
+    let shot = rig.ask(json!({"op": "capture"}));
+    let shows = &shot["shows"];
+    let panes = shows["panes"].as_array().unwrap();
+    assert_eq!(panes.len(), 1, "{shows}");
+    assert_eq!(panes[0]["pane"], 0);
+    let rect = panes[0]["image_rect"].as_array().unwrap();
+    let cx = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() / 2.0;
+    assert!((cx - 32.0).abs() < 0.5, "centred on x 32: {}", panes[0]);
+}

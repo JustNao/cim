@@ -988,6 +988,9 @@ impl ExportLayout {
 
 pub struct ExportPlan {
     pub panes: Vec<ExportPane>,
+    /// The app's pane each of `panes` shows (its index then), for what
+    /// describes the composition (an agent's `capture`); may be empty.
+    pub media: Vec<usize>,
     pub layout: ExportLayout,
     /// The Control media, present only when some pane has "Share clip" on — used
     /// to recompute the shared window per exported frame. `None` otherwise.
@@ -1886,6 +1889,7 @@ mod tests {
     ) -> ExportPlan {
         ExportPlan {
             panes,
+            media: Vec::new(),
             layout,
             control: None,
             region,
