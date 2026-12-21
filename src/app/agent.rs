@@ -29,9 +29,22 @@ fn export_flag(flag: &str) -> bool {
         || ["--fps", "--crf", "--jpeg-quality", "--png-bg", "--parents"].contains(&flag)
 }
 
-/// A capture's height when none is asked: the view's, in pixels, within these.
+/// `v` rounded to a tenth: a place in image pixels, as an agent reads it.
+fn tenth(v: f32) -> f64 {
+    (v as f64 * 10.0).round() / 10.0
+}
+
+/// `v` rounded to a thousandth: a scale.
+fn thousandth(v: f32) -> f64 {
+    (v as f64 * 1000.0).round() / 1000.0
+}
+
+/// A capture's height, in pixels: within these.
 const CAPTURE_MIN: u32 = 64;
 const CAPTURE_MAX: u32 = 4096;
+/// The longest side of a capture when no height is asked: an image an
+/// agent reads whole, its finer detail asked for with a larger `height`.
+const CAPTURE_SIDE: f32 = 1568.0;
 
 /// The view's layout as the protocol names it.
 fn mode_name(m: Mode) -> &'static str {
@@ -331,6 +344,7 @@ impl CimApp {
             "compute": compute,
             "max_sequences": SEQ_WARN_LIMIT,
             "capture_height": [CAPTURE_MIN, CAPTURE_MAX],
+            "capture_side": CAPTURE_SIDE,
             "view_flags": flags,
         })
     }
@@ -966,7 +980,7 @@ impl CimApp {
                     "name": self.pane_name(i),
                     "rect": out(place),
                     "frame": self.frame_disp(i),
-                    "zoom": ep.view.zoom * k,
+                    "zoom": thousandth(ep.view.zoom * k),
                     "rotate": self.rotation_of(i),
                     "flip": cli::flip_token(self.flip_of(i)),
                     "tone": self.tone_state(i),
@@ -975,7 +989,8 @@ impl CimApp {
                 if ep.rotation == 0.0 && self.flip_of(i) == [false; 2] {
                     let a = ep.view.screen_to_img(content.min, area);
                     let b = ep.view.screen_to_img(content.max, area);
-                    d["image_rect"] = json!([a.x, a.y, b.x - a.x, b.y - a.y]);
+                    d["image_rect"] =
+                        json!([tenth(a.x), tenth(a.y), tenth(b.x - a.x), tenth(b.y - a.y)]);
                 }
                 Some(d)
             })
@@ -1259,18 +1274,40 @@ impl CimApp {
 
     /// `capture`: the view — its layout, the frame shown, the layers — as the
     /// export composes it (§10's parity rule), `height` pixels high (the
-    /// view's own by default), answered as a base64 PNG. The plan is built
+    /// view's own by default, its longest side at most [`CAPTURE_SIDE`]),
+    /// its marks and tags no smaller than on screen, answered as a base64
+    /// PNG. The plan is built
     /// here; the decode, render and encode run on a thread of their own.
     fn capture(&mut self, ctx: &egui::Context, height: Option<u32>, reply: Reply) {
-        let view_h = (self.last_area.height() * self.ppp).round() as u32;
-        let height = height.unwrap_or(view_h).clamp(CAPTURE_MIN, CAPTURE_MAX);
         // The export panel's own settings stay as the user left them.
-        let saved = (self.export.mode, self.export.region, self.export.out_height);
+        let saved = (
+            self.export.mode,
+            self.export.region,
+            self.export.out_height,
+            self.export.mark_scale,
+        );
         self.export.mode = self.mode;
         self.export.region = None;
+        let canvas = self.export_canvas();
+        let height = height
+            .unwrap_or_else(|| {
+                let view_h = canvas.height() * self.ppp;
+                let side = canvas.width().max(canvas.height()) * self.ppp;
+                (view_h * (CAPTURE_SIDE / side.max(1.0)).min(1.0)).round() as u32
+            })
+            .clamp(CAPTURE_MIN, CAPTURE_MAX);
         self.export.out_height = height;
+        // Marks and tags no smaller than the screen shows them, in pixels,
+        // so a capture smaller than the view still reads.
+        let k = height as f32 / canvas.height().max(1.0);
+        self.export.mark_scale = (self.ppp / k).max(1.0);
         let plan = self.build_export_plan(ctx);
-        (self.export.mode, self.export.region, self.export.out_height) = saved;
+        (
+            self.export.mode,
+            self.export.region,
+            self.export.out_height,
+            self.export.mark_scale,
+        ) = saved;
         let mut plan = match plan {
             Ok(plan) => plan,
             Err(e) => return reply.fail(e),

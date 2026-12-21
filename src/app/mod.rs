@@ -672,6 +672,9 @@ struct RegionEdit {
 /// self-contained snapshot handed to the worker thread.
 struct Export {
     show: bool,
+    /// How much larger than on screen the layers' marks and tags are drawn
+    /// (`export_layers`): 1, but in an agent's capture smaller than the view.
+    mark_scale: f32,
     mode: Mode,
     /// Selected export crop in IMAGE space (pixels of the compared images).
     /// Chosen in Single view; applied to every pane of the comparison. None =
@@ -712,6 +715,7 @@ impl Default for Export {
     fn default() -> Self {
         Self {
             show: false,
+            mark_scale: 1.0,
             mode: Mode::Grid,
             region: None,
             range: None,

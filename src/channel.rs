@@ -218,6 +218,31 @@ const ANSWER_WAIT: Duration = Duration::from_secs(600);
 /// Where a request's answer goes back to its connection.
 pub struct Reply(mpsc::Sender<Json>);
 
+/// Every number of `v` that is an `f32` widened (cim's coordinates, zooms
+/// and the like) written as that `f32`'s shortest decimal: `9.1`, not
+/// `9.100000381469728`. Nothing is lost: the `f32` is what cim holds.
+fn tidy(v: &mut Json) {
+    match v {
+        Json::Number(n) if n.is_f64() => {
+            let x = n.as_f64().unwrap_or_default();
+            let f = x as f32;
+            if f as f64 == x && f.is_finite() {
+                if let Some(t) = f
+                    .to_string()
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                {
+                    *n = t;
+                }
+            }
+        }
+        Json::Array(a) => a.iter_mut().for_each(tidy),
+        Json::Object(o) => o.values_mut().for_each(tidy),
+        _ => {}
+    }
+}
+
 impl Reply {
     /// Answer with `fields` (an object) and `"ok": true`.
     pub fn ok(self, mut fields: Json) {
@@ -225,6 +250,7 @@ impl Reply {
             fields = json!({});
         }
         fields["ok"] = json!(true);
+        tidy(&mut fields);
         let _ = self.0.send(fields);
     }
     /// Answer that the request failed, and why.
@@ -493,6 +519,22 @@ pub fn request(endpoint: &Endpoint, req: &Json) -> io::Result<Json> {
     let mut answer = String::new();
     BufReader::new(&conn).read_line(&mut answer)?;
     serde_json::from_str(&answer).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tidy_tests {
+    use super::*;
+
+    /// An `f32` widened prints as the `f32`; a true `f64` and integers stay.
+    #[test]
+    fn f32_numbers_print_as_written() {
+        let mut v = json!({"a": [9.1f32 as f64, 0.25], "b": {"c": 1.0f64 / 3.0}, "n": 7});
+        tidy(&mut v);
+        assert_eq!(
+            v.to_string(),
+            r#"{"a":[9.1,0.25],"b":{"c":0.3333333333333333},"n":7}"#
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

@@ -5270,6 +5270,23 @@ fn a_capture_says_what_it_shows() {
     assert!((cx - 32.0).abs() < 0.5, "centred on x 32: {}", panes[0]);
 }
 
+/// A capture with no height asked is the view's size, its longest side at
+/// most 1568 — an image an agent reads whole.
+#[test]
+fn a_capture_is_at_most_1568_on_its_longest_side() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_capture_side");
+    let big = testutil::write_png_run(&dir, 1, 3000, 1500).remove(0);
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(big)]);
+    let shot = rig.ask(json!({"op": "capture"}));
+    assert_eq!(shot["ok"], true, "{}", shot["error"]);
+    let (w, h) = (
+        shot["width"].as_u64().unwrap(),
+        shot["height"].as_u64().unwrap(),
+    );
+    assert!((1566..=1568).contains(&w.max(h)), "{w}x{h}");
+}
+
 /// `capabilities` tells an agent what it can ask for: the version, whether
 /// the video tools run, the formats, operators, Compute kinds and every view
 /// flag with the value it takes (F7c / F7d of the agent review).

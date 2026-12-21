@@ -289,6 +289,7 @@ impl CimApp {
             clip,
             pointer,
             &layout,
+            1.0,
         )
     }
 
@@ -318,6 +319,7 @@ impl CimApp {
             coord_area,
             Some(p),
             &|_| None,
+            1.0,
         );
         let (item, rank) = hit?;
         let path = pane.layer_files.get(rank)?.clone();
@@ -385,6 +387,9 @@ impl CimApp {
         ctx: &egui::Context,
         idx: usize,
     ) -> Option<crate::export::LayerDraw> {
+        // The marks' size: the view's, unless a capture draws them larger.
+        let scale = self.export.mark_scale;
+        let font = FontId::monospace(TAG_FONT * scale);
         let p = &self.panes[idx];
         if self.is_surface(idx) {
             return None;
@@ -412,7 +417,7 @@ impl CimApp {
             };
             for text in item.tag(&fields, d.classes).into_iter().chain(mark) {
                 tags.entry(text).or_insert_with_key(|text| {
-                    painter.layout_no_wrap(text.clone(), tag_font(), TAG_INK)
+                    painter.layout_no_wrap(text.clone(), font.clone(), TAG_INK)
                 });
             }
         }
@@ -449,6 +454,7 @@ impl CimApp {
                 clip,
                 None,
                 &layout,
+                scale,
             )
             .0
         }))
@@ -523,7 +529,11 @@ const TAG_INK: Color32 = Color32::PLACEHOLDER;
 /// in; and the item under `pointer` with its layer's rank: the **top** one where several overlap
 /// (the last drawn), alone drawn thicker and last, so it is the one seen on
 /// top. The one drawing of the layers: the view paints it and the export
-/// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag).
+/// rasterises it (§10). `layout` lays a tag's text out (`None`: no tag), at
+/// `scale` times the view's size — which the marks, strokes and paddings
+/// take too (1 on screen; more in an agent's capture smaller than the view).
+/// A tag moves up or down off the tags and texts already placed, so two
+/// never print over each other; a text mark has no tag of its own.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layer_shapes<'a>(
     layers: impl Iterator<Item = (&'a crate::layers::Layer, Option<(usize, usize)>, usize, f32)>,
@@ -535,8 +545,11 @@ pub(super) fn layer_shapes<'a>(
     clip: Rect,
     pointer: Option<Pos2>,
     layout: &dyn Fn(String) -> Option<Arc<egui::Galley>>,
+    scale: f32,
 ) -> (Vec<egui::Shape>, Option<(&'a crate::layers::Item, usize)>) {
     use crate::layers::{Kind, Shape};
+    let s = scale;
+    let pad = TAG_PAD * s;
     // Each item kept, with its layer's place and opacity and its outline on
     // screen.
     let items: Vec<(&crate::layers::Item, (usize, f32), Outline)> = layers
@@ -569,7 +582,7 @@ pub(super) fn layer_shapes<'a>(
                 }
                 Shape::Text { x, y, text } => {
                     let at = to_screen(*x, *y);
-                    let rect = layout(text.to_string()).map(|g| (tag_rect(at, g.size()), g));
+                    let rect = layout(text.to_string()).map(|g| (tag_rect(at, g.size(), pad), g));
                     Outline::Text(at, rect)
                 }
             };
@@ -577,7 +590,7 @@ pub(super) fn layer_shapes<'a>(
         })
         .collect();
     let xy = |pts: &[Pos2]| -> Vec<[f32; 2]> { pts.iter().map(|s| [s.x, s.y]).collect() };
-    let (point_r, node_r) = (d.size(Kind::Point), d.size(Kind::Skeleton));
+    let (point_r, node_r) = (d.size(Kind::Point) * s, d.size(Kind::Skeleton) * s);
     let hit = |o: &Outline, q: Pos2| match o {
         Outline::Quad(pts) => crate::layers::in_convex(&xy(pts), [q.x, q.y]),
         Outline::Dot(at) => q.distance(*at) <= POINT_HIT.max(point_r),
@@ -603,20 +616,32 @@ pub(super) fn layer_shapes<'a>(
     // The image's labels, stacked down from its corner.
     let corner = to_screen(0.0, 0.0);
     let mut labels_y = 0.0;
+    // The rects the tags must keep off: every text mark's, from the start.
+    let mut placed: Vec<Rect> = items
+        .iter()
+        .filter_map(|(_, _, o)| match o {
+            Outline::Text(_, Some((rect, _))) => Some(*rect),
+            _ => None,
+        })
+        .collect();
     let order = (0..items.len()).filter(|&k| Some(k) != top).chain(top);
     for k in order {
         let (item, (rank, alpha), outline) = &items[k];
         let lit = Some(k) == top;
         let col = theme::layer_color(d.colour_key(item, *rank)).gamma_multiply(*alpha);
         // An outline `w` wide, thicker on the hovered item.
-        let stroke = |w: f32| Stroke::new(if lit { w + LIT_W } else { w }, col);
+        let stroke = |w: f32| Stroke::new(if lit { w + LIT_W } else { w } * s, col);
         let mark = stroke(MARK_W);
         // The tag hangs above the point highest on screen.
         let highest = |pts: &mut dyn Iterator<Item = Pos2>| {
             pts.min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
                 .unwrap_or_default()
         };
-        let galley = item.tag(fields, d.classes).and_then(layout);
+        let galley = match outline {
+            // A text is its own tag.
+            Outline::Text(_, Some(_)) => None,
+            _ => item.tag(fields, d.classes).and_then(layout),
+        };
         let anchor = match outline {
             Outline::Quad(pts) => {
                 out.push(egui::Shape::closed_line(
@@ -635,7 +660,13 @@ pub(super) fn layer_shapes<'a>(
                 {
                     let s = d.vector_scale;
                     let to = to_screen(x + s * dx, y + s * dy);
-                    arrow(&mut out, *at, to, Stroke::new(MARK_W, col));
+                    arrow(
+                        &mut out,
+                        *at,
+                        to,
+                        Stroke::new(MARK_W * s, col),
+                        ARROW_HEAD * s,
+                    );
                 }
                 *at + Vec2::new(point_r, -point_r)
             }
@@ -653,9 +684,7 @@ pub(super) fn layer_shapes<'a>(
                 highest(&mut pts.iter().copied()) + Vec2::new(node_r, -node_r)
             }
             Outline::Label => {
-                labels_y += galley
-                    .as_ref()
-                    .map_or(0.0, |g| g.size().y + 2.0 * TAG_PAD.y);
+                labels_y += galley.as_ref().map_or(0.0, |g| g.size().y + 2.0 * pad.y);
                 corner + Vec2::new(0.0, labels_y)
             }
             Outline::Lines(parts) => {
@@ -666,31 +695,33 @@ pub(super) fn layer_shapes<'a>(
                 highest(&mut parts.iter().flatten().copied())
             }
             Outline::Arrow(p) => {
-                arrow(&mut out, p[0], p[1], mark);
+                arrow(&mut out, p[0], p[1], mark, ARROW_HEAD * s);
                 highest(&mut p.iter().copied())
             }
             Outline::Cross(at) => {
                 for (a, b) in [(-1.0, -1.0), (-1.0, 1.0)] {
-                    let v = Vec2::new(a, b) * CROSS_R;
+                    let v = Vec2::new(a, b) * CROSS_R * s;
                     out.push(egui::Shape::line_segment([*at + v, *at - v], mark));
                 }
-                *at + Vec2::new(CROSS_R, -CROSS_R)
+                *at + Vec2::new(CROSS_R, -CROSS_R) * s
             }
             Outline::Circle(c, r) => {
                 out.push(egui::Shape::circle_stroke(*c, *r, mark));
                 *c - Vec2::new(0.0, *r)
             }
             Outline::Text(at, text) => match text {
-                // The text as a tag of its own; the item's tag above it.
+                // The text drawn as a tag, where it was put.
                 Some((rect, g)) => {
-                    tag(&mut out, *at, g.clone(), col, *alpha, lit, clip);
+                    tag(&mut out, *rect, g.clone(), col, *alpha, lit, clip, pad);
                     rect.left_top()
                 }
                 None => *at,
             },
         };
         if let Some(galley) = galley {
-            tag(&mut out, anchor, galley, col, *alpha, lit, clip);
+            let rect = free_rect(tag_rect(anchor, galley.size(), pad), &placed);
+            placed.push(rect);
+            tag(&mut out, rect, galley, col, *alpha, lit, clip, pad);
         }
     }
     (out, top.map(|k| (items[k].0, items[k].1 .0)))
@@ -720,14 +751,15 @@ enum Outline {
     Text(Pos2, Option<(Rect, Arc<egui::Galley>)>),
 }
 
-/// An arrow from `a` to `b` (a point's vector, an arrow mark), its head at `b`.
-fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke) {
+/// An arrow from `a` to `b` (a point's vector, an arrow mark), its head at
+/// `b`, `head` long.
+fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke, head: f32) {
     out.push(egui::Shape::line_segment([a, b], stroke));
     let d = b - a;
     if d.length() < 1.0 {
         return;
     }
-    let back = -d.normalized() * ARROW_HEAD;
+    let back = -d.normalized() * head;
     for turn in [0.45_f32, -0.45] {
         let (s, c) = turn.sin_cos();
         let wing = Vec2::new(back.x * c - back.y * s, back.x * s + back.y * c);
@@ -735,33 +767,47 @@ fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke) {
     }
 }
 
-/// The box of a tag of text size `size`, its bottom-left at `anchor`.
-fn tag_rect(anchor: Pos2, size: Vec2) -> Rect {
+/// The box of a tag of text size `size` padded by `pad`, its bottom-left at
+/// `anchor`.
+fn tag_rect(anchor: Pos2, size: Vec2, pad: Vec2) -> Rect {
     Rect::from_min_size(
-        anchor - Vec2::new(0.0, size.y + 2.0 * TAG_PAD.y),
-        size + 2.0 * TAG_PAD,
+        anchor - Vec2::new(0.0, size.y + 2.0 * pad.y),
+        size + 2.0 * pad,
     )
 }
 
-/// An item's tag (`galley`, laid out uncoloured), its bottom-left at
-/// `anchor`: dark with the item's colour (`col`, already faded to its layer's
+/// Where a tag wanting `rect` goes clear of the tags and texts `placed`:
+/// the nearest free place a whole tag height up or down (up first, as a tag
+/// hangs above its mark), else where it wanted to be.
+fn free_rect(rect: Rect, placed: &[Rect]) -> Rect {
+    let clear = |r: &Rect| !placed.iter().any(|p| p.intersects(r.shrink(0.5)));
+    let step = rect.height() + 1.0;
+    (0..=8)
+        .flat_map(|k| [-(k as f32), k as f32])
+        .map(|k| rect.translate(Vec2::new(0.0, k * step)))
+        .find(clear)
+        .unwrap_or(rect)
+}
+
+/// A tag (`galley`, laid out uncoloured, padded by `pad`) in `rect`: dark with the item's colour (`col`, already faded to its layer's
 /// opacity `alpha`) round it, filled with it while hovered. Nothing when it
 /// falls outside `clip`.
+#[allow(clippy::too_many_arguments)]
 fn tag(
     out: &mut Vec<egui::Shape>,
-    anchor: Pos2,
+    rect: Rect,
     galley: Arc<egui::Galley>,
     col: Color32,
     alpha: f32,
     lit: bool,
     clip: Rect,
+    pad: Vec2,
 ) {
     let ink = if lit {
         Color32::from_gray(17).gamma_multiply(alpha)
     } else {
         col
     };
-    let rect = tag_rect(anchor, galley.size());
     if !clip.intersects(rect) {
         return;
     }
@@ -771,7 +817,7 @@ fn tag(
         Color32::from_black_alpha(170).gamma_multiply(alpha)
     };
     out.push(egui::Shape::rect_filled(rect, 0.0, fill));
-    out.push(egui::Shape::galley(rect.min + TAG_PAD, galley, ink));
+    out.push(egui::Shape::galley(rect.min + pad, galley, ink));
 }
 
 /// The Layers window's id: its title changes with the language.
@@ -1705,6 +1751,20 @@ mod tests {
     use super::*;
     use crate::layers::{read_csv, Display, Layer, Schema, TagFields};
 
+    /// A tag moves off those placed — up first, then down — and stays put
+    /// when clear.
+    #[test]
+    fn tags_move_off_each_other() {
+        let r = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(30.0, 12.0));
+        assert_eq!(free_rect(r, &[]), r);
+        let up = free_rect(r, &[r]);
+        assert_eq!(up, r.translate(Vec2::new(0.0, -13.0)));
+        let down = free_rect(r, &[r, up]);
+        assert_eq!(down, r.translate(Vec2::new(0.0, 13.0)));
+        // A neighbour only touching it leaves it be.
+        assert_eq!(free_rect(r, &[r.translate(Vec2::new(30.0, 0.0))]), r);
+    }
+
     /// Where boxes overlap under the pointer, only the top one (the last
     /// drawn) is hovered and drawn thick — and drawn last, on top.
     #[test]
@@ -1729,6 +1789,7 @@ mod tests {
                 Rect::EVERYTHING,
                 Some(q),
                 &|_| None,
+                1.0,
             )
         };
         let widths = |shapes: &[egui::Shape]| -> Vec<f32> {
@@ -1778,6 +1839,7 @@ mod tests {
                 Rect::EVERYTHING,
                 None,
                 &|_| None,
+                1.0,
             );
             shapes.iter().find_map(|s| match s {
                 egui::Shape::Path(p) => match p.stroke.color {
@@ -1819,6 +1881,7 @@ mod tests {
                 Rect::EVERYTHING,
                 None,
                 &|_| None,
+                1.0,
             );
             shapes
                 .iter()
