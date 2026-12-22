@@ -17,6 +17,8 @@ pub(super) struct Agent {
     captures: Vec<(Option<u32>, Option<Rect>, Reply)>,
     /// The `goto_frame`s waiting for their seek to land (the frame asked).
     seeks: Vec<(usize, Reply)>,
+    /// The answers of what named layer files, waiting for those to be read.
+    reads: Vec<(Json, Reply)>,
     /// The `playback` steps waiting for theirs.
     steps: Vec<Reply>,
     /// The `export` writing its file, answered once it is written.
@@ -67,6 +69,15 @@ const CAPTURE_SIDE: f32 = 1568.0;
 
 /// How many marks a `set_layer`'s answer gives the extent of.
 const EXTENTS_LISTED: usize = 20;
+
+/// Whether layer path `f` is `base`, or a group of it (`base#group`).
+fn of_layer(f: &Path, base: &Path) -> bool {
+    let group = || {
+        let rest = f.to_str()?.strip_prefix(base.to_str()?)?;
+        Some(rest.starts_with('#'))
+    };
+    f == base || group() == Some(true)
+}
 
 /// The view's layout as the protocol names it.
 fn mode_name(m: Mode) -> &'static str {
@@ -429,8 +440,9 @@ impl CimApp {
                         continue;
                     }
                     let applied = view.given.clone();
+                    let reads = view.reads_layers();
                     self.apply_view_state(view);
-                    reply.ok(json!({"applied": applied}));
+                    self.answer_read(json!({"applied": applied}), reads, reply);
                 }
                 "set_layer" => self.agent_set_layer(&body, reply),
                 "get_layer" => self.agent_get_layer(&body, reply),
@@ -469,9 +481,48 @@ impl CimApp {
             }
         }
         self.pump_chats(ctx);
+        self.drive_reads();
         self.drive_seeks(ctx);
         self.drive_captures(ctx);
         self.drive_export(ctx);
+    }
+
+    /// Answer `answer`, once the layer files it named (`reads`) are read, with
+    /// what they gave: an agent hears here of a file that doesn't read whole.
+    pub(super) fn answer_read(&mut self, answer: Json, reads: bool, reply: Reply) {
+        match reads {
+            true => self.agent.reads.push((answer, reply)),
+            false => reply.ok(answer),
+        }
+    }
+
+    /// Answer the requests whose layer files have been read. (A layer landing
+    /// wakes the app, so nothing is asked of it here.)
+    fn drive_reads(&mut self) {
+        if self.agent.reads.is_empty()
+            || self.panes.iter().any(|p| self.work.layers.in_flight(p.id))
+        {
+            return;
+        }
+        let layers: Vec<Json> = (0..self.panes.len())
+            .filter(|&i| !self.panes[i].layer_files.is_empty())
+            .map(|i| json!({"pane": i, "layers": self.layers_state(i)}))
+            .collect();
+        let faulty = self
+            .panes
+            .iter()
+            .flat_map(|p| &p.layers)
+            .any(|l| !l.errors.is_empty() || !l.notes.is_empty());
+        for (mut answer, reply) in std::mem::take(&mut self.agent.reads) {
+            answer["layers"] = json!(layers);
+            if faulty {
+                answer["layers_warning"] = json!(
+                    "a layer file wasn't read whole: see its errors, skipped (marks not drawn) \
+                     and notes (why)"
+                );
+            }
+            reply.ok(answer);
+        }
     }
 
     /// `export`: write the view to `path` as the export panel would — a
@@ -838,11 +889,6 @@ impl CimApp {
                 .display()
                 .to_string()
         };
-        let layers: Vec<String> = p
-            .layer_files
-            .iter()
-            .map(|f| f.display().to_string())
-            .collect();
         let mut out = json!({
             "index": i,
             "name": self.pane_name(i),
@@ -854,7 +900,7 @@ impl CimApp {
             "discovering": !p.media.at_end()
                 && (p.eager != Eager::Off || self.work.scanner.in_flight(p.id)),
             "size": self.disp_size(i),
-            "layers": layers,
+            "layers": self.layers_state(i),
         });
         match &p.source {
             Source::File(f, _) => out["path"] = json!(abs(f)),
@@ -954,35 +1000,90 @@ impl CimApp {
         t
     }
 
-    /// Pane `i`'s layers on the frame it shows, each its handle (a file's
-    /// path, an agent's `agent:NAME`), whether hidden, its opacity, its items
-    /// there and those drawn (the layers' display applied; none hidden).
-    fn layers_drawn(&self, i: usize) -> Vec<Json> {
+    /// Pane `i`'s layers, each its handle (a file's path, an agent's
+    /// `agent:NAME`), whether hidden, its opacity, and once read
+    /// ([`layer_read`](Self::layer_read)) what it holds.
+    fn layers_state(&self, i: usize) -> Vec<Json> {
         let p = &self.panes[i];
-        let frame = self.frame_disp(i);
-        let stem = self.layer_stem(i, frame);
+        let reading = self.work.layers.in_flight(p.id);
         p.layer_files
             .iter()
-            .zip(&p.layers)
-            .map(|(f, l)| {
+            .enumerate()
+            .map(|(k, f)| {
                 let hidden = p.layer_hidden.contains(f);
                 let alpha = p.layer_alpha.get(f).copied().unwrap_or(1.0);
-                let items: Vec<&crate::layers::Item> = l
-                    .items(frame, stem.as_deref(), self.layer_entry(i, frame, l))
-                    .collect();
-                let shown = match hidden || alpha <= 0.0 {
-                    true => 0,
-                    false => items.iter().filter(|it| self.layer_view.keeps(it)).count(),
-                };
-                json!({
+                let mut out = json!({
                     "handle": f.display().to_string(),
                     "hidden": hidden,
                     "opacity": alpha,
-                    "on_frame": items.len(),
-                    "shown": shown,
-                })
+                });
+                match p.layers.get(k).filter(|_| !reading) {
+                    Some(l) => self.layer_read(i, &[l], hidden || alpha <= 0.0, &mut out),
+                    None => out["reading"] = json!(true),
+                }
+                out
             })
             .collect()
+    }
+
+    /// Put into `out` what pane `i`'s `layers` (one, or a document's groups)
+    /// hold: their items, those on the frame shown and those drawn (the
+    /// layers' display — hidden classes, min score — applied; none when
+    /// `unseen`), and what of the files didn't read.
+    fn layer_read(
+        &self,
+        i: usize,
+        layers: &[&std::sync::Arc<crate::layers::Layer>],
+        unseen: bool,
+        out: &mut Json,
+    ) {
+        let frame = self.frame_disp(i);
+        let stem = self.layer_stem(i, frame);
+        let on_frame: Vec<&crate::layers::Item> = layers
+            .iter()
+            .flat_map(|l| l.items(frame, stem.as_deref(), self.layer_entry(i, frame, l)))
+            .collect();
+        let shown = match unseen {
+            true => 0,
+            false => on_frame
+                .iter()
+                .filter(|it| self.layer_view.keeps(it))
+                .count(),
+        };
+        out["items"] = json!(layers.iter().map(|l| l.len()).sum::<usize>());
+        out["on_frame"] = json!(on_frame.len());
+        out["shown"] = json!(shown);
+        let skipped: usize = layers.iter().map(|l| l.skipped).sum();
+        if skipped > 0 {
+            out["skipped"] = json!(skipped);
+        }
+        let told = |of: fn(&crate::layers::Layer) -> &Vec<String>| -> Vec<&String> {
+            layers.iter().flat_map(|l| of(l)).collect()
+        };
+        for (key, told) in [
+            ("errors", told(|l| &l.errors)),
+            ("notes", told(|l| &l.notes)),
+        ] {
+            if !told.is_empty() {
+                out[key] = json!(told);
+            }
+        }
+    }
+
+    /// The layer a `set_layer` or `get_layer` names: the agent's `name`, else
+    /// a layer file by the `handle` `state` gives it (`file`: only that).
+    fn named_layer(&self, body: &Json) -> Option<PathBuf> {
+        let text = |key: &str| body.get(key).and_then(Json::as_str).unwrap_or_default();
+        let has = |base: &Path| {
+            let mut files = self.panes.iter().flat_map(|p| &p.layer_files);
+            files.any(|f| of_layer(f, base))
+        };
+        let inline = PathBuf::from(format!("{}{}", crate::layers::INLINE, text("name")));
+        if body.get("file").and_then(Json::as_bool) != Some(true) && has(&inline) {
+            return Some(inline);
+        }
+        let file = PathBuf::from(text("handle"));
+        (!crate::layers::is_inline(&file) && has(&file)).then_some(file)
     }
 
     /// What a capture's picture shows, for a caller that can't see it: its
@@ -1029,7 +1130,7 @@ impl CimApp {
                     "rotate": self.rotation_of(i),
                     "flip": cli::flip_token(self.flip_of(i)),
                     "tone": self.tone_state(i),
-                    "layers": self.layers_drawn(i),
+                    "layers": self.layers_state(i),
                 });
                 if ep.rotation == 0.0 && self.flip_of(i) == [false; 2] {
                     let a = ep.view.screen_to_img(content.min, area);
@@ -1081,11 +1182,16 @@ impl CimApp {
     /// without one — in place of the layer of that name, keeping its place,
     /// whether it is hidden and its opacity; `doc` null removes it, and no
     /// `doc` at all keeps the document, to change only `hidden` / `opacity`.
+    /// A layer *file*, by its handle, is hidden, faded or removed likewise.
     fn agent_set_layer(&mut self, body: &Json, reply: Reply) {
         let name = body.get("name").and_then(Json::as_str).unwrap_or_default();
         let text = body.get("text").and_then(Json::as_str);
         let keep = body.get("doc").is_none();
-        let base = PathBuf::from(format!("{}{name}", crate::layers::INLINE));
+        let inline = PathBuf::from(format!("{}{name}", crate::layers::INLINE));
+        let base = match text {
+            Some(_) => inline,
+            None => self.named_layer(body).unwrap_or(inline),
+        };
         let hide = body.get("hidden").and_then(Json::as_bool);
         let opacity = match body.get("opacity") {
             None | Some(Json::Null) => None,
@@ -1094,7 +1200,7 @@ impl CimApp {
                 None => return reply.fail(format!("opacity {v} isn't between 0 and 1")),
             },
         };
-        let ours = |f: &PathBuf| crate::layers::split_group(f).0 == base;
+        let ours = |f: &PathBuf| of_layer(f, &base);
         let targets: Vec<usize> = match body.get("pane").and_then(Json::as_u64) {
             Some(i) if (i as usize) < self.panes.len() => vec![i as usize],
             Some(i) => return reply.fail(format!("no pane {i}")),
@@ -1118,6 +1224,7 @@ impl CimApp {
         } else if targets.is_empty() {
             return reply.fail("no media open");
         }
+        let mut removed = Vec::new();
         for &i in &targets {
             let p = &mut self.panes[i];
             // The layer of that name, and its groups once split.
@@ -1132,6 +1239,9 @@ impl CimApp {
                 .find(|f| ours(f))
                 .and_then(|f| p.layer_alpha.get(f).copied());
             if !keep {
+                if text.is_none() && at.is_some() {
+                    removed.push(i);
+                }
                 p.layer_files.retain(|f| !ours(f));
                 p.layer_hidden.retain(|f| !ours(f));
                 p.layer_alpha.retain(|f, _| !ours(f));
@@ -1170,6 +1280,10 @@ impl CimApp {
             }
         }
         let mut answer = json!({"layer": base.display().to_string(), "panes": targets});
+        if !keep && text.is_none() {
+            answer["panes"] = json!(removed);
+            answer["removed"] = json!(!removed.is_empty());
+        }
         if text.is_some() {
             answer["items"] = body.get("items").cloned().unwrap_or(Json::Null);
             // Where each mark lies, for an agent that can't see it: a box
@@ -1232,78 +1346,75 @@ impl CimApp {
             .collect()
     }
 
-    /// `get_layer`: layer `agent:<name>` as cim holds it, on each pane that
-    /// has it (or pane `pane`): the document, and what was read of it — its
-    /// items, its errors — once read.
+    /// `get_layer`: layer `agent:<name>` as cim holds it, or a layer file by
+    /// its handle, on each pane that has it (or pane `pane`): an agent's
+    /// document, and what was read of either — its items, its errors — once
+    /// read.
     fn agent_get_layer(&self, body: &Json, reply: Reply) {
         let name = body.get("name").and_then(Json::as_str).unwrap_or_default();
-        let base = PathBuf::from(format!("{}{name}", crate::layers::INLINE));
         let only = body.get("pane").and_then(Json::as_u64).map(|i| i as usize);
         if let Some(i) = only.filter(|&i| i >= self.panes.len()) {
             return reply.fail(format!("no pane {i}"));
         }
+        let none = || {
+            let mut has: Vec<String> = self
+                .panes
+                .iter()
+                .flat_map(|p| &p.layer_files)
+                .map(|f| f.display().to_string())
+                .collect();
+            has.sort();
+            has.dedup();
+            match has.is_empty() {
+                true => format!("no layer {name:?}: none is open"),
+                false => format!("no layer {name:?}: the layers are {}", has.join(", ")),
+            }
+        };
+        let Some(base) = self.named_layer(body) else {
+            return reply.fail(none());
+        };
         let mut found = Vec::new();
         for (i, p) in self.panes.iter().enumerate() {
-            if only.is_some_and(|o| o != i) {
+            let ours = |f: &&PathBuf| of_layer(f, &base);
+            if only.is_some_and(|o| o != i) || !p.layer_files.iter().any(|f| ours(&f)) {
                 continue;
             }
-            let Some(text) = p.layer_inline.get(&base) else {
-                continue;
-            };
-            let ours = |f: &PathBuf| crate::layers::split_group(f).0 == base;
             let reading = self.work.layers.in_flight(p.id);
-            let read: Vec<&crate::layers::Layer> = p
-                .layer_files
-                .iter()
-                .zip(&p.layers)
-                .filter(|(f, _)| ours(f))
-                .map(|(_, l)| &**l)
-                .collect();
             let hidden = p
                 .layer_files
                 .iter()
-                .any(|f| ours(f) && p.layer_hidden.contains(f));
+                .any(|f| ours(&f) && p.layer_hidden.contains(f));
             let opacity = p
                 .layer_files
                 .iter()
-                .find(|f| ours(f))
+                .find(ours)
                 .and_then(|f| p.layer_alpha.get(f).copied())
                 .unwrap_or(1.0);
             let mut out = json!({
                 "pane": i,
-                "doc": serde_json::from_str::<Json>(text).unwrap_or(Json::Null),
                 "hidden": hidden,
                 "opacity": opacity,
                 "reading": reading,
             });
+            if let Some(text) = p.layer_inline.get(&base) {
+                out["doc"] = serde_json::from_str(text).unwrap_or(Json::Null);
+            }
             if !reading {
-                out["items"] = json!(read.iter().map(|l| l.len()).sum::<usize>());
-                let errors: Vec<&String> = read.iter().flat_map(|l| &l.errors).collect();
-                out["errors"] = json!(errors);
-                // What the shown frame has of it, and what of that is drawn:
-                // the layers' display (hidden classes, min score) applied,
-                // none while the layer is hidden or faded out.
-                let frame = self.frame_disp(i);
-                let stem = self.layer_stem(i, frame);
-                let on_frame: Vec<&crate::layers::Item> = read
+                let read: Vec<&std::sync::Arc<crate::layers::Layer>> = p
+                    .layer_files
                     .iter()
-                    .flat_map(|l| l.items(frame, stem.as_deref(), self.layer_entry(i, frame, l)))
+                    .zip(&p.layers)
+                    .filter(|(f, _)| ours(f))
+                    .map(|(_, l)| l)
                     .collect();
-                let drawn = match hidden || opacity <= 0.0 {
-                    true => 0,
-                    false => on_frame
-                        .iter()
-                        .filter(|it| self.layer_view.keeps(it))
-                        .count(),
-                };
-                out["frame"] = json!(frame);
-                out["on_frame"] = json!(on_frame.len());
-                out["shown"] = json!(drawn);
+                out["errors"] = json!([]);
+                out["frame"] = json!(self.frame_disp(i));
+                self.layer_read(i, &read, hidden || opacity <= 0.0, &mut out);
             }
             found.push(out);
         }
         if found.is_empty() {
-            return reply.fail(format!("no layer {name:?}"));
+            return reply.fail(none());
         }
         reply.ok(json!({"layer": base.display().to_string(), "panes": found}));
     }

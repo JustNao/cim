@@ -364,6 +364,10 @@ pub struct Layer {
     /// Annotations read but not drawn (a JSON document's issues and time
     /// segments).
     pub skipped: usize,
+    /// Why, mark by mark, for an agent (§19.4; protocol text, English): a
+    /// file's marks that don't read are left out where an agent's own
+    /// document is refused.
+    pub notes: Vec<String>,
     /// What the panel lists of it ([`Layer::summarise`]): the items by class
     /// in each [`ClassSet`] (indexed by it; `""` for those without one),
     /// the items of each [`Kind`] (indexed by it), whether any has a class
@@ -446,6 +450,14 @@ impl Layer {
         // where the next does, and is passed over).
         let k = starts.partition_point(|&s| s <= file).checked_sub(1)?;
         Some((k, starts[k]))
+    }
+
+    /// Keep `notes` of file `f`, those of the first files that have some.
+    fn note(&mut self, f: &Path, notes: Vec<String>) {
+        if !notes.is_empty() && self.notes.len() < UNREAD_LISTED {
+            self.notes
+                .push(format!("{}: {}", f.display(), notes.join("; ")));
+        }
     }
 
     /// The number of items.
@@ -1297,7 +1309,7 @@ pub struct Checked {
     pub ignored: BTreeMap<String, usize>,
 }
 
-/// How many unreadable marks a refusal lists by name.
+/// How many unreadable marks a refusal, or a layer's notes, list by name.
 const UNREAD_LISTED: usize = 10;
 
 /// Check an agent's JSON annotation document (§19.4) before it is held: it
@@ -1305,18 +1317,12 @@ const UNREAD_LISTED: usize = 10;
 /// marks drawn that cim skipped. A refusal names the marks at fault.
 pub fn check_json(text: &str) -> Result<Checked, String> {
     let doc = json::read_json(text, &schema(), None)?;
-    let audit = json::audit(text)?;
+    let audit = json::audit(text, None)?;
     if !audit.unread.is_empty() {
-        let n = audit.unread.len();
-        let mut listed: Vec<String> = audit.unread.into_iter().take(UNREAD_LISTED).collect();
-        if n > UNREAD_LISTED {
-            listed.push(format!("and {} more", n - UNREAD_LISTED));
-        }
-        let hints: Vec<String> = audit.hints.into_iter().collect();
         return Err(format!(
-            "{n} annotation(s) can't be drawn as asked, so none is: {}. {}",
-            listed.join("; "),
-            hints.join(". ")
+            "{} annotation(s) can't be drawn as asked, so none is: {}",
+            audit.unread.len(),
+            audit.told(UNREAD_LISTED).join("; ")
         ));
     }
     Ok(Checked {
@@ -1359,6 +1365,7 @@ struct Read {
     items: Vec<(Option<usize>, Item)>,
     groups: Vec<String>,
     skipped: usize,
+    notes: Vec<String>,
 }
 
 /// Read annotation file `path` (a JSON document — only its group `group`
@@ -1378,7 +1385,12 @@ fn read_file(
     };
     if inline.is_some() || is_json(path, &text) {
         let doc = json::read_json(&text, schema, group)?;
+        let notes = match doc.skipped > 0 || doc.framed {
+            true => json::audit(&text, group)?.told(UNREAD_LISTED),
+            false => Vec::new(),
+        };
         return Ok(Read {
+            notes,
             items: doc.items,
             groups: doc.groups,
             skipped: doc.skipped,
@@ -1444,6 +1456,7 @@ pub fn load(
             }
         };
         layer.skipped += read.skipped;
+        layer.note(&f, read.notes);
         if !per_image {
             layer.groups = read.groups;
         }
@@ -1484,6 +1497,7 @@ fn load_list(
         match read_file(&f, schema, None, None) {
             Ok(read) => {
                 layer.skipped += read.skipped;
+                layer.note(&f, read.notes);
                 for (frame, item) in read.items {
                     match frame {
                         Some(n) => entry.by_frame.entry(n).or_default().push(item),

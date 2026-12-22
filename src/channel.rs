@@ -468,11 +468,14 @@ fn tools_found() -> Json {
 /// (`"text"`), as the app holds it.
 fn check_layer(req: &mut Json) -> Result<(), String> {
     let name = req.get("name").and_then(Json::as_str).unwrap_or_default();
-    if name.trim().is_empty() || name.contains('#') {
+    if name.trim().is_empty() {
         return Err("set_layer needs a name, without '#'".into());
     }
     let text = match req.get("doc") {
         None | Some(Json::Null) => return Ok(()),
+        Some(_) if name.contains('#') => {
+            return Err("set_layer needs a name, without '#'".into());
+        }
         Some(Json::String(s)) => s.clone(),
         Some(doc) => doc.to_string(),
     };

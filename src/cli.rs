@@ -362,6 +362,14 @@ impl ViewState {
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.as_slice())
     }
+
+    /// Whether applying it reads layers from files: ones it names, or those
+    /// open through another ontology or mapping.
+    pub fn reads_layers(&self) -> bool {
+        !self.layer_files.is_empty()
+            || self.layer_ontology.is_some()
+            || self.layer_mapping.is_some()
+    }
 }
 
 /// The export side of a command line, produced by the export panel's

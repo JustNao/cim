@@ -5413,6 +5413,71 @@ fn an_agents_layer_reads_back_what_it_draws() {
     assert_eq!(read(&mut rig)["opacity"], 0.5);
 }
 
+/// A layer file is no black box: the answer to the `--layer` that adds it
+/// waits for it to be read and says what wasn't and why, `get_layer` reads it
+/// back by its handle, and `set_layer` hides or removes it.
+#[test]
+fn an_agent_hears_what_a_layer_file_gave() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_layer_file");
+    let a = dir.join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let a = testutil::write_png_run(&a, 1, 64, 48).remove(0);
+    let file = dir.join("marks.json");
+    let doc = json!({"annotations": [
+        {"data": {"type": "bbox", "coordinates": [20, 20, 10, 10]}},
+        {"data": {"type": "polygon", "coordinates": "10 10, 20 20, 5 5"}},
+        {"t": 4, "data": {"type": "cross", "coordinates": [40, 30]}},
+    ]});
+    std::fs::write(&file, doc.to_string()).unwrap();
+    let handle = file.display().to_string();
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a)]);
+
+    let set = rig.set_view(&["--layer", &handle]);
+    assert_eq!(set["ok"], true, "{set}");
+    let l = &set["layers"][0]["layers"][0];
+    assert_eq!(
+        (&l["handle"], &l["items"], &l["shown"], &l["skipped"]),
+        (&json!(handle), &json!(2), &json!(2), &json!(1)),
+        "{set}"
+    );
+    let note = l["notes"][0].as_str().unwrap();
+    assert!(
+        note.contains("annotations[1]") && note.contains("POLYGON ((") && note.contains("\"t\""),
+        "{note}"
+    );
+    assert!(set["layers_warning"].is_string());
+
+    let by = |op: &str, rest: serde_json::Value| {
+        let mut req = json!({"op": op, "name": format!("{handle}@1"), "handle": handle});
+        req.as_object_mut()
+            .unwrap()
+            .extend(rest.as_object().unwrap().clone());
+        req
+    };
+    let got = rig.ask(by("get_layer", json!({})));
+    assert_eq!(got["panes"][0]["items"], 2, "{got}");
+    assert!(got["panes"][0]["doc"].is_null());
+
+    let hidden = rig.ask(by("set_layer", json!({"hidden": true})));
+    assert_eq!(hidden["ok"], true, "{hidden}");
+    let state = rig.ask(json!({"op": "state"}));
+    let l = &state["panes"][0]["layers"][0];
+    assert_eq!(
+        (&l["hidden"], &l["shown"]),
+        (&json!(true), &json!(0)),
+        "{l}"
+    );
+
+    let gone = rig.ask(by("set_layer", json!({"doc": null})));
+    assert_eq!(gone["removed"], true, "{gone}");
+    let state = rig.ask(json!({"op": "state"}));
+    assert_eq!(state["panes"][0]["layers"], json!([]));
+    assert!(file.exists());
+    let none = rig.ask(by("get_layer", json!({})));
+    assert_eq!(none["ok"], false);
+}
+
 /// A capture says what its picture shows (F1 of the agent review: an agent
 /// without eyes got a PNG alone): each pane drawn, where in the picture,
 /// its zoom and image rect, tone and layers — in grid and single layouts.

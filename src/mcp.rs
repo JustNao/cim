@@ -215,8 +215,19 @@ impl Bridge {
             "set_view" => json!({"op": "set_view", "args": list("flags")}),
             "set_layer" | "get_layer" => {
                 let given = args.get("name").and_then(Json::as_str).unwrap_or_default();
+                let document = args.get("doc").is_some_and(|d| !d.is_null());
+                let mut file = false;
                 let layer = match self.layer_name(given) {
                     Some(n) => format!("{n}@{}", self.tag),
+                    // A layer file may be shown, faded or removed by its
+                    // handle, whatever characters it holds.
+                    None if !document
+                        && !given.trim().is_empty()
+                        && !given.starts_with(crate::layers::INLINE) =>
+                    {
+                        file = name == "set_layer";
+                        given.to_string()
+                    }
                     // Another session's layer may be read, not replaced.
                     None if name == "get_layer" => given
                         .strip_prefix(crate::layers::INLINE)
@@ -230,7 +241,7 @@ impl Bridge {
                         ))
                     }
                 };
-                let mut req = json!({"op": name, "name": layer});
+                let mut req = json!({"op": name, "name": layer, "handle": given, "file": file});
                 // An absent doc keeps the document (to change hidden or
                 // opacity only); null removes the layer.
                 for key in ["doc", "pane", "hidden", "opacity"] {
@@ -294,8 +305,9 @@ impl Bridge {
     }
 
     /// Put the names the agent gave beside the handles cim shows: each of the
-    /// answer's layers (a `state`'s per pane, a `set_layer`'s or `get_layer`'s
-    /// `layer`) becomes `{"handle", "name" (this session's only), "mine"}`.
+    /// answer's layers (a `state`'s or a `set_view`'s per pane, a `set_layer`'s
+    /// or `get_layer`'s `layer`) gets `handle`, `name` (this session's only)
+    /// and `mine`.
     fn name_layers(&self, answer: &mut Json) {
         let named = |handle: &str| {
             let (path, group) = match handle.split_once('#') {
@@ -318,16 +330,23 @@ impl Bridge {
         if let Some(h) = answer.get("layer").and_then(Json::as_str) {
             answer["layer"] = named(h);
         }
-        for pane in answer
-            .get_mut("panes")
-            .and_then(Json::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
+        // A `state`'s panes, and the layers a `set_view` or an `open` read.
+        let mut panes: Vec<&mut Json> = Vec::new();
+        if let Some(o) = answer.as_object_mut() {
+            for (key, v) in o.iter_mut() {
+                if key == "panes" || key == "layers" {
+                    panes.extend(v.as_array_mut().into_iter().flatten());
+                }
+            }
+        }
+        for pane in panes {
             if let Some(layers) = pane.get_mut("layers").and_then(Json::as_array_mut) {
                 for l in layers.iter_mut() {
-                    if let Some(h) = l.as_str() {
-                        *l = named(h);
+                    let Some(Json::Object(named)) = l["handle"].as_str().map(named) else {
+                        continue;
+                    };
+                    if let Some(l) = l.as_object_mut() {
+                        l.extend(named);
                     }
                 }
             }
@@ -371,7 +390,9 @@ fn tools() -> Json {
         .collect();
     let set_layer = format!(
         "Draw marks over the images: a layer of this session's, by name (or its handle, as state \
-         shows it), replacing the one of that name (doc null removes it). On pane `pane`, else on \
+         shows it), replacing the one of that name (doc null removes it). A layer file (--layer, or \
+         the user's) is hidden, faded or removed the same way, by its handle, its file untouched. \
+         On pane `pane`, else on \
          every media. doc is an annotation document: {}. An annotation: {}. No field of an \
          annotation itself puts it on a frame. Types: {}. The class picks the colour; attributes \
          show on hover. Refused whole, naming each mark and what its type takes, when one can't be \
@@ -386,7 +407,7 @@ fn tools() -> Json {
     json!([
         {
             "name": "state",
-            "description": "What cim has open: the panes (index, name, kind (still, tiff, concat: a run of TIFFs as one timeline of their pages, with pages per file as far as known, files: one frame a file, video, computed), discovering (its length still being found), its file's absolute path or its sequence token with its first and last files, frame count and whether that is the whole length (frames_known: a TIFF's pages are counted as they are reached unless open was asked to discover them), size in pixels, the shown frame's sample type (dtype, channels) and tone (mode, and the display window: the sample values shown black and white), layers (each its handle, and its name when it is this session's)), the layout (grid, single, ab), the selected pane and the frame shown. Per pane also its own settings (show, scale, detail, invert, share_clip, global_stats, dai_rotate, rotate, flip, tsync, gsync, region_tone, and tone's clip, curve, bits_off and colormap palette) and decoded: whether the frame shown is decoded yet (until then dtype and the tone's window are absent). view: zoom, center, fit, cols, control, timeline length, ab, playing, fps, loop, stats_region, tool, the layers' display (hidden classes, min_score, vector_scale, sizes, colour, classes), DAI columns and filter, docks, and command: the whole view as set_view flags, a snapshot that set_view restores.",
+            "description": "What cim has open: the panes (index, name, kind (still, tiff, concat: a run of TIFFs as one timeline of their pages, with pages per file as far as known, files: one frame a file, video, computed), discovering (its length still being found), its file's absolute path or its sequence token with its first and last files, frame count and whether that is the whole length (frames_known: a TIFF's pages are counted as they are reached unless open was asked to discover them), size in pixels, the shown frame's sample type (dtype, channels) and tone (mode, and the display window: the sample values shown black and white), layers (each its handle - a file's path, or an agent's agent:NAME - its name when it is this session's, hidden, opacity, items, and for the frame shown on_frame and shown; skipped, errors and notes when some of it didn't read)), the layout (grid, single, ab), the selected pane and the frame shown. Per pane also its own settings (show, scale, detail, invert, share_clip, global_stats, dai_rotate, rotate, flip, tsync, gsync, region_tone, and tone's clip, curve, bits_off and colormap palette) and decoded: whether the frame shown is decoded yet (until then dtype and the tone's window are absent). view: zoom, center, fit, cols, control, timeline length, ab, playing, fps, loop, stats_region, tool, the layers' display (hidden classes, min_score, vector_scale, sizes, colour, classes), DAI columns and filter, docks, and command: the whole view as set_view flags, a snapshot that set_view restores.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -424,7 +445,7 @@ fn tools() -> Json {
         },
         {
             "name": "set_view",
-            "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all. All or nothing: a value that doesn't read, a pane, layer or column index past what is open, a per-pane list longer than the panes, a frame past the known end or an unknown operator or preset refuses the whole call, naming each flag, its value and what it takes; otherwise the answer lists the flags applied.",
+            "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all. All or nothing: a value that doesn't read, a pane, layer or column index past what is open, a per-pane list longer than the panes, a frame past the known end or an unknown operator or preset refuses the whole call, naming each flag, its value and what it takes; otherwise the answer lists the flags applied - and with --layer, once the files are read, what each layer holds and what of it didn't read (skipped, errors, notes). --layer-off hides a layer, it stays in the list: set_layer with its handle and doc null removes it.",
             "inputSchema": {"type": "object", "properties": {"flags": strings}, "required": ["flags"]},
         },
         {
@@ -440,7 +461,7 @@ fn tools() -> Json {
         },
         {
             "name": "get_layer",
-            "description": "Read a layer back as cim holds it, on each pane that has it (or pane `pane`): the document, the items cim read of it (the whole document), its errors, whether it is hidden, its opacity, and for the frame shown (frame) the items on it (on_frame) and those drawn (shown: the layers' display filters applied - set_view's --layer-hide-class, --layer-min-score - and none while hidden). The --layer-* display flags apply to every layer, an agent's too; shown is how to see their effect. By name (this session's) or handle (any agent layer).",
+            "description": "Read a layer back as cim holds it, on each pane that has it (or pane `pane`): the document, the items cim read of it (the whole document), its errors, whether it is hidden, its opacity, and for the frame shown (frame) the items on it (on_frame) and those drawn (shown: the layers' display filters applied - set_view's --layer-hide-class, --layer-min-score - and none while hidden). The --layer-* display flags apply to every layer, an agent's too; shown is how to see their effect. By name (this session's) or handle (any layer, a file's too: no doc then, but its items, skipped - marks not drawn - and notes saying why).",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "The layer's name, or its handle."},
                 "pane": {"type": "integer", "minimum": 0, "description": "Optional pane index."},
@@ -617,7 +638,7 @@ mod tests {
         let failed = call(&b, "goto_frame", json!({"frame": 99}));
         assert_eq!(failed["isError"], true);
         assert_eq!(failed["content"][0]["text"], "no such frame");
-        let bad = call(&b, "set_layer", json!({"name": "a#b", "doc": null}));
+        let bad = call(&b, "set_layer", json!({"name": "a#b", "doc": {"annotations": []}}));
         assert_eq!(bad["isError"], true, "refused before reaching cim");
         call(
             &b,
@@ -660,18 +681,23 @@ mod tests {
             launch: false,
         };
         let mut state = json!({"panes": [{"layers": [
-            "agent:marks@t", "agent:marks@t#gt", "agent:x@9", "/data/det.csv"
+            {"handle": "agent:marks@t", "items": 2}, {"handle": "agent:marks@t#gt"},
+            {"handle": "agent:x@9"}, {"handle": "/data/det.csv"}
         ]}]});
         b.name_layers(&mut state);
         assert_eq!(
             state["panes"][0]["layers"],
             json!([
-                {"handle": "agent:marks@t", "name": "marks", "mine": true},
+                {"handle": "agent:marks@t", "name": "marks", "mine": true, "items": 2},
                 {"handle": "agent:marks@t#gt", "name": "marks", "group": "gt", "mine": true},
                 {"handle": "agent:x@9", "mine": false},
                 {"handle": "/data/det.csv", "mine": false},
             ])
         );
+        // As the layers a `set_view` read.
+        let mut read = json!({"layers": [{"pane": 0, "layers": [{"handle": "agent:m@t"}]}]});
+        b.name_layers(&mut read);
+        assert_eq!(read["layers"][0]["layers"][0]["mine"], true);
         assert_eq!(b.layer_name("marks"), Some("marks"));
         assert_eq!(b.layer_name("agent:marks@t"), Some("marks"));
         assert_eq!(b.layer_name("marks@t"), Some("marks"));

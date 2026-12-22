@@ -456,8 +456,10 @@ pub(super) fn tool_line(op: &str, body: &Json) -> Option<String> {
             let name = body.get("name").and_then(Json::as_str).unwrap_or_default();
             // The session's tag is the bridge's business, not the user's.
             let name = name.split('@').next().unwrap_or(name);
-            match body.get("doc") {
-                None | Some(Json::Null) => format!("{name} removed"),
+            match (body.get("doc"), body.get("hidden").and_then(Json::as_bool)) {
+                (Some(Json::Null), _) => format!("{name} removed"),
+                (None, Some(true)) => format!("{name} hidden"),
+                (None, Some(false)) => format!("{name} shown"),
                 _ => name.to_string(),
             }
         }
@@ -1128,6 +1130,16 @@ mod tests {
         );
         assert_eq!(line("capture", json!({})).as_deref(), Some("capture"));
         assert_eq!(line("state", json!({})), None);
+        let layer = |rest: serde_json::Value| {
+            let mut body = json!({"name": "m@1"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            line("set_layer", body).unwrap()
+        };
+        assert_eq!(layer(json!({"doc": null})), "set_layer  m removed");
+        assert_eq!(layer(json!({"hidden": true})), "set_layer  m hidden");
+        assert_eq!(layer(json!({"opacity": 0.5})), "set_layer  m");
         let long = line("open", json!({"args": ["x".repeat(100)]})).unwrap();
         assert!(long.chars().count() <= 60 && long.ends_with("..."));
     }

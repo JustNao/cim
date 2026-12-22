@@ -1011,12 +1011,14 @@ impl CimApp {
                 if !loaded.items.is_empty() {
                     self.commit_open(loaded.items);
                 }
+                let mut reads = false;
                 let rejected = view
                     .as_ref()
                     .map(|v| self.check_view(v))
                     .unwrap_or_default();
                 if let Some(view) = view.filter(|_| rejected.is_empty() && self.panes.len() > base)
                 {
+                    reads = view.reads_layers();
                     self.apply_view_state(view);
                 }
                 let added: Vec<usize> = (base..self.panes.len()).collect();
@@ -1034,7 +1036,7 @@ impl CimApp {
                         answer["rejected"] = agent::rejected_json(&rejected);
                         answer["warning"] = serde_json::json!(agent::refusal(&rejected));
                     }
-                    reply.ok(answer);
+                    self.answer_read(answer, reads, reply);
                 }
                 continue;
             }

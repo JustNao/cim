@@ -21,6 +21,20 @@ pub(super) struct Doc {
     pub groups: Vec<String>,
     /// Annotations not drawn (issues, time segments, unknown geometries).
     pub skipped: usize,
+    /// An annotation names a frame itself, which isn't read ([`FRAME_KEYS`]).
+    pub framed: bool,
+}
+
+/// The ids of a document's `groups`, in file order: their `group_id`, else
+/// their rank from 1.
+fn group_ids(groups: &[&Json]) -> Vec<String> {
+    let id = |(k, g): (usize, &&Json)| {
+        g.get("group_id")
+            .map(cell)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{}", k + 1))
+    };
+    groups.iter().enumerate().map(id).collect()
 }
 
 /// A JSON value as a cell: a string as is, a number or a bool written, null
@@ -150,11 +164,24 @@ pub(super) struct Audit {
     pub marks: Vec<(String, [f32; 4], bool)>,
 }
 
-/// Check `text` mark by mark: [`read_json`] leaves out what doesn't read, as
+impl Audit {
+    /// What doesn't read, the first `n` named, and what to write instead.
+    pub fn told(self, n: usize) -> Vec<String> {
+        let more = self.unread.len().saturating_sub(n);
+        let mut out: Vec<String> = self.unread.into_iter().take(n).collect();
+        if more > 0 {
+            out.push(format!("and {more} more"));
+        }
+        out.extend(self.hints);
+        out
+    }
+}
+
+/// Check `text` (its group `only`, when named) mark by mark: [`read_json`] leaves out what doesn't read, as
 /// a file may hold geometries it doesn't draw, but an agent must hear of a
 /// mark it meant to draw (a truncated WKT, a missing coordinate, a typo'd
 /// type).
-pub(super) fn audit(text: &str) -> Result<Audit, String> {
+pub(super) fn audit(text: &str, only: Option<&str>) -> Result<Audit, String> {
     let doc: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let (groups, named): (Vec<&Json>, bool) =
         match doc.get("annotation_groups").and_then(Json::as_array) {
@@ -220,7 +247,11 @@ pub(super) fn audit(text: &str) -> Result<Audit, String> {
             }
         }
     };
+    let ids = group_ids(&groups);
     for (gi, g) in groups.into_iter().enumerate() {
+        if only.is_some_and(|o| o != ids[gi]) {
+            continue;
+        }
         let base = match named {
             true => format!("annotation_groups[{gi}]."),
             false => String::new(),
@@ -486,13 +517,7 @@ pub(super) fn read_json(text: &str, schema: &Schema, only: Option<&str>) -> Resu
         None if doc.get("annotations").is_some() || doc.get("frames").is_some() => vec![&doc],
         None => return Err(rust_i18n::t!("status.layer_no_groups").into_owned()),
     };
-    let id = |k: usize, g: &Json| {
-        g.get("group_id")
-            .map(cell)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("{}", k + 1))
-    };
-    let ids: Vec<String> = groups.iter().enumerate().map(|(k, g)| id(k, g)).collect();
+    let ids = group_ids(&groups);
     if let Some(only) = only {
         if !ids.iter().any(|g| g == only) {
             return Err(rust_i18n::t!("status.layer_no_group", group = only).into_owned());
@@ -502,6 +527,7 @@ pub(super) fn read_json(text: &str, schema: &Schema, only: Option<&str>) -> Resu
         items: Vec::new(),
         groups: ids.clone(),
         skipped: 0,
+        framed: false,
     };
     for (g, gid) in groups.into_iter().zip(&ids) {
         if only.is_some_and(|o| o != gid) {
@@ -509,6 +535,7 @@ pub(super) fn read_json(text: &str, schema: &Schema, only: Option<&str>) -> Resu
         }
         let take = |anns: Option<&Json>, frame: Option<usize>, out: &mut Doc| {
             for a in anns.and_then(Json::as_array).into_iter().flatten() {
+                out.framed |= FRAME_KEYS.iter().any(|k| a.get(*k).is_some());
                 match item(a, gid, schema) {
                     Some(it) => out.items.push((frame, it)),
                     None => out.skipped += 1,
@@ -719,7 +746,7 @@ mod tests {
     /// a frame named where none is read, a field nothing reads.
     #[test]
     fn the_audit_says_what_to_write_instead() {
-        let audit = |t: &str| audit(t).unwrap();
+        let audit = |t: &str| audit(t, None).unwrap();
         let hinted = |a: &Audit, s: &str| a.hints.iter().any(|h| h.contains(s));
         let a = audit(
             r#"{"annotations": [
