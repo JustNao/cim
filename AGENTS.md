@@ -227,7 +227,8 @@ src/
                  composition, off-thread, once the view settled).
     chat.rs      The user's chats with the agent (§19.4): General / a probe's /
                  an annotation's, kept when closed; the Agent panel; chat_wait
-                 (held for a harness) and chat_reply.
+                 (held for a harness), chat_status (the agent at work) and
+                 chat_reply.
     lifecycle.rs Open (Preload: background, parallel) / add / remove / reload
                  media; view-state replay + "View cmd".
     workers.rs   Workers: the background pools + their in-flight bookkeeping,

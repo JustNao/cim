@@ -15,6 +15,8 @@
 //!   can put each in the agent's conversation as the user's. The agent answers
 //!   with `chat_reply` (the bridge's `reply` tool), by the chat's id `c<n>`.
 //!   While it works on an answer, its requests show in that chat as tool lines.
+//!   The harness also says when the agent is at work (`chat_status`), thinking
+//!   included, which cim can't see by itself: the panel shows it.
 //! - Nothing is kept past the run, and nothing but the user's words and the
 //!   view's numbers goes out: no capture is attached (the agent takes one if it
 //!   wants to look).
@@ -29,12 +31,18 @@ const WAIT: Duration = Duration::from_secs(25);
 /// How long after its last `chat_wait` a harness still counts as listening
 /// (the gap between two of its waits).
 const HEARD: Duration = Duration::from_secs(5);
+/// How long a harness's word that the agent is busy holds: it repeats it well
+/// within that, so one that died mid-work doesn't leave the panel saying so.
+const BUSY: Duration = Duration::from_secs(30);
+/// How long after a message is handed over, or a request made for it, the
+/// agent counts as working on it with no word from its harness.
+const THINKING: Duration = Duration::from_secs(120);
 /// The panel's width when it opens.
 const PANEL_W: f32 = 360.0;
 /// The most lines the composer grows to before it scrolls.
 const DRAFT_ROWS: usize = 6;
 /// The height of Send, and of the composer with one line.
-const COMPOSER_H: f32 = 28.0;
+pub(in crate::app) const COMPOSER_H: f32 = 28.0;
 /// The room round the composer's text.
 const DRAFT_PAD: egui::Margin = egui::Margin::symmetric(8, 6);
 /// The window's egui id.
@@ -141,6 +149,10 @@ pub(super) struct Chats {
     /// The chat the agent was last handed a message of: its requests show
     /// there until it answers.
     answering: Option<u32>,
+    /// Until when the agent counts as working on the message handed over.
+    thinking: Option<Instant>,
+    /// Until when the harness's last word that the agent is busy holds.
+    busy: Option<Instant>,
     /// The Agent panel is open.
     pub show: bool,
     /// The annotation the open menu is about (`MenuOn::Annotation`).
@@ -235,6 +247,7 @@ impl Chats {
         self.outbox.retain(|o| !ids.contains(&o.chat));
         if self.answering.is_some_and(|a| ids.contains(&a)) {
             self.answering = None;
+            self.thinking = None;
         }
         if self.active.is_some_and(|a| ids.contains(&a)) {
             self.active = self.list.iter().find(|c| c.open).map(|c| c.id);
@@ -250,6 +263,31 @@ impl Chats {
     /// Whether a harness's `chat_wait` is held now.
     pub(super) fn held(&self) -> bool {
         !self.waiting.is_empty()
+    }
+
+    /// Whether the agent is at work, as far as cim is told: its harness says
+    /// so, or it has a message to answer.
+    pub(super) fn working(&self) -> bool {
+        let now = Instant::now();
+        [self.busy, self.thinking]
+            .into_iter()
+            .flatten()
+            .any(|until| now < until)
+    }
+
+    /// Whether an agent is there to talk to: its harness listens, or it is
+    /// at work.
+    pub(super) fn connected(&self) -> bool {
+        self.listening() || self.working()
+    }
+
+    /// The harness says whether the agent is `busy`.
+    pub(super) fn status(&mut self, busy: bool) {
+        self.busy = busy.then(|| Instant::now() + BUSY);
+        if !busy {
+            // Its turn is over, answered here or not.
+            self.thinking = None;
+        }
     }
 
     /// Messages sent and not yet handed over.
@@ -307,6 +345,7 @@ impl Chats {
                         messages.push(json!({"chat": c.tag(), "title": c.title, "text": o.text}));
                     }
                     self.answering = Some(o.chat);
+                    self.thinking = Some(now + THINKING);
                 }
                 self.heard = Some(now);
                 reply.ok(json!({"messages": messages}));
@@ -361,6 +400,7 @@ impl Chats {
         self.show = true;
         if self.answering == Some(id) {
             self.answering = None;
+            self.thinking = None;
         }
         if self.active.is_none() {
             self.active = Some(id);
@@ -375,6 +415,7 @@ impl Chats {
         let Some(id) = self.answering else {
             return;
         };
+        self.thinking = Some(Instant::now() + THINKING);
         if let Some(c) = self.get_mut(id) {
             c.msgs.push(Msg {
                 who: Who::Tool,
@@ -651,9 +692,10 @@ impl CimApp {
     }
 
     /// Hand over what is queued, let the waits run out — and come back in
-    /// a second while one is held.
+    /// a second while one is held, or the agent is connected (its rail button
+    /// goes when it leaves).
     pub(super) fn pump_chats(&mut self, ctx: &egui::Context) {
-        if self.chats.pump() {
+        if self.chats.pump() || self.chats.connected() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -716,7 +758,7 @@ impl CimApp {
         // Who listens.
         let (status, col) = if self.channel.is_none() {
             (t!("chat.no_channel"), WARN)
-        } else if self.chats.listening() {
+        } else if self.chats.connected() {
             (t!("chat.listening"), STATUS_OK)
         } else {
             (t!("chat.not_listening"), MUTED)
@@ -787,6 +829,7 @@ impl CimApp {
         let mut send = enter;
         let queued = self.chats.queued();
         let listening = self.chats.listening();
+        let working = self.channel.is_some() && self.chats.working();
         let (with, _) = self.chat_view();
         let scroll_end = std::mem::take(&mut self.chats.scroll_end);
         let send_w = 56.0;
@@ -799,6 +842,19 @@ impl CimApp {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.spacing_mut().interact_size.y = 0.0;
                 ui.add_space(gap.y);
+                // Above the field, not in the thread: seen however it is
+                // scrolled.
+                if working {
+                    ui.horizontal(|ui| {
+                        busy_mark(ui, 11.0);
+                        ui.label(
+                            egui::RichText::new(t!("chat.working"))
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    });
+                    ui.add_space(gap.y);
+                }
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(t!("chat.sent_with"))

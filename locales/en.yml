@@ -1141,6 +1141,7 @@ chat.general: General
 chat.general_subject: The view as a whole
 chat.annotation: "Annotation (%{layer})"
 chat.listening: The agent is listening
+chat.working: Agent is working
 chat.not_listening: "No agent listening: messages wait here until its harness asks for them"
 chat.no_channel: "Another cim holds the agent's channel: this one can't chat"
 chat.tab_new: "%{title} (new)"

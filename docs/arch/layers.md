@@ -218,7 +218,7 @@ tab); a decimal comma is read when the separator is `;`.
   name and group are added. Where items overlap only the **top** one (the last
   drawn) is hovered, drawn thick, and drawn last (`layer_shapes`; guarded by
   `only_the_top_item_under_the_pointer_is_highlighted`).
-- **Ctrl+A** (`Action::ToggleLayers`) shows / hides the window.
+- **L** (`Action::ToggleLayers`) shows / hides the window.
 - **Colour by layer** (`ColourBy::Layer`, `--layer-colour layer`): each item takes
   the colour of its layer's place in the pane's list (`Display::colour_key(item,
   rank)`; hidden layers keep their place, so a colour never moves), shown as a
@@ -411,6 +411,7 @@ the data it reads and writes is in the container, at paths the host doesn't have
   | `capabilities` | — | `version`, `tools` (`ffmpeg` / `ffprobe` run: `channel::tools_found`, asked once on the connection's thread, off the UI thread), `opens` (the extensions), layouts, tones, palettes, `operators` (id, name, available, the library's presets, the user's, parameter keys), `compute` (kind, sources), `max_sequences`, `capture_height`, `capture_side`, `view_flags` (`cli::VIEW_FLAGS`: each flag and the value it takes) |
   | `capture` | `height` (else the view's, its longest side at most 1568 — `CAPTURE_SIDE`; 64 to 4096), `region` (`[x, y, w, h]`, image pixels) or `probe` (its number: `probe_area` — a zone's rect, a line's bounds with a margin, a pixel's 64 px round it) | with a region, that crop of every pane shown (the export's `region`, 1:1 by default), the user's view untouched; a region off every image or a probe not there is refused, naming the probes;  the marks and tags drawn no smaller than on screen (`Export::mark_scale`, scaling `layer_shapes`);  `png` (base64), `width`, `height`, `frame`, and `shows` (`describe`, from the plan composed: `ExportPlan::media` maps its panes back to the app's): per pane drawn its `rect` in the picture, media, frame, `zoom` (picture pixels per image pixel), `image_rect` (unturned panes), rotation, flip, tone, layers with `on_frame` / `shown` — for an agent that can't see the PNG; the bridge sends it as the text beside the image |
   | `chat_wait` | — | the user's chat messages not yet handed over (`messages`: each `chat` id `cN`, `title`, `text` as the agent reads it), at once, else held until one is sent (25 s at most, then none) — for a harness (below) |
+  | `chat_status` | `busy` | the harness says the agent is at work, or no longer (below); held 30 s, so repeated while it lasts |
   | `chat_reply` | `chat` (`cN`), `text` | the agent's answer, into that chat; `chat`, `title`, `shown` (the chat is in front of the user), or fails naming the chats there are |
 
 - **Numbers as cim holds them**: every answer's `f32` values (coordinates, zooms)
@@ -466,8 +467,9 @@ after Claude Code's channels were set aside — the user drives cim from
 plugin, `harness/opencode/cim-chat.ts` — fetches the messages over the channel and
 sends each into the agent's conversation as the user's own message.
 
-- **The Agent panel** (`app/chat.rs`, `PanelKind::Agent`; its rail button while
-  this cim holds the channel) shows the open chats as tabs: **General** (the view,
+- **The Agent panel** (`app/chat.rs`, `PanelKind::Agent`; its rail button, and
+  **Ctrl+A** (`Action::ToggleAgent`), only while an agent is **connected**,
+  `CimApp::agent_connected`: a harness listening, or the agent at work) shows the open chats as tabs: **General** (the view,
   always there), and one per **probe** or **annotation**, opened from its
   right-click menu (*Chat with the agent* — on a probe's menu wherever it opens; an
   annotation's right-click, off every probe, opens a menu of its own,
@@ -487,6 +489,12 @@ sends each into the agent's conversation as the user's own message.
   says *listening* while one is held or was within 5 s. A message handed to a
   wait whose harness has just died is lost (the connection is only found closed
   on writing): marked sent, never seen.
+- **Agent is working** (`Chats::working`), with a turning arc (`widgets::busy_mark`,
+  ten steps a second: egui's spinner repaints every frame), over the message field:
+  while the harness says so (`chat_status`, forgotten after `BUSY`, 30 s, should it
+  die), or a message handed over waits for its answer (`THINKING`, 120 s, renewed by
+  each request the agent makes) — ended by the answer or by a `busy: false`. cim
+  can't see the agent think by itself: that needs the harness's word.
 - **The agent's side**: the bridge's `reply` tool (`chat_reply`), its answers
   **SMS-style** (user, Dec 2026): one or two short sentences, the answer first, no
   preamble, lists or markdown — the panel is narrow and a long bubble buries the
@@ -501,7 +509,9 @@ sends each into the agent's conversation as the user's own message.
   session whose agent last called a tool of the MCP server `cim`), then loops on
   `chat_wait` and `ctx.session.prompt({ sessionID, text })`, so each message shows
   in that conversation as the user's. It computes the endpoint as cim does
-  (option `endpoint` to override). Several sessions on one cim: the messages go to
+  (option `endpoint` to override). It follows that session's
+  `session.execution.*` events (`ctx.event.subscribe`) and sends `chat_status` as
+  each turn starts and ends, repeated every 10 s in between. Several sessions on one cim: the messages go to
   whichever plugin's wait is first — one agent at a time.
 - Guarded by `chat::tests` and `headless::the_user_chats_with_the_agent_over_the_channel`.
   The plugin has no test here (no opencode in the tree); it was written from

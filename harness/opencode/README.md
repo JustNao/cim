@@ -51,6 +51,10 @@ See `docs/arch/layers.md` §19.4.1 for how it works.
   into it. It is the session whose agent last called one of cim's tools.
 - The Agent window says **The agent is listening** while the plugin is fetching.
   Before that, your messages wait in cim, and go once it does.
+- **Agent is working** shows there while the session runs a turn, thinking
+  included: the plugin tells cim as each turn starts and ends.
+- cim's rail shows the **Agent** button only while the plugin is fetching or the
+  agent is at work.
 - A message arrives as `[cim chat c2, about Zone 1] your words`, followed by the
   view it was sent from (frame, zoom, pane) and what the chat is about (the
   probe's place, the annotation's layer, class and shape). If the agent is busy,

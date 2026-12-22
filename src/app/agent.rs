@@ -446,6 +446,13 @@ impl CimApp {
                 }
                 "chat_wait" => self.chat_wait(reply, ctx),
                 "chat_reply" => self.chat_reply(&body, reply),
+                "chat_status" => match body.get("busy").and_then(Json::as_bool) {
+                    Some(busy) => {
+                        self.chats.status(busy);
+                        reply.ok(json!({}));
+                    }
+                    None => reply.fail("chat_status needs busy, true or false"),
+                },
                 _ => reply.fail(format!("unknown op {op:?}")),
             }
         }

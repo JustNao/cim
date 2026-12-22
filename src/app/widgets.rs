@@ -15,6 +15,28 @@ pub(in crate::app) fn caption(s: std::borrow::Cow<'_, str>) -> egui::RichText {
         .color(MUTED)
 }
 
+/// A turning arc, `size` across: something is at work. Ten steps a second:
+/// egui's `Spinner` repaints the whole app at every frame while it shows,
+/// which costs over VNC.
+pub(in crate::app) fn busy_mark(ui: &mut egui::Ui, size: f32) {
+    const STEP: f64 = 0.1;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    let step = (ui.input(|i| i.time) / STEP).floor();
+    // A turn a second, over three quarters of a circle.
+    let from = (step * STEP).fract() as f32 * std::f32::consts::TAU;
+    let r = size * 0.5 - 1.0;
+    let arc: Vec<Pos2> = (0..=16)
+        .map(|k| {
+            let a = from + k as f32 / 16.0 * 0.75 * std::f32::consts::TAU;
+            rect.center() + r * Vec2::angled(a)
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::line(arc, Stroke::new(1.5_f32, ACCENT)));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(STEP));
+}
+
 /// The `Lin | Log` y-scale toggle.
 pub(in crate::app) fn lin_log(ui: &mut egui::Ui, log: &mut bool) {
     segmented(

@@ -209,6 +209,7 @@ pub const OPS: &[&str] = &[
     "export",
     "chat_wait",
     "chat_reply",
+    "chat_status",
 ];
 
 /// How long a connection waits for the app's answer: an `open` waits for its
