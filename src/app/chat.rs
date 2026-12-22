@@ -33,6 +33,10 @@ const HEARD: Duration = Duration::from_secs(5);
 const PANEL_W: f32 = 360.0;
 /// The most lines the composer grows to before it scrolls.
 const DRAFT_ROWS: usize = 6;
+/// The height of Send, and of the composer with one line.
+const COMPOSER_H: f32 = 28.0;
+/// The room round the composer's text.
+const DRAFT_PAD: egui::Margin = egui::Margin::symmetric(8, 6);
 /// The window's egui id.
 pub(in crate::app) const AGENT_WINDOW: &str = "cim_agent_panel";
 
@@ -789,7 +793,12 @@ impl CimApp {
         egui::Panel::bottom(("chat_composer", id))
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                ui.separator();
+                // Its rows touch: what the message goes with sits right on
+                // the field.
+                let gap = ui.spacing().item_spacing;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.add_space(gap.y);
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(t!("chat.sent_with"))
@@ -810,9 +819,8 @@ impl CimApp {
                 // (up to `DRAFT_ROWS`, then it scrolls); Send at its bottom
                 // edge, so it stays put as the field grows. The row as high as
                 // the field last was (a layout given the rest would claim it).
-                let field_w =
-                    (ui.available_width() - send_w - ui.spacing().item_spacing.x).max(60.0);
-                let row = self.chats.field_h.max(24.0);
+                let field_w = (ui.available_width() - send_w - gap.x).max(60.0);
+                let row = self.chats.field_h.max(COMPOSER_H);
                 let field_h = &mut self.chats.field_h;
                 let Some(c) = self.chats.list.iter_mut().find(|c| c.id == id) else {
                     return;
@@ -822,13 +830,19 @@ impl CimApp {
                     egui::Layout::left_to_right(egui::Align::Max),
                     |ui| {
                         let shown = ui.allocate_ui_with_layout(
-                            Vec2::new(field_w, 0.0),
+                            // The whole row: a shorter cell starts at the
+                            // row's bottom, and pushes it down as it fills.
+                            Vec2::new(field_w, row),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(field_w);
+                                // Past the row it was given (last frame's
+                                // height), up to the most it may take.
+                                let most = DRAFT_ROWS as f32 * row_h + DRAFT_PAD.sum().y;
                                 egui::ScrollArea::vertical()
                                     .id_salt(("chat_draft_scroll", id))
-                                    .max_height(DRAFT_ROWS as f32 * row_h + 8.0)
+                                    .max_height(most)
+                                    .min_scrolled_height(most)
                                     .auto_shrink([false, true])
                                     .stick_to_bottom(true)
                                     .show(ui, |ui| {
@@ -836,6 +850,8 @@ impl CimApp {
                                             egui::TextEdit::multiline(&mut c.draft)
                                                 .id(field)
                                                 .desired_rows(1)
+                                                .margin(DRAFT_PAD)
+                                                .min_size(Vec2::new(0.0, COMPOSER_H))
                                                 .desired_width(ui.available_width())
                                                 .hint_text(t!("chat.hint")),
                                         );
@@ -844,11 +860,12 @@ impl CimApp {
                         );
                         *field_h = shown.response.rect.height();
                         send |= ui
-                            .add_sized([send_w, 24.0], egui::Button::new(t!("chat.send")))
+                            .add_sized([send_w, COMPOSER_H], egui::Button::new(t!("chat.send")))
                             .clicked();
                     },
                 );
                 if queued > 0 && !listening {
+                    ui.add_space(gap.y);
                     ui.label(
                         egui::RichText::new(t!("chat.queued", n = queued))
                             .size(11.0)
