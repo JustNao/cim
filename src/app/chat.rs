@@ -448,6 +448,10 @@ pub(super) fn tool_line(op: &str, body: &Json) -> Option<String> {
             false => s,
         }
     };
+    // One that only checks its flags changes nothing the user would see.
+    if body.get("dry_run").and_then(Json::as_bool) == Some(true) {
+        return None;
+    }
     let rest = match op {
         "open" => list("args"),
         "goto_frame" => body.get("frame").map(Json::to_string).unwrap_or_default(),

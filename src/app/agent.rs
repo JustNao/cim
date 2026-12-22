@@ -265,6 +265,22 @@ impl CimApp {
                 ));
             }
         }
+        // A tone whose operator isn't loaded would show as Linear. (One a
+        // pane already has goes through: `state`'s command restores it.)
+        for (i, tone) in view.tones.iter().flatten().enumerate().take(n) {
+            let (mode, id) = match tone {
+                cli::Tone::LutAlpha => (ContrastMode::LutAlpha, "lutalpha"),
+                cli::Tone::Boost => (ContrastMode::Boost, "boost"),
+                _ => continue,
+            };
+            if !mode.library_loaded() && self.visual(i).contrast != mode {
+                out.push(cli::Rejected::new(
+                    "--tone",
+                    Some(id),
+                    format!("pane {i}: operator {id} isn't loaded in this cim"),
+                ));
+            }
+        }
         // Operators and their presets, as this build has them.
         for (i, spec) in &view.op_params {
             let text = format!("{i}={}", spec.op);
@@ -359,6 +375,18 @@ impl CimApp {
             .iter()
             .map(|(f, takes)| (f.to_string(), json!(takes)))
             .collect();
+        // The tones that would show: an operator's only with its library.
+        let tones: Vec<&str> = [
+            ("linear", ContrastMode::Linear),
+            ("lutalpha", ContrastMode::LutAlpha),
+            ("boost", ContrastMode::Boost),
+            ("raw", ContrastMode::Raw),
+            ("colormap", ContrastMode::Colormap),
+        ]
+        .into_iter()
+        .filter(|(_, m)| m.library_loaded())
+        .map(|(t, _)| t)
+        .collect();
         let types: serde_json::Map<String, Json> = crate::layers::TYPES
             .iter()
             .map(|(t, takes)| (t.to_string(), json!(takes)))
@@ -371,7 +399,7 @@ impl CimApp {
                 "videos": crate::media::VIDEO_EXTS,
             },
             "layouts": ["grid", "single", "ab"],
-            "tones": ["linear", "lutalpha", "boost", "raw", "colormap"],
+            "tones": tones,
             "palettes": [
                 crate::palette::Palette::Viridis.token(),
                 crate::palette::Palette::Turbo.token(),
@@ -440,6 +468,10 @@ impl CimApp {
                         continue;
                     }
                     let applied = view.given.clone();
+                    if body.get("dry_run").and_then(Json::as_bool) == Some(true) {
+                        reply.ok(json!({"dry_run": true, "would_apply": applied}));
+                        continue;
+                    }
                     let reads = view.reads_layers();
                     self.apply_view_state(view);
                     self.answer_read(json!({"applied": applied}), reads, reply);

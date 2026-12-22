@@ -593,7 +593,7 @@ pub const VIEW_FLAGS: &[(&str, &str)] = &[
     ("--layer-vector-scale", "F > 0"),
     (
         "--layer-size",
-        "KIND=F (box|polygon|line|point|skeleton|mark; F > 0)",
+        "KIND=F (box|polygon|line|point|skeleton; F > 0; labels, arrows, crosses, circles and texts have no size to set)",
     ),
     ("--layer-opacity", "N=K=F (F 0 to 1)"),
     ("--layer-colour", "class|object|layer"),

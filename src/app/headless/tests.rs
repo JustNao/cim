@@ -5135,6 +5135,20 @@ fn set_view_refuses_what_wont_apply() {
         "nothing of a refused set_view applies"
     );
 
+    // Checked only: refused alike, else nothing changes either.
+    let mut dry =
+        |flags: &[&str]| rig.ask(json!({"op": "set_view", "args": flags, "dry_run": true}));
+    assert_eq!(dry(&["--mode", "banana"])["ok"], false);
+    let ok = dry(&["--mode", "single", "--pane", "1"]);
+    assert_eq!(ok["would_apply"], json!(["--mode", "--pane"]), "{ok}");
+    assert!((rig.app.mode, rig.app.current) == (before.0, before.1));
+    // An operator's tone is offered, and taken, only with its library.
+    let caps = rig.ask(json!({"op": "capabilities"}));
+    let offered = caps["tones"].as_array().unwrap().contains(&json!("boost"));
+    assert_eq!(offered, ContrastMode::Boost.library_loaded());
+    let boost = rig.ask(json!({"op": "set_view", "args": ["--tone", "boost"], "dry_run": true}));
+    assert_eq!(boost["ok"], offered, "{boost}");
+
     let answer = rig.set_view(&["--mode", "single", "--pane", "1", "--cols", "2"]);
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["applied"], json!(["--mode", "--pane", "--cols"]));

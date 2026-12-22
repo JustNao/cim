@@ -214,7 +214,11 @@ impl Bridge {
             "goto_frame" => {
                 json!({"op": "goto_frame", "frame": args.get("frame").cloned().unwrap_or(Json::Null)})
             }
-            "set_view" => json!({"op": "set_view", "args": list("flags")}),
+            "set_view" => json!({
+                "op": "set_view",
+                "args": list("flags"),
+                "dry_run": args.get("dry_run").cloned().unwrap_or(json!(false)),
+            }),
             "set_layer" | "get_layer" => {
                 let given = args.get("name").and_then(Json::as_str).unwrap_or_default();
                 let document = args.get("doc").is_some_and(|d| !d.is_null());
@@ -432,7 +436,7 @@ fn tools() -> Json {
         },
         {
             "name": "capabilities",
-            "description": "What this cim can do, to ask rather than guess: its version, whether ffmpeg and ffprobe run (video needs them), the file types it opens, the layouts, tones and colormap palettes, the tone operators (available or not) with their presets, user presets and parameters for --op-params, the Compute kinds and how many sources each takes, the most sequences open before open needs confirm, the capture heights, every set_view flag with the value it takes, and layer_doc: the document set_layer takes, with every mark type and its coordinates.",
+            "description": "What this cim can do, to ask rather than guess: its version, whether ffmpeg and ffprobe run (video needs them), the file types it opens, the layouts, the tones that can show here (an operator's only with its library loaded) and colormap palettes, the tone operators (available or not) with their presets, user presets and parameters for --op-params, the Compute kinds and how many sources each takes, the most sequences open before open needs confirm, the capture heights, every set_view flag with the value it takes, and layer_doc: the document set_layer takes, with every mark type and its coordinates.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -466,7 +470,10 @@ fn tools() -> Json {
         {
             "name": "set_view",
             "description": "Set the view with cim's command-line flags, e.g. [\"--mode\", \"single\", \"--pane\", \"1\"], [\"--zoom\", \"4\", \"--center\", \"120,80\"] (image pixels), [\"--mode\", \"grid\", \"--cols\", \"2\"], [\"--mode\", \"ab\", \"--ab\", \"0,1,0.5\"], [\"--frame\", \"12\"]. `cim --help` lists them all. All or nothing: a value that doesn't read, a pane, layer or column index past what is open, a per-pane list longer than the panes, a frame past the known end or an unknown operator or preset refuses the whole call, naming each flag, its value and what it takes; otherwise the answer lists the flags applied - and with --layer, once the files are read, what each layer holds and what of it didn't read (skipped, errors, notes). --layer-off hides a layer, it stays in the list: set_layer with its handle and doc null removes it.",
-            "inputSchema": {"type": "object", "properties": {"flags": strings}, "required": ["flags"]},
+            "inputSchema": {"type": "object", "properties": {
+                "flags": strings,
+                "dry_run": {"type": "boolean", "description": "Check the flags only: refused as they would be, else would_apply lists them and nothing changes."},
+            }, "required": ["flags"]},
         },
         {
             "name": "set_layer",
