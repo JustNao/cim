@@ -439,9 +439,10 @@ impl CimApp {
                 self.show_layers = !self.show_layers;
             }
         }
-        // While this cim holds the agent's channel: the chats with it.
-        if self.channel.is_some() {
-            let (name, hint) = (t!("rail.agent"), t!("rail.agent_hover"));
+        // While an agent is connected: the chats with it.
+        if self.agent_connected() {
+            let name = t!("rail.agent");
+            let hint = self.hover_for(Action::ToggleAgent, &t!("rail.agent_hover"));
             if rail_button(ui, RailIcon::Agent, self.chats.show, &name, &hint) {
                 self.chats.show = !self.chats.show;
             }

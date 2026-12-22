@@ -3626,7 +3626,9 @@ fn the_agent_window_does_not_grow() {
         // Lines written, then taken back: the field follows, the window not.
         for (draft, rows) in [("a\nb\nc", 3.0), ("", 1.0)] {
             app.chats.get_mut(chat).unwrap().draft = draft.into();
-            for _ in 0..3 {
+            // The agent at work, then not: its row takes from the thread.
+            for busy in [true, true, true, false, false, false] {
+                app.chats.status(busy);
                 screen.pass(&mut app, |_, ctx| {
                     if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
                         heights.push(r.height());
@@ -3643,6 +3645,28 @@ fn the_agent_window_does_not_grow() {
                 "{rows} rows: field {:?}",
                 f.rect
             );
+            if rows == 1.0 {
+                let h = super::chat::COMPOSER_H;
+                assert!(
+                    (f.rect.height() - h).abs() < 0.5 && (app.chats.field_h - h).abs() < 0.5,
+                    "one line is as high as Send: field {:?}, row {}",
+                    f.rect,
+                    app.chats.field_h
+                );
+            }
+            // Nothing between "Sent with" and the field.
+            let shapes = screen.pass_shapes(&mut app, vec![], |_, _| {});
+            let caption = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == t!("chat.sent_with") => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .expect("the caption is drawn");
+            let gap = f.rect.top() - caption.bottom();
+            assert!(gap.abs() < 5.0, "{rows} rows: {gap} over the field");
         }
         let last = *heights.last().unwrap();
         assert!(
@@ -3659,6 +3683,31 @@ fn the_agent_window_does_not_grow() {
             field.rect
         );
     }
+}
+
+/// The Agent panel's shortcut, as its rail button, works only while an agent
+/// is connected.
+#[test]
+fn the_agent_shortcut_needs_an_agent() {
+    let dir = testutil::fixture_dir("headless_agent_shortcut");
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    let ep = crate::channel::Endpoint::for_test(&dir);
+    let crate::channel::Opened::Listening(server) = crate::channel::listen_at(ep, None) else {
+        panic!("the channel opens");
+    };
+    app.channel = Some(server);
+    app.apply_action(Action::ToggleAgent, &screen.ctx);
+    assert!(!app.chats.show, "nobody there");
+    app.chats.status(true);
+    app.apply_action(Action::ToggleAgent, &screen.ctx);
+    assert!(app.chats.show);
 }
 
 /// No window grows by itself: each panel opened alone, floating, keeps
@@ -5758,6 +5807,7 @@ fn the_user_chats_with_the_agent_over_the_channel() {
     assert_eq!(app.chats.queued(), 0);
 
     // While the agent works on it, its requests show in that chat.
+    assert!(app.chats.working());
     run(
         &mut app,
         ask_in_thread(json!({"op": "goto_frame", "frame": 0})),
@@ -5780,6 +5830,17 @@ fn the_user_chats_with_the_agent_over_the_channel() {
     assert_eq!(ok["shown"], true);
     let last = app.chats.get(id).unwrap().msgs.last().unwrap().clone();
     assert_eq!((last.who, last.text.as_str()), (Who::Agent, "A shadow."));
+    // Answered; its harness says when it is at work on anything else, and
+    // when its turn is over.
+    assert!(!app.chats.working());
+    for busy in [true, false] {
+        let ok = run(
+            &mut app,
+            ask_in_thread(json!({"op": "chat_status", "busy": busy})),
+        );
+        assert_eq!(ok["ok"], true, "{ok}");
+        assert_eq!(app.chats.working(), busy);
+    }
     // Now answering nothing: another request logs nowhere.
     let before = app.chats.get(id).unwrap().msgs.len();
     run(

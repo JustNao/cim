@@ -751,6 +751,7 @@ action.toggle_manager: Toggle media manager
 action.toggle_vis: Toggle transformations panel
 action.toggle_dai: Toggle DAI window
 action.toggle_layers: Toggle Layers window
+action.toggle_agent: Show / hide the Agent panel
 action.toggle_export: Toggle export panel
 action.open_compute: Add a compute pane
 action.play_pause: Play / pause sequences

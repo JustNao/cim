@@ -691,6 +691,11 @@ impl CimApp {
         }
     }
 
+    /// Whether an agent is there to talk to, over this cim's channel.
+    pub(super) fn agent_connected(&self) -> bool {
+        self.channel.is_some() && self.chats.connected()
+    }
+
     /// Hand over what is queued, let the waits run out — and come back in
     /// a second while one is held, or the agent is connected (its rail button
     /// goes when it leaves).

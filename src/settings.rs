@@ -61,6 +61,8 @@ pub enum Action {
     ToggleDai,
     /// Show / hide the Layers window (§19).
     ToggleLayers,
+    /// Show / hide the Agent panel, while an agent is connected.
+    ToggleAgent,
     ToggleExport,
     OpenCompute,
     PlayPause,
@@ -116,6 +118,7 @@ impl Action {
             Action::ToggleVis => "toggle_vis".into(),
             Action::ToggleDai => "toggle_dai".into(),
             Action::ToggleLayers => "toggle_layers".into(),
+            Action::ToggleAgent => "toggle_agent".into(),
             Action::ToggleExport => "toggle_export".into(),
             Action::OpenCompute => "open_compute".into(),
             Action::PlayPause => "play_pause".into(),
@@ -161,6 +164,7 @@ impl Action {
             Action::ToggleVis
             | Action::ToggleDai
             | Action::ToggleLayers
+            | Action::ToggleAgent
             | Action::ToggleExport
             | Action::OpenCompute
             | Action::ToggleOverlay
@@ -219,6 +223,7 @@ impl Action {
             Action::ToggleVis,
             Action::ToggleDai,
             Action::ToggleLayers,
+            Action::ToggleAgent,
             Action::ToggleExport,
             Action::OpenCompute,
             Action::PlayPause,
@@ -497,8 +502,9 @@ impl Default for Keybindings {
         set(Action::ToggleManager, key(Key::Q));
         set(Action::ToggleVis, key(Key::V));
         set(Action::ToggleDai, key(Key::Z));
-        // A for layers; plain A is the chrome's.
-        set(Action::ToggleLayers, ctrl(Key::A));
+        set(Action::ToggleLayers, key(Key::L));
+        // Plain A is the chrome's.
+        set(Action::ToggleAgent, ctrl(Key::A));
         set(Action::ToggleExport, key(Key::E));
         set(Action::ToggleViewCmd, ctrl(Key::E));
         set(Action::OpenCompute, key(Key::C));
@@ -613,6 +619,15 @@ impl Keybindings {
             Action::all().iter().map(Action::id).collect();
         self.map.retain(|id, _| known.contains(id));
         let defaults = Self::default();
+        // Layers was on Ctrl+A, now the Agent panel's: a config from before
+        // moves it to its new key, if that one is free.
+        let (layers, agent) = (Action::ToggleLayers.id(), Action::ToggleAgent.id());
+        if !self.map.contains_key(&agent) && self.map.get(&layers) == defaults.map.get(&agent) {
+            let new = defaults.map[&layers].clone();
+            if !self.map.values().any(|v| *v == new) {
+                self.map.insert(layers, new);
+            }
+        }
         for action in Action::all() {
             let id = action.id();
             if self.map.contains_key(&id) {
@@ -1168,6 +1183,25 @@ mod tests {
             kb.chord_for(Action::LoopStartHere),
             Some(Chord::plain(Key::I))
         );
+    }
+
+    /// A config from when Layers was on Ctrl+A: Layers moves to L and the
+    /// Agent panel takes Ctrl+A, unless L is in use; a binding of the user's
+    /// own stays.
+    #[test]
+    fn layers_leaves_ctrl_a_to_the_agent() {
+        let saved = |layers: &str, chrome: &str| {
+            let mut kb = Keybindings::default();
+            kb.map.remove(&Action::ToggleAgent.id());
+            kb.map.insert(Action::ToggleLayers.id(), layers.into());
+            kb.map.insert(Action::ToggleChrome.id(), chrome.into());
+            kb.migrate();
+            [Action::ToggleLayers, Action::ToggleAgent]
+                .map(|a| kb.chord_for(a).map(|c| c.name()).unwrap_or_default())
+        };
+        assert_eq!(saved("Ctrl+A", "A"), ["L", "Ctrl+A"]);
+        assert_eq!(saved("Ctrl+A", "L"), ["Ctrl+A", ""]);
+        assert_eq!(saved("F2", "A"), ["F2", "Ctrl+A"]);
     }
 
     /// The spare mouse buttons bind like keys: stored by name, with

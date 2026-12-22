@@ -170,6 +170,12 @@ impl CimApp {
             }
             Action::ToggleDai => self.dai_panel.show = !self.dai_panel.show,
             Action::ToggleLayers => self.show_layers = !self.show_layers,
+            // As its rail button: only with an agent to talk to.
+            Action::ToggleAgent => {
+                if self.agent_connected() {
+                    self.chats.show = !self.chats.show;
+                }
+            }
             Action::ToggleViewCmd => self.show_viewcmd = !self.show_viewcmd,
             Action::ToggleExport => self.toggle_export(),
             Action::OpenCompute => self.deferred.push(Deferred::CreateCompute),

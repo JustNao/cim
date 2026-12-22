@@ -770,6 +770,7 @@ action.toggle_manager: Afficher / masquer le gestionnaire de médias
 action.toggle_vis: Afficher / masquer le panneau Transformations
 action.toggle_dai: Afficher / masquer la fenêtre DAI
 action.toggle_layers: Afficher / masquer la fenêtre Calques
+action.toggle_agent: Afficher / masquer le panneau Agent
 action.toggle_export: Afficher / masquer le panneau d'export
 action.open_compute: Ajouter un panneau de calcul
 action.play_pause: Lecture / pause des séquences

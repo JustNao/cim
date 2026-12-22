@@ -102,7 +102,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - **Display**: **Colour** by class, object id or layer (each file its own colour: ground truth and predictions told apart on one image); **Min. score** hides low scores (items without a score stay; off while no layer has scores); **Tag**: what the label on each item shows — class, score, object id (where the files have one), and the files' own columns through **Column** (kept between sessions). Under them, the selected layer's kind: an outline's **Line width** (boxes, polygons, lines) or a **Point size** (points, skeletons), and a points layer's **Vector scale** — the same for every layer of that kind.
 - **Opacity**: a slider per layer; **Reset** puts every layer back at full opacity.
 - **Classes**: **Ontology** names the class ids, **Mapping** groups the classes (a csv each: id and name, or class and group; **Load…**); **By** picks Id, Name or Mapping (Id only where the files have a class column). Then the classes in the layers, by count or A-Z, with a filter: each class's eye shows / hides it on every media; **All** / **None** act on the classes listed.
-- Hovering shows the item on top only, with its row (without the coordinates). **Ctrl+A** opens / closes the window.
+- Hovering shows the item on top only, with its row (without the coordinates). **L** opens / closes the window.
 - `-r` on the command line shows the last media once per layer (`cim seq.tif -r --layer gt.csv --layer pred.csv`: two panes, one layer each), or `-r 3` in three panes; the frames are decoded once.
 - A JSON annotation document (annotation groups; boxes, oriented boxes, polygons, keypoints, skeletons, image labels) opens as one layer per group, `doc.json#group`; issues and time segments aren't drawn.
 - A layer file rewritten on disk (an algorithm run again) is read again by itself.
@@ -110,7 +110,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 ## Agent window
 
-- Shown while this cim holds the agent's channel (the rail's **Agent** button). Write to the agent from cim: **General** is about the view; right-click a probe (its shape, tag or row) or an annotation on the image and choose **Chat with the agent** for a chat about it, a tab of its own.
+- Opened by the rail's **Agent** button or **Ctrl+A**, both there only while an agent is connected. **Agent is working**, over the message field, shows while it thinks or acts. Write to the agent from cim: **General** is about the view; right-click a probe (its shape, tag or row) or an annotation on the image and choose **Chat with the agent** for a chat about it, a tab of its own.
 - Each message goes with the view as it is when sent (frame, zoom, selected pane) and with what the chat is about (the probe's place, the annotation's layer, class and shape). The agent answers in the chat; what it does in cim meanwhile shows there as grey lines.
 - **Enter** sends, **Shift+Enter** breaks the line. A tab's cross closes the chat but keeps it, draft included, until cim closes: the same right-click brings it back, saying how many messages it holds. Removing a probe removes its chat.
 - The agent's harness must fetch the messages (with opencode: `harness/opencode`); until it does, they wait here.
