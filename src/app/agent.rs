@@ -797,8 +797,45 @@ impl CimApp {
             "current": self.current,
             "frame": self.shared_frame,
             "opening": !self.opening.is_empty(),
+            "probes": self.probes_state(),
             "view": self.view_json(),
         })
+    }
+
+    /// The probes the user keeps, as `state` lists them: each its number
+    /// (what `measure` and `capture` take), name and place — a zone's in the
+    /// view's frame, the image's own pixels on an unturned pane.
+    fn probes_state(&self) -> Vec<Json> {
+        use super::probes::Shape;
+        self.probes
+            .items
+            .iter()
+            .map(|k| {
+                let mut out = json!({
+                    "probe": k.n,
+                    "name": self.probes.label(k.n),
+                    "hidden": k.hidden,
+                    "selected": self.probes.selected == Some(k.n),
+                });
+                let rect = |r: Rect| json!([r.min.x, r.min.y, r.width(), r.height()]);
+                match self.live_shape(k) {
+                    Shape::Zone(r) => {
+                        out["kind"] = json!("zone");
+                        out["region"] = rect(r);
+                    }
+                    Shape::Pixel(r, px) => {
+                        out["kind"] = json!("pixel");
+                        out["region"] = rect(r);
+                        out["pixel"] = json!(px);
+                    }
+                    Shape::Line(l) => {
+                        out["kind"] = json!("line");
+                        out["line"] = json!([l.a.x, l.a.y, l.b.x, l.b.y]);
+                    }
+                }
+                out
+            })
+            .collect()
     }
 
     /// The shared view as `state` reads it back — everything `set_view` sets

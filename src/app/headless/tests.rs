@@ -5483,6 +5483,13 @@ fn an_agent_reads_the_numbers() {
     near(&px["panes"][0]["mean"], level(0, 7, 5));
 
     assert_eq!(rig.set_view(&["--stats-region", "4,6,8,4"])["ok"], true);
+    let state = rig.ask(json!({"op": "state"}));
+    let p = &state["probes"][0];
+    assert_eq!(
+        (&p["probe"], &p["kind"], &p["region"]),
+        (&json!(1), &json!("zone"), &json!([4.0, 6.0, 8.0, 4.0])),
+        "state lists the probes: {p}"
+    );
     let probe = rig.ask(json!({"op": "measure", "probe": 1}));
     near(&probe["panes"][0]["mean"], mean(0));
 
