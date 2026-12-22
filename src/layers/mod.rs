@@ -23,6 +23,7 @@ use std::sync::{Arc, OnceLock};
 use crate::dai::{Value, YamlEntry};
 
 mod json;
+pub use json::{ANNOTATION, PER_FRAME, TYPES};
 
 /// A shape in **image coordinates** (pixels, y down).
 #[derive(Clone, Debug, PartialEq)]
@@ -1292,6 +1293,8 @@ fn is_json(p: &Path, text: &str) -> bool {
 pub struct Checked {
     pub items: usize,
     pub marks: Vec<(String, [f32; 4], bool)>,
+    /// The fields nothing reads, and how many annotations hold each.
+    pub ignored: BTreeMap<String, usize>,
 }
 
 /// How many unreadable marks a refusal lists by name.
@@ -1309,14 +1312,17 @@ pub fn check_json(text: &str) -> Result<Checked, String> {
         if n > UNREAD_LISTED {
             listed.push(format!("and {} more", n - UNREAD_LISTED));
         }
+        let hints: Vec<String> = audit.hints.into_iter().collect();
         return Err(format!(
-            "{n} annotation(s) can't be drawn: {}",
-            listed.join("; ")
+            "{n} annotation(s) can't be drawn as asked, so none is: {}. {}",
+            listed.join("; "),
+            hints.join(". ")
         ));
     }
     Ok(Checked {
         items: doc.items.len(),
         marks: audit.marks,
+        ignored: audit.ignored,
     })
 }
 

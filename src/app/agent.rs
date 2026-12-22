@@ -65,6 +65,9 @@ const CAPTURE_MAX: u32 = 4096;
 /// agent reads whole, its finer detail asked for with a larger `height`.
 const CAPTURE_SIDE: f32 = 1568.0;
 
+/// How many marks a `set_layer`'s answer gives the extent of.
+const EXTENTS_LISTED: usize = 20;
+
 /// The view's layout as the protocol names it.
 fn mode_name(m: Mode) -> &'static str {
     match m {
@@ -345,6 +348,10 @@ impl CimApp {
             .iter()
             .map(|(f, takes)| (f.to_string(), json!(takes)))
             .collect();
+        let types: serde_json::Map<String, Json> = crate::layers::TYPES
+            .iter()
+            .map(|(t, takes)| (t.to_string(), json!(takes)))
+            .collect();
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "tools": body.get("tools").cloned().unwrap_or(Json::Null),
@@ -365,6 +372,11 @@ impl CimApp {
             "capture_height": [CAPTURE_MIN, CAPTURE_MAX],
             "capture_side": CAPTURE_SIDE,
             "view_flags": flags,
+            "layer_doc": {
+                "document": crate::layers::PER_FRAME,
+                "annotation": crate::layers::ANNOTATION,
+                "types": types,
+            },
         })
     }
 
@@ -1160,6 +1172,19 @@ impl CimApp {
         let mut answer = json!({"layer": base.display().to_string(), "panes": targets});
         if text.is_some() {
             answer["items"] = body.get("items").cloned().unwrap_or(Json::Null);
+            // Where each mark lies, for an agent that can't see it: a box
+            // given by its corner shows here as shifted.
+            let marks = body.get("marks").and_then(Json::as_array);
+            let extents: Vec<Json> = marks
+                .into_iter()
+                .flatten()
+                .take(EXTENTS_LISTED)
+                .map(|m| json!({"mark": m[0], "extent": [m[1], m[2], m[3], m[4]]}))
+                .collect();
+            answer["extents"] = json!(extents);
+            if let Some(i) = body.get("ignored").filter(|i| *i != &json!({})) {
+                answer["ignored"] = i.clone();
+            }
             let outside = self.marks_outside(body, &targets);
             if !outside.is_empty() {
                 answer["outside"] = json!(outside);

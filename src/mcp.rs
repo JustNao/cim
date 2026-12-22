@@ -365,6 +365,24 @@ fn keep_stdio_to_self() {
 /// The tools, as `tools/list` describes them.
 fn tools() -> Json {
     let strings = json!({"type": "array", "items": {"type": "string"}});
+    let types: Vec<String> = crate::layers::TYPES
+        .iter()
+        .map(|(t, takes)| format!("{t} {takes}"))
+        .collect();
+    let set_layer = format!(
+        "Draw marks over the images: a layer of this session's, by name (or its handle, as state \
+         shows it), replacing the one of that name (doc null removes it). On pane `pane`, else on \
+         every media. doc is an annotation document: {}. An annotation: {}. No field of an \
+         annotation itself puts it on a frame. Types: {}. The class picks the colour; attributes \
+         show on hover. Refused whole, naming each mark and what its type takes, when one can't be \
+         drawn as asked (a truncated WKT, missing coordinates, an unknown type, a frame named on an \
+         annotation). The answer counts the items, gives each mark's extent [x0, y0, x1, y1] (the \
+         first 20: check a box lies where you meant), and lists ignored (fields nothing reads) \
+         and outside (marks of which nothing shows on the image).",
+        crate::layers::PER_FRAME,
+        crate::layers::ANNOTATION,
+        types.join("; "),
+    );
     json!([
         {
             "name": "state",
@@ -373,7 +391,7 @@ fn tools() -> Json {
         },
         {
             "name": "capabilities",
-            "description": "What this cim can do, to ask rather than guess: its version, whether ffmpeg and ffprobe run (video needs them), the file types it opens, the layouts, tones and colormap palettes, the tone operators (available or not) with their presets, user presets and parameters for --op-params, the Compute kinds and how many sources each takes, the most sequences open before open needs confirm, the capture heights, and every set_view flag with the value it takes.",
+            "description": "What this cim can do, to ask rather than guess: its version, whether ffmpeg and ffprobe run (video needs them), the file types it opens, the layouts, tones and colormap palettes, the tone operators (available or not) with their presets, user presets and parameters for --op-params, the Compute kinds and how many sources each takes, the most sequences open before open needs confirm, the capture heights, every set_view flag with the value it takes, and layer_doc: the document set_layer takes, with every mark type and its coordinates.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -411,7 +429,7 @@ fn tools() -> Json {
         },
         {
             "name": "set_layer",
-            "description": "Draw marks over the images: a layer of this session's, by name (or its handle, as state shows it), replacing the one of that name (doc null removes it). Refused, naming each, when an annotation can't be drawn (a truncated WKT, missing coordinates, an unknown type); marks of which nothing shows on the image are listed in the answer's outside. The answer counts the items. On pane `pane`, else on every media. doc is an annotation document: {\"annotations\": [...]} for every frame, or {\"frames\": [{\"frame_index\": N, \"annotations\": [...]}]} per frame. An annotation: {\"class_id\": ..., \"data\": {\"type\": T, \"coordinates\": C}, \"attributes\": {...}} in image pixels (x right, y down). Types: bbox [xc, yc, w, h]; obbox [xc, yc, w, h, degrees]; polygon WKT 'POLYGON ((x y, ...))'; keypoint [x, y]; line WKT 'LINESTRING (x y, ...)' or [x1, y1, x2, y2, ...] (its length shows on hover); arrow [x1, y1, x2, y2] (head at the second point); cross [x, y]; circle [xc, yc, radius]; text [x, y] with \"text\": \"...\" in data (its bottom-left at the point; plain text only); classification (no coordinates: a label of the image). The class picks the colour; attributes show on hover.",
+            "description": set_layer,
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "The layer's name (no '#' or '@'), or its handle."},
                 "doc": {"type": ["object", "null"], "description": "The annotation document, or null to remove the layer. Left out, the document is kept: to change hidden or opacity only."},

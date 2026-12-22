@@ -43,34 +43,93 @@ fn numbers(v: Option<&Json>) -> Option<Vec<f32>> {
         .collect()
 }
 
-/// The rings of a WKT `POLYGON` or `MULTIPOLYGON` (`POLYGON ((x y, …), (…))`):
-/// every innermost parenthesised list of `x y` pairs, outer boundaries and
-/// holes alike (they are told apart by even-odd). A `Z`/`M` value after `x y`
-/// is ignored. `None` when no ring has three points.
-pub fn parse_wkt(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
-    wkt_lists(text, 3)
-}
-
-/// The parts of a WKT `LINESTRING` or `MULTILINESTRING`, read as
-/// [`parse_wkt`] reads rings; `None` when no part has two points.
-pub fn parse_wkt_lines(text: &str) -> Option<Vec<Vec<[f32; 2]>>> {
-    wkt_lists(text, 2)
-}
-
-/// The geometries drawn, as [`shape`] reads them.
-const DRAWN: &[&str] = &[
-    "bbox",
-    "obbox",
-    "polygon",
-    "keypoint",
-    "skeleton",
-    "classification",
-    "line",
-    "arrow",
-    "cross",
-    "circle",
-    "text",
+/// The geometries drawn, as [`shape`] reads them, each with what its `data`
+/// takes: what an agent is told, by its tools as by a refusal.
+pub const TYPES: &[(&str, &str)] = &[
+    (
+        "bbox",
+        "coordinates [xc, yc, w, h]: the box's CENTRE, not its corner, then its size",
+    ),
+    (
+        "obbox",
+        "coordinates [xc, yc, w, h, degrees]: a bbox (its centre, its size) turned",
+    ),
+    (
+        "polygon",
+        "coordinates WKT 'POLYGON ((x y, x y, x y, ...))' or 'MULTIPOLYGON (...)', or \
+         [[x, y], ...] or [x1, y1, x2, y2, ...], three points at least",
+    ),
+    ("keypoint", "coordinates [x, y]"),
+    (
+        "skeleton",
+        "no coordinates of its own: nodes [{\"coordinates\": [x, y]}, ...] in data",
+    ),
+    (
+        "classification",
+        "no coordinates: a label of the whole image, its class_id",
+    ),
+    (
+        "line",
+        "coordinates WKT 'LINESTRING (x y, x y, ...)' or 'MULTILINESTRING (...)', or \
+         [[x, y], ...] or [x1, y1, x2, y2, ...], two points at least (its length shows on hover)",
+    ),
+    (
+        "arrow",
+        "coordinates [x1, y1, x2, y2], the head at the second point",
+    ),
+    ("cross", "coordinates [x, y]"),
+    ("circle", "coordinates [xc, yc, radius]"),
+    (
+        "text",
+        "coordinates [x, y], the text's bottom-left, and the string as \"text\" in data \
+         (plain text only)",
+    ),
 ];
+
+/// What type `t` takes, when it is one drawn.
+fn takes(t: &str) -> Option<&'static str> {
+    TYPES.iter().find(|(n, _)| *n == t).map(|(_, v)| *v)
+}
+
+/// The fields read of an annotation, and of its `data`: any other is told
+/// an agent as ignored.
+const ANNOTATION_KEYS: &[&str] = &[
+    "annotation_id",
+    "class_id",
+    "track_id",
+    "data",
+    "attributes",
+];
+const DATA_KEYS: &[&str] = &[
+    "type",
+    "coordinates",
+    "text",
+    "nodes",
+    "keypoint_id",
+    "skeleton_id",
+];
+
+/// Fields that would put one annotation on a frame, which cim doesn't read:
+/// the document says it with `frames`. Drawn on every frame instead, such a
+/// mark is not what was asked, so an agent's is refused.
+const FRAME_KEYS: &[&str] = &[
+    "frame",
+    "frames",
+    "frame_index",
+    "frame_id",
+    "frameIndex",
+    "image_id",
+    "t",
+];
+
+/// An annotation's shape.
+pub const ANNOTATION: &str = "{\"class_id\": ..., \"data\": {\"type\": T, \"coordinates\": C}, \
+     \"track_id\": ..., \"attributes\": {...}}, all but data optional, in image pixels \
+     (x right, y down)";
+
+/// How a document puts annotations on a frame.
+pub const PER_FRAME: &str = "{\"frames\": [{\"frame_index\": N, \"annotations\": [...]}, ...]} \
+     (N from 0) draws each list on its frame only; {\"annotations\": [...]} draws on every frame";
 
 /// The annotations a document may hold that are counted, not drawn.
 const NOT_DRAWN: &[&str] = &["issue", "timestamp", "time_segment"];
@@ -81,6 +140,11 @@ const NOT_DRAWN: &[&str] = &["issue", "timestamp", "time_segment"];
 #[derive(Default)]
 pub(super) struct Audit {
     pub unread: Vec<String>,
+    /// What the marks at fault should have been, each said once.
+    pub hints: BTreeSet<String>,
+    /// The fields nothing reads (`annotations[].label`), and how many
+    /// annotations hold each.
+    pub ignored: BTreeMap<String, usize>,
     /// Each drawn mark: its place, its extent, and whether it is an upright
     /// box (drawn as its outline: one holding the whole image shows nothing).
     pub marks: Vec<(String, [f32; 4], bool)>,
@@ -107,6 +171,27 @@ pub(super) fn audit(text: &str) -> Result<Audit, String> {
         {
             let path = format!("{at}annotations[{k}]");
             let data = a.get("data");
+            for (of, known, at) in [
+                (Some(a), ANNOTATION_KEYS, "annotations[]"),
+                (data, DATA_KEYS, "annotations[].data"),
+            ] {
+                for key in of
+                    .and_then(Json::as_object)
+                    .into_iter()
+                    .flat_map(|o| o.keys())
+                {
+                    if known.contains(&key.as_str()) {
+                        continue;
+                    }
+                    if FRAME_KEYS.contains(&key.as_str()) {
+                        out.unread
+                            .push(format!("{path}: {key:?} doesn't put it on a frame"));
+                        out.hints.insert(PER_FRAME.to_string());
+                    } else {
+                        *out.ignored.entry(format!("{at}.{key}")).or_insert(0) += 1;
+                    }
+                }
+            }
             let ty = data.and_then(|d| d.get("type")).and_then(Json::as_str);
             match (data.and_then(shape), ty) {
                 (Some(s), _) => {
@@ -115,12 +200,23 @@ pub(super) fn audit(text: &str) -> Result<Audit, String> {
                         out.marks.push((path, e, upright));
                     }
                 }
-                (None, None) => out.unread.push(format!("{path}: no data.type")),
+                (None, None) => {
+                    out.unread.push(format!("{path}: no data.type"));
+                    out.hints.insert(ANNOTATION.to_string());
+                }
                 (None, Some(t)) if NOT_DRAWN.contains(&t) => {}
-                (None, Some(t)) if DRAWN.contains(&t) => out.unread.push(format!(
-                    "{path}: a {t} whose coordinates (or text) don't read"
-                )),
-                (None, Some(t)) => out.unread.push(format!("{path}: unknown type {t:?}")),
+                (None, Some(t)) => match takes(t) {
+                    Some(takes) => {
+                        out.unread.push(format!("{path}: a {t} that doesn't read"));
+                        out.hints.insert(format!("{t} takes {takes}"));
+                    }
+                    None => {
+                        out.unread.push(format!("{path}: unknown type {t:?}"));
+                        let known: Vec<&str> = TYPES.iter().map(|(n, _)| *n).collect();
+                        out.hints
+                            .insert(format!("the types are {}", known.join(", ")));
+                    }
+                },
             }
         }
     };
@@ -129,6 +225,15 @@ pub(super) fn audit(text: &str) -> Result<Audit, String> {
             true => format!("annotation_groups[{gi}]."),
             false => String::new(),
         };
+        // A frame named beside the annotations is no more read than on one.
+        for key in FRAME_KEYS.iter().filter(|k| **k != "frames") {
+            if g.get(*key).is_some() {
+                out.unread.push(format!(
+                    "{base}{key}: doesn't put its annotations on a frame"
+                ));
+                out.hints.insert(PER_FRAME.to_string());
+            }
+        }
         take(g.get("annotations"), &base, &mut out);
         for (fi, f) in g
             .get("frames")
@@ -149,8 +254,11 @@ pub(super) fn audit(text: &str) -> Result<Audit, String> {
     Ok(out)
 }
 
-/// Every innermost parenthesised list of `x y` pairs in `text` holding at
-/// least `min` of them.
+/// The rings of a WKT `POLYGON` or `MULTIPOLYGON` (`min` 3), or the parts of
+/// a `LINESTRING` or `MULTILINESTRING` (`min` 2): every innermost
+/// parenthesised list of `x y` pairs holding at least `min` of them, outer
+/// boundaries and holes alike (they are told apart by even-odd). A `Z`/`M`
+/// value after `x y` is ignored. `None` when there is none.
 fn wkt_lists(text: &str, min: usize) -> Option<Vec<Vec<[f32; 2]>>> {
     let mut rings = Vec::new();
     let mut start = None;
@@ -176,6 +284,32 @@ fn wkt_lists(text: &str, min: usize) -> Option<Vec<Vec<[f32; 2]>>> {
         }
     }
     (!rings.is_empty()).then_some(rings)
+}
+
+/// The points of `v`: `[x1, y1, x2, y2, …]` or `[[x, y], …]`.
+fn points(v: &Json) -> Option<Vec<[f32; 2]>> {
+    if let Some(flat) = numbers(Some(v)) {
+        let (pairs, odd) = flat.as_chunks::<2>();
+        return odd.is_empty().then(|| pairs.to_vec());
+    }
+    v.as_array()?
+        .iter()
+        .map(|p| numbers(Some(p))?.try_into().ok())
+        .collect()
+}
+
+/// The rings of a polygon or the parts of a line from its `coordinates`, each
+/// of `min` points at least: WKT, or — leniently — one list of [`points`], or
+/// a list of them.
+fn point_lists(v: &Json, min: usize) -> Option<Vec<Vec<[f32; 2]>>> {
+    if let Json::String(wkt) = v {
+        return wkt_lists(wkt, min);
+    }
+    let lists = match points(v) {
+        Some(pts) => vec![pts],
+        None => v.as_array()?.iter().map(points).collect::<Option<_>>()?,
+    };
+    (!lists.is_empty() && lists.iter().all(|l| l.len() >= min)).then_some(lists)
 }
 
 /// The length of the polyline `pts`.
@@ -210,7 +344,7 @@ fn shape(data: &Json) -> Option<Shape> {
             _ => None,
         },
         "polygon" => Some(Shape::Polygon {
-            rings: parse_wkt(data.get("coordinates")?.as_str()?)?,
+            rings: point_lists(data.get("coordinates")?, 3)?,
         }),
         "keypoint" => match coords()?.as_slice() {
             &[x, y, ..] => Some(Shape::Point { x, y, vector: None }),
@@ -230,21 +364,9 @@ fn shape(data: &Json) -> Option<Shape> {
         }
         "classification" => Some(Shape::Label),
         // cim's own marks (an agent's, §19.4).
-        "line" => {
-            let parts = match data.get("coordinates")? {
-                Json::String(wkt) => parse_wkt_lines(wkt)?,
-                // Leniently, a flat `[x1, y1, x2, y2, …]` too.
-                _ => {
-                    let n = coords()?;
-                    let pts: Vec<[f32; 2]> = n.as_chunks::<2>().0.to_vec();
-                    if pts.len() < 2 {
-                        return None;
-                    }
-                    vec![pts]
-                }
-            };
-            Some(Shape::Line { parts })
-        }
+        "line" => Some(Shape::Line {
+            parts: point_lists(data.get("coordinates")?, 2)?,
+        }),
         "arrow" => match coords()?.as_slice() {
             &[x1, y1, x2, y2, ..] => Some(Shape::Arrow {
                 from: [x1, y1],
@@ -562,13 +684,83 @@ mod tests {
         assert!(it(4).row.get("length").is_none());
     }
 
+    /// A polygon and a line read from plain lists too, an odd or short one not.
+    #[test]
+    fn rings_and_parts_read_from_lists() {
+        let read = |ty: &str, coords: &str| {
+            shape(
+                &serde_json::from_str(&format!(r#"{{"type": "{ty}", "coordinates": {coords}}}"#))
+                    .unwrap(),
+            )
+        };
+        let tri = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]];
+        let one = Some(Shape::Polygon {
+            rings: vec![tri.clone()],
+        });
+        assert_eq!(read("polygon", "[0, 0, 4, 0, 4, 3]"), one);
+        assert_eq!(read("polygon", "[[0, 0], [4, 0], [4, 3]]"), one);
+        assert_eq!(read("polygon", "[[[0, 0], [4, 0], [4, 3]]]"), one);
+        let two = Some(Shape::Line {
+            parts: vec![tri.clone(), vec![[1.0, 1.0], [2.0, 2.0]]],
+        });
+        assert_eq!(read("line", "[[0, 0, 4, 0, 4, 3], [1, 1, 2, 2]]"), two);
+        for bad in [
+            "[]",
+            "[0, 0, 4, 0, 4]",
+            "[[0, 0], [4, 0]]",
+            "[[0, 0], 4, 0]",
+        ] {
+            assert_eq!(read("polygon", bad), None, "{bad}");
+        }
+        assert_eq!(read("line", "[0, 0, 4, 0, 4]"), None, "a coordinate short");
+    }
+
+    /// An agent hears of what isn't read of its marks: what each type takes,
+    /// a frame named where none is read, a field nothing reads.
+    #[test]
+    fn the_audit_says_what_to_write_instead() {
+        let audit = |t: &str| audit(t).unwrap();
+        let hinted = |a: &Audit, s: &str| a.hints.iter().any(|h| h.contains(s));
+        let a = audit(
+            r#"{"annotations": [
+              {"data": {"type": "polygon", "coordinates": [1, 2]}},
+              {"data": {"type": "rect", "coordinates": [1, 2, 3, 4]}},
+              {"frame": 3, "data": {"type": "cross", "coordinates": [1, 2]}},
+              {"label": "x", "data": {"type": "circle", "coordinates": [1, 2, 3], "radius": 3}},
+              {"label": "y", "attributes": {"frame": 3}, "data": {"type": "cross", "coordinates": [1, 2]}}
+            ]}"#,
+        );
+        assert_eq!(a.unread.len(), 3, "{:?}", a.unread);
+        assert!(hinted(&a, "POLYGON ((") && hinted(&a, "obbox") && hinted(&a, "frame_index"));
+        let ignored: Vec<_> = a.ignored.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        assert_eq!(
+            ignored,
+            [("annotations[].data.radius", 1), ("annotations[].label", 2)]
+        );
+        let a = audit(r#"{"frame": 2, "annotations": []}"#);
+        assert!(a.unread.len() == 1 && hinted(&a, "frame_index"));
+        // The canonical documents have nothing to say but what isn't drawn.
+        let a = audit(IMAGE);
+        assert!(a.unread.is_empty(), "{:?}", a.unread);
+    }
+
+    /// Every type listed reads as its text says it, and is the whole list.
+    #[test]
+    fn every_type_listed_is_drawn() {
+        for (ty, _) in TYPES {
+            let v = serde_json::json!({"type": ty, "coordinates": [9, 9, 4, 4, 1, 1], "text": "a",
+                "nodes": [{"coordinates": [1, 2]}]});
+            assert!(shape(&v).is_some(), "{ty}");
+        }
+    }
+
     #[test]
     fn wkt_reads_rings_and_skips_what_is_not_one() {
-        let r = parse_wkt("POLYGON Z ((0 0 1, 4 0 1, 4 3 1, 0 0 1))").unwrap();
+        let r = wkt_lists("POLYGON Z ((0 0 1, 4 0 1, 4 3 1, 0 0 1))", 3).unwrap();
         assert_eq!(r, [vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 0.0]]]);
-        assert!(parse_wkt("POLYGON EMPTY").is_none());
+        assert!(wkt_lists("POLYGON EMPTY", 3).is_none());
         assert!(
-            parse_wkt("POLYGON ((0 0, 1 1))").is_none(),
+            wkt_lists("POLYGON ((0 0, 1 1))", 3).is_none(),
             "two points make no ring"
         );
     }

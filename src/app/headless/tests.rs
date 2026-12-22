@@ -2003,6 +2003,20 @@ fn an_agent_is_told_what_it_got() {
         why.contains("frames[0].annotations[0]") && why.contains("frames[0].annotations[1]"),
         "{why}"
     );
+    assert!(
+        why.contains("POLYGON ((") && why.contains("the types are bbox"),
+        "says what to write instead: {why}"
+    );
+    let framed = json!({"annotations": [
+        {"frame": 1, "data": {"type": "cross", "coordinates": [5, 5]}}]});
+    let refused = ask(
+        &mut app,
+        json!({"op": "set_layer", "pane": 0, "name": "m", "doc": framed}),
+    );
+    assert!(
+        refused["error"].as_str().unwrap().contains("frame_index"),
+        "a frame on a mark isn't dropped silently: {refused}"
+    );
     let doc = json!({"annotations": [
         {"data": {"type": "bbox", "coordinates": [16, 12, 8, 8]}},
         {"data": {"type": "bbox", "coordinates": [-50, -50, 2000, 2000]}},
@@ -5577,6 +5591,8 @@ fn capabilities_say_what_cim_can_do() {
         .cloned();
     assert_eq!(sub, Some(json!({"kind": "sub", "sources": 2})));
     assert_eq!(caps["view_flags"]["--mode"], "grid|single|ab");
+    let types = caps["layer_doc"]["types"].as_object().unwrap();
+    assert!(types["bbox"].as_str().unwrap().contains("CENTRE"));
 }
 
 /// `playback` plays, pauses and steps the timeline and sets its rate and

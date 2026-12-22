@@ -479,6 +479,7 @@ fn check_layer(req: &mut Json) -> Result<(), String> {
     let checked = crate::layers::check_json(&text)?;
     req["text"] = json!(text);
     req["items"] = json!(checked.items);
+    req["ignored"] = json!(checked.ignored);
     // Where the marks lie, for the app to tell those off every image.
     req["marks"] = checked
         .marks
