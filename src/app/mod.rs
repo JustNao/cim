@@ -13,6 +13,7 @@
 //! All shared types and free helpers live here so every sibling can reach them.
 
 mod agent;
+mod agent_measure;
 mod canvas;
 mod chat;
 mod compute;

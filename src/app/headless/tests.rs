@@ -5413,6 +5413,103 @@ fn an_agents_layer_reads_back_what_it_draws() {
     assert_eq!(read(&mut rig)["opacity"], 0.5);
 }
 
+/// `measure` answers with the source samples' numbers: a region's statistics
+/// and histogram, a line's samples, a series over the timeline (decoding what
+/// isn't in memory), a probe's — and says what it can't measure.
+#[test]
+fn an_agent_reads_the_numbers() {
+    use serde_json::json;
+    let dir = testutil::fixture_dir("agent_measure");
+    let tif = dir.join("run.tif");
+    testutil::write_multipage_tiff_u16(&tif, &[[32, 24]; 5]);
+    let truth: Vec<crate::media::FrameData> = {
+        let mut r = crate::media::SeqReader::open(&tif).unwrap();
+        (0..5).map(|f| r.decode(f).unwrap().unwrap()).collect()
+    };
+    let level = |f: usize, x: usize, y: usize| truth[f].pixel_level(x, y).unwrap() as f64;
+    let mean = |f: usize| {
+        let mut sum = 0.0;
+        for y in 6..10 {
+            for x in 4..12 {
+                sum += level(f, x, y);
+            }
+        }
+        sum / 32.0
+    };
+    let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(tif)]);
+    let near = |v: &serde_json::Value, want: f64| {
+        let v = v.as_f64().unwrap();
+        assert!(
+            (v - want).abs() <= want.abs() * 1e-5 + 1e-6,
+            "{v} vs {want}"
+        );
+    };
+    let region = json!([4, 6, 8, 4]);
+
+    let one = rig.ask(json!({"op": "measure", "region": region, "histogram": true}));
+    let p = &one["panes"][0];
+    assert_eq!(
+        (&p["count"], &p["dtype"]),
+        (&json!(32), &json!("uint16")),
+        "{one}"
+    );
+    near(&p["mean"], mean(0));
+    let h = &p["histogram"];
+    let counts: Vec<u64> = serde_json::from_value(h["counts"].clone()).unwrap();
+    assert_eq!(counts.iter().sum::<u64>(), 32, "{h}");
+    assert_eq!(h["first"], p["min"]);
+
+    // The length is found only as frames are reached.
+    rig.app.load_offsets();
+    while !rig.app.panes[0].media.at_end() {
+        rig.ask(json!({"op": "state"}));
+    }
+    let all = rig.ask(json!({"op": "measure", "region": region, "frames": "all"}));
+    assert_eq!(all["frames"], json!([0, 1, 2, 3, 4]), "{all}");
+    for f in 0..5 {
+        near(&all["panes"][0]["mean"][f], mean(f));
+    }
+    let some = rig.ask(json!({"op": "measure", "frames": [1, 4], "every": 2}));
+    assert_eq!(some["frames"], json!([1, 3]), "{some}");
+    assert_eq!(rig.app.shared_frame, 0, "the view stays where it was");
+
+    let line = rig.ask(json!({"op": "measure", "line": [2.5, 3.5, 9.5, 3.5], "frame": 2}));
+    let p = &line["panes"][0];
+    assert_eq!(p["values"].as_array().unwrap().len(), 8, "{line}");
+    near(&p["values"][0], level(2, 2, 3));
+    near(&p["values"][7], level(2, 9, 3));
+    let px = rig.ask(json!({"op": "measure", "region": [7, 5, 1, 1]}));
+    assert_eq!(px["panes"][0]["pixel"]["at"], json!([7, 5]), "{px}");
+    near(&px["panes"][0]["mean"], level(0, 7, 5));
+
+    assert_eq!(rig.set_view(&["--stats-region", "4,6,8,4"])["ok"], true);
+    let probe = rig.ask(json!({"op": "measure", "probe": 1}));
+    near(&probe["panes"][0]["mean"], mean(0));
+
+    let off = rig.ask(json!({"op": "measure", "region": [500, 500, 4, 4]}));
+    assert_eq!(off["panes"][0]["count"], 0, "{off}");
+    assert!(off["panes"][0]["error"].is_string());
+    for bad in [
+        json!({"region": [1, 2, 3]}),
+        json!({"region": [1, 2, 0, 3]}),
+        json!({"region": region, "probe": 1}),
+        json!({"probe": 9}),
+        json!({"pane": 3}),
+        json!({"frame": 5}),
+        json!({"frames": [3, 1]}),
+        json!({"frames": [0, 9]}),
+        json!({"frames": "all", "histogram": true}),
+        json!({"frames": "all", "every": 0}),
+    ] {
+        let mut req = json!({"op": "measure"});
+        req.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let answer = rig.ask(req);
+        assert_eq!(answer["ok"], false, "{bad}: {answer}");
+    }
+}
+
 /// A layer file is no black box: the answer to the `--layer` that adds it
 /// waits for it to be read and says what wasn't and why, `get_layer` reads it
 /// back by its handle, and `set_layer` hides or removes it.

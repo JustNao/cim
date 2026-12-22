@@ -33,6 +33,8 @@ look at what is open with `state`, move with `goto_frame` and `set_view`, close 
 with `close`, draw marks over the images with `set_layer` (boxes, polygons, points, \
 lines, arrows, crosses, circles, texts, in image pixel coordinates), read them back with \
 `get_layer`, and see the result with `capture` (an image, and the same in words). \
+Read the images' numbers with `measure` (a region's, a line's or a probe's statistics, on one \
+frame or over many) rather than parsing the files yourself. \
 Ask `capabilities` what this cim can do, play or step with `playback`, and write the \
 view to a file for the user with `export`. `set_view` is all or nothing and says what \
 it refused; `state`'s view.command is a snapshot `set_view` restores. Paths \
@@ -253,6 +255,24 @@ impl Bridge {
             }
             "close" => {
                 json!({"op": "close", "pane": args.get("pane").cloned().unwrap_or(Json::Null)})
+            }
+            "measure" => {
+                let mut req = json!({"op": "measure"});
+                for key in [
+                    "region",
+                    "line",
+                    "probe",
+                    "pane",
+                    "frame",
+                    "frames",
+                    "every",
+                    "histogram",
+                ] {
+                    if let Some(v) = args.get(key) {
+                        req[key] = v.clone();
+                    }
+                }
+                req
             }
             "reply" => json!({
                 "op": "chat_reply",
@@ -494,6 +514,20 @@ fn tools() -> Json {
             }},
         },
         {
+            "name": "measure",
+            "description": "The numbers of the images: mean, std (population), min, max and count of the source samples (at their own depth, whatever the tone shows; a colour pixel counts as its Rec. 709 luminance; NaN and infinities left out) over a region, along a line, or over a probe the user drew - else the whole image - on pane `pane`, else on every one. One frame (the one shown, or frame), or a series over frames, answered as columns, a value a frame: a mean over time, a drift, a flicker. One frame also gives the samples along a line (values, a point a pixel; null off the image), the histogram of a region (histogram: true; bin i of counts holds the value first + i x step), and a lone pixel's channels. The view stays as it is, and frames not in memory are decoded for it: a long series stops after 45 s with next, the frame to ask again from.",
+            "inputSchema": {"type": "object", "properties": {
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x, y, w, h] in image pixels, x, y the top-left corner; [x, y, 1, 1] is one pixel."},
+                "line": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x1, y1, x2, y2] in image pixels."},
+                "probe": {"type": "integer", "minimum": 1, "description": "A probe's number, as state's probes list it."},
+                "pane": {"type": "integer", "minimum": 0},
+                "frame": {"type": "integer", "minimum": 0, "description": "One timeline frame (0-based); by default the one shown."},
+                "frames": {"description": "A series: [FROM, TO] (0-based, inclusive) or \"all\" (the timeline's length must be known: open with discover)."},
+                "every": {"type": "integer", "minimum": 1, "description": "Of frames, one in this many."},
+                "histogram": {"type": "boolean", "description": "Of one frame's region: its histogram too."},
+            }},
+        },
+        {
             "name": "reply",
             "description": "Answer the user in one of their chats in cim's Agent panel: a message that began [cim chat cN, about ...] is answered in chat cN, where the user reads it. Write it like a text message: one or two short sentences (under about 200 characters), the answer first, no greeting, preamble, lists, headings or markdown - the chat is a narrow panel of bubbles. Plain text only (cim's fonts). Say what you changed in the view or drew, if anything; put anything longer in the conversation instead. Answers with the chat and whether the user has it in front of them.",
             "inputSchema": {"type": "object", "properties": {
@@ -618,6 +652,7 @@ mod tests {
                 "close",
                 "export",
                 "capture",
+                "measure",
                 "reply"
             ]
         );

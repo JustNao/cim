@@ -365,7 +365,7 @@ impl CimApp {
     /// One input of a Compute pane, by source pane id: its export source plus the
     /// timeline mapping that picks the frame it *shows* — the export mirror of
     /// `frame_disp`. `None` when the source pane is gone.
-    fn export_input(&self, src_id: u64) -> Option<SourceInput> {
+    pub(super) fn export_input(&self, src_id: u64) -> Option<SourceInput> {
         let i = self.panes.iter().position(|p| p.id == src_id)?;
         let (count, sync) = self.export_timeline(i);
         Some(SourceInput::new(

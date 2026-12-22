@@ -225,6 +225,8 @@ src/
     agent.rs     An agent's channel requests (§19.4): open / state / set_view /
                  set_layer (an in-memory `agent:` layer) / capture (the export's
                  composition, off-thread, once the view settled).
+    agent_measure.rs  An agent's `measure`: a region's, line's or probe's numbers, on
+                 one frame or a series, decoded and scanned on its own thread.
     chat.rs      The user's chats with the agent (§19.4): General / a probe's /
                  an annotation's, kept when closed; the Agent panel; chat_wait
                  (held for a harness), chat_status (the agent at work) and

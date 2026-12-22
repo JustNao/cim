@@ -468,6 +468,7 @@ impl CimApp {
                         Err(e) => reply.fail(e),
                     }
                 }
+                "measure" => self.agent_measure(&body, reply),
                 "chat_wait" => self.chat_wait(reply, ctx),
                 "chat_reply" => self.chat_reply(&body, reply),
                 "chat_status" => match body.get("busy").and_then(Json::as_bool) {
@@ -1441,6 +1442,19 @@ impl CimApp {
         }
     }
 
+    /// The shape of the probe an agent names by its number, `n`.
+    pub(super) fn probe_named(&self, n: &Json) -> Result<super::probes::Shape, String> {
+        let Some(n) = n.as_u64() else {
+            return Err("probe is a probe's number".into());
+        };
+        let kept: Vec<String> = self.probes.items.iter().map(|k| k.n.to_string()).collect();
+        match self.probes.get(n as u32) {
+            Some(k) => Ok(self.live_shape(k)),
+            None if kept.is_empty() => Err(format!("no probe {n}: none drawn")),
+            None => Err(format!("no probe {n}: the probes are {}", kept.join(", "))),
+        }
+    }
+
     /// The image region a capture asks for, in image pixels: `region`
     /// (`[x, y, w, h]`), or probe `probe`'s area — a zone's rect, a line's
     /// with a margin round it, a pinned pixel with its neighbourhood. `None`
@@ -1463,25 +1477,7 @@ impl CimApp {
                 }
                 Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
             }
-            (None, Some(n)) => {
-                let Some(n) = n.as_u64() else {
-                    return Err("probe is a probe's number".into());
-                };
-                let kept: Vec<u32> = self.probes.items.iter().map(|k| k.n).collect();
-                let Some(k) = self.probes.get(n as u32) else {
-                    return Err(match kept.is_empty() {
-                        true => format!("no probe {n}: none drawn"),
-                        false => format!(
-                            "no probe {n}: the probes are {}",
-                            kept.iter()
-                                .map(u32::to_string)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                    });
-                };
-                probe_area(k.shape)
-            }
+            (None, Some(n)) => probe_area(self.probe_named(n)?),
             (None, None) => return Ok(None),
         };
         // Within the largest image open: the crop applies to every pane.

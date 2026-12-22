@@ -199,13 +199,13 @@ impl SourceInput {
 
     /// The frame this input *shows* at timeline position `t` — the export mirror
     /// of the live `frame_disp`, which is what a Compute pane reads.
-    fn frame_at(&mut self, t: usize) -> Option<Arc<FrameData>> {
+    pub fn frame_at(&mut self, t: usize) -> Option<Arc<FrameData>> {
         let idx = self.index_at(t);
         self.decode(idx)
     }
 
     /// Which of the source's frames shows at timeline position `t`.
-    fn index_at(&self, t: usize) -> usize {
+    pub fn index_at(&self, t: usize) -> usize {
         synced_index(t, self.count, self.sync_temporal, self.own_frame)
     }
 

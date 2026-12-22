@@ -58,6 +58,7 @@ pub(super) fn one_pixel(zone: Option<Rect>) -> bool {
 }
 
 /// What one frame is measured over.
+#[derive(Clone, Copy)]
 pub(super) enum Over {
     /// The zone as its pane shows it on that frame (`zone_at`; `None` = the
     /// whole frame).
@@ -101,8 +102,13 @@ const MAX_QUEUED: usize = 256;
 
 pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
-    let [w, h] = job.frame.size;
-    let stats = match job.over {
+    (src, stats_over(&job.frame, &job.over), job.key)
+}
+
+/// `frame`'s statistics over `over` (`None` when it covers no finite pixel).
+pub(super) fn stats_over(frame: &FrameData, over: &Over) -> Option<ZoneStats> {
+    let [w, h] = frame.size;
+    match *over {
         Over::Zone(zone) => {
             let zone = zone.unwrap_or_else(|| {
                 Zone::plain(Rect::from_min_size(
@@ -110,14 +116,13 @@ pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
                     Vec2::new(w as f32, h as f32),
                 ))
             });
-            crate::cpu::install(|| job.frame.zone_stats(&zone))
+            crate::cpu::install(|| frame.zone_stats(&zone))
         }
         Over::Line(lp, npts) => {
-            let vals = super::profile::samples_on(&job.frame, lp, npts);
-            stats_of(&vals, !job.frame.is_float())
+            let vals = super::profile::samples_on(frame, lp, npts);
+            stats_of(&vals, !frame.is_float())
         }
-    };
-    (src, stats, job.key)
+    }
 }
 
 /// The statistics of a line's finite samples (`None` when it misses the

@@ -204,6 +204,7 @@ pub const OPS: &[&str] = &[
     "get_layer",
     "close",
     "capture",
+    "measure",
     "capabilities",
     "playback",
     "export",
