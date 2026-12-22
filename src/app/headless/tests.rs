@@ -3792,20 +3792,40 @@ fn the_layers_window_does_not_grow() {
     app.layer_sel = Some((app.panes[0].id, path.clone()));
     app.panes[0].layer_alpha.insert(path, 0.4);
     let id = egui::Id::unique(super::layers::LAYERS_WINDOW);
-    let mut widths = Vec::new();
-    for _ in 0..40 {
-        screen.pass(&mut app, |_, ctx| {
-            if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
-                widths.push(r.width());
+    let section = |key: &str| {
+        let id = super::layers::section_id(key);
+        egui::collapsing_header::CollapsingState::load(&screen.ctx, id).expect("the section shows")
+    };
+    // As it opens, Display and Opacity folded, then with everything shown.
+    for all in [false, true] {
+        if all {
+            for (key, open) in [
+                ("files", true),
+                ("display", false),
+                ("opacity", false),
+                ("classes", true),
+            ] {
+                let mut s = section(key);
+                assert_eq!(s.is_open(), open, "{key} at first");
+                s.set_open(true);
+                s.store(&screen.ctx);
             }
-        });
+        }
+        let mut widths = Vec::new();
+        for _ in 0..40 {
+            screen.pass(&mut app, |_, ctx| {
+                if let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+                    widths.push(r.width());
+                }
+            });
+        }
+        assert!(widths.len() > 2, "the window shows");
+        let (first, last) = (widths[2], *widths.last().unwrap());
+        assert!(
+            (last - first).abs() < 1.0,
+            "all {all}: window width drifted {first} -> {last}: {widths:?}"
+        );
     }
-    assert!(widths.len() > 2, "the window shows");
-    let (first, last) = (widths[2], *widths.last().unwrap());
-    assert!(
-        (last - first).abs() < 1.0,
-        "window width drifted {first} -> {last}: {widths:?}"
-    );
 }
 
 /// A selected overlay with a long name is cut to the panel's room: the

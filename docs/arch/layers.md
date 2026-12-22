@@ -153,7 +153,8 @@ tab); a decimal comma is read when the separator is `;`.
 - `PanelKind::Layers` (`app/layers.rs`, `draw_layers_panel`; a rail button —
   two sheets, whatever kind of marks they hold — shown whenever media is open, as
   the panel is where a layer is added without the command line). Four sections,
-  each a `group_header`: **Layers**, **Display**, **Opacity**, **Classes**.
+  each a `group_header`: **Layers**, **Display**, **Opacity**, **Classes**;
+  Display and Opacity start folded (user, Dec 2026).
 - **Layers**: each media (its colour square, a **+** opening **File… / Folder…**
   for it — `rfd`, `add_layer`; a media without layers, **Add layer…**), then its
   layers: an eye (`Pane.layer_hidden`, by path, so removing a layer never shifts

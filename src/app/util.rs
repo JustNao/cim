@@ -73,17 +73,18 @@ pub(super) fn commit_field(
 
 /// A collapsible group's header: its **title** toggles it as the triangle
 /// does, and `right` lays out what sits at the row's right end (a Sync
-/// toggle, a Lin | Log switch…), usable while the group is folded. Open by
-/// default; the caller adds the body (`.body(…)`).
+/// toggle, a Lin | Log switch…), usable while the group is folded. `open` until
+/// first toggled; the caller adds the body (`.body(…)`).
 pub(super) fn group_header<'u>(
     ui: &'u mut egui::Ui,
     id: Id,
     title: impl Into<egui::WidgetText>,
+    open: bool,
     right: impl FnOnce(&mut egui::Ui),
 ) -> egui::collapsing_header::HeaderResponse<'u, ()> {
     let mut clicked = false;
     let mut header =
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open)
             .show_header(ui, |ui| {
                 clicked = ui
                     .add(

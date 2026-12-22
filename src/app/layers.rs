@@ -977,16 +977,22 @@ fn rest_left<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-/// One of the Layers window's sections: its title, `right` at the right of
-/// its header (shown while folded too).
+/// The id of the Layers window's section `key`.
+pub(super) fn section_id(key: &str) -> egui::Id {
+    egui::Id::unique(("cim_layers_section", key))
+}
+
+/// One of the Layers window's sections: its title, whether it starts `open`,
+/// `right` at the right of its header (shown while folded too).
 fn section<'u>(
     ui: &'u mut egui::Ui,
     key: &str,
     title: std::borrow::Cow<'_, str>,
+    open: bool,
     right: impl FnOnce(&mut egui::Ui),
 ) -> egui::collapsing_header::HeaderResponse<'u, ()> {
-    let id = ui.make_persistent_id(("cim_layers_section", key));
-    util::group_header(ui, id, egui::RichText::new(title).strong(), right)
+    let title = egui::RichText::new(title).strong();
+    util::group_header(ui, section_id(key), title, open, right)
 }
 
 /// What a click in the Layers section asks for, done once its rows are drawn.
@@ -1075,7 +1081,7 @@ impl CimApp {
         let all = || self.panes.iter().flat_map(|p| &p.layers);
         let count = all().count();
         let items: usize = all().map(|l| l.len()).sum();
-        section(ui, "files", t!("layers.files"), |ui| {
+        section(ui, "files", t!("layers.files"), true, |ui| {
             if count > 0 {
                 let text = t!("layers.summary", layers = count, items = items);
                 ui.label(egui::RichText::new(text).color(MUTED));
@@ -1281,7 +1287,7 @@ impl CimApp {
     /// follow, the least score (off while no layer has scores), what the tags
     /// show — then the look of the selected layer's kinds.
     fn layer_display_ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, "display", t!("layers.display"), |_| {}).body(|ui| {
+        section(ui, "display", t!("layers.display"), false, |_| {}).body(|ui| {
             let layers = || self.panes.iter().flat_map(|p| &p.layers);
             let scored = layers().any(|l| l.scored);
             let objects = layers().any(|l| l.objects);
@@ -1453,7 +1459,7 @@ impl CimApp {
             return;
         }
         let mut reset = false;
-        section(ui, "opacity", t!("layers.opacity"), |ui| {
+        section(ui, "opacity", t!("layers.opacity"), false, |ui| {
             if faded > 0 {
                 reset = ui
                     .small_button(t!("layers.opacity_reset"))
@@ -1535,7 +1541,7 @@ impl CimApp {
             }
         }
         let total: usize = classes.values().sum();
-        section(ui, "classes", t!("layers.classes"), |ui| {
+        section(ui, "classes", t!("layers.classes"), true, |ui| {
             if !classes.is_empty() {
                 let text = t!("layers.class_summary", n = classes.len(), items = total);
                 ui.label(egui::RichText::new(text).color(MUTED));

@@ -154,6 +154,7 @@ impl CimApp {
                     ui,
                     vis_id,
                     egui::RichText::new(t!("transform.visualization")).strong(),
+                    true,
                     |ui| {
                         let mut sync = self.panes[idx].sync_tone;
                         if ui
@@ -319,6 +320,7 @@ impl CimApp {
                     ui,
                     geo_id,
                     egui::RichText::new(t!("transform.geometry")).strong(),
+                    true,
                     |ui| {
                         let mut gsync = self.panes[idx].sync_geometry;
                         if ui

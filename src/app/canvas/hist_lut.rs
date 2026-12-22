@@ -230,7 +230,7 @@ impl CimApp {
         let can_reset = v.editable && tone.curve.is_some();
         let id = ui.make_persistent_id("cim_transform_histogram");
         let title = egui::RichText::new(t!("transform.histogram")).strong();
-        let header = util::group_header(ui, id, title, |ui| {
+        let header = util::group_header(ui, id, title, true, |ui| {
             if icon_button(ui, Icon::PopOut, editor_open, true, ICON_BTN)
                 .on_hover_text(t!("lut.open_hover"))
                 .clicked()
