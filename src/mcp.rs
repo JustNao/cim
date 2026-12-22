@@ -638,7 +638,11 @@ mod tests {
         let failed = call(&b, "goto_frame", json!({"frame": 99}));
         assert_eq!(failed["isError"], true);
         assert_eq!(failed["content"][0]["text"], "no such frame");
-        let bad = call(&b, "set_layer", json!({"name": "a#b", "doc": {"annotations": []}}));
+        let bad = call(
+            &b,
+            "set_layer",
+            json!({"name": "a#b", "doc": {"annotations": []}}),
+        );
         assert_eq!(bad["isError"], true, "refused before reaching cim");
         call(
             &b,
