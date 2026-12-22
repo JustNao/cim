@@ -146,6 +146,8 @@ pub(super) struct Chats {
     waiting: Vec<(Reply, Instant)>,
     /// When a harness last asked.
     heard: Option<Instant>,
+    /// The user was told an agent is there (once a run).
+    announced: bool,
     /// The chat the agent was last handed a message of: its requests show
     /// there until it answers.
     answering: Option<u32>,
@@ -700,6 +702,24 @@ impl CimApp {
     /// Whether an agent is there to talk to, over this cim's channel.
     pub(super) fn agent_connected(&self) -> bool {
         self.channel.is_some() && self.chats.connected()
+    }
+
+    /// Tell the user, the first time an agent connects, that they can chat with
+    /// it — unless the panel is open, and no longer than it is closed and the
+    /// agent there.
+    pub(super) fn announce_agent(&mut self) {
+        let connected = self.agent_connected();
+        if self.chats.show || !connected {
+            self.notices.dismiss(Action::ToggleAgent);
+        }
+        if connected && !std::mem::replace(&mut self.chats.announced, true) && !self.chats.show {
+            self.notify(notice::Notice {
+                text: t!("chat.connected").into_owned(),
+                button: t!("chat.chat").into_owned(),
+                action: Action::ToggleAgent,
+                side: Side::Top,
+            });
+        }
     }
 
     /// Hand over what is queued, let the waits run out — and come back in

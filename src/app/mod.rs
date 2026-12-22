@@ -46,6 +46,7 @@ mod export_ui;
 pub mod headless;
 mod help;
 mod input;
+mod notice;
 mod panels;
 mod plot_zoom;
 mod preview;
@@ -1525,6 +1526,8 @@ pub struct CimApp {
     probe_menu: Option<probes::ProbeMenu>,
     /// The user's chats with the agent, and the Agent panel (`chat`, §19.4).
     chats: chat::Chats,
+    /// The popups offering an action (`notice.rs`).
+    notices: notice::Notices,
     /// Every zone, line and pinned pixel drawn, numbered (`probes`).
     probes: probes::ProbeList,
     /// The Over time tab's per-frame measurements (`measure`).
@@ -1969,6 +1972,7 @@ impl CimApp {
             probe: Default::default(),
             probe_menu: None,
             chats: Default::default(),
+            notices: Default::default(),
             probes: Default::default(),
             zone_log: false,
             zone_zoom: Default::default(),
@@ -3329,6 +3333,8 @@ impl CimApp {
                 self.framebar_h = fb.response.rect.height();
             }
             self.draw_rail(ctx);
+            self.announce_agent();
+            self.draw_notice(ctx);
         }
 
         // The hover preview sits above the scrubber, in a foreground layer, so it

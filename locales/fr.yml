@@ -1179,6 +1179,8 @@ chat.title: Agent
 chat.general: Général
 chat.general_subject: La vue dans son ensemble
 chat.annotation: "Annotation (%{layer})"
+chat.connected: Un agent est connecté
+chat.chat: Discuter
 chat.listening: L'agent écoute
 chat.working: L'agent travaille
 chat.not_listening: "Aucun agent à l'écoute : les messages attendent ici que son harnais les demande"

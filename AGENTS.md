@@ -311,6 +311,8 @@ src/
                  delete. The panel is panels/profiles.rs.
     stats.rs     The statistics a pane shows of its frame (zone stats, zone and frame
                  histograms, Bits), computed on the stats worker (§9).
+    notice.rs    Notices: a popup offering an action (a line, a button with its shortcut,
+                 a cross), sliding in from a side for a few seconds (§18).
     widgets.rs   The app's small shared widgets: painted icon buttons (close, move,
                  pop-out, reset, trash…), segmented / lin_log, caption (§18).
     theme.rs     The app's colours in one place: chrome (bars, ACCENT, text), the marks
@@ -616,6 +618,14 @@ Rules every panel, overlay and painted widget follows, so the app reads as one t
   painted with the title alone at its own size and held centred under the cursor by that size
   (`drive_grab`'s `label` grab); out of docking mode it takes back its size (`restore`, asked again
   for up to `RESTORE_TRIES` passes) centred on the pointer, its title bar under it (`title_grab`), and records no place meanwhile. Assumes both windows on monitors of the same scale. Pure parts guarded by `side_dock::tests`; checked on screen on Windows.
+- **Notices (`app/notice.rs`).** To tell the user of something they can do now, call
+  `CimApp::notify` with a `Notice`: a line of text, a button's label, the `Action` it applies
+  (its shortcut, as bound, shows in the button) and the `Side` it comes from. It slides in
+  from under the bar there (clipped to what the bars leave), centred on the whole window, and
+  rests clear of the pane headers and footers; it stays `HOLD_SECS`, as long as the pointer is
+  on it, and goes at once (user, Dec 2026). One at a time, the others queued; not drawn while
+  the UI is hidden. `Notices::dismiss(action)` once the action is done some other way. No
+  countdown: it would repaint all along.
 - **The tool rail (`app/rail.rs`).** A strip of painted icons on the left edge, for the
   tools and the windows that work on the media; the toolbar keeps the files, the view and the
   app's own windows (Media, Settings, Help). A new function gets its button here. Hidden, it

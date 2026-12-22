@@ -480,6 +480,10 @@ sends each into the agent's conversation as the user's own message.
   chat's tab closes, the chat is **kept for the run** — messages and draft — and
   the same right-click brings it back as it was, the item saying how many
   messages it holds. A probe removed takes its chat. Nothing is saved.
+- **The first time an agent connects** in a run, a notice (`app/notice.rs`, §18) from under
+  the toolbar offers the chat (`CimApp::announce_agent`). It goes as the panel opens, by
+  whatever way, or the agent leaves; with the UI hidden it waits for it. Guarded by
+  `headless::an_agent_connecting_is_announced_once`.
 - **A message carries the view as sent** (decided with the user): frame, layout,
   selected pane and its zoom, and what the chat is about — a probe's place, an
   annotation's layer, pane, frame, class, shape and row — in image pixels. No

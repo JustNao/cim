@@ -3724,6 +3724,78 @@ fn the_agent_shortcut_needs_an_agent() {
     assert!(app.chats.show);
 }
 
+/// The first agent to connect is announced under the toolbar, centred on the
+/// window; the notice's button opens the chat, the chat open takes the notice
+/// down, and a later connection says nothing.
+#[test]
+fn an_agent_connecting_is_announced_once() {
+    let dir = testutil::fixture_dir("headless_agent_notice");
+    let id = egui::Id::unique("notice");
+    // The notice's rect in a pass that painted its text.
+    let drawn = |screen: &Screen, app: &mut CimApp, at: f64, events| {
+        screen.clock.set(Some(at));
+        let shapes = screen.pass_shapes(app, events, |_, _| {});
+        let text = shapes.iter().find(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == t!("chat.connected")),
+        )?;
+        assert!(text.clip_rect.top() >= app.toolbar_h - 0.5, "over the bar");
+        screen.ctx.memory(|m| m.area_rect(id))
+    };
+    for click in [true, false] {
+        let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            Config::default(),
+            Preload::start(vec![]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        app.show_chrome = true;
+        let ep = crate::channel::Endpoint::for_test(&dir.join(click.to_string()));
+        let crate::channel::Opened::Listening(server) = crate::channel::listen_at(ep, None) else {
+            panic!("the channel opens");
+        };
+        app.channel = Some(server);
+        assert!(drawn(&screen, &mut app, 1.0, vec![]).is_none(), "nobody");
+
+        app.chats.status(true);
+        for i in 0..4 {
+            drawn(&screen, &mut app, 1.1 + 0.05 * i as f64, vec![]);
+        }
+        let r = drawn(&screen, &mut app, 2.0, vec![]).expect("announced");
+        assert!((r.center().x - 800.0).abs() <= 1.0, "centred: {r:?}");
+        assert!(r.top() >= app.toolbar_h + HEADER_H, "clear of it: {r:?}");
+
+        if click {
+            // Its button: left of the cross at its right end.
+            let pos = egui::Pos2::new(r.right() - 50.0, r.center().y);
+            for pressed in [true, false] {
+                let press = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                let events = vec![egui::Event::PointerMoved(pos), press];
+                drawn(&screen, &mut app, 2.1, events);
+            }
+            assert!(app.chats.show, "the button opens the chat");
+        } else {
+            app.apply_action(Action::ToggleAgent, &screen.ctx);
+        }
+        assert!(drawn(&screen, &mut app, 2.2, vec![]).is_none(), "chat open");
+
+        app.chats.show = false;
+        app.chats.status(false);
+        drawn(&screen, &mut app, 2.3, vec![]);
+        app.chats.status(true);
+        for i in 0..4 {
+            let again = drawn(&screen, &mut app, 2.4 + 0.3 * i as f64, vec![]);
+            assert!(again.is_none(), "said once");
+        }
+    }
+}
+
 /// No window grows by itself: each panel opened alone, floating, keeps
 /// every window's width and height over 40 frames (AGENTS.md: content
 /// sized from a window must fit it; once the histogram chips, then the

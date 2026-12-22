@@ -110,7 +110,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 ## Agent window
 
-- Opened by the rail's **Agent** button or **Ctrl+A**, both there only while an agent is connected. **Agent is working**, over the message field, shows while it thinks or acts. Write to the agent from cim: **General** is about the view; right-click a probe (its shape, tag or row) or an annotation on the image and choose **Chat with the agent** for a chat about it, a tab of its own.
+- Opened by the rail's **Agent** button or **Ctrl+A**, both there only while an agent is connected; a popup under the toolbar says so the first time one connects. **Agent is working**, over the message field, shows while it thinks or acts. Write to the agent from cim: **General** is about the view; right-click a probe (its shape, tag or row) or an annotation on the image and choose **Chat with the agent** for a chat about it, a tab of its own.
 - Each message goes with the view as it is when sent (frame, zoom, selected pane) and with what the chat is about (the probe's place, the annotation's layer, class and shape). The agent answers in the chat; what it does in cim meanwhile shows there as grey lines.
 - **Enter** sends, **Shift+Enter** breaks the line. A tab's cross closes the chat but keeps it, draft included, until cim closes: the same right-click brings it back, saying how many messages it holds. Removing a probe removes its chat.
 - The agent's harness must fetch the messages (with opencode: `harness/opencode`); until it does, they wait here.
