@@ -1482,6 +1482,56 @@ fn a_replica_takes_its_media_panes_dai() {
     assert!(app.work.dai_follow.is_empty() && !app.work.dai.in_flight(a));
 }
 
+/// Several `--dai` for one media are all kept, and replayed by the view command;
+/// with no plugin to join them, the first is read and the others said to be
+/// left out. A pane's own replace those given for every media.
+#[test]
+fn several_dai_files_are_kept_for_a_media() {
+    let dir = testutil::fixture_dir("dai_several");
+    let file = |name: &str| dir.join(name).display().to_string();
+    let tif = |name: &str| {
+        testutil::write_multipage_tiff_u16(&dir.join(name), &[[16, 8]; 2]);
+        file(name)
+    };
+    for (name, text) in [("x.csv", "a\n1\n2\n"), ("y.csv", "b\n3\n4\n")] {
+        std::fs::write(dir.join(name), text.replace('\n', ";\n")).unwrap();
+    }
+    let one = format!("1={}", file("y.csv"));
+    let args = [
+        tif("p.tif"),
+        tif("q.tif"),
+        "--dai".into(),
+        file("x.csv"),
+        "--dai".into(),
+        file("y.csv"),
+        "--dai".into(),
+        one.clone(),
+    ];
+    let cli::Cli::Run { inputs, view } = cli::parse(args.to_vec()) else {
+        panic!("a run");
+    };
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let from = Instant::now();
+    while app.panes.iter().any(|p| p.dai.is_none()) {
+        assert!(from.elapsed() < Duration::from_secs(10), "no DAI");
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let column =
+        |app: &CimApp, i: usize| app.panes[i].dai.as_ref().unwrap().columns[0].name.clone();
+    assert_eq!((column(&app, 0), column(&app, 1)), ("a".into(), "b".into()));
+    let cmd = app.view_command();
+    assert_eq!(cmd.matches("--dai ").count(), 3, "{cmd}");
+    assert!(cmd.contains(&one), "{cmd}");
+    app.panes[1].dai_files = app.panes[0].dai_files.clone();
+    let cmd = app.view_command();
+    assert_eq!(cmd.matches("--dai ").count(), 2, "shared: {cmd}");
+}
+
 /// `-r` shows one sequence in a pane per layer: each pane its own layer, the
 /// frames decoded once — the replica's are its media pane's very frames —
 /// and the view command replays the replica as `mirror:0`.

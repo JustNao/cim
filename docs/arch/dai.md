@@ -198,7 +198,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   file (`csvs_place_the_frames_not_discovered_yet`). Likewise the yaml subset **skips** lines
   past it (a list of mappings, a block scalar) rather than failing the file, and errors
   only when nothing at all is `key: value`.
-- **Named by hand** (`--dai [N=]PATH`, `Pane.dai_file`, kept across reloads): `load_file`
+- **Named by hand** (`--dai [N=]PATH`, `Pane.dai_files`, kept across reloads): `load_file`
   binds that one file to the whole media — csv row `k` = frame `k` across all its files,
   a yaml for every frame — instead of the lookup by name; without `N=` it is every
   media's. A named **folder** (`load_in`'s `folder`) is the lookup by name, in that folder
@@ -206,7 +206,10 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   `dai.extensions` when listed (one cim doesn't know reads as a csv, else a yaml:
   `read_table`), else the DAI kinds (`a_named_folder_is_matched_by_name`).
   A named file that can't be read is reported, unlike the lookup's silence. The
-  view command emits one `--dai PATH` when every media shares it, else one per pane.
+  view command emits `--dai PATH` when every media shares it, else per pane.
+  **Several** may be named for one media (repeat the flag; a pane's own replace those
+  given for all), for a plugin to join (§20.6); without one the first is read and a status
+  note says the others aren't (`DaiDone::ignored`).
 - **Directory:** `dai_dir` — the file's own folder, or `.` for a bare file name, whose
   parent is the *empty* path, which `read_dir` refuses (`cim seq.tif` from the file's own
   folder never found its DAI before this).

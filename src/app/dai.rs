@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 impl CimApp {
     /// Look for pane `i`'s DAI files in the background (`crate::dai::DaiLoader`)
-    /// — or read the one the user named for it (`Pane.dai_file`, `--dai`).
+    /// — or read the ones the user named for it (`Pane.dai_files`, `--dai`).
     /// A Compute pane has no files and so none. The file holding the frame on
     /// screen is read first, and while the pane has no DAI yet what is read so
     /// far is shown as it comes (`pump_dai`) — a folder may hold thousands of
@@ -30,14 +30,14 @@ impl CimApp {
             .local_file(frame)
             .and_then(|(path, _)| paths.iter().position(|q| q == path))
             .unwrap_or(0);
-        let (id, sequence, file) = (p.id, p.media.is_sequence(), p.dai_file.clone());
+        let (id, sequence, named) = (p.id, p.media.is_sequence(), p.dai_files.clone());
         // The same files and named DAI as a pane whose lookup is running (a
         // replica, `-r`): take that one's, rather than read them all again
         // after it.
         let leader = self.panes.iter().find(|q| {
             q.id != id
                 && self.work.dai.in_flight(q.id)
-                && q.dai_file == file
+                && q.dai_files == named
                 && q.media.is_sequence() == sequence
                 && match &q.source {
                     Source::File(path, _) => paths.len() == 1 && paths[0] == *path,
@@ -56,7 +56,7 @@ impl CimApp {
         let job = crate::dai::LoadJob {
             paths,
             sequence,
-            file,
+            named,
             start,
             progress: Arc::clone(&progress),
         };
@@ -137,6 +137,9 @@ impl CimApp {
                 }
             }
             self.work.dai_follow.retain(|_, lead| *lead != id);
+            if done.ignored > 0 {
+                self.status.set(t!("status.dai_ignored", n = done.ignored));
+            }
             if let Some(err) = done.errors.first() {
                 self.status.set(t!("status.dai_read_failed", err = err));
             }

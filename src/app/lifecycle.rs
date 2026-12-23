@@ -202,19 +202,16 @@ impl CimApp {
         }
         // DAI files named on the command line: read now in place of the lookup
         // by name that opening the pane started (a newer request supersedes it).
-        // `--dai PATH` (no pane) names one file for every media; a per-pane
-        // `--dai N=PATH` then overrides it for that pane.
-        let mut named: Vec<(usize, PathBuf)> = match &vs.dai_all {
-            Some(path) => (0..self.panes.len())
-                .filter(|&i| !matches!(self.panes[i].source, Source::Computed))
-                .map(|i| (i, path.clone()))
-                .collect(),
-            None => Vec::new(),
-        };
-        named.extend(vs.dai_files.iter().cloned());
-        for (i, path) in named {
-            if i < self.panes.len() {
-                self.panes[i].dai_file = Some(path);
+        // `--dai PATH` (no pane) names a file for every media; a pane's own
+        // `--dai N=PATH` replace those for it.
+        for i in 0..self.panes.len() {
+            let own = vs.dai_files.iter().filter(|(n, _)| *n == i);
+            let mut named: Vec<PathBuf> = own.map(|(_, path)| path.clone()).collect();
+            if named.is_empty() && !matches!(self.panes[i].source, Source::Computed) {
+                named.clone_from(&vs.dai_all);
+            }
+            if !named.is_empty() {
+                self.panes[i].dai_files = named;
                 self.request_dai(i);
             }
         }
@@ -631,23 +628,20 @@ impl CimApp {
                 parts.push(format!("--name \"{arg}\""));
             }
         }
-        // DAI files given by hand: one `--dai PATH` when every media has the
-        // same, else one `--dai N=PATH` per pane that has one.
-        let files: Vec<(usize, &PathBuf)> = self
+        // DAI files given by hand: `--dai PATH` when every media has the same,
+        // else `--dai N=PATH` per pane that has some.
+        let mut files = self
             .panes
             .iter()
-            .enumerate()
-            .filter(|(_, p)| !matches!(p.source, Source::Computed))
-            .map(|(i, p)| p.dai_file.as_ref().map(|f| (i, f)))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        match files.first() {
-            Some((_, first)) if files.iter().all(|(_, f)| f == first) => {
-                parts.push(format!("--dai {}", quote_path(first)));
+            .filter(|p| !matches!(p.source, Source::Computed))
+            .map(|p| &p.dai_files);
+        match files.next() {
+            Some(first) if files.all(|f| f == first) => {
+                parts.extend(first.iter().map(|f| format!("--dai {}", quote_path(f))));
             }
             _ => {
                 for (i, p) in self.panes.iter().enumerate() {
-                    if let Some(path) = &p.dai_file {
+                    for path in &p.dai_files {
                         let arg = format!("{i}={}", path.display());
                         parts.push(format!("--dai {}", quote_arg(&arg)));
                     }
@@ -1207,7 +1201,7 @@ impl CimApp {
             rotation: 0.0,
             flip: [false; 2],
             dai: None,
-            dai_file: None,
+            dai_files: Vec::new(),
             layer_files: Vec::new(),
             layers: Vec::new(),
             layer_hidden: Default::default(),

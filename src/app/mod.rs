@@ -1207,9 +1207,9 @@ struct Pane {
     /// beside its files in the background on open and reload. `None` = none
     /// found (or not yet).
     dai: Option<std::sync::Arc<crate::dai::Dai>>,
-    /// A DAI file the user named for this media (`--dai N=PATH`), read instead
-    /// of looking for one by name. Kept across reloads.
-    dai_file: Option<PathBuf>,
+    /// The DAI files the user named for this media (`--dai N=PATH`), read
+    /// instead of looking for one by name. Kept across reloads.
+    dai_files: Vec<PathBuf>,
     /// Layer files named for this media (`--layer [N=]PATH`, §19),
     /// read in order into `layers`.
     layer_files: Vec<PathBuf>,

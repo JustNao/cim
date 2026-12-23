@@ -815,6 +815,7 @@ status.libs_loaded: "Opérateurs chargés : %{libs}"
 status.cache_full: >-
   Cache d'images plein — la suite se poursuit en offsets (en-têtes) seulement
 status.view_command_copied: Commande de vue copiée dans le presse-papiers
+status.dai_ignored: "Seul le premier fichier DAI est lu : aucun plugin ne joint les autres (%{n})"
 status.dai_read_failed: "Impossible de lire le fichier DAI %{err}"
 status.op_preset_unknown: "Aucun préréglage %{op} nommé %{name} : ses paramètres s’appliquent au préréglage par défaut"
 status.dai_loading_one: "Chargement des DAI (%{name})…"

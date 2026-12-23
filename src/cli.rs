@@ -164,11 +164,11 @@ pub struct ViewState {
     /// library's parameters on apply, since the CLI parses before any library
     /// loads.
     pub op_params: Vec<(usize, crate::op_params::Spec)>,
-    /// DAI files named for panes (`--dai N=PATH`, repeatable), read in place
-    /// of the lookup by name.
+    /// DAI files named for panes (`--dai N=PATH`, repeatable, for one pane
+    /// too), read in place of the lookup by name.
     pub dai_files: Vec<(usize, PathBuf)>,
-    /// One DAI file for every media (`--dai PATH`, no `N=`).
-    pub dai_all: Option<PathBuf>,
+    /// DAI files for every media (`--dai PATH`, no `N=`).
+    pub dai_all: Vec<PathBuf>,
     /// Layer files (`--layer [N=]PATH`, repeatable, §19): the pane
     /// they are for, `None` for every media; a csv or a folder of per-image
     /// csv. A pane may take several, read in order as layers.
@@ -726,7 +726,7 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
                     .and_then(|(n, p)| Some((n.trim().parse().ok()?, p)))
                 {
                     Some((n, path)) => view.dai_files.push((n, PathBuf::from(path))),
-                    None => view.dai_all = Some(PathBuf::from(arg)),
+                    None => view.dai_all.push(PathBuf::from(arg)),
                 }
             }
             value.is_some()
@@ -2367,9 +2367,9 @@ mod tests {
                 (0, PathBuf::from("c:\\x=y.dai2"))
             ]
         );
-        assert_eq!(view.dai_all, None);
+        assert!(view.dai_all.is_empty());
         let (_, view) = run("a.tif --dai shared/run=2.csv");
-        assert_eq!(view.dai_all, Some(PathBuf::from("shared/run=2.csv")));
+        assert_eq!(view.dai_all, [PathBuf::from("shared/run=2.csv")]);
         assert!(view.dai_files.is_empty());
     }
 

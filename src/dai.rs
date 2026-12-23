@@ -1417,8 +1417,8 @@ pub fn named_dai(path: &Path) -> bool {
 pub struct LoadJob {
     pub paths: Vec<PathBuf>,
     pub sequence: bool,
-    /// A DAI file named by the user, used instead of the lookup by name.
-    pub file: Option<PathBuf>,
+    /// The DAI files named by the user, used instead of the lookup by name.
+    pub named: Vec<PathBuf>,
     /// The file to read first: the one holding the frame on screen.
     pub start: usize,
     /// Where the lookup leaves what it has read so far. The lookup stops once
@@ -1447,6 +1447,8 @@ impl Progress {
 pub struct DaiDone {
     pub dai: Option<Arc<Dai>>,
     pub errors: Vec<String>,
+    /// How many of the files named were not read, nothing joining them.
+    pub ignored: usize,
 }
 
 /// The single worker thread that finds and parses DAI files.
@@ -1465,8 +1467,10 @@ pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
     KeyedWorker::pool(ctx, LOOKUPS_AT_ONCE, move |job: LoadJob| {
         let progress = &job.progress;
         progress.total.store(job.paths.len(), Ordering::Relaxed);
-        let folder = job.file.as_deref().filter(|f| f.is_dir());
-        let Loaded { dai, errors } = match &job.file {
+        // Joining several is a plugin's work: without one, the first is read.
+        let named = job.named.first();
+        let folder = named.map(PathBuf::as_path).filter(|f| f.is_dir());
+        let Loaded { dai, errors } = match named {
             Some(f) if folder.is_none() => load_file(f, &job.paths),
             _ => load_in(&job.paths, job.sequence, job.start, folder, &mut |dai| {
                 if Arc::strong_count(progress) <= 1 {
@@ -1483,6 +1487,7 @@ pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
         DaiDone {
             dai: dai.map(Arc::new),
             errors,
+            ignored: job.named.len().saturating_sub(1),
         }
     })
 }
