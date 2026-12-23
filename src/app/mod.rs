@@ -2140,6 +2140,27 @@ impl CimApp {
         )
     }
 
+    /// Pane `i`'s frame as shown ([`frame_disp`](Self::frame_disp)), once decoded.
+    pub(super) fn shown_frame(&self, i: usize) -> Option<std::sync::Arc<media::FrameData>> {
+        self.panes[i].media.resident(self.frame_disp(i))
+    }
+
+    /// The frame a synced pane `i` is to show at position `t` of the shared
+    /// timeline, discovered or not: [`frame_disp`](Self::frame_disp) before it
+    /// holds on the last known one. A position is not a frame of every media, so
+    /// whatever turns one into the other asks here.
+    pub(super) fn timeline_frame(&self, _i: usize, t: usize) -> usize {
+        t
+    }
+
+    /// The frame pane `i` is to show now, discovered or not.
+    pub(super) fn wanted_frame(&self, i: usize) -> usize {
+        match self.panes[i].sync_temporal {
+            true => self.timeline_frame(i, self.shared_frame),
+            false => self.panes[i].frame,
+        }
+    }
+
     /// A pane whose target frame lies **beyond everything it has discovered** — a
     /// sequence loaded (or synced) behind an already-advanced timeline, so its
     /// target sits many pages past its frontier. Such a pane must discover
@@ -2164,12 +2185,7 @@ impl CimApp {
         if self.panes[i].media.at_end() || self.panes[i].error.is_some() {
             return false;
         }
-        let want = if self.panes[i].sync_temporal {
-            self.shared_frame
-        } else {
-            self.panes[i].frame
-        };
-        want >= self.panes[i].media.frame_count()
+        self.wanted_frame(i) >= self.panes[i].media.frame_count()
     }
 
     // ---- effective Transformations (own, or shared when `sync_tone`) ------
@@ -2707,7 +2723,7 @@ impl CimApp {
     /// sequence) or **colour** (RGB, tinting with its own colours and keying
     /// `(0, 0, 0)` out as transparent). `None` if the frame isn't resident yet.
     pub(super) fn overlay_source_size(&self, i: usize) -> Option<[usize; 2]> {
-        let fr = self.panes[i].media.resident(self.frame_disp(i))?;
+        let fr = self.shown_frame(i)?;
         (fr.channels == 1 || fr.color_channels() == 3).then_some(fr.size)
     }
 
@@ -2715,9 +2731,7 @@ impl CimApp {
     /// a source paints its own colours, so the Overlay row hides the tint picker
     /// for it and only the opacity applies (§9).
     pub(super) fn overlay_src_is_color(&self, i: usize) -> bool {
-        self.panes[i]
-            .media
-            .resident(self.frame_disp(i))
+        self.shown_frame(i)
             .is_some_and(|fr| fr.color_channels() == 3)
     }
 
@@ -2870,7 +2884,7 @@ impl CimApp {
     /// times faster than fetching it again, and it costs a shared link nothing.
     pub(super) fn cache_budget_frames(&self) -> Option<usize> {
         let per_position: usize = (0..self.panes.len())
-            .filter_map(|i| self.panes[i].media.resident(self.frame_disp(i)))
+            .filter_map(|i| self.shown_frame(i))
             .map(|f| f.byte_len())
             .sum();
         if per_position == 0 {
@@ -2907,7 +2921,7 @@ impl CimApp {
     /// [`Self::cache_budget_frames`], summed across the open media.
     pub(super) fn frame_size_label(&self) -> String {
         let bytes: usize = (0..self.panes.len())
-            .filter_map(|i| self.panes[i].media.resident(self.frame_disp(i)))
+            .filter_map(|i| self.shown_frame(i))
             .map(|f| f.byte_len())
             .sum();
         let mb = bytes as f64 / (1024.0 * 1024.0);

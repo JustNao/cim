@@ -158,7 +158,7 @@ impl CimApp {
     /// Pane `idx`'s shown frame's level histogram (the Transformations
     /// panel's), per decoded frame.
     pub(super) fn ensure_pane_histogram(&mut self, idx: usize) {
-        let Some(frame) = self.panes[idx].media.resident(self.frame_disp(idx)) else {
+        let Some(frame) = self.shown_frame(idx) else {
             return;
         };
         let uid = frame.uid();

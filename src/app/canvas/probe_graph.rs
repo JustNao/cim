@@ -493,10 +493,7 @@ impl CimApp {
         let rows = legend
             .iter()
             .map(|(i, vals)| {
-                let integer = self.panes[*i]
-                    .media
-                    .resident(self.frame_disp(*i))
-                    .is_some_and(|f| !f.is_float());
+                let integer = self.shown_frame(*i).is_some_and(|f| !f.is_float());
                 MediaRow {
                     idx: *i,
                     name: self.legend_name(*i),

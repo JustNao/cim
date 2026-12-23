@@ -531,10 +531,7 @@ impl CimApp {
         let rows = legend
             .iter()
             .map(|(i, vals, single)| {
-                let integer = self.panes[*i]
-                    .media
-                    .resident(self.frame_disp(*i))
-                    .is_some_and(|f| !f.is_float());
+                let integer = self.shown_frame(*i).is_some_and(|f| !f.is_float());
                 // A std or a mean is fractional whatever the samples are.
                 let integer = integer
                     && (*single || matches!(self.measure.metric, Metric::Min | Metric::Max));

@@ -451,12 +451,7 @@ impl CimApp {
                 // Target far past the frontier (a sequence behind an advanced
                 // timeline): walk the headers to it so the pages in between
                 // aren't decoded — only the target lands (see `stage`).
-                let want = if self.panes[i].sync_temporal {
-                    self.shared_frame
-                } else {
-                    self.panes[i].frame
-                };
-                self.walk_ahead(i, want + margin);
+                self.walk_ahead(i, self.wanted_frame(i) + margin);
             } else if self.playback.playing || ff > 1 {
                 // **Playing** (or skimming with a stride): the frontier is
                 // walked by headers about a second ahead, asked again once it
@@ -591,21 +586,30 @@ impl CimApp {
             .into_iter()
             .map(|i| {
                 let known = self.panes[i].media.frame_count();
+                // A pane driving its own playhead walks its own frames.
+                let own = !self.panes[i].sync_temporal;
                 let mut frames = Vec::with_capacity(depth);
-                let mut f = base;
+                let mut at = base;
                 for _ in 0..depth {
                     // `advance_playback`'s very stride decision — never a
                     // partial stride onto the undiscovered frontier (which
                     // would decode a frame the stride is meant to skim). A hold
                     // there is ensure_lookahead's to resolve; a stop ends it.
-                    f = match walk.land(f, ff) {
-                        super::input::Land::To(nf) => nf,
+                    at = match walk.land(at, ff) {
+                        super::input::Land::To(next) => next,
                         _ => break,
+                    };
+                    let f = match own {
+                        true => at,
+                        false => self.timeline_frame(i, at),
                     };
                     if f >= known {
                         break;
                     }
-                    frames.push(f);
+                    // Held over several positions: once.
+                    if frames.last() != Some(&f) {
+                        frames.push(f);
+                    }
                 }
                 (i, frames)
             })
@@ -1006,11 +1010,9 @@ impl CimApp {
         if let Some(p) = self.pending_current.take() {
             self.current = p;
         }
-        // The panes flip together, so the first one's frame is the one shown.
-        if let Some(t) = staged
-            .first()
-            .and_then(|&(idx, ..)| self.panes[idx].tex.front.as_ref())
-        {
+        // The panes flip together, to one position of the timeline: a media may
+        // hold a frame over several.
+        if !staged.is_empty() {
             // A playback commit counts the steps it took (several when frames
             // were skipped to keep the rate); any other new frame counts one.
             let steps = if self.playback.prefetch.is_some() {
@@ -1018,7 +1020,8 @@ impl CimApp {
             } else {
                 1
             };
-            self.playback.shown.note(t.shown, steps, now);
+            let at = self.playback.prefetch.unwrap_or(self.transport_frame());
+            self.playback.shown.note(at, steps, now);
         }
         // A committed playback step advances the transport's playhead to the frame
         // we just showed — so the counter and the image stay on the same frame.

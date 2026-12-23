@@ -660,10 +660,7 @@ impl CimApp {
     /// `None` while its shown frame isn't resident. Shared by the per-pane footer
     /// and the A/B footer so both report the depth the same way.
     pub(super) fn kind_label(&self, idx: usize) -> Option<&'static str> {
-        self.panes[idx]
-            .media
-            .resident(self.frame_disp(idx))
-            .map(|fr| fr.kind_label())
+        self.shown_frame(idx).map(|fr| fr.kind_label())
     }
 
     pub(super) fn value_string(&self, idx: usize, cursor: Vec2) -> String {

@@ -791,9 +791,8 @@ impl CimApp {
     fn export_wide(&self) -> bool {
         self.export_participants().into_iter().any(|i| {
             self.pane_ops_active(i)
-                || self.panes[i]
-                    .media
-                    .resident(self.frame_disp(i))
+                || self
+                    .shown_frame(i)
                     .is_some_and(|f| !matches!(f.samples, media::Samples::U8(_)))
         })
     }

@@ -261,7 +261,7 @@ impl CimApp {
 
         // The source's tone, as `drive_surfaces` reads it.
         let src_vis = self.visual(src);
-        let shown = self.panes[src].media.resident(self.frame_disp(src));
+        let shown = self.shown_frame(src);
         let (window, clip_pct, region) = match (self.shares_control_tone(src), &shown) {
             (true, Some(f)) => (Some(self.tone_curve(src, f)), Stretch::Full, None),
             _ => match self.own_window(src) {

@@ -1062,7 +1062,7 @@ impl CimApp {
         if vis.contrast == ContrastMode::Colormap {
             t["palette"] = json!(tone.palette.token());
         }
-        if let Some(frame) = self.panes[i].media.resident(self.frame_disp(i)) {
+        if let Some(frame) = self.shown_frame(i) {
             let curve = self.tone_curve(i, &frame);
             t["window"] = json!([curve.lo(), curve.hi()]);
             t["linear"] = json!(curve.is_linear());

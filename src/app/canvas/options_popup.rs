@@ -524,7 +524,7 @@ impl CimApp {
     /// bits to show (a float frame, a mask, nothing resident). The scan runs
     /// on the stats worker, cached per frame (`Pane::bits_used`).
     fn pane_bits(&mut self, idx: usize) -> Option<(u32, u16)> {
-        let frame = self.panes[idx].media.resident(self.frame_disp(idx))?;
+        let frame = self.shown_frame(idx)?;
         if frame.is_mask() {
             return None;
         }
