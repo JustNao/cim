@@ -867,6 +867,9 @@ pub struct Config {
     /// (`LD_LIBRARY_PATH`). Applied at startup (see `crate::imageproc::init`).
     #[serde(default)]
     pub cpp_lib_dir: String,
+    /// The plugins switched off (§20), by name.
+    #[serde(default)]
+    pub plugins_off: Vec<String>,
     /// Run the proprietary operators on single-channel `uint8` / float frames
     /// too, scaled to the 16-bit range first; off restricts them to native
     /// `uint16`. On by default (see `crate::imageproc::accepts`).
@@ -1074,6 +1077,7 @@ impl Default for Config {
             timeline_preview: true,
             adaptive_render: true,
             cpp_lib_dir: String::new(),
+            plugins_off: Vec::new(),
             force_ops_non_u16: true,
             gpu_operators: true,
             hardware_accel: false,

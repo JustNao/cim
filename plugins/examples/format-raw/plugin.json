@@ -1,0 +1,12 @@
+{
+  "name": "format-raw",
+  "version": "0.1.0",
+  "description": "Example: an uncompressed sequence behind a small text header (.cimraw)",
+  "abi": 0,
+  "library": {
+    "linux": "libformat_raw.so",
+    "macos": "libformat_raw.dylib",
+    "windows": "format_raw.dll"
+  },
+  "sequences": ["cimraw"]
+}

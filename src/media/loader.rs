@@ -30,6 +30,7 @@ pub fn load(path: &Path) -> Result<Media> {
         // May decode at a reduced resolution level, and keeps its codestream.
         Format::Jp2 => open_jp2_still(path, name),
         Format::Raster => open_still(path, name),
+        Format::Plugin { id, .. } => super::plugin::open(id, path, name),
     }
 }
 
@@ -257,6 +258,7 @@ pub fn decode_file(path: &Path) -> Result<FrameData> {
             let mut dec = Decoder::new(BufReader::new(file))?;
             decode_current(&mut dec)
         }
+        Format::Plugin { id, .. } => super::plugin::decode_file(id, path),
         _ => decode_still_frame(path),
     }
 }
@@ -274,7 +276,11 @@ fn decode_still_frame(path: &Path) -> Result<FrameData> {
         .and_then(|r| r.with_guessed_format())
         .map_err(image::ImageError::IoError)
         .and_then(|r| r.decode())
-        .with_context(|| format!("decode image {}", path.display()))?;
+        .with_context(|| {
+            // Not an image after all: a plugin's file, the plugin off?
+            crate::plugins::unused_for(path)
+                .unwrap_or_else(|| format!("decode image {}", path.display()))
+        })?;
     let (w, h) = (dynimg.width() as usize, dynimg.height() as usize);
     // `into_*` hands the buffer over without a copy when the type already matches.
     let (samples, channels) = match dynimg.color() {

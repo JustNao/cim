@@ -5,6 +5,7 @@
 //! - the three proprietary **operators**' display names, library file names and
 //!   C symbol prefixes — [`crate::imageproc`];
 //! - the **layer** column names (§19) — [`crate::layers`];
+//! - each **plugin**'s own settings (§20), handed to it when it asks;
 //! - the file extensions `--layer` and `--dai` complete — [`crate::cli`].
 //!
 //! Two places supply it, the first found winning:
@@ -69,6 +70,9 @@ pub struct Proprietary {
     /// The `layers:` section (§19), keys without their `layers.` prefix, in
     /// file order — read into a schema by `layers::Schema::from_yaml`.
     pub layers: Vec<(String, YamlEntry)>,
+    /// The `plugins:` section (§20): `<plugin>.<key>` and its text, a list's
+    /// items one per line.
+    plugins: Vec<(String, String)>,
 }
 
 impl Proprietary {
@@ -98,6 +102,10 @@ impl Proprietary {
                     let k = key["layers.".len()..].to_string();
                     p.layers.push((k, entry.clone()));
                 }
+                _ if key.starts_with("plugins.") => {
+                    let k = key["plugins.".len()..].to_string();
+                    p.plugins.push((k, list().join("\n")));
+                }
                 _ => {
                     let Some((op, field)) = key
                         .strip_prefix("operators.")
@@ -122,6 +130,13 @@ impl Proprietary {
             }
         }
         Ok(p)
+    }
+
+    /// Plugin `name`'s setting `key` (`plugins.<name>.<key>`).
+    pub fn plugin_setting(&self, name: &str, key: &str) -> Option<String> {
+        let full = format!("{name}.{key}");
+        let found = self.plugins.iter().find(|(k, _)| *k == full)?;
+        Some(found.1.clone())
     }
 
     /// Stand-in names for the test suite, which must not carry the real ones.
@@ -258,6 +273,9 @@ operators:
     name: Fine
   unknown:
     name: ignored
+plugins:
+  my-format:
+    codes: [a1, b2]
 other: ignored
 ";
         let p = Proprietary::parse(text).unwrap();
@@ -274,6 +292,11 @@ other: ignored
         );
         assert_eq!(p.details.name.as_deref(), Some("Fine"));
         assert_eq!(p.boost, Operator::default());
+        assert_eq!(
+            p.plugin_setting("my-format", "codes").as_deref(),
+            Some("a1\nb2")
+        );
+        assert_eq!(p.plugin_setting("my-format", "other"), None);
         // A single name is a one-item list.
         let one = Proprietary::parse("dai:\n  csv_rotation: colA\n").unwrap();
         assert_eq!(one.csv_rotation, ["colA"]);

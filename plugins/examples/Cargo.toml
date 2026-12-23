@@ -1,0 +1,5 @@
+# Example plugins, one per kind, each a crate to copy. Built on their own:
+#   cargo build --release --manifest-path plugins/examples/Cargo.toml
+[workspace]
+resolver = "2"
+members = ["format-raw"]

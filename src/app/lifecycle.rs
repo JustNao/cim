@@ -123,7 +123,7 @@ fn load_input(input: cli::Input) -> Result<OpenItem, String> {
                 err = t!(
                     "error.nothing_to_open",
                     path = p.display(),
-                    exts = [media::LOADABLE_EXTS, media::VIDEO_EXTS]
+                    exts = [media::image_exts(), media::video_exts()]
                         .concat()
                         .join(", ")
                 )
@@ -947,8 +947,8 @@ impl CimApp {
 
     pub(super) fn open_dialog(&mut self, ctx: &egui::Context) {
         if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Images & sequences", crate::cli::LOADABLE_EXTS)
-            .add_filter("Videos", crate::cli::VIDEO_EXTS)
+            .add_filter("Images & sequences", &media::image_exts())
+            .add_filter("Videos", &media::video_exts())
             .add_filter("All files", &["*"])
             .pick_files()
         {

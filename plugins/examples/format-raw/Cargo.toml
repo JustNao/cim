@@ -1,0 +1,12 @@
+[package]
+name = "format-raw"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Outside this repository: cim-plugin = { git = "<cim's repository>" }
+cim-plugin = { path = "../../../crates/cim-plugin" }

@@ -117,6 +117,11 @@ pub enum ExportSource {
     Video {
         path: std::path::PathBuf,
     },
+    /// A file read through a plugin (§20), by an instance of the export's own.
+    Plugin {
+        plugin: crate::plugins::PluginId,
+        path: std::path::PathBuf,
+    },
     /// A **generated Compute pane** (`Add`/`Sub`, or `Fft` with no `b`),
     /// recomputed per exported frame from its inputs — so a Compute pane animates in the video exactly as
     /// it does live, instead of freezing on the result that happened to be on
@@ -359,6 +364,16 @@ fn decode_source(
             }
             match reader {
                 Some(Reader::Video(r)) => r.decode(idx).ok().flatten(),
+                _ => None,
+            }
+        }
+        ExportSource::Plugin { plugin, path } => {
+            if reader.is_none() {
+                let r = crate::plugins::FormatReader::open(*plugin, path).ok()?;
+                *reader = Some(Reader::Plugin(r));
+            }
+            match reader {
+                Some(Reader::Plugin(r)) => r.decode(idx).ok().flatten().map(Arc::new),
                 _ => None,
             }
         }

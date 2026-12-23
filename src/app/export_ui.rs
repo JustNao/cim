@@ -341,6 +341,9 @@ impl CimApp {
                     ExportSource::Seq { path, entry }
                 }
                 Some(media::DecodeReq::Video { path, .. }) => ExportSource::Video { path },
+                Some(media::DecodeReq::Plugin { plugin, path, .. }) => {
+                    ExportSource::Plugin { plugin, path }
+                }
                 // A numbered still sequence: hand export its frame file list.
                 Some(media::DecodeReq::File(_)) => match &p.source {
                     Source::Sequence { files, .. } => ExportSource::Files {

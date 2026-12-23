@@ -85,3 +85,9 @@ operators:
     library: libcim_details_enhanced.so
     symbol: cim_details_enhanced
     gpu_library: libcim_details_enhanced_gpu.so
+
+plugins:
+  # Settings for the plugins (docs/arch/plugins.md), by plugin name: what each
+  # reads with `host().setting("key")`.
+  format-raw:
+    some_key: some value

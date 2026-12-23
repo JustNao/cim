@@ -19,6 +19,7 @@ mod media;
 mod offsets;
 mod op_params;
 mod palette;
+mod plugins;
 mod profiles;
 mod proprietary;
 mod raster;
@@ -48,6 +49,9 @@ fn main() -> eframe::Result<()> {
     // The names kept out of the source (DAI rotation columns, operators) —
     // before anything reads them: the operator libraries, the first DAI lookup.
     proprietary::init();
+    // Which extensions the plugins read, before a path is judged by its own; no
+    // library is loaded yet.
+    plugins::init(&config.plugins_off);
 
     // Handle CLI-only requests (--help, completion) and expand sequence tokens
     // before we ever open a window.

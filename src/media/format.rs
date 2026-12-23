@@ -2,15 +2,31 @@
 
 use std::path::Path;
 
-/// Still and multi-page image extensions the app opens. Shared by the file
-/// dialog, the completion filter and [`Format::of`], so they can't drift apart.
-pub const LOADABLE_EXTS: &[&str] = &[
+use crate::plugins::PluginId;
+
+/// Still and multi-page image extensions cim reads by itself (with the plugins':
+/// [`image_exts`]).
+const LOADABLE_EXTS: &[&str] = &[
     "tif", "tiff", "png", "jpg", "jpeg", "bmp", "webp", "jp2", "j2k", "j2c", "jpc",
 ];
 
 /// Video containers. Each opens as one pane of its own, never grouped into a
 /// numbered run or a folder concatenation: a video already is a timeline.
-pub const VIDEO_EXTS: &[&str] = &["mp4", "avi"];
+const VIDEO_EXTS: &[&str] = &["mp4", "avi"];
+
+/// The image extensions the app opens, the plugins' last. Shared by the file
+/// dialog, the help and the agent, as [`Format::of`] reads the same two lists.
+pub fn image_exts() -> Vec<String> {
+    let own = LOADABLE_EXTS.iter().map(|e| e.to_string());
+    own.chain(crate::plugins::extensions().0).collect()
+}
+
+/// [`image_exts`] for what opens as one media per file: videos and the
+/// plugins' sequences.
+pub fn video_exts() -> Vec<String> {
+    let own = VIDEO_EXTS.iter().map(|e| e.to_string());
+    own.chain(crate::plugins::extensions().1).collect()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -22,6 +38,9 @@ pub enum Format {
     Raster,
     /// mp4 / avi, through the ffmpeg CLI.
     Video,
+    /// An extension a plugin reads (§20); `sequence` when each file is a media
+    /// of its own, as a video is.
+    Plugin { id: PluginId, sequence: bool },
 }
 
 impl Format {
@@ -43,7 +62,9 @@ impl Format {
         if VIDEO_EXTS.contains(&ext) {
             Some(Format::Video)
         } else if !LOADABLE_EXTS.contains(&ext) {
-            None
+            // cim's own formats come first: a plugin adds, it never replaces.
+            let (id, sequence) = crate::plugins::format_for(ext)?;
+            Some(Format::Plugin { id, sequence })
         } else if ext == "tif" || ext == "tiff" {
             Some(Format::Tiff)
         } else if super::jp2::EXTS.contains(&ext) {
@@ -51,6 +72,12 @@ impl Format {
         } else {
             Some(Format::Raster)
         }
+    }
+
+    /// Whether each file is a media of its own, never one frame of a numbered
+    /// run or a folder.
+    pub fn stands_alone(self) -> bool {
+        matches!(self, Format::Video | Format::Plugin { sequence: true, .. })
     }
 
     /// The decoder to try for `path`: an unknown extension goes to the `image`

@@ -6,6 +6,8 @@ use super::*;
 pub(in crate::app) const SHORTCUTS_W: f32 = 380.0;
 /// The library folder field's width in Settings.
 const LIB_DIR_W: f32 = 240.0;
+/// The width a plugin's state wraps at in Settings.
+const PLUGIN_NOTE_W: f32 = 380.0;
 /// The Settings window's id.
 pub(in crate::app) const SETTINGS_WINDOW: &str = "settings_window";
 
@@ -279,6 +281,9 @@ impl CimApp {
                 });
                 ui.add_space(8.0);
                 fit_separator(ui);
+                self.draw_plugins_section(ui);
+                ui.add_space(8.0);
+                fit_separator(ui);
                 self.draw_profiles_section(ui);
                 // What the widest row took, for the Manager toggle's place.
                 let w = ui.min_rect().width();
@@ -297,6 +302,55 @@ impl CimApp {
         }
         self.apply_dock(dock);
         self.show_settings = open;
+    }
+
+    /// Settings' Plugins section (§20): each one found, its switch and where it
+    /// stands. Switching applies to what opens from then on.
+    fn draw_plugins_section(&mut self, ui: &mut egui::Ui) {
+        use crate::plugins::State;
+        ui.heading(t!("settings.plugins"));
+        let all = crate::plugins::all();
+        if all.is_empty() {
+            let dir = crate::settings::config_dir().map(|d| d.join("plugins"));
+            let path = dir.unwrap_or_default().display().to_string();
+            ui.label(egui::RichText::new(t!("settings.plugins_none", path = path)).weak());
+        }
+        for p in all {
+            let (text, colour) = match p.state() {
+                State::Off => (t!("settings.plugin_off").into_owned(), MUTED),
+                State::Ready => (t!("settings.plugin_ready").into_owned(), MUTED),
+                State::Loaded => (t!("settings.plugin_loaded").into_owned(), MUTED),
+                State::Crashed => (t!("settings.plugin_crashed").into_owned(), WARN),
+                State::Failed(why) => (why.to_string(), WARN),
+            };
+            ui.horizontal(|ui| {
+                let mut on = p.is_on();
+                let label = format!("{} {}", p.name(), p.manifest.version);
+                let hover = t!(
+                    "settings.plugins_hover",
+                    description = p.manifest.description,
+                    path = p.dir.display()
+                );
+                if ui.checkbox(&mut on, label).on_hover_text(hover).changed() {
+                    p.set_on(on);
+                    self.config.plugins_off.retain(|n| n != p.name());
+                    if !on {
+                        self.config.plugins_off.push(p.name().to_string());
+                    }
+                }
+            });
+            // Its own row, wrapped: a reason may be long, the window fits it.
+            ui.scope(|ui| {
+                ui.set_max_width(PLUGIN_NOTE_W);
+                ui.indent(p.name(), |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(colour).small())
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            });
+        }
     }
 
     /// The keyboard shortcuts: a side panel of Settings, docked to its right

@@ -697,6 +697,23 @@ settings.adaptive_render: Rendu adaptatif
 settings.adaptive_render_hover: >-
   En zoomant dans une grande image, ne rendre à pleine netteté que la région
   visible (plus une marge de déplacement) par-dessus une base entière réduite.
+settings.plugins: Extensions
+settings.plugins_none: "Aucune extension trouvée dans %{path}"
+settings.plugins_hover: "%{description}\nDossier : %{path}"
+settings.plugin_ready: activée, chargée au premier besoin
+settings.plugin_loaded: chargée
+settings.plugin_off: désactivée
+settings.plugin_crashed: "elle a fermé cim pendant son chargement : désactivée jusqu'à ce que vous la réactiviez"
+plugins.failed: "extension %{plugin} : %{why}"
+plugins.switched_off: désactivée dans les paramètres
+plugins.other_abi: "faite pour la version %{its} de l'interface des extensions, ce cim a la version %{ours}"
+plugins.no_library_for: "plugin.json ne nomme aucune bibliothèque pour ce système (%{os})"
+plugins.library_missing: "aucune bibliothèque à %{path}"
+plugins.not_a_plugin: la bibliothèque n'est pas une extension de cim
+plugins.no_format: elle ne fournit aucun format de fichier
+plugins.no_frames: le fichier ne contient aucune image
+plugins.no_reason: échec sans explication
+plugins.bad_frame: "l'image %{frame} a une forme que cim ne peut pas afficher (%{shape})"
 settings.operators: Opérateurs d'image
 settings.library_folder: Dossier des bibliothèques
 settings.library_folder_hover: >-
@@ -961,6 +978,8 @@ cli.help: |
           --complete-file <MOT>  Idem pour l'argument de --layer : tout fichier
           --completions <SHELL>  Afficher un script de complétion pour SHELL
                                  (bash | powershell)
+          --plugin-check <DIR> [FILE]
+                                 Charger l'extension de DIR et l'essayer sur FILE
           --mcp                  Servir les outils MCP d'un agent sur stdin /
                                  stdout, en pilotant le cim de cet utilisateur
                                  (lancé s'il n'y en a pas) ; pour un client MCP

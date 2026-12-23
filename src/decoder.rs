@@ -48,6 +48,7 @@ use std::thread;
 use anyhow::Result;
 
 use crate::media::{self, DecodeReq, FrameData, PageTable, SeqReader, VideoReader};
+use crate::plugins::FormatReader;
 
 struct Job {
     id: u64,
@@ -106,8 +107,9 @@ pub enum Decoded {
     End,
 }
 
-/// Either persistent reader kind a pane's file can need: a TIFF's `SeqReader`
-/// (warm IFD offsets) or a video's `VideoReader` (a streaming ffmpeg child). A
+/// The persistent reader kinds a pane's file can need: a TIFF's `SeqReader`
+/// (warm IFD offsets), a video's `VideoReader` (a streaming ffmpeg child) or a
+/// plugin's instance (§20). A
 /// key only ever maps to one kind — reload/close call `forget` first. The
 /// export's panes hold one each the same way.
 // Boxing the larger variant would only move a per-open-file, long-lived reader
@@ -116,13 +118,14 @@ pub enum Decoded {
 pub(crate) enum Reader {
     Tiff(SeqReader),
     Video(VideoReader),
+    Plugin(FormatReader),
 }
 
 /// Each video's persistent reader, keyed by `(pane id, 0)`. The map mutex is
 /// held only for the lookup.
 type Readers = Arc<Mutex<HashMap<(u64, usize), Arc<Slot>>>>;
 
-/// Every TIFF file's **idle** readers, behind one lock held only for the
+/// Every TIFF file's (and plugin-read file's) **idle** readers, behind one lock held only for the
 /// hand-off: a decode takes one of its file's (the most recently used, whose
 /// IFD cache is nearest the pages playback asks for next) and puts it back when
 /// done, or opens another when none is idle.
@@ -136,18 +139,18 @@ type Readers = Arc<Mutex<HashMap<(u64, usize), Arc<Slot>>>>;
 #[derive(Default)]
 struct IdleReaders {
     /// Readers by `(pane id, file index)`, each stamped with its last use.
-    by_file: HashMap<(u64, usize), Vec<(u64, SeqReader)>>,
+    by_file: HashMap<(u64, usize), Vec<(u64, Reader)>>,
     /// The same readers by last use, oldest first.
     lru: std::collections::BTreeMap<u64, (u64, usize)>,
     tick: u64,
 }
 
-/// Most idle TIFF readers kept open across all panes ([`IdleReaders`]).
+/// Most idle readers kept open across all panes ([`IdleReaders`]).
 const IDLE_CAP: usize = 48;
 
 impl IdleReaders {
     /// An idle reader of `key`'s file, the most recently used.
-    fn take(&mut self, key: (u64, usize)) -> Option<SeqReader> {
+    fn take(&mut self, key: (u64, usize)) -> Option<Reader> {
         let v = self.by_file.get_mut(&key)?;
         let (t, r) = v.pop()?;
         if v.is_empty() {
@@ -158,7 +161,7 @@ impl IdleReaders {
     }
 
     /// Put `r` back as `key`'s, closing the least recently used past the cap.
-    fn put(&mut self, key: (u64, usize), r: SeqReader) {
+    fn put(&mut self, key: (u64, usize), r: Reader) {
         self.tick += 1;
         self.by_file.entry(key).or_default().push((self.tick, r));
         self.lru.insert(self.tick, key);
@@ -285,13 +288,13 @@ impl Drop for Held<'_> {
     }
 }
 
-/// The ticketed reader a job decodes through — a video's — or `None` for a
-/// TIFF page (its file's [`IdleReaders`]) or a standalone file (a numbered still
+/// The ticketed reader a job decodes through — a video's, a plugin's serial
+/// one — or `None` for a TIFF page or a plugin's frame (its file's [`IdleReaders`]) or a standalone file (a numbered still
 /// run's frame).
 fn reader_key(id: u64, req: &DecodeReq) -> Option<(u64, usize)> {
     match req {
-        DecodeReq::Video { .. } => Some((id, 0)),
-        DecodeReq::Tiff { .. } | DecodeReq::File(_) => None,
+        DecodeReq::Video { .. } | DecodeReq::Plugin { serial: true, .. } => Some((id, 0)),
+        DecodeReq::Tiff { .. } | DecodeReq::Plugin { .. } | DecodeReq::File(_) => None,
     }
 }
 
@@ -401,8 +404,8 @@ impl BackgroundDecoder {
                         let key = (job.id, *file);
                         let idle = tiff.lock().unwrap().take(key);
                         let reader = match idle {
-                            Some(r) => Ok(r),
-                            None => SeqReader::open_entry(path, pages_for(&pages, key), *entry),
+                            Some(Reader::Tiff(r)) => Ok(r),
+                            _ => SeqReader::open_entry(path, pages_for(&pages, key), *entry),
                         };
                         match reader {
                             Ok(mut reader) => {
@@ -416,7 +419,7 @@ impl BackgroundDecoder {
                                 // A reader that failed may be mid-chain: drop it
                                 // rather than hand it to the next page.
                                 if res.is_ok() {
-                                    tiff.lock().unwrap().put(key, reader);
+                                    tiff.lock().unwrap().put(key, Reader::Tiff(reader));
                                 }
                                 res
                             }
@@ -441,6 +444,42 @@ impl BackgroundDecoder {
                             }),
                             Ok(_) => Err(anyhow::anyhow!("reader kind mismatch")),
                             Err(e) => Err(e),
+                        }
+                    }
+                    // A plugin's frame: by the pane's one instance in queue
+                    // order, or by any idle one, as a TIFF page.
+                    DecodeReq::Plugin {
+                        plugin,
+                        path,
+                        frame,
+                        serial,
+                    } => {
+                        let landed = |f: Option<FrameData>| match f {
+                            Some(f) => Decoded::Frame(Arc::new(f)),
+                            None => Decoded::End,
+                        };
+                        let open = || FormatReader::open(*plugin, path);
+                        if *serial {
+                            let (slot, n) = slot(&ticket);
+                            let mut held = slot.wait_turn(n);
+                            started = std::time::Instant::now();
+                            match held.reader(|| open().map(Reader::Plugin)) {
+                                Ok(Reader::Plugin(r)) => r.decode(*frame).map(landed),
+                                Ok(_) => Err(anyhow::anyhow!("reader kind mismatch")),
+                                Err(e) => Err(e),
+                            }
+                        } else {
+                            let key = (job.id, 0);
+                            let idle = tiff.lock().unwrap().take(key);
+                            let reader = match idle {
+                                Some(Reader::Plugin(r)) => Ok(r),
+                                _ => open(),
+                            };
+                            reader.and_then(|mut r| {
+                                let f = r.decode(*frame)?;
+                                tiff.lock().unwrap().put(key, Reader::Plugin(r));
+                                Ok(landed(f))
+                            })
                         }
                     }
                     // Numbered still sequence: each frame is its own file, so
@@ -975,12 +1014,12 @@ mod tests {
         let open = || SeqReader::open(&tif).unwrap();
         let mut idle = IdleReaders::default();
         for f in 0..IDLE_CAP + 5 {
-            idle.put((1, f), open());
+            idle.put((1, f), Reader::Tiff(open()));
         }
         assert_eq!(idle.len(), IDLE_CAP);
         assert!(idle.take((1, 4)).is_none(), "among the oldest, closed");
         assert!(idle.take((1, 5)).is_some(), "the oldest kept");
-        idle.put((2, 0), open());
+        idle.put((2, 0), Reader::Tiff(open()));
         idle.forget(1);
         assert_eq!(idle.len(), 1);
         assert!(idle.take((2, 0)).is_some());

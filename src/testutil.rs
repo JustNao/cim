@@ -203,3 +203,61 @@ pub fn write_bilevel_tiff(path: &Path, w: usize, h: usize, bits: &[u8], white_is
         .write_all(&out)
         .expect("write bilevel tiff");
 }
+
+/// The example plugins (`plugins/examples`), built once per run and installed as
+/// a user's would be — a folder each, its `plugin.json` beside its library — then
+/// added to this process's plugins. The folder holding them.
+pub fn example_plugins() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let examples = root.join("plugins/examples");
+        // A target folder of their own: the one in use is locked by the `cargo`
+        // running these tests.
+        let target = root.join("target/plugins");
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "--offline", "--manifest-path"])
+            .arg(examples.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target)
+            .status()
+            .expect("run cargo");
+        assert!(status.success(), "the example plugins don't build");
+        let dir = fixture_dir("plugins");
+        for e in std::fs::read_dir(&examples).unwrap().flatten() {
+            let json = e.path().join("plugin.json");
+            if !json.is_file() {
+                continue;
+            }
+            let to = dir.join(e.file_name());
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::copy(&json, to.join("plugin.json")).unwrap();
+            let m = crate::plugins::Manifest::read(&to).unwrap();
+            let lib = m.library(&to).expect("a library for this system");
+            let built = target.join("debug").join(lib.file_name().unwrap());
+            std::fs::copy(built, &lib).unwrap();
+        }
+        crate::plugins::add_folder(&dir, &[], &[]);
+        dir
+    })
+}
+
+/// A `.cimraw` sequence (the `format-raw` example's): `frames` u16 frames whose
+/// samples are `frame * 1000 + x + y * w`, with each frame's time when `times`.
+pub fn write_cimraw(path: &Path, [w, h]: [usize; 2], frames: usize, times: Option<&[i64]>) {
+    let mut f = std::io::BufWriter::new(File::create(path).unwrap());
+    let has = times.is_some() as u8;
+    writeln!(
+        f,
+        "CIMRAW width={w} height={h} channels=1 sample=u16 frames={frames} fps=25 times={has}"
+    )
+    .unwrap();
+    for k in 0..frames {
+        for i in 0..w * h {
+            f.write_all(&((k * 1000 + i) as u16).to_le_bytes()).unwrap();
+        }
+    }
+    for t in times.unwrap_or_default() {
+        f.write_all(&t.to_le_bytes()).unwrap();
+    }
+}

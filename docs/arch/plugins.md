@@ -1,8 +1,8 @@
-# cim — Plugins (§20) — design
+# cim — Plugins (§20)
 
-> Part of the architecture reference split out of `AGENTS.md`. **Design only,
-> nothing built yet** (Dec 2026); keep the Status column of §20.8 current as the
-> phases land. "(user)" marks what the user decided; the rest is proposed.
+> Part of the architecture reference split out of `AGENTS.md`. Written as a
+> design (Dec 2026); §20.8 says which kinds are built, and a section names files once
+> its part is. "(user)" marks what the user decided; the rest is proposed.
 
 ---
 
@@ -23,17 +23,24 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
 - `config_dir()/plugins/<name>/` (the user's), then `plugins/<name>/` beside the
   executable (shared); the user's wins on the same name. **Never** the working directory
   or a media's folder: that would run whatever sits beside the images.
-- `plugin.json`: name, ABI version, kinds, extensions, library per OS. Startup and shell
+- `plugin.json` (`plugins/manifest.rs`): `name`, `version`, `description`, `abi`,
+  `library` (a file name, or one per OS), `images` / `sequences` (extensions). Startup and shell
   completion read only this; the library is loaded at its first use.
 - Not loaded (missing dependency or symbol, wrong OS, ABI too new): skipped, the reason in
   Settings, where each plugin can be switched off.
-- A crash **while loading** would close cim at every launch: the name is written to disk
-  before the load and cleared after, and one found there at startup stays off until
-  switched on again.
+- A crash **while loading** would close cim at every launch: a marker file
+  (`config_dir()/plugins-loading/<name>.<pid>.loading`, `library::Marker`) is held
+  **locked** during the load and removed after. One found unlocked at startup is a load
+  that never returned: that plugin stays off until switched on again. Opening its files
+  then says so (`plugins::unused_for`).
+- `cim --plugin-check DIR [FILE]` (`plugins/check.rs`) loads the plugin in DIR, whatever
+  is installed under its name, and tries it: shapes, times, the same samples backwards
+  and from several readers at once, the time per frame.
 - Never unloaded (as the operators: function pointers live in running jobs).
 
 ## 20.2 The ABI
 
+- **Version 0 until every kind has an example (§20.8): no promise yet.** Then version 1.
 - One symbol, `cim_plugin_entry`, returning a `#[repr(C)]` table: ABI version, struct
   size, a nullable pointer per kind. Functions are only ever **appended**; cim reads no
   further than the size given, so an older plugin keeps loading.
@@ -44,13 +51,22 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
   export macro, which turns a panic into an error. Plugins depend on it, not on cim.
 - Every call runs off the UI thread (§17). An instance is used by one thread at a time.
   cim gives its thread budget (§5.1), as a plugin's own rayon pool is outside it.
+- `Host::setting(key)` reads `proprietary.yaml`'s `plugins.<name>.<key>` (§12.2), so a
+  plugin's private names stay out of its source too.
 
 ## 20.3 Formats
 
-`Format::Plugin(id)`, after the built-in extensions; `LOADABLE_EXTS` / `VIDEO_EXTS` become
-functions (`cli.rs`, `lifecycle.rs`, `agent.rs`). A plugin variant in `Media`, `DecodeReq`
-and the decoder's `Reader`, with idle readers pooled as a TIFF's. Samples are
-`FrameData`'s: u8 / u16 / f32, 1 / 3 / 4 channels.
+`Format::Plugin { id, sequence }`, after cim's own extensions (a plugin adds, it never
+replaces); `media::image_exts` / `video_exts` list both. An `images` extension is a still or
+one frame of a numbered run; a `sequences` one is a media per file (`Media::Plugin`), its
+frame count known at opening. `DecodeReq::Plugin` goes to the decode pool, whose
+`Reader::Plugin`s are pooled as a TIFF's, so one file decodes in parallel; a media opened
+as `serial` keeps one reader, taken in order, as a video's. Samples are `FrameData`'s: u8 /
+u16 / f32, 1 / 3 / 4 channels, decoded into a buffer cim allocated. The times are read, not
+used yet (§20.7).
+
+Example: `plugins/examples/format-raw`. Measured on 60 frames of 2048 x 1536 u16 exported
+as TIFF: as fast as the same frames in an uncompressed TIFF (1.05 s against 1.11 s).
 
 ## 20.4 Layers
 
@@ -114,9 +130,9 @@ before its first frame (its first frame, or nothing).
 
 | Phase | Content | Status |
 |---|---|---|
-| 1 | ABI, SDK, loader, Settings list, `cim --plugin-check DIR`; formats, one example | todo |
+| 1 | ABI, SDK, loader, Settings list, `cim --plugin-check DIR`; formats, one example | done |
 | 2 | Layers, a vector map as the example | todo |
 | 3 | DAI sources and the SDK's join, an example joining two rates | todo |
 | 4 | The timeline by time (no plugin needed) | todo |
 | 5 | Measurements | todo |
-| 6 | The skill (`.claude/skills/cim-plugin/`), from the examples, which CI builds | todo |
+| 6 | The skill (`.skills/cim-plugin/`), from the examples, which CI builds | todo |

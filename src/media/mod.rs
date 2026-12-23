@@ -14,6 +14,7 @@ mod format;
 pub mod jp2;
 mod loader;
 mod percentile;
+mod plugin;
 mod render;
 mod source;
 mod stats;
@@ -24,7 +25,7 @@ pub use fastscan::{
     apply_offset_counts, availability as fast_jump_availability, check_ifd, fast_jump,
     fast_jump_to_file, offset_jump, offset_paths, page_offset, scan_offset_counts, PageAnchor,
 };
-pub use format::{Format, LOADABLE_EXTS, VIDEO_EXTS};
+pub use format::{image_exts, video_exts, Format};
 pub use loader::{
     decode_file, load, load_entry, load_ready, load_sequence, load_sequence_ready, PageTable,
     SeqReader,

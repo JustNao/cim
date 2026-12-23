@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::FrameData;
+use crate::plugins::PluginId;
 
 /// One media source shown in a pane.
 pub enum Media {
@@ -16,6 +17,7 @@ pub enum Media {
     FileSeq(FileSeq),
     ConcatSeq(ConcatSeq),
     Video(VideoSeq),
+    Plugin(PluginSeq),
     Computed(ComputedSeq),
 }
 
@@ -48,6 +50,15 @@ pub enum DecodeReq {
     /// `VideoReader` (keyed (pane id, 0)). A video's length is known up front,
     /// so it is only ever decoded, never probed.
     Video { path: PathBuf, frame: usize },
+    /// Decode frame `frame` of the file at `path` through plugin `plugin`
+    /// (§20): by any idle instance of it, or — `serial` — by the pane's only
+    /// one, in queue order. Its length is known up front too.
+    Plugin {
+        plugin: PluginId,
+        path: PathBuf,
+        frame: usize,
+        serial: bool,
+    },
 }
 
 pub struct Still {
@@ -302,6 +313,20 @@ pub struct VideoSeq {
     pub(super) frames: SeqCache,
 }
 
+/// A file read through a plugin's format (§20). Its length was given at opening,
+/// so there is no lazy discovery and it is always "at end".
+pub struct PluginSeq {
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) plugin: PluginId,
+    /// Frame 0's; frames may differ.
+    pub(super) size: [usize; 2],
+    pub(super) hi_depth: bool,
+    /// One instance reads every frame, in order (`cim_plugin::MediaInfo::serial`).
+    pub(super) serial: bool,
+    pub(super) frames: SeqCache,
+}
+
 /// How a multi-page TIFF sequence enters its file, from an offset token on the
 /// command line (`PATH,PAGE@OFFSET` or `PATH@OFFSET`, typically from a
 /// database of IFD offsets). Every reader of the file is opened with it.
@@ -476,6 +501,7 @@ impl Media {
             Media::FileSeq(f) => &f.name,
             Media::ConcatSeq(c) => &c.name,
             Media::Video(v) => &v.name,
+            Media::Plugin(p) => &p.name,
             Media::Computed(c) => &c.name,
         }
     }
@@ -489,6 +515,7 @@ impl Media {
             Media::FileSeq(f) => Ok(&f.frames),
             Media::ConcatSeq(c) => Ok(&c.frames),
             Media::Video(v) => Ok(&v.frames),
+            Media::Plugin(p) => Ok(&p.frames),
             Media::Computed(c) => Ok(&c.frames),
         }
     }
@@ -500,6 +527,7 @@ impl Media {
             Media::FileSeq(f) => Ok(&mut f.frames),
             Media::ConcatSeq(c) => Ok(&mut c.frames),
             Media::Video(v) => Ok(&mut v.frames),
+            Media::Plugin(p) => Ok(&mut p.frames),
             Media::Computed(c) => Ok(&mut c.frames),
         }
     }
@@ -537,6 +565,7 @@ impl Media {
             Media::FileSeq(f) => f.size,
             Media::ConcatSeq(c) => c.size,
             Media::Video(v) => v.size,
+            Media::Plugin(p) => p.size,
             Media::Computed(c) => c.size,
         }
     }
@@ -579,6 +608,7 @@ impl Media {
             Media::FileSeq(f) => &mut f.frames,
             Media::ConcatSeq(c) => &mut c.frames,
             Media::Video(v) => &mut v.frames,
+            Media::Plugin(p) => &mut p.frames,
             // Every computed frame is now the wrong size: forget them all, so the
             // fill recomputes them (already resampled, by `insert`).
             Media::Computed(c) => {
@@ -665,18 +695,24 @@ impl Media {
             Media::ConcatSeq(c) => c.hi_depth,
             // Video frames are always decoded to 8-bit (rgb24/gray).
             Media::Video(_) => false,
+            Media::Plugin(p) => p.hi_depth,
             // Computed frames are float.
             Media::Computed(_) => true,
         }
     }
 
-    /// Backed by a streaming `VideoReader`. Worth knowing about because a
+    /// Backed by one streaming reader (a `VideoReader`, a plugin's serial
+    /// one). Worth knowing about because a
     /// non-sequential decode makes that reader kill and respawn its ffmpeg child
     /// with a new `-ss`, so an *opportunistic* decode (the timeline hover
     /// preview) must not issue one — it would throw away the streaming position
     /// playback depends on.
     pub fn is_video(&self) -> bool {
-        matches!(self, Media::Video(_))
+        match self {
+            Media::Video(_) => true,
+            Media::Plugin(p) => p.serial,
+            _ => false,
+        }
     }
 
     /// A boolean-mask media (1-bit bilevel TIFF): rendered black/white and
@@ -729,6 +765,13 @@ impl Media {
                 frame: idx,
             }),
             Media::Video(_) => None,
+            Media::Plugin(p) if !probe && idx < p.frames.len() => Some(DecodeReq::Plugin {
+                plugin: p.plugin,
+                path: p.path.clone(),
+                frame: idx,
+                serial: p.serial,
+            }),
+            Media::Plugin(_) => None,
             // Computed by the app from its inputs, never decoded.
             Media::Computed(_) => None,
         }
@@ -741,6 +784,7 @@ impl Media {
             Media::FileSeq(f) => f.frames.insert(idx, frame),
             Media::ConcatSeq(c) => c.insert(idx, frame),
             Media::Video(v) => v.frames.insert(idx, frame),
+            Media::Plugin(p) => p.frames.insert(idx, frame),
             Media::Computed(c) => {
                 if idx < c.frames.len() {
                     c.frames.insert(idx, frame);
@@ -833,6 +877,7 @@ impl Media {
             Media::FileSeq(_) => "files",
             Media::ConcatSeq(_) => "concat",
             Media::Video(_) => "video",
+            Media::Plugin(_) => "plugin",
             Media::Computed(_) => "computed",
         }
     }
@@ -855,7 +900,11 @@ impl Media {
     /// discovered lazily for a TIFF or a concatenation.
     pub fn at_end(&self) -> bool {
         match self {
-            Media::Still(_) | Media::FileSeq(_) | Media::Video(_) | Media::Computed(_) => true,
+            Media::Still(_)
+            | Media::FileSeq(_)
+            | Media::Video(_)
+            | Media::Plugin(_)
+            | Media::Computed(_) => true,
             Media::TiffSeq(t) => t.at_end,
             Media::ConcatSeq(c) => c.at_end,
         }

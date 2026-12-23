@@ -19,7 +19,6 @@ use rust_i18n::t;
 
 use crate::curve::Curve;
 use crate::media::Format;
-pub use crate::media::{LOADABLE_EXTS, VIDEO_EXTS};
 
 /// Outcome of parsing argv.
 // One of these exists, once, at startup: boxing `Run`'s payload to even out the
@@ -440,6 +439,11 @@ pub fn parse(args: Vec<String>) -> Cli {
             // The agent's MCP server (§19.4): a bridge on stdio to the
             // user's cim, never a window of its own.
             "--mcp" => return Cli::Exit(crate::mcp::run()),
+            // Try a plugin without a window (§20), for its author.
+            "--plugin-check" => {
+                let rest: Vec<PathBuf> = args[i + 1..].iter().map(|a| expand_tilde(a)).collect();
+                return Cli::Exit(crate::plugins::check(&rest));
+            }
             "-V" | "--version" => {
                 println!("cim {}", env!("CARGO_PKG_VERSION"));
                 return Cli::Exit(0);
@@ -1203,8 +1207,8 @@ fn help_text() -> String {
     t!(
         "cli.help",
         ver = env!("CARGO_PKG_VERSION"),
-        exts = LOADABLE_EXTS.join(", "),
-        vexts = VIDEO_EXTS.join(", ")
+        exts = crate::media::image_exts().join(", "),
+        vexts = crate::media::video_exts().join(", ")
     )
     .into_owned()
 }
@@ -1948,8 +1952,9 @@ fn is_loadable(name: &str) -> bool {
     Format::of(Path::new(name)).is_some()
 }
 
+/// A file that opens as a media of its own: a video, a plugin's sequence.
 fn is_video(name: &str) -> bool {
-    Format::of(Path::new(name)) == Some(Format::Video)
+    Format::of(Path::new(name)).is_some_and(Format::stands_alone)
 }
 
 /// Case-insensitive prefix test (Windows file names are case-insensitive).

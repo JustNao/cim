@@ -30,7 +30,7 @@ the GPU — §7.1 — **off by default**, and the checkbox is shown only under `
 (§7.2); read **once at startup** since it also picks eframe's renderer, so Settings shows a
 "restart to apply" note. An old config's `render_backend`
 — the retired `Auto | Cpu | Gpu` dropdown — is an unknown field and ignored, so an
-instance that had it on `Auto` comes back on the CPU) (`language` = the UI locale, §12.1; `cpp_lib_dir` = the folder holding the proprietary
+instance that had it on `Auto` comes back on the CPU) (`plugins_off` = the plugins switched off, §20.1; `language` = the UI locale, §12.1; `cpp_lib_dir` = the folder holding the proprietary
 operator libraries, loaded at startup and auto-loaded when the folder changes
 — §7 — with a Browse/paste field plus found/not-found and loaded indicators in
 Settings; empty = the `LIBS` folder next to the cim executable, else by name via `LD_LIBRARY_PATH`. `cpu_budget` = total
@@ -107,7 +107,8 @@ operator's display **name**, **library** file and C **symbol** prefix (and LUT_A
 optional **`gpu_library`**), and the file extensions `--dai` and `--layer` complete to
 (`dai.extensions`, `layers.extensions`: what Tab offers, and the only files a `--dai`
 folder / a layer folder reads — `dai::named_dai`, `layers::is_layer_file`; a file named by
-hand is read whatever its extension; an empty list keeps the DAI files / any file) — come
+hand is read whatever its extension; an empty list keeps the DAI files / any file), and the
+plugins' own settings (`plugins.<name>.<key>`, §20.2) — come
 from a
 **`proprietary.yaml`** that git ignores; `proprietary.example.yaml` documents the format
 (with placeholders) and is parsed by a test. The first found wins:

@@ -1,0 +1,163 @@
+//! The loader against real libraries (the examples, built by the test run) and
+//! against tables a plugin should never give.
+
+use std::path::Path;
+
+use cim_plugin::abi;
+
+use super::*;
+use crate::media::{self, DecodeReq, Format, Media, Samples};
+use crate::testutil::{example_plugins, fixture_dir, write_cimraw};
+
+fn manifest(dir: &Path, text: &str) {
+    std::fs::write(dir.join("plugin.json"), text).unwrap();
+}
+
+/// A plugin's sequence opens as a media, decodes on the pool's terms and gives
+/// the file's own samples; its extension is a format like cim's own.
+#[test]
+fn a_plugin_s_format_opens_and_decodes() {
+    example_plugins();
+    let path = fixture_dir("cimraw").join("seq.CIMRAW");
+    write_cimraw(&path, [6, 4], 5, None);
+    let Some(Format::Plugin { id, sequence: true }) = Format::of(&path) else {
+        panic!("not the plugin's: {:?}", Format::of(&path));
+    };
+    assert!(media::video_exts().contains(&"cimraw".to_string()));
+
+    let m = media::load_ready(&path).unwrap();
+    assert!(matches!(m, Media::Plugin(_)));
+    assert_eq!((m.frame_count(), m.size(), m.at_end()), (5, [6, 4], true));
+    assert!(m.hi_depth() && m.is_sequence() && !m.is_video());
+    assert!(m.resident(0).is_some());
+    assert!(m.decode_job(5).is_none() && m.probe_job(5).is_none());
+    let Some(DecodeReq::Plugin { frame, serial, .. }) = m.decode_job(3) else {
+        panic!("not a plugin job");
+    };
+    assert_eq!((frame, serial), (3, false));
+
+    let mut r = FormatReader::open(id, &path).unwrap();
+    let f = r.decode(3).unwrap().unwrap();
+    let Samples::U16(v) = &f.samples else {
+        panic!("not u16")
+    };
+    assert_eq!((v[0], v[23]), (3000, 3023));
+    assert!(r.decode(5).unwrap().is_none(), "past the end");
+    assert!(matches!(id.get().state(), State::Loaded));
+}
+
+#[test]
+fn a_file_the_plugin_refuses_says_why() {
+    example_plugins();
+    let path = fixture_dir("cimraw_bad").join("bad.cimraw");
+    std::fs::write(&path, "something else\n").unwrap();
+    let why = format!("{:#}", media::load(&path).err().expect("refused"));
+    assert!(why.contains("format-raw") && why.contains("not a CIMRAW file"));
+    // Cut short: the header reads, a frame doesn't.
+    write_cimraw(&path, [6, 4], 5, None);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() - 20]).unwrap();
+    let Some(Format::Plugin { id, .. }) = Format::of(&path) else {
+        panic!()
+    };
+    let mut r = FormatReader::open(id, &path).unwrap();
+    assert!(r.decode(4).is_err());
+    assert!(r.decode(3).unwrap().is_some(), "the others still decode");
+}
+
+#[test]
+fn the_check_passes_a_good_file_and_fails_a_bad_one() {
+    let dir = example_plugins().join("format-raw");
+    let path = fixture_dir("cimraw_check").join("a.cimraw");
+    write_cimraw(&path, [8, 8], 12, Some(&[0; 12]));
+    assert_eq!(check(&[dir.clone(), path.clone()]), 0);
+    write_cimraw(&path, [8, 8], 2, Some(&[5, 4]));
+    assert_eq!(check(&[dir.clone(), path]), 1, "times going backwards");
+    assert_eq!(check(&[dir.join("nowhere")]), 1);
+    assert_eq!(check(&[]), 2);
+}
+
+/// Whatever is wrong with a plugin, it is only refused, with a reason.
+#[test]
+fn a_bad_plugin_is_refused_and_no_more() {
+    let refused = |text: &str, lib: Option<&[u8]>| {
+        let dir = fixture_dir("bad_plugin");
+        manifest(&dir, text);
+        if let Some(b) = lib {
+            std::fs::write(dir.join("lib.bin"), b).unwrap();
+        }
+        let id = add_beside(&dir);
+        match id.get().api() {
+            Ok(_) => panic!("accepted: {text}"),
+            Err(why) => assert!(!why.is_empty(), "{text}"),
+        }
+        assert!(matches!(id.get().state(), State::Failed(_)));
+    };
+    refused("not json", None);
+    refused(
+        r#"{"name": "x", "abi": 9999, "library": "lib.bin"}"#,
+        Some(b"x"),
+    );
+    refused(r#"{"name": "x", "abi": 0, "library": "lib.bin"}"#, None);
+    refused(
+        r#"{"name": "x", "abi": 0, "library": {"plan9": "lib.bin"}}"#,
+        None,
+    );
+    refused(
+        r#"{"name": "x", "abi": 0, "library": "lib.bin"}"#,
+        Some(b"not a library"),
+    );
+    // Only what its own folder holds.
+    refused(r#"{"name": "x", "abi": 0, "library": "../lib.bin"}"#, None);
+}
+
+/// A table of another ABI, and one shorter than ours (an older plugin): the
+/// first refused, the second read as far as it goes.
+#[test]
+fn a_table_is_read_within_its_age() {
+    let mut t = abi::PluginApi::EMPTY;
+    t.abi = abi::ABI_VERSION + 1;
+    assert!(unsafe { library::api_of(&t) }.is_err());
+    assert!(unsafe { library::api_of(std::ptr::null()) }.is_err());
+    let mut t = abi::PluginApi::EMPTY;
+    t.format = std::ptr::without_provenance(8); // past its size: never followed
+    t.size = std::mem::offset_of!(abi::PluginApi, format);
+    assert!(unsafe { library::api_of(&t) }.unwrap().format.is_none());
+}
+
+/// A marker no running cim holds is a load that never returned: its plugin
+/// stays off until switched on again, which forgets it.
+#[test]
+fn a_plugin_that_crashed_cim_stays_off() {
+    let dir = library::dir().unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let left = dir.join("crasher.1234.loading");
+    std::fs::write(&left, "").unwrap();
+    let held_path = dir.join("busy.1235.loading");
+    let held = std::fs::File::create(&held_path).unwrap();
+    held.lock().unwrap();
+    let crashed = library::crashed();
+    assert!(crashed.contains(&"crasher".to_string()));
+    assert!(!crashed.contains(&"busy".to_string()), "another cim's");
+    drop(held);
+    let _ = std::fs::remove_file(held_path);
+
+    let home = fixture_dir("crasher");
+    manifest(
+        &home,
+        r#"{"name": "crasher", "abi": 0, "library": "lib.bin", "images": [".CRSH"]}"#,
+    );
+    std::fs::write(home.join("lib.bin"), "x").unwrap();
+    let id = add(&home, &[], &crashed);
+    assert!(matches!(id.get().state(), State::Crashed));
+    assert!(format_for("crsh").is_none(), "off");
+    let file = home.join("a.crsh");
+    std::fs::write(&file, "x").unwrap();
+    let why = format!("{:#}", media::load(&file).err().expect("off"));
+    assert!(why.contains("crasher"), "says whose file it is: {why}");
+    id.get().set_on(true);
+    assert_eq!(format_for("crsh"), Some((id, false)));
+    assert!(!left.exists(), "forgotten");
+    id.get().set_on(false);
+    assert!(format_for("crsh").is_none());
+}

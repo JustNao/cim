@@ -43,7 +43,7 @@
   and what `tifffile` writes for a bool array — the `tiff` decoder normalises
   those to intensity, flipping the bit), so a mask isn't shown inverted.
 
-### `Media` = `Still | TiffSeq | FileSeq | ConcatSeq | Video | Computed`
+### `Media` = `Still | TiffSeq | FileSeq | ConcatSeq | Video | Plugin | Computed`
 Unified interface: `name`, `size`, `frame_count`, `hi_depth`; `resident(idx)` /
 `insert(idx, frame)`; `decode_job(idx) -> Option<DecodeReq>` (how the pool decodes:
 `Tiff { file, page, path }` seeks in a persistent reader keyed by `(pane id,
@@ -53,6 +53,8 @@ file)`, `File(path)` decodes a standalone still); lazy length `at_end()` /
 Compute result); `Media::computed(name, size, len)` is an empty **generated sequence**
 (an Add/Sub Compute result, §9).
 
+- `Plugin` (`PluginSeq`, `media/plugin.rs`) — a file a plugin reads (§20.3), its length
+  known at opening.
 - `Computed` (`ComputedSeq`) — frames that exist only in memory: never decoded
   (`decode_job` → `None`, always `at_end`), `insert`ed by the app as it computes them.
   They live in an ordinary `SeqCache`, so they **count against the cache budget and

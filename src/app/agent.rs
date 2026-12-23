@@ -395,8 +395,8 @@ impl CimApp {
             "version": env!("CARGO_PKG_VERSION"),
             "tools": body.get("tools").cloned().unwrap_or(Json::Null),
             "opens": {
-                "images": crate::media::LOADABLE_EXTS,
-                "videos": crate::media::VIDEO_EXTS,
+                "images": crate::media::image_exts(),
+                "videos": crate::media::video_exts(),
             },
             "layouts": ["grid", "single", "ab"],
             "tones": tones,

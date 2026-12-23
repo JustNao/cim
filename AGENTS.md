@@ -105,7 +105,9 @@ src/
                  DecodeReq: the source kinds behind one interface, length
                  discovery, LRU.
     format.rs    Format (Tiff|Jp2|Raster|Video): the one extension → decoder
-                 dispatch, plus LOADABLE_EXTS / VIDEO_EXTS.
+                 dispatch, plus image_exts / video_exts (cim's and the plugins').
+    plugin.rs    A plugin's sequence as a media (§20.3): PluginSeq, whose frame
+                 count is known at opening.
     loader.rs    load*/open*/decode* constructors (load_ready: first frame
                  decoded + bounds warmed, for off-thread opens), SeqReader (persistent TIFF
                  decoder), bilevel-mask bit handling.
@@ -135,6 +137,14 @@ src/
                  the shared render tail render_display; ops_active gates them.
   profiles.rs    Profiles (§12.3): what a profile changes from Basic (Changes:
                  between / apply / rows), pure and unit-tested.
+  plugins/       Plugins (§20): libraries built apart, over the C ABI of
+                 crates/cim-plugin.
+    mod.rs       The table of plugins found at startup (init, format_for), a
+                 plugin's state and its first load (Plugin::api).
+    manifest.rs  plugin.json. library.rs: loading, the host's functions, the
+                 marker by which a load that crashed cim is known next time.
+    format.rs    FormatReader: one open file of a plugin's format, checked.
+    check.rs     `cim --plugin-check DIR [FILE]`.
   op_params.rs   Operator construction parameters (§7): the library's Schema
                  (parameters + presets), interned value sets (ParamsRef), a
                  pane's selection (OpParamSel), user presets (op_presets.json).
@@ -345,6 +355,12 @@ src/
                  tests.rs is the headless suite.
     help.rs      The Help window: loads the **external** `help.md` and renders a
                  small Markdown subset (§12).
+crates/
+  cim-plugin/    The plugins' SDK and the ABI cim shares with them (§20.2), without
+                 dependencies: abi.rs (the tables), a trait per kind, export_plugin!.
+plugins/
+  examples/      One example per kind, a workspace of its own: built as an outside
+                 plugin is (the tests build them too).
 harness/
   opencode/      cim-chat.ts: an opencode plugin taking the user's chat messages
                  into the session that drives cim (§19.4); its README.

@@ -679,6 +679,23 @@ settings.adaptive_render: Adaptive rendering
 settings.adaptive_render_hover: >-
   When zoomed into a large image, render only the visible region (plus a pan
   margin) at full sharpness over a small downscaled base.
+settings.plugins: Plugins
+settings.plugins_none: "No plugin found in %{path}"
+settings.plugins_hover: "%{description}\nFolder: %{path}"
+settings.plugin_ready: on, loaded when first needed
+settings.plugin_loaded: loaded
+settings.plugin_off: "off"
+settings.plugin_crashed: "it closed cim while being loaded: kept off until switched on again"
+plugins.failed: "plugin %{plugin}: %{why}"
+plugins.switched_off: switched off in Settings
+plugins.other_abi: "built for version %{its} of the plugin interface, this cim has version %{ours}"
+plugins.no_library_for: "plugin.json names no library for this system (%{os})"
+plugins.library_missing: "no library at %{path}"
+plugins.not_a_plugin: the library is not a cim plugin
+plugins.no_format: it provides no file format
+plugins.no_frames: the file holds no frame
+plugins.no_reason: failed without saying why
+plugins.bad_frame: "frame %{frame} has a shape cim can't show (%{shape})"
 settings.operators: Image operators
 settings.library_folder: Library folder
 settings.library_folder_hover: >-
@@ -933,6 +950,8 @@ cli.help: |
           --complete-file <WORD> The same for --layer's argument: any file
           --completions <SHELL>  Print a completion script for SHELL to stdout
                                  (bash | powershell)
+          --plugin-check <DIR> [FILE]
+                                 Load the plugin in DIR and try it on FILE
           --mcp                  Serve an agent's MCP tools on stdin / stdout,
                                  driving this user's running cim (started when
                                  none runs); for an MCP client to launch

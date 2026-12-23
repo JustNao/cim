@@ -6192,3 +6192,54 @@ fn the_user_chats_with_the_agent_over_the_channel() {
     assert!(app.chats.find(&About::Probe(n)).is_none());
     assert!(app.chats.get(annot).is_some());
 }
+
+/// A sequence read by a plugin (§20) is a media like any other: the same frames
+/// in a `.cimraw` and in a TIFF give the same export, whichever frame is shown.
+#[test]
+fn a_plugin_s_sequence_exports_as_a_tiff_of_the_same_frames() {
+    use std::io::Write;
+    testutil::example_plugins();
+    let dir = testutil::fixture_dir("headless_plugin");
+    let (tif, raw) = (dir.join("a.tif"), dir.join("a.cimraw"));
+    testutil::write_multipage_tiff_u16(&tif, &[[48, 32]; 6]);
+    let mut out = std::fs::File::create(&raw).unwrap();
+    writeln!(out, "CIMRAW width=48 height=32 sample=u16 frames=6").unwrap();
+    let mut pages = crate::media::SeqReader::open(&tif).unwrap();
+    for k in 0..6 {
+        let f = pages.decode(k).unwrap().unwrap();
+        let crate::media::Samples::U16(v) = &f.samples else {
+            panic!("not u16")
+        };
+        assert_eq!(f.channels, 1);
+        for s in v {
+            out.write_all(&s.to_le_bytes()).unwrap();
+        }
+    }
+    drop(out);
+    let shots = |path: PathBuf| -> Vec<_> {
+        let screen = Screen::new((400.0, 300.0, 1.0), 1.0);
+        // Without the names, which differ.
+        let mut config = Config::default();
+        config.export.labels_on = false;
+        let mut app = CimApp::with_context(
+            &screen.ctx,
+            config,
+            Preload::start(vec![cli::Input::Single(path)]),
+            cli::ViewState::default(),
+        );
+        app.headless = true;
+        app.show_chrome = false;
+        assert!(screen.prepare(&mut app, false));
+        [0, 4, 2]
+            .map(|f| {
+                app.seek_to(f);
+                assert!(screen.prepare(&mut app, false));
+                assert_eq!(app.shared_frame, f);
+                still(&screen, &mut app)
+            })
+            .into()
+    };
+    let (a, b) = (shots(tif), shots(raw));
+    assert!(a == b, "the plugin's frames differ");
+    assert!(a[0] != a[1], "the frames are not all alike");
+}
