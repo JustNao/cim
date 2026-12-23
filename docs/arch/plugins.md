@@ -41,7 +41,13 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
 
 ## 20.2 The ABI
 
-- **Version 0 until every kind has an example (§20.8): no promise yet.** Then version 1.
+- **Version 1, frozen with cim 1.4.0**: a plugin built for it keeps loading, whatever is
+  added since. `abi::tests::version_1_never_moves` holds every field's place, and CI runs
+  the examples **as built from the commit that froze it** against each release
+  (`ci/check-plugins.sh`).
+- So: append functions and fields, to structs that start with their `size` only (one
+  without can never change); never change what a field means. A new struct crossing the
+  boundary starts with a `size`, unless arrays of it are passed.
 - One symbol, `cim_plugin_entry`, returning a `#[repr(C)]` table: ABI version, struct
   size, a nullable pointer per kind. Functions are only ever **appended**; cim reads no
   further than the size given, so an older plugin keeps loading.
@@ -103,6 +109,11 @@ boxes and points, which §19.2 covers.
   the layer follows. Either way another frame's data is never drawn over the image, and
   the export always waits. A frame that fails to load doesn't hold playback; the Layers
   window says why.
+- Measured in release on 1920 x 1080 u16, 4 cores, a layer that `waits`: with a vector every
+  4 pixels, playback keeps the 50 and 200 fps asked, as without the layer (196 with the
+  colour map). With a vector **per pixel** (16 MB a frame, 20 ms to load), 50 and 90 fps; its
+  colour map too, 28 fps when 50 are asked, and **6 when 200 are**: the steps skipped to
+  catch up land on frames not drawn ahead. Not fixed.
 - Example: `plugins/examples/layer-vectors`. The SDK's `View::grid` picks the samples to
   draw, the same whatever the pan; `Canvas::map` colours no more samples than the screen
   has pixels.
@@ -216,4 +227,4 @@ frame for two positions.
 | 3 | DAI sources and the SDK's join, an example joining two rates | done |
 | 4 | The timeline by time (no plugin needed) | done |
 | 5 | Measurements | done |
-| 6 | The skill (`.skills/cim-plugin/`), from the examples, which CI builds | todo |
+| 6 | The skill (`.skills/cim-plugin/`), the examples checked by CI, ABI frozen at 1 | done |

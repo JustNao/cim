@@ -11,10 +11,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # ci/check-plugins.sh builds an older commit's plugins
       - uses: dtolnay/rust-toolchain@1.96.0
       - uses: Swatinem/rust-cache@v2
       - name: Build release
         run: cargo build --release --locked
+      - name: Check the plugins, of this version and of the first
+        shell: bash
+        run: ci/check-plugins.sh target/release/cim.exe
       - uses: actions/upload-artifact@v4
         with:
           name: cim-windows-x86_64
@@ -31,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # ci/check-plugins.sh builds an older commit's plugins
       # Build inside Debian buster so the ELF only needs symbols up to
       # GLIBC_2.28 (runs on RHEL 8 / Debian 10 / Ubuntu 18.04 and newer).
       - name: Build release in Debian buster
@@ -39,6 +46,9 @@ jobs:
             -v "$PWD":/work -w /work \
             -e CARGO_TARGET_DIR=/work/target/linux \
             debian:buster bash ci/build-linux-glibc228.sh
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - name: Check the plugins, of this version and of the first
+        run: ci/check-plugins.sh target/linux/release/cim
       - uses: actions/upload-artifact@v4
         with:
           name: cim-linux-x86_64-glibc2.28
