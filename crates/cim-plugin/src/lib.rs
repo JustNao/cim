@@ -5,6 +5,7 @@
 //! library beside a `plugin.json`:
 //!
 //! - a **file format**: [`Format`]
+//! - a **layer** drawn over the images: [`Layer`]
 //!
 //! It is built on its own and keeps working when cim is updated: both sides meet
 //! at a small C interface ([`abi`]), which this crate hides.
@@ -15,8 +16,10 @@
 
 pub mod abi;
 pub mod format;
+pub mod layer;
 
 pub use format::{Format, FrameInfo, MediaInfo, Pixels, Sample};
+pub use layer::{Canvas, Dot, Frame, Layer, LayerInfo, Line, Opt, Options, View};
 
 use std::sync::OnceLock;
 
@@ -115,7 +118,7 @@ pub unsafe fn set_host(api: *const abi::HostApi) {
 /// Export a library's plugin, by kind:
 ///
 /// ```ignore
-/// cim_plugin::export_plugin! { format: MyFormat }
+/// cim_plugin::export_plugin! { format: MyFormat, layer: MyLayer }
 /// ```
 #[macro_export]
 macro_rules! export_plugin {

@@ -7,7 +7,7 @@ use cim_plugin::abi;
 
 use super::*;
 use crate::media::{self, DecodeReq, Format, Media, Samples};
-use crate::testutil::{example_plugins, fixture_dir, write_cimraw};
+use crate::testutil::{example_plugins, fixture_dir, write_cimraw, write_vmap};
 
 fn manifest(dir: &Path, text: &str) {
     std::fs::write(dir.join("plugin.json"), text).unwrap();
@@ -161,3 +161,66 @@ fn a_plugin_that_crashed_cim_stays_off() {
     id.get().set_on(false);
     assert!(format_for("crsh").is_none());
 }
+
+/// A layer's file opens with its plugin, its options as declared, and a frame is
+/// drawn as it is seen: the arrows thinned out by the zoom, in place.
+#[test]
+fn a_plugin_s_layer_loads_and_draws() {
+    example_plugins();
+    let path = fixture_dir("vmap").join("flow.vmap");
+    write_vmap(&path, [16, 8], 4, 2, |k, x, _| match x {
+        3 => [f32::NAN, 0.0],
+        _ => [1.0 + k as f32, 2.0],
+    });
+    assert!(draws(&path) && !draws(&path.with_extension("csv")));
+    let id = layer_for(path.parent().unwrap()).expect("a folder of them");
+    assert_eq!(Some(id), layer_for(&path));
+    let l = PluginLayer::open(id, &path).unwrap();
+    assert!(l.waits);
+    let mut values: Vec<f64> = l.options.iter().map(|o| o.default).collect();
+    let spacing = l.options.iter().position(|o| o.key == "spacing").unwrap();
+    assert_eq!(l.options[spacing].kind, OptionKind::Number(8.0, 100.0));
+    assert_eq!(l.options[spacing].clamp(500.0), 100.0);
+
+    let at = |frame| FrameAt { frame, image: None };
+    let arrows = |frame, scale, values: &[f64]| -> Vec<cim_plugin::Line> {
+        let view = View {
+            area: [0.0, 0.0, 64.0, 32.0],
+            scale,
+            pixels: 1.0,
+        };
+        let d = l.draw(&at(frame), &view, values).unwrap().unwrap();
+        d.marks
+            .iter()
+            .flat_map(|m| match m {
+                Mark::Lines(l) => l.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    // Zoomed in: every vector but the column without any.
+    let all = arrows(1, 10.0, &values);
+    assert_eq!(all.len(), 15 * 8);
+    assert_eq!((all[0].a, all[0].b), ([2.0, 2.0], [4.0, 4.0]));
+    // Further out, or wider apart: fewer, 24 points from one another.
+    assert_eq!(arrows(1, 3.0, &values).len(), 8 * 4);
+    values[spacing] = 48.0;
+    assert_eq!(arrows(1, 3.0, &values).len(), 4 * 2);
+    assert!(l.draw(&at(2), &VIEW, &values).unwrap().is_none());
+
+    let text = l.value(&at(0), [2.0, 2.0], &values).unwrap().unwrap();
+    assert!(text.starts_with("dx 1.00  dy 2.00"), "{text}");
+    assert!(l.value(&at(0), [13.0, 2.0], &values).unwrap().is_none());
+
+    let dir = example_plugins().join("layer-vectors");
+    assert_eq!(check(&[dir, path.clone()]), 0);
+    std::fs::write(&path, "nothing\n").unwrap();
+    let why = PluginLayer::open(id, &path).err().unwrap();
+    assert!(why.contains("not a VMAP file"), "{why}");
+}
+
+const VIEW: View = View {
+    area: [0.0, 0.0, 8.0, 8.0],
+    scale: 1.0,
+    pixels: 1.0,
+};

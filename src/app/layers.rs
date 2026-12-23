@@ -209,19 +209,19 @@ impl CimApp {
 
     /// Pane `idx`'s items on the frame it shows (`coord_area`
     /// mapping it, drawn within `clip`), and — while the pointer is `here` —
-    /// the tooltip of the item under it. Not on a Surface pane, whose pixels
-    /// aren't the image's.
-    pub(in crate::app) fn draw_layers(
+    /// the tooltip of the item under it: whether there is one. Not on a Surface
+    /// pane, whose pixels aren't the image's.
+    fn paint_layers(
         &self,
         ui: &egui::Ui,
         idx: usize,
         coord_area: Rect,
         clip: Rect,
         here: bool,
-    ) {
+    ) -> bool {
         let p = &self.panes[idx];
         if p.layers.is_empty() || self.is_surface(idx) {
-            return;
+            return false;
         }
         let painter = ui.painter_at(clip);
         let pointer = ui
@@ -230,7 +230,9 @@ impl CimApp {
             .filter(|&q| here && clip.contains(q));
         let to_screen = |x: f32, y: f32| self.rot_img_to_screen(idx, Vec2::new(x, y), coord_area);
         let (shapes, hovered) = self.pane_layer_shapes(&painter, idx, &to_screen, clip, pointer);
+        painter.extend(self.plugin_layer_shapes(idx, &to_screen, clip));
         painter.extend(shapes);
+        let tip = hovered.is_some();
         if let Some((item, _)) = hovered {
             // The class as the tables read it, then the row's own cells (but
             // its coordinates, which the drawing shows).
@@ -260,6 +262,25 @@ impl CimApp {
                     }
                 });
             });
+        }
+        tip
+    }
+
+    /// Draw pane `idx`'s layers: [`paint_layers`](Self::paint_layers), then what
+    /// a plugin's layer says of the point under the pointer when no item is
+    /// there.
+    pub(in crate::app) fn draw_layers(
+        &mut self,
+        ui: &egui::Ui,
+        idx: usize,
+        coord_area: Rect,
+        clip: Rect,
+        here: bool,
+    ) {
+        let on_item = self.paint_layers(ui, idx, coord_area, clip, here);
+        let within = |q: Pos2| clip.contains(q);
+        if here && !on_item && ui.ctx().pointer_hover_pos().is_some_and(within) {
+            self.plugin_layer_tip(ui, idx, coord_area);
         }
     }
 
@@ -497,7 +518,9 @@ fn split_groups(p: &mut Pane, layers: &[Arc<crate::layers::Layer>]) -> bool {
 /// Pane `p`'s layers that are shown, each with its place in the pane's list
 /// (`layers` follows `layer_files` in order: a layer per file read) and its
 /// opacity; one faded out entirely is not shown.
-fn shown_layers(p: &Pane) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>, f32)> {
+pub(super) fn shown_layers(
+    p: &Pane,
+) -> impl Iterator<Item = (usize, &Arc<crate::layers::Layer>, f32)> {
     p.layers
         .iter()
         .zip(&p.layer_files)
@@ -753,7 +776,7 @@ enum Outline {
 
 /// An arrow from `a` to `b` (a point's vector, an arrow mark), its head at
 /// `b`, `head` long.
-fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke, head: f32) {
+pub(super) fn arrow(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, stroke: Stroke, head: f32) {
     out.push(egui::Shape::line_segment([a, b], stroke));
     let d = b - a;
     if d.length() < 1.0 {
@@ -858,6 +881,9 @@ enum Glyph {
 impl Glyph {
     /// Layer `l`'s glyph; `None` while it holds nothing (still reading).
     fn of(l: &crate::layers::Layer) -> Option<Glyph> {
+        if l.plugin.is_some() {
+            return Some(Glyph::Mixed);
+        }
         let mut kinds = l.kinds();
         let first = kinds.next()?;
         Some(if kinds.next().is_some() {
@@ -963,7 +989,7 @@ fn count(ui: &mut egui::Ui, n: String, row_h: f32) {
 }
 
 /// A Display row's label, `LABEL_W` wide so the controls line up.
-fn row_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+pub(super) fn row_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     let start = ui.cursor().min.x;
     let resp = ui.label(text);
     let used = ui.cursor().min.x - start;
@@ -1190,7 +1216,11 @@ impl CimApp {
                         } else {
                             ui.add_space(ICON_SMALL.x);
                         }
-                        let n = layer.map(|l| l.len().to_string()).unwrap_or_default();
+                        // A plugin's layer has no items to count.
+                        let n = layer
+                            .filter(|l| l.plugin.is_none())
+                            .map(|l| l.len().to_string())
+                            .unwrap_or_default();
                         count(ui, n, row_h);
                         let file = path
                             .file_name()
@@ -1222,6 +1252,14 @@ impl CimApp {
                                 t!("layers.errors", n = l.errors.len()).into_owned(),
                                 WARN,
                                 Some(l.errors.join("\n")),
+                            ));
+                        }
+                        let plugin = l.plugin.as_ref();
+                        if let Some(why) = plugin.and_then(|p| self.plugin_layer_error(i, p)) {
+                            notes.push((
+                                t!("layers.errors", n = 1).into_owned(),
+                                WARN,
+                                Some(why.to_string()),
                             ));
                         }
                         notes
@@ -1379,6 +1417,10 @@ impl CimApp {
             ui.label(egui::RichText::new(t!("layers.select_hint")).color(MUTED));
             return;
         };
+        if let Some(p) = &sel.plugin {
+            self.plugin_options_ui(ui, p);
+            return;
+        }
         let kinds: Vec<Kind> = sel.kinds().filter(|k| k.default_size().is_some()).collect();
         if kinds.is_empty() {
             if sel.kinds().next().is_some() {

@@ -693,6 +693,7 @@ plugins.no_library_for: "plugin.json names no library for this system (%{os})"
 plugins.library_missing: "no library at %{path}"
 plugins.not_a_plugin: the library is not a cim plugin
 plugins.no_format: it provides no file format
+plugins.no_layer: it draws no layer
 plugins.no_frames: the file holds no frame
 plugins.no_reason: failed without saying why
 plugins.bad_frame: "frame %{frame} has a shape cim can't show (%{shape})"
@@ -1032,6 +1033,8 @@ cli.help: |
                                  outline's width; point, skeleton: its marks'
                                  radius) at size F (repeatable)
           --layer-opacity <N=K=F>  Draw pane N's K-th layer at opacity F (0 to 1)
+          --layer-option <PLUGIN:KEY=F>  An option of a plugin's layers
+                                 (repeatable)
           --layer-colour <class|object|layer>  What the items' colours follow
           --layer-ontology <PATH>  csv naming the class ids (id, name)
           --layer-mapping <PATH>   csv grouping the classes (id, group)

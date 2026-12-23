@@ -30,7 +30,7 @@ names the same text:
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
 | 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks) — design & roadmap | `docs/arch/layers.md` |
-| 20 | Plugins (formats, layers, measurements, DAI sources), the timeline by time — design, not built | `docs/arch/plugins.md` |
+| 20 | Plugins (formats, layers; to come: measurements, DAI sources), the timeline by time | `docs/arch/plugins.md` |
 
 ---
 
@@ -144,6 +144,8 @@ src/
     manifest.rs  plugin.json. library.rs: loading, the host's functions, the
                  marker by which a load that crashed cim is known next time.
     format.rs    FormatReader: one open file of a plugin's format, checked.
+    layer.rs     PluginLayer: one open layer file, its frames' data cached, a
+                 frame drawn as plain data (Drawing).
     check.rs     `cim --plugin-check DIR [FILE]`.
   op_params.rs   Operator construction parameters (§7): the library's Schema
                  (parameters + presets), interned value sets (ParamsRef), a
@@ -260,6 +262,9 @@ src/
                  painted by draw_layers (+ hover tooltip) and snapshotted for
                  the export (export_layers), and the Layers window (layers,
                  display + the selected layer's kind, opacity, classes).
+    plugin_layers.rs  The layers plugins draw (§20.4): asked per frame and zoom on a
+                 worker, gating the commit when playback waits for them, painted
+                 and exported by the same mark_shapes.
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

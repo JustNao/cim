@@ -254,6 +254,10 @@ impl CimApp {
                 self.panes[i].layer_alpha.insert(path, v);
             }
         }
+        for (plugin, key, v) in &vs.layer_options {
+            let set = self.layer_opts.entry(plugin.clone()).or_default();
+            set.insert(key.clone(), *v);
+        }
         let d = &mut self.layer_view;
         d.hidden.extend(vs.layer_hidden_classes.iter().cloned());
         for &(k, v) in &vs.layer_sizes {
@@ -721,6 +725,11 @@ impl CimApp {
             }
             if d.colour != def.colour {
                 parts.push(format!("--layer-colour {}", d.colour.token()));
+            }
+            for (plugin, set) in &self.layer_opts {
+                for (key, v) in set {
+                    parts.push(format!("--layer-option {plugin}:{key}={v}"));
+                }
             }
             let files = &self.layer_classes;
             if let Some(path) = &files.ontology {

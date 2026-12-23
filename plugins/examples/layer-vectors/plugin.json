@@ -1,0 +1,12 @@
+{
+  "name": "layer-vectors",
+  "version": "0.1.0",
+  "description": "Example: a dense map of vectors over the images (.vmap)",
+  "abi": 0,
+  "library": {
+    "linux": "liblayer_vectors.so",
+    "macos": "liblayer_vectors.dylib",
+    "windows": "layer_vectors.dll"
+  },
+  "layers": ["vmap"]
+}

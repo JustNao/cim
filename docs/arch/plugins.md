@@ -73,16 +73,38 @@ as TIFF: as fast as the same frames in an uncompressed TIFF (1.05 s against 1.11
 For a **new type of information** (user), e.g. a dense vector map — not another reader of
 boxes and points, which §19.2 covers.
 
-- `open(path)`, `load(frame)` (cached by cim), `draw(data, view, options)`,
-  `value_at(data, x, y)` (the tooltip), `options()` (shown in the Layers window).
-- `draw` gets the visible area and the zoom and returns **shapes in image coordinates**
-  (lines, arrows, polygons, an RGBA image), which cim paints. The export calls it too
-  (`export::LayerDraw`), so parity (§10) holds. An RGBA image needs a blending step of its
-  own there, and text is left out at first: the export lays it out ahead, on the UI thread.
+- **A layer like any other in its pane's list**: `layers::load` opens a path whose
+  extension a plugin lists (`plugins::layer_for`; a folder holding such files too) into a
+  `Layer` with `plugin` set and no items. Hiding, opacity, order, removal, the watch and
+  `--layer*` are then what they are for any layer. Never csv, json, txt or lst: a plugin
+  adds, it doesn't replace. They are painted under the other layers.
+- `open(path)`, `load(frame)`, `draw(data, view, options)`, `value(data, x, y)` (the
+  tooltip, when no item is under the pointer). `load` gets the frame's rank, and its image
+  file with the rank in it, for data stored per image. A frame's data is kept by cim
+  (`plugins/layer.rs`, 256 MB a layer) and drawn from by several threads at once; loading
+  uses several instances unless the layer is `serial`.
+- `draw` gets the visible area and the zoom and gives **marks in image coordinates**
+  (lines, arrows, dots, polygons, RGBA images under them), their widths in screen points.
+  Text is left out: the export lays it out ahead, on the UI thread.
+- **In the view** (`app/plugin_layers.rs`): asked on `Workers::plugin_layers` by
+  `stage_plugin_layers`, for the staged frame and the ones `render_ahead` renders. The area
+  asked is half as much again as the visible one on each side, so a pan rarely shows a bare
+  edge; a drawing stays up while the next zoom's is made. Drawings are kept by frame and
+  painted for the frame **on screen** (`PaneTex::front`).
+- **In the export**: the same `PluginLayer::draw` and `mark_shapes`, on the export's
+  thread, which waits (`export::PluginDraw`). Images are laid on the output by
+  `ExportPlan::draw_picture` before the shapes, as `raster.rs` only knows the font atlas.
+- Options (toggle, number, choice) are declared by the plugin, shown in the Layers window
+  when its layer is selected, and **shared by all its layers** so they compare
+  (`CimApp::layer_opts`; `--layer-option PLUGIN:KEY=F`).
 - **`waits`**: the plugin says whether playback waits for its frame (user). If so the
   frame is committed with its layer (§7's lock-step); if not the image shows at once and
   the layer follows. Either way another frame's data is never drawn over the image, and
-  the export always waits.
+  the export always waits. A frame that fails to load doesn't hold playback; the Layers
+  window says why.
+- Example: `plugins/examples/layer-vectors`. The SDK's `View::grid` picks the samples to
+  draw, the same whatever the pan; `Canvas::map` colours no more samples than the screen
+  has pixels.
 
 ## 20.5 Measurements
 
@@ -131,7 +153,7 @@ before its first frame (its first frame, or nothing).
 | Phase | Content | Status |
 |---|---|---|
 | 1 | ABI, SDK, loader, Settings list, `cim --plugin-check DIR`; formats, one example | done |
-| 2 | Layers, a vector map as the example | todo |
+| 2 | Layers, a vector map as the example | done |
 | 3 | DAI sources and the SDK's join, an example joining two rates | todo |
 | 4 | The timeline by time (no plugin needed) | todo |
 | 5 | Measurements | todo |

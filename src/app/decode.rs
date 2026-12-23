@@ -863,6 +863,7 @@ impl CimApp {
         for p in &mut self.panes {
             p.tex.trim();
         }
+        self.trim_plugin_layers();
     }
 
     /// The staging and commit half of `refresh_textures`.
@@ -965,6 +966,10 @@ impl CimApp {
             // same commit, so the two layers a pane draws always come from one
             // frame (§7.1). A non-adaptive pane reports ready immediately.
             if !self.stage_region(ctx, idx, target, key.sig, plan, now) {
+                all_ready = false;
+            }
+            // As is a plugin's layer that playback waits for (§20.4).
+            if !self.stage_plugin_layers(idx, target, false) {
                 all_ready = false;
             }
             staged.push((idx, key));
@@ -1083,6 +1088,7 @@ impl CimApp {
                 if let Some(bytes) = self.render_one_ahead(ctx, idx, f, depth, ppp, max_side) {
                     used[idx] += bytes;
                 }
+                self.stage_plugin_layers(idx, f, true);
             }
         }
     }
@@ -1224,6 +1230,9 @@ impl CimApp {
                 return true;
             }
             let target = self.stage_target_at(idx, next);
+            if !self.plugin_layers_ready(idx, target) {
+                return false;
+            }
             let Some(frame) = self.panes[idx].media.resident(target) else {
                 return false;
             };

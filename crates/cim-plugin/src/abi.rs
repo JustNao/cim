@@ -182,6 +182,7 @@ pub struct PluginApi {
     pub abi: u32,
     pub reserved: u32,
     pub format: *const FormatApi,
+    pub layer: *const LayerApi,
 }
 unsafe impl Sized_ for PluginApi {}
 // SAFETY: it only points to tables that never change.
@@ -193,6 +194,7 @@ impl PluginApi {
         abi: ABI_VERSION,
         reserved: 0,
         format: std::ptr::null(),
+        layer: std::ptr::null(),
     };
 }
 
@@ -254,3 +256,188 @@ pub struct FormatApi {
     pub close: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 unsafe impl Sized_ for FormatApi {}
+
+// ---- layers ----
+
+/// Playback waits for this layer's frame, shown together with the image's.
+/// Without it the image shows at once and the layer follows.
+pub const LAYER_WAITS: u32 = 1;
+/// One instance per layer; otherwise cim opens several to load frames side by
+/// side.
+pub const LAYER_SERIAL: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LayerInfo {
+    pub size: usize,
+    /// `LAYER_*`.
+    pub flags: u32,
+    pub reserved: u32,
+}
+unsafe impl Sized_ for LayerInfo {}
+
+/// The frame a layer is loaded for.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FrameRef {
+    pub size: usize,
+    /// Its rank in the media, from 0.
+    pub frame: u64,
+    /// The image or sequence file it is in (empty when it is in none), and its
+    /// rank within that file.
+    pub image: Str,
+    pub page: u64,
+}
+unsafe impl Sized_ for FrameRef {}
+
+/// How a layer is seen. Coordinates are the image's, in pixels, x to the right
+/// and y down: the image covers `0..width`, `0..height`, so its first pixel's
+/// centre is at 0.5, 0.5.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LayerView {
+    pub size: usize,
+    /// What to draw: left, top, right, bottom. A little more than is visible.
+    pub area: [f32; 4],
+    /// Screen points per image pixel (the zoom).
+    pub scale: f32,
+    /// Physical pixels per screen point.
+    pub pixels: f32,
+}
+unsafe impl Sized_ for LayerView {}
+
+/// A line, or an arrow whose head is at `b`. Positions are in image pixels;
+/// `width` and `head` (0 = none) are lengths on screen, in points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub width: f32,
+    pub head: f32,
+    /// Red, green, blue, alpha (not premultiplied), as every colour here.
+    pub color: [u8; 4],
+}
+
+/// A disc, or a circle `width` points wide (0 = filled); `radius` in points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dot {
+    pub at: [f32; 2],
+    pub radius: f32,
+    pub width: f32,
+    pub color: [u8; 4],
+}
+
+/// A closed outline of `n` points.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Polygon {
+    pub points: *const [f32; 2],
+    pub n: usize,
+    /// Its stroke's, in points.
+    pub width: f32,
+    pub color: [u8; 4],
+    /// Alpha 0 = none; right only when the outline is convex.
+    pub fill: [u8; 4],
+}
+
+/// `width * height` RGBA pixels, row by row, stretched over `rect` (left, top,
+/// right, bottom).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Image {
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    pub rgba: *const [u8; 4],
+}
+
+/// What a layer draws with. The images go under everything else, in the order
+/// given; the rest is painted in the order given. All data is copied.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Canvas {
+    pub size: usize,
+    pub ctx: *mut c_void,
+    pub lines: Option<unsafe extern "C" fn(*mut c_void, *const Line, usize)>,
+    pub dots: Option<unsafe extern "C" fn(*mut c_void, *const Dot, usize)>,
+    pub polygon: Option<unsafe extern "C" fn(*mut c_void, *const Polygon)>,
+    pub image: Option<unsafe extern "C" fn(*mut c_void, *const Image)>,
+}
+unsafe impl Sized_ for Canvas {}
+
+/// [`OptionSpec::kind`]: a switch (0 or 1), a number, a choice (its rank).
+pub const OPTION_TOGGLE: u32 = 0;
+pub const OPTION_NUMBER: u32 = 1;
+pub const OPTION_CHOICE: u32 = 2;
+
+/// An option shown in cim's Layers window. Its value is a number whatever its
+/// kind; `draw` and `value` get them all, in the order declared.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptionSpec {
+    pub size: usize,
+    /// `OPTION_*`.
+    pub kind: u32,
+    pub reserved: u32,
+    /// How the command line names it: letters, digits, `-` and `_`.
+    pub key: Str,
+    pub label: Str,
+    pub hover: Str,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    /// The choices' labels, one per line.
+    pub choices: Str,
+}
+unsafe impl Sized_ for OptionSpec {}
+
+/// Where the options go: `put` copies one.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptionOut {
+    pub ctx: *mut c_void,
+    pub put: Option<unsafe extern "C" fn(*mut c_void, *const OptionSpec)>,
+}
+
+/// A layer drawn over the images. An instance (what `open` returns) is used by
+/// one thread at a time; a frame's data (what `load` gives) by several at once.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LayerApi {
+    pub size: usize,
+    pub options: Option<unsafe extern "C" fn(OptionOut, TextOut) -> i32>,
+    /// Null with a reason in the last argument when the file can't be opened.
+    pub open: Option<unsafe extern "C" fn(Str, *mut LayerInfo, TextOut) -> *mut c_void>,
+    /// A frame's data and the bytes it takes; [`END`] when it has none.
+    pub load: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *const FrameRef,
+            *mut *mut c_void,
+            *mut u64,
+            TextOut,
+        ) -> i32,
+    >,
+    /// Free what `load` gave.
+    pub unload: Option<unsafe extern "C" fn(*mut c_void)>,
+    /// Draw a frame's data, with the options' values.
+    pub draw: Option<
+        unsafe extern "C" fn(
+            *const c_void,
+            *const LayerView,
+            *const f64,
+            usize,
+            *const Canvas,
+            TextOut,
+        ) -> i32,
+    >,
+    /// The text shown for a point of the image, given the options' values;
+    /// [`END`] when there is nothing there.
+    pub value: Option<
+        unsafe extern "C" fn(*const c_void, f32, f32, *const f64, usize, TextOut, TextOut) -> i32,
+    >,
+    pub close: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+unsafe impl Sized_ for LayerApi {}

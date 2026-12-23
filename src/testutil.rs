@@ -261,3 +261,27 @@ pub fn write_cimraw(path: &Path, [w, h]: [usize; 2], frames: usize, times: Optio
         f.write_all(&t.to_le_bytes()).unwrap();
     }
 }
+
+/// A `.vmap` (the `layer-vectors` example's): `frames` frames of `cols * rows`
+/// vectors, each standing for `cell` image pixels; `v(frame, x, y)`.
+pub fn write_vmap(
+    path: &Path,
+    [cols, rows]: [usize; 2],
+    cell: usize,
+    frames: usize,
+    v: impl Fn(usize, usize, usize) -> [f32; 2],
+) {
+    let mut f = std::io::BufWriter::new(File::create(path).unwrap());
+    writeln!(
+        f,
+        "VMAP cols={cols} rows={rows} cell={cell} frames={frames}"
+    )
+    .unwrap();
+    for k in 0..frames {
+        for i in 0..cols * rows {
+            for c in v(k, i % cols, i / cols) {
+                f.write_all(&c.to_le_bytes()).unwrap();
+            }
+        }
+    }
+}

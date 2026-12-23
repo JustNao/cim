@@ -6243,3 +6243,140 @@ fn a_plugin_s_sequence_exports_as_a_tiff_of_the_same_frames() {
     assert!(a == b, "the plugin's frames differ");
     assert!(a[0] != a[1], "the frames are not all alike");
 }
+
+/// A plugin's layer is drawn on the frame on screen, never on another's, and
+/// playback waits for one that asks it to; the export draws it where the view
+/// does, the colour map under the arrows; its options replay.
+#[test]
+fn a_plugin_s_layer_shows_with_its_frame_and_exports_as_shown() {
+    testutil::example_plugins();
+    let dir = testutil::fixture_dir("headless_vmap");
+    let (tif, vmap) = (dir.join("a.tif"), dir.join("flow.vmap"));
+    testutil::write_multipage_tiff_u16(&tif, &[[96, 64]; 6]);
+    // One long vector per frame, moving a sample a frame; none elsewhere.
+    testutil::write_vmap(&vmap, [12, 8], 8, 6, |k, x, y| match (x, y) {
+        (x, 3) if x == k + 1 => [40.0, 0.0],
+        _ => [f32::NAN; 2],
+    });
+    let open = |view| {
+        let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+        let inputs = vec![cli::Input::Single(tif.clone())];
+        let mut app =
+            CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+        app.headless = true;
+        app.show_chrome = false;
+        assert!(screen.prepare(&mut app, false));
+        (screen, app)
+    };
+    let (screen, mut app) = open(cli::ViewState {
+        layer_files: vec![(None, vmap.clone())],
+        layer_options: vec![
+            ("layer-vectors".into(), "spacing".into(), 8.0),
+            ("layer-vectors".into(), "map".into(), 0.5),
+        ],
+        ..Default::default()
+    });
+    let layer = app.panes[0].layers[0].plugin.clone().expect("a plugin's");
+    assert!(layer.waits);
+
+    // The arrow's tail as painted, in image pixels, and the frame under it.
+    let seen = |app: &mut CimApp| -> (usize, Option<f32>) {
+        screen.pass(app, |_, _| {});
+        let (clip, frame) = (
+            app.last_area,
+            app.panes[0].tex.front.as_ref().unwrap().shown,
+        );
+        let map = |x: f32, y: f32| app.rot_img_to_screen(0, Vec2::new(x, y), clip);
+        let tail = app
+            .plugin_layer_shapes(0, &map, clip)
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::LineSegment { points, .. } => Some(points[0]),
+                _ => None,
+            });
+        let x = tail.map(|p| app.rot_screen_to_img(0, p, clip).x);
+        (frame, x)
+    };
+    let of = |frame: usize| (frame as f32 + 1.5) * 8.0;
+    let mut settled = false;
+    for _ in 0..200 {
+        if let (0, Some(x)) = seen(&mut app) {
+            assert!((x - of(0)).abs() < 0.01);
+            settled = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(settled, "the layer was drawn");
+
+    // Playing, every frame shown has its own arrow with it.
+    app.playback.fps = 50.0;
+    app.playback.playing = true;
+    let mut frames = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        let (frame, x) = seen(&mut app);
+        let x = x.unwrap_or_else(|| panic!("frame {frame} shown without its layer"));
+        assert!((x - of(frame)).abs() < 0.01, "frame {frame}: {x}");
+        frames.insert(frame);
+        if frames.len() == 6 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(frames.len(), 6, "playback went on");
+    app.playback.playing = false;
+
+    // The export: arrow and colour map where the view has them, turned too.
+    app.export.mode = Mode::Single;
+    app.export.out_height = 512;
+    app.config.export.labels_on = false;
+    for rotation in [0.0, 90.0] {
+        app.panes[0].sync_geometry = false;
+        app.panes[0].rotation = rotation;
+        app.seek_to(2);
+        assert!(screen.prepare(&mut app, false));
+        let mut shot = |hide: bool| {
+            app.panes[0].layer_hidden = hide.then(|| vmap.clone()).into_iter().collect();
+            let mut region = None;
+            screen.pass(&mut app, |app, ctx| {
+                region = Some(app.build_export_plan(ctx).unwrap().region)
+            });
+            let (w, h, px) = still(&screen, &mut app);
+            (w, h as f32 / region.unwrap().height(), region.unwrap(), px)
+        };
+        let (_, _, _, without) = shot(true);
+        let (w, k, region, with) = shot(false);
+        let at = |x: f32, y: f32| {
+            let s = app.rot_img_to_screen(0, Vec2::new(x, y), app.last_area);
+            let o = (s - region.min) * k;
+            let i = (o.y as usize * w + o.x as usize) * 4;
+            ([with[i], with[i + 1], with[i + 2]], &without[i..i + 3])
+        };
+        // The one vector is the longest: red. On the arrow, plainly.
+        let (red, _) = at(of(2) + 15.0, 28.0);
+        assert!(red[0] > 200 && red[1] < 60, "{rotation}: {red:?}");
+        // In its cell but off the arrow: red at half opacity over the image.
+        let (mixed, base) = at(of(2) - 3.0, 25.0);
+        for (c, full) in [(0, 255.0), (1, 0.0)] {
+            let want = (base[c] as f32 + full) / 2.0;
+            assert!(
+                (mixed[c] as f32 - want).abs() <= 2.0,
+                "{rotation}: {mixed:?}"
+            );
+        }
+        // Out of both: the image alone.
+        let (same, base) = at(of(2), 50.0);
+        assert_eq!(same, base, "{rotation}");
+    }
+
+    let cmd = app.view_command();
+    assert!(
+        cmd.contains("--layer-option layer-vectors:map=0.5"),
+        "{cmd}"
+    );
+    let args = cli::split_command(&cmd).into_iter().skip(1).collect();
+    let cli::Cli::Run { view, .. } = cli::parse(args) else {
+        panic!("the command parses: {cmd}");
+    };
+    assert_eq!(open(view).1.layer_opts, app.layer_opts, "{cmd}");
+}

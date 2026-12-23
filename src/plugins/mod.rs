@@ -1,5 +1,5 @@
 //! **Plugins** (docs/arch/plugins.md, §20): libraries built apart from cim that
-//! add a file format (and, later, layers, DAI sources, measurements) over the C
+//! add a file format or a layer (and, later, DAI sources, measurements) over the C
 //! interface of `crates/cim-plugin`.
 //!
 //! - [`init`] reads the `plugin.json` of every folder in the plugins folders,
@@ -16,6 +16,7 @@
 
 mod check;
 mod format;
+mod layer;
 mod library;
 mod manifest;
 
@@ -25,6 +26,7 @@ use std::sync::{OnceLock, RwLock};
 
 pub use check::run as check;
 pub use format::FormatReader;
+pub use layer::{Drawing, FrameAt, Mark, OptionKind, OptionSpec, PluginLayer, View};
 pub use manifest::Manifest;
 
 /// A plugin's rank in the table.
@@ -132,13 +134,55 @@ pub fn format_for(ext: &str) -> Option<(PluginId, bool)> {
     })
 }
 
+/// What cim's own layers are read from: a plugin adds, it never replaces.
+const LAYER_EXTS: &[&str] = &["csv", "json", "txt", "lst"];
+
+/// Whether `m` lists `path`'s extension among its layers.
+fn layer_ext(m: &Manifest, path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| m.layers.contains(&e.to_string_lossy().to_lowercase()))
+}
+
+/// The plugin that draws layer files named as `path` is.
+fn drawer(path: &Path) -> Option<PluginId> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    if LAYER_EXTS.contains(&ext.as_str()) {
+        return None;
+    }
+    let all = PLUGINS.read().unwrap();
+    let k = all
+        .iter()
+        .position(|p| p.usable() && layer_ext(&p.manifest, path))?;
+    Some(PluginId(k as u16))
+}
+
+/// Whether a plugin draws layer files named as `path` is.
+pub fn draws(path: &Path) -> bool {
+    drawer(path).is_some()
+}
+
+/// The plugin that draws the layer at `path`: by its extension, or for a folder
+/// by that of a file in it.
+pub fn layer_for(path: &Path) -> Option<PluginId> {
+    drawer(path).or_else(|| {
+        // Asked only when a plugin draws any: a folder may be long to list.
+        let any = all().iter().any(|p| !p.manifest.layers.is_empty());
+        let mut files = std::fs::read_dir(path).ok().filter(|_| any)?.flatten();
+        files.find_map(|e| drawer(&e.path()))
+    })
+}
+
 /// Why `path` isn't opened, when its extension is that of a plugin not in use
 /// (switched off, or one that crashed cim).
 pub fn unused_for(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     let p = all().into_iter().find(|p| {
         let m = &p.manifest;
-        !p.usable() && m.images.iter().chain(&m.sequences).any(|e| *e == ext)
+        !p.usable()
+            && [&m.images, &m.sequences, &m.layers]
+                .into_iter()
+                .flatten()
+                .any(|e| *e == ext)
     })?;
     let why = match p.state() {
         State::Failed(why) => why.to_string(),

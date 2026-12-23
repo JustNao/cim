@@ -382,6 +382,8 @@ pub struct Layer {
     pub named: bool,
     pub grouped: bool,
     pub columns: BTreeSet<String>,
+    /// What a plugin draws of it (§20.4), in place of items.
+    pub plugin: Option<Arc<crate::plugins::PluginLayer>>,
 }
 
 /// One line of a layer list: its csv's items, by frame **within** the
@@ -1415,6 +1417,14 @@ pub fn load(
 ) -> Layer {
     let (path, group) = split_group(path);
     let path = path.as_path();
+    if let Some(id) = crate::plugins::layer_for(path).filter(|_| inline.is_none()) {
+        let mut layer = Layer::default();
+        match crate::plugins::PluginLayer::open(id, path) {
+            Ok(p) => layer.plugin = Some(Arc::new(p)),
+            Err(why) => layer.errors.push(why),
+        }
+        return layer;
+    }
     // A `.txt` / `.lst` that isn't itself a table of annotations is a list of
     // them, a line per media entry (§19.5.1).
     if inline.is_none() && !path.is_dir() && crate::cli::is_list(&path.to_string_lossy()) {
@@ -1451,6 +1461,7 @@ pub fn load(
         let read = match read_file(&f, schema, group.as_deref(), inline) {
             Ok(read) => read,
             Err(e) => {
+                let e = crate::plugins::unused_for(&f).unwrap_or(e);
                 layer.errors.push(format!("{}: {e}", f.display()));
                 continue;
             }
@@ -1556,7 +1567,7 @@ pub fn watched_files(paths: &[PathBuf]) -> Vec<PathBuf> {
                 .map(|rd| {
                     rd.flatten()
                         .map(|e| e.path())
-                        .filter(|p| is_layer_file(p))
+                        .filter(|p| is_layer_file(p) || crate::plugins::draws(p))
                         .collect()
                 })
                 .unwrap_or_default();

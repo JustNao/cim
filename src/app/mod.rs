@@ -49,6 +49,7 @@ mod input;
 mod notice;
 mod panels;
 mod plot_zoom;
+mod plugin_layers;
 mod preview;
 mod profile;
 mod profiles;
@@ -63,7 +64,7 @@ mod platform;
 mod stats;
 mod workers;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
@@ -1465,6 +1466,11 @@ pub struct CimApp {
     layer_class_by_count: bool,
     /// The ontology and mapping every pane's classes are read through (§19).
     layer_classes: crate::layers::ClassFiles,
+    /// The plugins' layers' options that aren't at their default (§20.4), by
+    /// plugin then key: shared by every layer of a plugin.
+    layer_opts: BTreeMap<String, BTreeMap<String, f64>>,
+    /// What the plugins' layers have drawn, by pane id and layer uid.
+    plugin_shown: HashMap<(u64, u64), plugin_layers::Shown>,
     /// The Help window, rendering the external `help.md` (see [`help`]).
     show_help: bool,
     /// The panels moved into the view, each with its place among the
@@ -1948,6 +1954,8 @@ impl CimApp {
             layer_class_filter: String::new(),
             layer_class_by_count: true,
             layer_classes: Default::default(),
+            layer_opts: BTreeMap::new(),
+            plugin_shown: HashMap::new(),
             show_help: false,
             docked: Vec::new(),
             panel_drag: None,
@@ -3055,6 +3063,7 @@ impl CimApp {
         self.pump_offset_scans(); // apply finished background offset scans
         self.pump_dai(); // attach DAI found beside newly opened / reloaded media
         self.pump_layers(); // install layers read
+        self.pump_plugin_layers(ctx); // and what plugins drew of theirs
         self.drain_channel(ctx); // an agent's requests (§19.4)
         self.refresh_dai_filter(); // before anything steps the timeline
         self.sync_probes();

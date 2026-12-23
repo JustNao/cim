@@ -26,6 +26,9 @@ pub struct Manifest {
     /// video is.
     #[serde(default)]
     pub sequences: Vec<String>,
+    /// Extensions of the layers it draws (`--layer`).
+    #[serde(default)]
+    pub layers: Vec<String>,
 }
 
 /// The library's file name in the plugin's folder: per system, or one for all.
@@ -49,7 +52,7 @@ impl Manifest {
         if m.name.trim().is_empty() {
             return Err(format!("{FILE}: name"));
         }
-        for list in [&mut m.images, &mut m.sequences] {
+        for list in [&mut m.images, &mut m.sequences, &mut m.layers] {
             for e in list.iter_mut() {
                 *e = e.trim_start_matches('.').to_lowercase();
             }

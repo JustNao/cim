@@ -189,6 +189,9 @@ pub struct ViewState {
     /// `--layer-opacity N=K=F` (repeatable): pane N's K-th layer drawn at
     /// opacity F (0 to 1).
     pub layer_opacity: Vec<(usize, usize, f32)>,
+    /// `--layer-option PLUGIN:KEY=F` (repeatable): an option of a plugin's
+    /// layers (§20.4).
+    pub layer_options: Vec<(String, String, f64)>,
     /// `--layer-colour class|object`.
     pub layer_colour: Option<crate::layers::ColourBy>,
     /// `--layer-ontology PATH` / `--layer-mapping PATH`: the classes' names
@@ -600,6 +603,7 @@ pub const VIEW_FLAGS: &[(&str, &str)] = &[
         "KIND=F (box|polygon|line|point|skeleton; F > 0; labels, arrows, crosses, circles and texts have no size to set)",
     ),
     ("--layer-opacity", "N=K=F (F 0 to 1)"),
+    ("--layer-option", "PLUGIN:KEY=F (a plugin's layers')"),
     ("--layer-colour", "class|object|layer"),
     ("--layer-ontology", "PATH"),
     ("--layer-mapping", "PATH"),
@@ -795,6 +799,18 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             let at = (|| Some((num(n)?, num(k)?, v?)))();
             let ok = at.is_some();
             view.layer_opacity.extend(at);
+            ok
+        }
+        "--layer-option" => {
+            let at = value.and_then(|s| {
+                let (name, v) = s.rsplit_once('=')?;
+                let (plugin, key) = name.rsplit_once(':')?;
+                let v: f64 = v.trim().parse().ok()?;
+                v.is_finite()
+                    .then(|| (plugin.to_string(), key.to_string(), v))
+            });
+            let ok = at.is_some();
+            view.layer_options.extend(at);
             ok
         }
         "--layer-colour" => set(
@@ -1833,7 +1849,10 @@ fn complete_as(word: &str, want: Want) -> Vec<String> {
             dirs.push(format!("{dir_disp}{name}{}", std::path::MAIN_SEPARATOR));
         } else if want == Want::Any {
             let exts = &crate::proprietary::get().layer_extensions;
-            if exts.is_empty() || crate::proprietary::has_extension(&path, exts) {
+            if exts.is_empty()
+                || crate::proprietary::has_extension(&path, exts)
+                || crate::plugins::draws(&path)
+            {
                 videos.push(format!("{dir_disp}{name}"));
             }
         } else if want == Want::Dai {
@@ -2376,6 +2395,10 @@ mod tests {
             "1=2=0.4",
             "--layer-opacity",
             "1=3=1.5",
+            "--layer-option",
+            "my-flow:spacing=12.5",
+            "--layer-option",
+            "my-flow:spacing=wide",
             "--layer-colour",
             "layer",
             "--layer-ontology",
@@ -2392,6 +2415,8 @@ mod tests {
         // A label has no size; an opacity is at most 1.
         assert_eq!(view.layer_sizes, [(crate::layers::Kind::Box, 2.5)]);
         assert_eq!(view.layer_opacity, [(1, 2, 0.4)]);
+        let option = ("my-flow".to_string(), "spacing".to_string(), 12.5);
+        assert_eq!(view.layer_options, [option]);
         assert_eq!(view.layer_colour, Some(crate::layers::ColourBy::Layer));
         assert_eq!(view.layer_ontology, Some(PathBuf::from("onto.csv")));
         assert_eq!(view.layer_mapping, Some(PathBuf::from("groups.csv")));

@@ -1088,6 +1088,14 @@ impl CimApp {
                     "opacity": alpha,
                 });
                 match p.layers.get(k).filter(|_| !reading) {
+                    // Drawn by a plugin: no items to tell of.
+                    Some(l) if l.plugin.is_some() => {
+                        let p = l.plugin.as_ref().unwrap();
+                        out["plugin"] = json!(p.plugin_name());
+                        if let Some(why) = self.plugin_layer_error(i, p) {
+                            out["errors"] = json!([why]);
+                        }
+                    }
                     Some(l) => self.layer_read(i, &[l], hidden || alpha <= 0.0, &mut out),
                     None => out["reading"] = json!(true),
                 }

@@ -507,6 +507,7 @@ impl CimApp {
         let Some((input, draw, [w, h])) = surface else {
             let mut pane = self.export_pane(idx);
             pane.layers = self.export_layers(ctx, idx);
+            pane.plugin_layers = self.export_plugin_layers(idx);
             return pane;
         };
         let (count, sync) = self.export_timeline(idx);
@@ -991,7 +992,7 @@ impl CimApp {
         let has_share_clip = panes.iter().any(|p| p.share_clip);
         let layer_tex = panes
             .iter()
-            .any(|p| p.layers.is_some())
+            .any(|p| p.layers.is_some() || p.plugin_layers.is_some())
             .then(|| crate::export::LayerTex {
                 atlas: ctx.fonts(|f| f.image()),
                 options: ctx.tessellation_options(|o| *o),
@@ -1699,7 +1700,11 @@ impl CimApp {
                 let q = orient.apply(img_to_prev(Pos2::new(x, y)), pivot);
                 g.label.min + (q - rect.min) / k.x
             };
-            let (mut shapes, _) = self.pane_layer_shapes(&painter, idx, &to_comp, g.label, None);
+            let mut shapes = self.plugin_layer_shapes(idx, &to_comp, g.label);
+            shapes.extend(
+                self.pane_layer_shapes(&painter, idx, &to_comp, g.label, None)
+                    .0,
+            );
             let to = egui::emath::TSTransform::new(
                 rect.min.to_vec2() - g.label.min.to_vec2() * k.x,
                 k.x,

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::{FormatReader, Manifest, PluginId};
+use super::{FormatReader, FrameAt, Manifest, PluginId, PluginLayer, View};
 use crate::media::{FrameData, Samples};
 
 /// Run it; the exit code: 0 when everything passed, 1 when something failed, 2
@@ -35,25 +35,119 @@ fn check(dir: &Path, file: Option<&Path>) -> Result<(), String> {
     let api = id.get().api()?;
     println!("library loaded");
     let formats = !m.images.is_empty() || !m.sequences.is_empty();
-    if formats != api.format.is_some() {
-        return Err(match formats {
-            true => "plugin.json lists extensions, the library has no format".into(),
-            false => {
-                "the library has a format, plugin.json lists no extension (images / sequences)"
-                    .to_string()
-            }
-        });
-    }
+    agree(
+        "format",
+        "images / sequences",
+        formats,
+        api.format.is_some(),
+    )?;
+    let layers = !m.layers.is_empty();
+    agree("layer", "layers", layers, api.layer.is_some())?;
     match file {
+        Some(file) if layers && super::layer_ext(&m, file) => check_layer(id, file),
         Some(file) if formats => check_format(id, file),
-        Some(_) => Err("nothing in this plugin reads a file".into()),
+        Some(_) => Err("nothing in this plugin reads that file".into()),
         None => {
-            if formats {
-                println!("no FILE given: its format was not tried");
+            if formats || layers {
+                println!("no FILE given: what reads one was not tried");
             }
             Ok(())
         }
     }
+}
+
+/// Whether plugin.json and the library agree on providing `kind`.
+fn agree(kind: &str, list: &str, listed: bool, provided: bool) -> Result<(), String> {
+    match (listed, provided) {
+        (true, false) => Err(format!(
+            "plugin.json lists extensions ({list}), the library has no {kind}"
+        )),
+        (false, true) => Err(format!(
+            "the library has a {kind}, plugin.json lists no extension ({list})"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Open layer `file`, draw its first frames at several zooms as cim does — twice,
+/// and from several threads at once — and compare.
+fn check_layer(id: PluginId, file: &Path) -> Result<(), String> {
+    let began = Instant::now();
+    let l = PluginLayer::open(id, file)?;
+    let waits = if l.waits { "waits" } else { "doesn't wait" };
+    println!("opened in {:?}: playback {waits} for it", began.elapsed());
+    for o in &l.options {
+        println!("option {}: {:?}, {} by default", o.key, o.kind, o.default);
+        if o.clamp(o.default) != o.default {
+            return Err(format!("option {}: its default isn't allowed", o.key));
+        }
+    }
+    let values: Vec<f64> = l.options.iter().map(|o| o.default).collect();
+    let at = |frame| FrameAt { frame, image: None };
+    // A 1920 x 1080 image whole on a screen half its size, then closer.
+    let views = [(0.5, 1.0), (1.0, 2.0), (8.0, 8.0)].map(|(scale, part)| View {
+        area: [0.0, 0.0, 1920.0 / part, 1080.0 / part],
+        scale,
+        pixels: 1.0,
+    });
+    let mut first = Vec::new();
+    for frame in 0..8 {
+        for view in &views {
+            let began = Instant::now();
+            let d = l.draw(&at(frame), view, &values);
+            let d = d.map_err(|e| format!("frame {frame}: {e}"))?;
+            let took = began.elapsed();
+            match &d {
+                Some(d) => println!(
+                    "frame {frame} at zoom {}: {} marks, {} images in {took:?}",
+                    view.scale,
+                    d.len(),
+                    d.images.len()
+                ),
+                None => println!("frame {frame}: nothing"),
+            }
+            first.push((frame, *view, d));
+        }
+    }
+    if first.iter().all(|(_, _, d)| d.is_none()) {
+        println!("note: nothing on the first 8 frames (data found by its image's name?)");
+    }
+    // Options at both ends, and somewhere in the image: no error, no panic.
+    for ends in [false, true] {
+        let v: Vec<f64> = l
+            .options
+            .iter()
+            .map(|o| o.clamp(if ends { f64::MAX } else { f64::MIN }))
+            .collect();
+        l.draw(&at(0), &views[1], &v)
+            .map_err(|e| format!("options at their limits: {e}"))?;
+    }
+    println!(
+        "value at 100, 100: {:?}",
+        l.value(&at(0), [100.0; 2], &values)?
+    );
+    // Loaded again by others, side by side.
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..4)
+            .map(|t| {
+                let (first, values, at) = (&first, &values, &at);
+                s.spawn(move || {
+                    let l = PluginLayer::open(id, file)?;
+                    for k in 0..first.len() {
+                        let (frame, view, d) = &first[(k + t * 5) % first.len()];
+                        if l.draw(&at(*frame), view, values)? != *d {
+                            return Err(format!("frame {frame}: drawn twice, not the same"));
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
+    })?;
+    println!("same drawings from 4 threads at once");
+    Ok(())
 }
 
 /// Open `file`, decode its frames as cim does — in order, back, several readers

@@ -53,6 +53,12 @@ pub(super) struct Workers {
     pub dai_filter: crate::worker::KeyedWorker<super::dai_filter::Job, super::dai_filter::Done>,
     /// Layer files read for the panes (§19, `CimApp::request_layers`).
     pub layers: crate::worker::KeyedWorker<crate::layers::Job, crate::layers::Done>,
+    /// The plugins' layers loaded and drawn (§20.4, `CimApp::stage_plugin_layers`).
+    pub plugin_layers: crate::worker::KeyedWorker<
+        super::plugin_layers::Job,
+        super::plugin_layers::Done,
+        super::plugin_layers::Key,
+    >,
     /// The panes' layer files signed, for their re-reading (§19 phase 4,
     /// `CimApp::poll_layer_watches`): every file a layer reads, found on the
     /// worker (a folder's csv, a list's lines).
@@ -103,6 +109,12 @@ impl Workers {
             dai_follow: HashMap::new(),
             dai_filter: crate::worker::KeyedWorker::new(ctx.clone(), super::dai_filter::run),
             layers: crate::layers::loader(ctx.clone()),
+            // As the decode pool: as much file I/O as computing.
+            plugin_layers: crate::worker::KeyedWorker::pool(
+                ctx.clone(),
+                decode_threads.min(4),
+                super::plugin_layers::run,
+            ),
             layer_watch: crate::worker::KeyedWorker::new(
                 ctx.clone(),
                 |paths: Vec<std::path::PathBuf>| {
@@ -162,6 +174,7 @@ impl Workers {
         self.dai_follow.remove(&id);
         self.dai_filter.cancel(id);
         self.layers.cancel(id);
+        self.plugin_layers.cancel_where(|&(p, _, _)| p == id);
         self.layer_watch.cancel(id);
         self.page_offsets.cancel(id);
         self.counts.cancel(id);

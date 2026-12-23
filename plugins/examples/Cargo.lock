@@ -12,3 +12,10 @@ version = "0.1.0"
 dependencies = [
  "cim-plugin",
 ]
+
+[[package]]
+name = "layer-vectors"
+version = "0.1.0"
+dependencies = [
+ "cim-plugin",
+]

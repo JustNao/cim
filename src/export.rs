@@ -169,6 +169,32 @@ pub type SurfaceDraw = Box<dyn FnMut(&FrameData, usize) -> FrameData + Send>;
 /// to composition space and the rect they are clipped to.
 pub type LayerDraw = Box<dyn Fn(usize, &dyn Fn(Vec2) -> Pos2, Rect) -> Vec<Shape> + Send>;
 
+/// What the pane's plugins draw on one of its source frames (§20.4), as the
+/// view shows it.
+pub type PluginDraw = Box<dyn Fn(&LayerShot) -> LayerArt + Send>;
+
+/// A frame a [`PluginDraw`] is asked for.
+pub struct LayerShot<'a> {
+    pub frame: usize,
+    /// The frame's image, in pixels.
+    pub size: [usize; 2],
+    /// Its image space to composition space.
+    pub map: &'a dyn Fn(Vec2) -> Pos2,
+    /// The composition rect it is clipped to.
+    pub clip: Rect,
+    /// Output pixels per composition unit.
+    pub pixels: f32,
+}
+
+/// What a [`PluginDraw`] gives.
+#[derive(Default)]
+pub struct LayerArt {
+    /// Under the shapes, in order: where in the image (left, top, right,
+    /// bottom), what, at which opacity.
+    pub pictures: Vec<([f32; 4], Arc<ColorImage>, f32)>,
+    pub shapes: Vec<Shape>,
+}
+
 /// What the layers' shapes are tessellated and rasterised with, taken on
 /// the UI thread once their tags are laid out: the font atlas (the glyphs, and
 /// the white texel every line samples) and egui's tessellation options.
@@ -302,6 +328,8 @@ pub struct ExportPane {
     overlay: Option<ExportOverlay>,
     /// The pane's layers, drawn over each exported frame (§19).
     pub layers: Option<LayerDraw>,
+    /// Its layers drawn by plugins, under those (§20.4).
+    pub plugin_layers: Option<PluginDraw>,
 }
 
 /// A boolean-mask overlay snapshotted for export: its own source + decode cache,
@@ -491,6 +519,7 @@ impl ExportPane {
             lut: crate::media::ToneLut::default(),
             overlay: None,
             layers: None,
+            plugin_layers: None,
         }
     }
 
@@ -1217,9 +1246,12 @@ impl ExportPlan {
         let mut shapes = Vec::new();
         for (pane, cell, area, off) in self.layer_cells() {
             let p = &self.panes[pane];
-            let (Some(draw), Some(frame)) = (&p.layers, p.raw_idx) else {
+            let Some(frame) = p.raw_idx else {
                 continue;
             };
+            if p.layers.is_none() && p.plugin_layers.is_none() {
+                continue;
+            }
             let clip = self.region.intersect(cell);
             if clip.width() <= 0.0 || clip.height() <= 0.0 {
                 continue;
@@ -1237,11 +1269,27 @@ impl ExportPlan {
                 };
                 view.img_to_screen(ip, area) + off
             };
-            shapes.extend(
-                draw(frame, &map, clip)
-                    .into_iter()
-                    .map(|s| ClippedShape::new(clip, s)),
-            );
+            let mut add = |s: Vec<Shape>| {
+                shapes.extend(s.into_iter().map(|s| ClippedShape::new(clip, s)));
+            };
+            if let Some(draw) = &p.plugin_layers {
+                let art = draw(&LayerShot {
+                    frame,
+                    size: p.cur_size,
+                    map: &map,
+                    clip,
+                    pixels: self.out_h as f32 / self.region.height().max(1e-6),
+                });
+                let back = p.sampler();
+                let to_image = |c: Pos2| back.unrotate(view.screen_to_img(c - off, area));
+                for (rect, image, alpha) in &art.pictures {
+                    self.draw_picture(out, clip, &to_image, *rect, image, *alpha);
+                }
+                add(art.shapes);
+            }
+            if let Some(draw) = &p.layers {
+                add(draw(frame, &map, clip));
+            }
         }
         if shapes.is_empty() {
             return;
@@ -1282,6 +1330,59 @@ impl ExportPlan {
                 dst[3] = P::from_u8(255);
             }
         }
+    }
+
+    /// Lay `image`, stretched over `rect` of the pane's image, on the output
+    /// pixels of `clip`: the nearest of its pixels, as the view's texture shows
+    /// it. `to_image` takes a composition point to the pane's image.
+    fn draw_picture<P: Channel>(
+        &self,
+        out: &mut [P],
+        clip: Rect,
+        to_image: &(dyn Fn(Pos2) -> Vec2 + Sync),
+        [x0, y0, x1, y1]: [f32; 4],
+        image: &ColorImage,
+        alpha: f32,
+    ) {
+        let (w, h) = (self.out_w, self.out_h);
+        let from = self.region.min;
+        let step = self.region.size() / Vec2::new(w as f32, h as f32);
+        let ([iw, ih], px) = (image.resolution(), image.pixels());
+        let k = Vec2::new(iw as f32 / (x1 - x0), ih as f32 / (y1 - y0));
+        let bg = [BG[0], BG[1], BG[2]].map(P::from_u8);
+        let unit = P::from_u8(255).to_f32() / 255.0;
+        out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+            let cy = from.y + (y as f32 + 0.5) * step.y;
+            if cy < clip.min.y || cy >= clip.max.y {
+                return;
+            }
+            for (x, dst) in row.chunks_mut(4).enumerate() {
+                let c = Pos2::new(from.x + (x as f32 + 0.5) * step.x, cy);
+                if c.x < clip.min.x || c.x >= clip.max.x {
+                    continue;
+                }
+                let p = (to_image(c) - Vec2::new(x0, y0)) * k;
+                if !(p.x >= 0.0 && p.y >= 0.0 && p.x < iw as f32 && p.y < ih as f32) {
+                    continue;
+                }
+                let s = px[p.y as usize * iw + p.x as usize];
+                if s == Color32::TRANSPARENT {
+                    continue;
+                }
+                let base = match dst[3] == P::default() {
+                    true => bg,
+                    false => [dst[0], dst[1], dst[2]],
+                };
+                let keep = 1.0 - s.a() as f32 / 255.0 * alpha;
+                for (d, (s, b)) in dst
+                    .iter_mut()
+                    .zip([s.r(), s.g(), s.b()].into_iter().zip(base))
+                {
+                    *d = P::from_f32(s as f32 * alpha * unit + b.to_f32() * keep);
+                }
+                dst[3] = P::from_u8(255);
+            }
+        });
     }
 
     /// The composition-space rect each pane's label is placed in: its grid slot,
