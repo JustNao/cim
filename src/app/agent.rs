@@ -159,6 +159,19 @@ impl CimApp {
         for (i, path) in &view.dai_files {
             no_pane("--dai", format!("{i}={}", path.display()), *i);
         }
+        if let Some(i) = view.time_ref {
+            no_pane("--time-ref", i.to_string(), i);
+        }
+        for (i, column) in &view.time_columns {
+            if let Some(i) = i {
+                no_pane("--time-column", format!("{i}={}", column.token()), *i);
+            }
+        }
+        for &(i, secs) in &view.time_offsets {
+            if let Some(i) = i {
+                no_pane("--time-offset", format!("{i}={secs}"), i);
+            }
+        }
         for (i, path) in &view.layer_files {
             if let Some(i) = i {
                 no_pane("--layer", format!("{i}={}", path.display()), *i);
@@ -915,6 +928,10 @@ impl CimApp {
                 "columns": self.dai_panel.columns,
                 "filter_on": !self.dai_filter.off && !self.dai_filter.conds.is_empty(),
             },
+            "by_time": self.times.driver().and_then(|id| self.pane_idx(id)).map(|i| json!({
+                "reference": i,
+                "time": self.time_at(self.shared_frame).map(|t| t as f64 / 1e9),
+            })),
             "docks": self.dock_specs().iter().map(|d| d.token()).collect::<Vec<_>>(),
             "command": self.view_snapshot(),
         })
@@ -1028,6 +1045,10 @@ impl CimApp {
         // Whether the frame shown is decoded: until it is, its sample type
         // and tone window aren't known (and aren't given).
         out["decoded"] = json!(frame.is_some());
+        if self.blank(i) {
+            // On a timeline by time, outside this media's own times.
+            out["shows_nothing"] = json!(true);
+        }
         if let Some(frame) = &frame {
             out["dtype"] = json!(frame.kind_label());
             out["channels"] = json!(frame.channels);

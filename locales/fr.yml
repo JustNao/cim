@@ -1225,3 +1225,26 @@ chat.queued: "%{n} en attente de l'agent"
 chat.start: Discuter avec l'agent
 chat.show: Afficher la discussion
 chat.reopen: "Discuter avec l'agent (%{n} messages)"
+
+# ---- timeline by time ------------------------------------------------------
+times.recorded: Enregistré
+times.recorded_hover: "Lire au rythme auquel les images ont été enregistrées, d'après leurs temps, plutôt qu'à une cadence fixe"
+times.next_in: "suivante dans %{secs} s"
+times.toggle: Temps
+times.toggle_hover: "Aligner les médias par le temps de leurs images plutôt que par leur numéro"
+times.reference_auto: "Auto (cadence la plus haute)"
+times.reference_hover: "Le média dont la timeline compte les images ; les autres montrent leur dernière image à ce moment"
+times.now_hover: "Le temps de l'image affichée (heure du jour, en UTC, quand les temps comptent depuis 1970)"
+times.apart: "%{name} : ses temps ne croisent jamais ceux des autres, il suit donc par numéro d'image. Un décalage dans sa fenêtre DAI peut les aligner."
+times.apart_here: "Ses temps ne croisent jamais ceux des autres"
+times.starts_in: "commence dans %{secs}"
+times.ended: "terminé depuis %{secs}"
+times.no_input: "rien à calculer à ce moment"
+times.column: Temps
+times.column_hover: "La colonne où le temps de chaque image est lu : %{column}"
+times.unit_auto: auto
+times.unit_hover: "L'unité de ses nombres ; une date et heure est lue telle quelle"
+times.unread: "Aucun temps utilisable dans cette colonne"
+times.backwards: "Les temps reculent à l'image %{n} : suivi par numéro d'image"
+times.offset: Décalage
+times.offset_hover: "Ajouté aux temps de ce média, pour aligner deux horloges"

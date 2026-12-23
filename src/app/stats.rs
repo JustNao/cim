@@ -111,7 +111,7 @@ impl CimApp {
         reg: Rect,
     ) -> Option<Option<ZoneStats>> {
         let f = self.frame_disp(idx);
-        if let Some(frame) = self.panes[idx].media.resident(f) {
+        if let Some(frame) = self.shown_frame(idx) {
             // The pixels the zone outlines on this pane as it is oriented.
             let zone = self.zone_at(idx, reg, f);
             let key = (frame.uid(), zone.pixels_key(frame.size));
@@ -136,7 +136,7 @@ impl CimApp {
         axis: &ZoneAxis,
     ) -> Option<Vec<u64>> {
         let f = self.frame_disp(idx);
-        let frame = self.panes[idx].media.resident(f)?;
+        let frame = self.shown_frame(idx)?;
         let zone = self.zone_at(idx, reg, f);
         let pixels = zone.pixels_key(frame.size);
         if pixels.0.is_none() {

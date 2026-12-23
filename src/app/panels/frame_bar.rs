@@ -109,11 +109,14 @@ impl CimApp {
             ui.separator();
 
             // --- rate / load group ---
-            ui.add(
+            let recorded = self.recorded_clock().is_some();
+            ui.add_enabled(
+                !recorded,
                 egui::Slider::new(&mut self.playback.fps, 1.0..=MAX_PLAY_FPS)
                     .suffix(" fps")
                     .fixed_decimals(0),
             );
+            self.time_controls(ui);
             // Fast-forward stride: decode 1 of every N frames, skim the N-1 in
             // between by header only. Affects Load all, playback and the
             // next/previous steps. The toggle switches it on and off (off = every

@@ -18,6 +18,7 @@
 
 use crate::media::{FrameData, Pixels, Zone};
 use crate::settings::{ContrastMode, ToneOptions};
+use crate::timeline::TimeMap;
 
 /// How a pane's tone stretches a frame's own values onto the display levels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,10 +116,18 @@ const DEFAULT_CLIP_PCT: f32 = 0.01;
 /// always shows its only frame — and it must agree between the view
 /// (`frame_disp` / `stage_target`) and the export, or a video exports frames the
 /// panes never displayed.
-pub fn synced_index(t: usize, count: usize, sync_temporal: bool, own_frame: usize) -> usize {
+///
+/// On a timeline by time (§20.7) `map` turns the position into the media's frame.
+pub fn synced_index(
+    t: usize,
+    count: usize,
+    sync_temporal: bool,
+    own_frame: usize,
+    map: Option<&TimeMap>,
+) -> usize {
     let c = count.max(1);
     if sync_temporal {
-        t.min(c - 1)
+        map.map_or(t, |m| m.frame(t)).min(c - 1)
     } else {
         own_frame % c
     }
@@ -243,14 +252,14 @@ mod tests {
     #[test]
     fn synced_index_holds_short_media_and_pins_unsynced_ones() {
         // Synced: tracks `t`, then holds on the last frame.
-        assert_eq!(synced_index(3, 10, true, 0), 3);
-        assert_eq!(synced_index(30, 10, true, 0), 9);
+        assert_eq!(synced_index(3, 10, true, 0, None), 3);
+        assert_eq!(synced_index(30, 10, true, 0, None), 9);
         // A still paired with a sequence shows its only frame at every `t`.
-        assert_eq!(synced_index(7, 1, true, 0), 0);
+        assert_eq!(synced_index(7, 1, true, 0, None), 0);
         // Unsynced: pinned to its own frame regardless of `t`.
-        assert_eq!(synced_index(7, 10, false, 4), 4);
+        assert_eq!(synced_index(7, 10, false, 4, None), 4);
         // A zero-length media must not divide by zero.
-        assert_eq!(synced_index(7, 0, true, 0), 0);
-        assert_eq!(synced_index(7, 0, false, 3), 0);
+        assert_eq!(synced_index(7, 0, true, 0, None), 0);
+        assert_eq!(synced_index(7, 0, false, 3, None), 0);
     }
 }

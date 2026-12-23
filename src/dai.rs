@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use crate::worker::KeyedWorker;
 
-use crate::media::Media;
+use crate::media::{Media, Pages};
 
 /// One DAI cell. Cells are typed one by one (a numeric column may hold an
 /// empty cell or a `NaN`, a text column a number); a column's [`ColType`] is
@@ -798,6 +798,93 @@ impl Dai {
                 Some((table, row))
             }
         }
+    }
+
+    /// The column each frame's time is read from: `column` (one the user picked,
+    /// by name) when the DAI has it, else the one a plugin's table says, else
+    /// the first of `proprietary.yaml`'s names. With the nanoseconds in the unit
+    /// a plugin's table counts it in.
+    fn time_source(&self, column: Option<&str>) -> Option<(usize, Option<f64>)> {
+        let named = |name: &str| {
+            let name = name.trim();
+            (self.columns.iter()).position(|c| c.name.trim().eq_ignore_ascii_case(name))
+        };
+        let told = || {
+            self.tables.iter().find_map(|t| {
+                let (c, ns) = t.time?;
+                Some((*self.by_name.get(&t.columns[c])?, Some(ns)))
+            })
+        };
+        let picked = column.and_then(|c| self.by_name.get(c)).copied();
+        let names = &crate::proprietary::get().dai_time;
+        match (picked, told()) {
+            (Some(k), Some((t, ns))) if k == t => Some((t, ns)),
+            (Some(k), _) => Some((k, None)),
+            (None, Some(t)) => Some(t),
+            (None, None) => Some((names.iter().find_map(|n| named(n))?, None)),
+        }
+    }
+
+    /// The name of the column [`Self::times`] reads.
+    pub fn time_name(&self, column: Option<&str>) -> Option<&str> {
+        let (k, _) = self.time_source(column)?;
+        Some(&self.columns[k].name)
+    }
+
+    /// Each frame's time in nanoseconds, from [`Self::time_source`]'s column.
+    /// `unit`: the nanoseconds in the unit its numbers are in, else a plugin's,
+    /// else `proprietary.yaml`'s, else seconds. `known`: the media's length once
+    /// it is, `pages` how its frames lie in the files.
+    pub fn times(
+        &self,
+        column: Option<&str>,
+        unit: Option<f64>,
+        pages: &Pages,
+        known: Option<usize>,
+    ) -> Option<Vec<Option<i64>>> {
+        let (col, told) = self.time_source(column)?;
+        let named = || crate::timeline::unit(crate::proprietary::get().dai_time_unit.as_deref()?);
+        let ns = unit.or(told).or_else(named).unwrap_or(1e9);
+        let read = |at: Option<(usize, usize)>| match self.cell(at?, col)? {
+            Value::Int(v) if ns.fract() == 0.0 => v.checked_mul(ns as i64),
+            Value::Int(v) => Some((*v as f64 * ns).round() as i64),
+            Value::Float(v) if v.is_finite() => Some((v * ns).round() as i64),
+            Value::Text(t) => crate::timeline::parse_date(t),
+            _ => None,
+        };
+        let bound =
+            |file: usize, page: usize, frame: usize, start: &dyn Fn(usize) -> usize| match *self
+                .files
+                .get(file)?
+            {
+                Binding::None => None,
+                Binding::Record(t) => Some((t, 0)),
+                Binding::Rows { table, first_file } if first_file == file => Some((table, page)),
+                Binding::Rows { table, first_file } => {
+                    Some((table, frame.checked_sub(start(first_file))?))
+                }
+            };
+        let rows = |n: usize| 0..known.unwrap_or(n);
+        Some(match pages {
+            Pages::OneFile => match *self.files.first()? {
+                Binding::Rows { table, .. } => rows(self.tables[table].rows.len())
+                    .map(|f| read(Some((table, f))))
+                    .collect(),
+                _ => return None,
+            },
+            Pages::PerFile => rows(self.files.len())
+                .map(|f| read(bound(f, 0, f, &|file| file)))
+                .collect(),
+            Pages::Map(map) => {
+                let start = |file: usize| map.partition_point(|m| *m < (file, 0));
+                (map.iter().enumerate())
+                    .map(|(f, &(file, page))| read(bound(file, page, f, &start)))
+                    .collect()
+            }
+            Pages::Unknown => (0..self.predicted_len()?)
+                .map(|f| read(self.predict(f)))
+                .collect(),
+        })
     }
 
     /// Whether the rotation is read from somewhere: `column` (a column the

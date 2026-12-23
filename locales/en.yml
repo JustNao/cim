@@ -1187,3 +1187,26 @@ chat.queued: "%{n} waiting for the agent"
 chat.start: Chat with the agent
 chat.show: Show the chat
 chat.reopen: "Chat with the agent (%{n} messages)"
+
+# ---- timeline by time ------------------------------------------------------
+times.recorded: Recorded
+times.recorded_hover: "Play at the pace the frames were recorded at, from their times, instead of a set number a second"
+times.next_in: "next in %{secs} s"
+times.toggle: Time
+times.toggle_hover: "Line the media up by the time of their frames rather than by frame number"
+times.reference_auto: "Auto (highest rate)"
+times.reference_hover: "The media whose frames the timeline counts; the others show their last frame at that time"
+times.now_hover: "The time of the frame shown (of day, in UTC, when the times count from 1970)"
+times.apart: "%{name}: its times never meet the others', so it follows by frame number. An offset in its DAI window can line them up."
+times.apart_here: "Its times never meet the others'"
+times.starts_in: "starts in %{secs}"
+times.ended: "ended %{secs} ago"
+times.no_input: "nothing to compute from at this time"
+times.column: Time
+times.column_hover: "The column each frame's time is read from: %{column}"
+times.unit_auto: auto
+times.unit_hover: "The unit its numbers are in; a date and time is read as it is"
+times.unread: "No usable time in this column"
+times.backwards: "The times go backwards at frame %{n}: followed by frame number"
+times.offset: Offset
+times.offset_hover: "Added to this media's times, to line up two clocks"

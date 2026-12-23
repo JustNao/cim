@@ -63,8 +63,8 @@ one frame of a numbered run; a `sequences` one is a media per file (`Media::Plug
 frame count known at opening. `DecodeReq::Plugin` goes to the decode pool, whose
 `Reader::Plugin`s are pooled as a TIFF's, so one file decodes in parallel; a media opened
 as `serial` keeps one reader, taken in order, as a video's. Samples are `FrameData`'s: u8 /
-u16 / f32, 1 / 3 / 4 channels, decoded into a buffer cim allocated. The times are read, not
-used yet (§20.7).
+u16 / f32, 1 / 3 / 4 channels, decoded into a buffer cim allocated. The times feed
+the timeline by time (§20.7).
 
 Example: `plugins/examples/format-raw`. Measured on 60 frames of 2048 x 1536 u16 exported
 as TIFF: as fast as the same frames in an uncompressed TIFF (1.05 s against 1.11 s).
@@ -145,19 +145,47 @@ data).
 
 ## 20.7 The timeline by time
 
-In cim, not in a plugin: the timeline is one integer shared by every pane, read through
-`tone::synced_index` by the view and the export alike. A DAI source only provides the times;
-a plain csv's column could be picked as well.
+In cim, not in a plugin (`src/timeline.rs`, pure; `app/times.rs`). A 25 Hz sequence beside
+a 50 Hz one by frame number runs twice as fast and stops half-way; by time it holds each
+frame for two positions.
 
-Proposed: a position stays a **frame of a reference media** (the one with the most frames
-per second, or picked), so the transport, the loop, the step and the command line keep
-their meaning. Each other media shows its last frame at or before that time (*previous*; or
-*nearest*), found by binary search in its times. A 25 Hz sequence then holds each frame for
-two positions beside a 50 Hz one, where today it runs twice as fast and stops half-way.
-The frame bar and the DAI graph show the time. A media without times follows by index.
-
-Open: playback at the recorded rate, gaps included, or at the set fps; what a media shows
-before its first frame (its first frame, or nothing).
+- **A position stays a frame of a reference media**: the highest rate (within a percent,
+  the Control first), or the one picked. The transport, the loop, the step and the command
+  line keep their meaning; `loop_control()` is the reference while it is on. Any synced
+  media with times takes part, a media without follows by number.
+- **On by itself once two synced media have times that meet** (user); the frame bar's
+  **Time** goes back to frame numbers. Media whose times never meet the reference's
+  (another clock) go on by number, with a note pointing to the offset: shown as nothing,
+  they would vanish without the user having asked for anything. Asked for
+  (`--sync-time 1`), they do show nothing.
+- **Times** (`Clock`, whole nanoseconds: a float loses its precision on a clock counting
+  from 1970), from the first there is: the DAI column the user picked, the file's own (a
+  plugin's format), a DAI plugin's (`Table::time`), `proprietary.yaml`'s `dai.time` names
+  with `dai.time_unit` (§12.2) — `Dai::times`. Date-and-time text is read as it is
+  (`parse_date`). A frame without a time goes with the one before. Times that go
+  backwards make no clock: the media follows by number and the DAI window says why.
+- **The offset** (user: typed by hand) is added to a media's times: in the DAI window,
+  `--time-offset`.
+- **The map** (`TimeMap`): for each position a media's **last frame at or before** that
+  time, a thousandth of an interval early to forgive rounding. After its last frame it
+  shows it for one interval of its own (the median one), then **nothing** (user), as
+  before its first. `tone::synced_index` takes the map, for the view and the export alike;
+  `timeline_frame` / `timeline_position` go from a position to a frame and back (the DAI
+  window's jumps, the DAI filter's frames as positions: `DaiFilter::placed`), and
+  `TimeMap::reach` tells how far a media still being discovered lets playback go.
+- **Nothing shown** is `CimApp::blank_at` / `blank` beside `frame_disp`, which still gives
+  a valid frame for whatever only needs one; the export's is `SourceInput::blank_at`. A
+  Compute pane is blank when an input is. `pane_texture`, `region_of` and `shown_frame`
+  give nothing then, so the image, the readouts and the statistics follow. The pane says
+  when it starts or how long ago it ended.
+- Clocks and maps are made on a worker (`Times::worker`). The last ones stay until the
+  next land, and **the timeline stays on the frame shown** when they change
+  (`install_maps`), the loop window too. A `--frame` given with `--sync-time` is a
+  position of the timeline to come (`Times::restored`).
+- **Recorded** (user: an option, beside the fps slider when the driven media has times):
+  each step lasts what its two frames are apart (`nth_step_secs`), a long pause waited
+  out and counted down. Across the loop's end, or what the DAI filter keeps out, the usual
+  interval. An exported video keeps its set fps.
 
 ## 20.8 Phases
 
@@ -166,6 +194,6 @@ before its first frame (its first frame, or nothing).
 | 1 | ABI, SDK, loader, Settings list, `cim --plugin-check DIR`; formats, one example | done |
 | 2 | Layers, a vector map as the example | done |
 | 3 | DAI sources and the SDK's join, an example joining two rates | done |
-| 4 | The timeline by time (no plugin needed) | todo |
+| 4 | The timeline by time (no plugin needed) | done |
 | 5 | Measurements | todo |
 | 6 | The skill (`.skills/cim-plugin/`), from the examples, which CI builds | todo |

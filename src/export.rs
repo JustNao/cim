@@ -29,6 +29,7 @@ use crate::curve::Curve;
 use crate::decoder::Reader;
 use crate::media::{FrameData, SeqReader, VideoReader};
 use crate::settings::ContrastMode;
+use crate::timeline::TimeMap;
 use crate::tone::{frame_bounds, synced_index, Stretch};
 use crate::view::ViewTransform;
 
@@ -203,13 +204,27 @@ pub struct LayerTex {
     pub options: TessellationOptions,
 }
 
+/// How a source follows the timeline: how many of its frames are known and, on a
+/// timeline by time (§20.7), which one each position shows.
+#[derive(Clone)]
+pub struct Span {
+    pub count: usize,
+    pub map: Option<Arc<TimeMap>>,
+}
+
+impl From<usize> for Span {
+    fn from(count: usize) -> Span {
+        Span { count, map: None }
+    }
+}
+
 /// One decodable input of a [`ExportSource::Computed`]: a source, the timeline
 /// mapping that decides which of its frames is showing at position `t` (the same
 /// `count`/`sync_temporal`/`own_frame` triple a pane carries), and its own
 /// persistent reader.
 pub struct SourceInput {
     source: ExportSource,
-    count: usize,
+    span: Span,
     sync_temporal: bool,
     own_frame: usize,
     reader: Option<Reader>,
@@ -217,10 +232,15 @@ pub struct SourceInput {
 }
 
 impl SourceInput {
-    pub fn new(source: ExportSource, count: usize, sync_temporal: bool, own_frame: usize) -> Self {
+    pub fn new(
+        source: ExportSource,
+        span: impl Into<Span>,
+        sync_temporal: bool,
+        own_frame: usize,
+    ) -> Self {
         Self {
             source,
-            count,
+            span: span.into(),
             sync_temporal,
             own_frame,
             reader: None,
@@ -237,7 +257,15 @@ impl SourceInput {
 
     /// Which of the source's frames shows at timeline position `t`.
     pub fn index_at(&self, t: usize) -> usize {
-        synced_index(t, self.count, self.sync_temporal, self.own_frame)
+        let map = self.span.map.as_deref();
+        synced_index(t, self.span.count, self.sync_temporal, self.own_frame, map)
+    }
+
+    /// Whether it shows nothing at timeline position `t`, nor what is made of it
+    /// (`CimApp::blank_at`).
+    pub fn blank_at(&self, t: usize) -> bool {
+        let map = self.span.map.as_ref().filter(|_| self.sync_temporal);
+        map.is_some_and(|m| m.blank(t)) || self.source.blank_at(self.index_at(t))
     }
 
     /// Decode the source's frame `idx` through the warm reader; `None` = a miss
@@ -296,6 +324,8 @@ pub struct ExportPane {
     /// reader opened on first use, so a long export doesn't re-walk the IFD
     /// chain (or re-seek the video stream) for every frame.
     input: SourceInput,
+    /// It shows nothing at the position last decoded (`SourceInput::blank_at`).
+    blank: bool,
     /// The freshly decoded source frame, stashed between the decode phase and the
     /// render phase (the render needs the crop box, computed from every pane's
     /// size after all have decoded). `raw_idx` = which frame it holds.
@@ -338,10 +368,26 @@ struct ExportOverlay {
     input: SourceInput,
     color: [u8; 3],
     alpha: u8,
+    /// The mask shows nothing now (`SourceInput::blank_at`).
+    blank: bool,
     cur_idx: Option<usize>,
     /// Rendered overlay RGBA (true → colour at `alpha`, false → transparent).
     cur_mask: Option<Vec<u8>>,
     cur_size: [usize; 2],
+}
+
+impl ExportSource {
+    /// Whether what it makes of its inputs is nothing at timeline position `t`.
+    fn blank_at(&self, t: usize) -> bool {
+        match self {
+            ExportSource::Computed { a, b, .. } => {
+                a.blank_at(t) || b.as_ref().is_some_and(|b| b.blank_at(t))
+            }
+            ExportSource::Surface { input, .. } => input.blank_at(t),
+            ExportSource::Scaled { inner, .. } => inner.blank_at(t),
+            _ => false,
+        }
+    }
 }
 
 /// Decode frame `idx` from `source`, keeping `reader`/`cur_file` warm for
@@ -484,7 +530,7 @@ impl ExportPane {
         contrast: ContrastMode,
         details: bool,
         clip: Stretch,
-        count: usize,
+        span: impl Into<Span>,
         sync_temporal: bool,
         own_frame: usize,
         source: ExportSource,
@@ -504,7 +550,8 @@ impl ExportPane {
             rotation: 0.0,
             dai_rotation: Vec::new(),
             flip: [false; 2],
-            input: SourceInput::new(source, count, sync_temporal, own_frame),
+            input: SourceInput::new(source, span, sync_temporal, own_frame),
+            blank: false,
             raw_frame: None,
             raw_idx: None,
             cur_idx: None,
@@ -529,16 +576,17 @@ impl ExportPane {
     pub fn set_overlay(
         &mut self,
         source: ExportSource,
-        count: usize,
+        span: impl Into<Span>,
         sync_temporal: bool,
         own_frame: usize,
         color: [u8; 3],
         alpha: u8,
     ) {
         self.overlay = Some(ExportOverlay {
-            input: SourceInput::new(source, count, sync_temporal, own_frame),
+            input: SourceInput::new(source, span, sync_temporal, own_frame),
             color,
             alpha,
+            blank: false,
             cur_idx: None,
             cur_mask: None,
             cur_size: [0, 0],
@@ -551,6 +599,10 @@ impl ExportPane {
         let Some(ov) = &mut self.overlay else {
             return;
         };
+        ov.blank = ov.input.blank_at(t);
+        if ov.blank {
+            return;
+        }
         let idx = ov.input.index_at(t);
         if ov.cur_idx == Some(idx) {
             return;
@@ -578,6 +630,10 @@ impl ExportPane {
     /// computed once *all* panes' sizes are known (`ExportPlan::pane_boxes`). A
     /// no-op when the same frame is already decoded; keeps the previous on a miss.
     fn decode(&mut self, t: usize) {
+        self.blank = self.input.blank_at(t);
+        if self.blank {
+            return;
+        }
         self.ensure_overlay(t);
         let idx = self.input.index_at(t);
         if self.raw_idx == Some(idx) {
@@ -711,17 +767,19 @@ impl ExportPane {
         PaneSampler {
             view: self.view,
             back: self.orientation().inverse(),
-            cur_display: self.cur_display.as_deref(),
-            cur_wide: self.cur_wide.as_deref(),
+            cur_display: self.cur_display.as_deref().filter(|_| !self.blank),
+            cur_wide: self.cur_wide.as_deref().filter(|_| !self.blank),
             cur_origin: self.cur_origin,
             cur_render_size: self.cur_render_size,
             cur_size: self.cur_size,
-            overlay: self.overlay.as_ref().and_then(|ov| {
-                Some(MaskSampler {
-                    buf: ov.cur_mask.as_deref()?,
-                    size: ov.cur_size,
-                })
-            }),
+            overlay: (self.overlay.as_ref())
+                .filter(|ov| !ov.blank)
+                .and_then(|ov| {
+                    Some(MaskSampler {
+                        buf: ov.cur_mask.as_deref()?,
+                        size: ov.cur_size,
+                    })
+                }),
         }
     }
 }
@@ -1062,7 +1120,7 @@ impl ExportPlan {
     pub fn set_share_clip_control(
         &mut self,
         source: ExportSource,
-        count: usize,
+        span: impl Into<Span>,
         sync_temporal: bool,
         own_frame: usize,
         clip: Stretch,
@@ -1071,7 +1129,7 @@ impl ExportPlan {
     ) {
         let (rotation, flip, dai_rotation) = orient;
         self.control = Some(ControlBounds {
-            input: SourceInput::new(source, count, sync_temporal, own_frame),
+            input: SourceInput::new(source, span, sync_temporal, own_frame),
             clip,
             region,
             rotation,
@@ -1246,7 +1304,7 @@ impl ExportPlan {
         let mut shapes = Vec::new();
         for (pane, cell, area, off) in self.layer_cells() {
             let p = &self.panes[pane];
-            let Some(frame) = p.raw_idx else {
+            let Some(frame) = p.raw_idx.filter(|_| !p.blank) else {
                 continue;
             };
             if p.layers.is_none() && p.plugin_layers.is_none() {

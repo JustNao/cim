@@ -57,6 +57,7 @@ mod rail;
 mod reorder;
 mod roi;
 mod theme;
+mod times;
 use theme::*;
 mod widgets;
 use widgets::*;
@@ -1245,6 +1246,13 @@ struct Pane {
     /// `dai_column`, which falls back to the default when the DAI has no such
     /// column.
     dai_column: Option<String>,
+    /// The DAI column each frame's time is read from (§20.7), as picked — `None`:
+    /// a plugin's, else `proprietary.yaml`'s names.
+    time_column: Option<String>,
+    /// The unit of its numbers (`timeline::UNITS`), `None` as the column's.
+    time_unit: Option<&'static str>,
+    /// Added to this media's times, in seconds: what lines up two clocks.
+    time_offset: f64,
     /// Cached tinted overlay texture for this pane (rebuilt when the effective
     /// overlay config or the mask's shown frame changes).
     overlay_tex: Option<CachedTex>,
@@ -1507,6 +1515,8 @@ pub struct CimApp {
     /// The DAI window (toolbar **DAI**, shown while some media has DAI).
     dai_panel: dai_panel::DaiPanel,
     dai_filter: dai_filter::DaiFilter,
+    /// The timeline by time (§20.7).
+    times: times::Times,
     /// The loaded help document, in the UI's language (`help::load`): read on
     /// first open, again when the language changes, and by the window's Reload
     /// button — so editing `help.md` doesn't need a restart.
@@ -1972,6 +1982,7 @@ impl CimApp {
             refloat: HashSet::new(),
             dai_panel: Default::default(),
             dai_filter: Default::default(),
+            times: times::Times::new(ctx.clone()),
             help_doc: None,
             rebinding: None,
             settings_side: None,
@@ -2137,11 +2148,16 @@ impl CimApp {
             self.panes[i].media.frame_count(),
             self.panes[i].sync_temporal,
             self.panes[i].frame,
+            self.time_map(i).map(|m| &**m),
         )
     }
 
-    /// Pane `i`'s frame as shown ([`frame_disp`](Self::frame_disp)), once decoded.
+    /// Pane `i`'s frame as shown ([`frame_disp`](Self::frame_disp)), once decoded;
+    /// none while it shows nothing ([`blank`](Self::blank)).
     pub(super) fn shown_frame(&self, i: usize) -> Option<std::sync::Arc<media::FrameData>> {
+        if self.blank(i) {
+            return None;
+        }
         self.panes[i].media.resident(self.frame_disp(i))
     }
 
@@ -2149,8 +2165,8 @@ impl CimApp {
     /// timeline, discovered or not: [`frame_disp`](Self::frame_disp) before it
     /// holds on the last known one. A position is not a frame of every media, so
     /// whatever turns one into the other asks here.
-    pub(super) fn timeline_frame(&self, _i: usize, t: usize) -> usize {
-        t
+    pub(super) fn timeline_frame(&self, i: usize, t: usize) -> usize {
+        self.time_map(i).map_or(t, |m| m.frame(t))
     }
 
     /// The frame pane `i` is to show now, discovered or not.
@@ -2391,9 +2407,14 @@ impl CimApp {
     /// when it's a sequence, else the first sequence (a *still* Control still
     /// supplies the shared clip bounds, but only a sequence can drive the loop).
     /// Falls back to the clamped Control index when nothing is a sequence.
+    /// On a timeline by time (§20.7), its reference.
     pub(super) fn loop_control(&self) -> usize {
         if self.panes.is_empty() {
             return 0;
+        }
+        let timed = self.times.driver().and_then(|id| self.pane_idx(id));
+        if let Some(i) = timed.filter(|&i| self.panes[i].sync_temporal) {
+            return i;
         }
         let c = self.control.min(self.panes.len() - 1);
         if self.panes[c].media.frame_count() > 1 {
@@ -2503,6 +2524,7 @@ impl CimApp {
             count,
             self.panes[idx].sync_temporal,
             self.panes[idx].frame,
+            self.time_map(idx).map(|m| &**m),
         )
     }
 
@@ -2543,7 +2565,8 @@ impl CimApp {
             // frontier that will never move.
             let discovering =
                 i != ctrl && p.sync_temporal && !p.media.at_end() && p.error.is_none();
-            discovering.then(|| p.media.frame_count().max(1))
+            let known = p.media.frame_count().max(1);
+            discovering.then(|| self.time_map(i).map_or(known, |m| m.reach(known).max(1)))
         });
         limit_by_frontiers(len, at_end, frontiers)
     }
@@ -2558,6 +2581,7 @@ impl CimApp {
             return;
         }
         self.playback.prefetch = None; // a jump abandons any in-flight playback step
+        self.times.restored = None;
         let len = self.timeline_len();
         if target < len {
             self.pending_seek = None;
@@ -3079,7 +3103,8 @@ impl CimApp {
         self.pump_layers(); // install layers read
         self.pump_plugin_layers(ctx); // and what plugins drew of theirs
         self.drain_channel(ctx); // an agent's requests (§19.4)
-        self.refresh_dai_filter(); // before anything steps the timeline
+        self.refresh_times(); // before anything steps the timeline
+        self.refresh_dai_filter(); // likewise
         self.sync_probes();
         self.handle_input(ctx);
         self.advance_playback(ctx);
@@ -3438,7 +3463,7 @@ impl CimApp {
         // at monitor rate (pure waste over VNC): playback wakes per frame,
         // pending background work polls slowly, idle requests nothing.
         if self.playback.playing {
-            let step = 1.0 / self.playback.fps.max(1.0);
+            let step = self.step_secs();
             let wait = if self.playback.prefetch.is_some() {
                 // A step is staged, waiting for the render-gated commit. The
                 // decode / render worker wakes us the instant it lands (see the

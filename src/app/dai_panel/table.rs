@@ -174,7 +174,7 @@ impl CimApp {
             let len = self.panes[i].media.frame_count().max(1);
             self.panes[i].frame = target.min(len - 1);
         } else {
-            self.seek_to(target);
+            self.seek_to(self.timeline_position(i, target));
         }
     }
 }

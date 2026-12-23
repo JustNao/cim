@@ -58,6 +58,10 @@ pub struct Proprietary {
     pub csv_rotation: Vec<String>,
     /// yaml keys (flattened, `a.b`) holding the camera rotation.
     pub yaml_rotation: Vec<String>,
+    /// csv column names holding each frame's time, in order of preference (§20.7).
+    pub dai_time: Vec<String>,
+    /// The unit their numbers are in (`s`, `ms`, `us`, `ns`); none = seconds.
+    pub dai_time_unit: Option<String>,
     /// The extensions `--dai`'s argument completes to (without the dot);
     /// empty = the DAI files cim reads (`dai::is_dai_file`).
     pub dai_extensions: Vec<String>,
@@ -96,6 +100,8 @@ impl Proprietary {
             match key.as_str() {
                 "dai.csv_rotation" => p.csv_rotation = list(),
                 "dai.yaml_rotation" => p.yaml_rotation = list(),
+                "dai.time" => p.dai_time = list(),
+                "dai.time_unit" => p.dai_time_unit = text(),
                 "dai.extensions" => p.dai_extensions = extensions(list()),
                 "layers.extensions" => p.layer_extensions = extensions(list()),
                 _ if key.starts_with("layers.") => {
@@ -145,6 +151,8 @@ impl Proprietary {
         Proprietary {
             csv_rotation: vec!["camRotation".into(), "camRotationOld".into()],
             yaml_rotation: vec!["cam.roll".into()],
+            dai_time: vec!["stampUs".into(), "stampOld".into()],
+            dai_time_unit: Some("us".into()),
             ..Default::default()
         }
     }

@@ -120,6 +120,8 @@ impl CimApp {
         self.draw_ab_side(ui, b, tb, ob, img, right, false, top_in);
         self.draw_pane_error(ui, a, left);
         self.draw_pane_error(ui, b, right);
+        self.draw_blank(ui, a, left);
+        self.draw_blank(ui, b, right);
 
         // Divider line + grab handle.
         let full = self.bleed(img);

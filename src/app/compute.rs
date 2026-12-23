@@ -394,10 +394,11 @@ impl CimApp {
     fn binary_span(&self, a: usize, b: Option<usize>) -> usize {
         let span = |j: usize| {
             let p = &self.panes[j];
-            if p.sync_temporal {
-                p.media.frame_count()
-            } else {
-                1
+            let count = p.media.frame_count();
+            match self.time_map(j) {
+                _ if !p.sync_temporal => 1,
+                Some(m) => m.reach(count).min(m.len()),
+                None => count,
             }
         };
         span(a).max(b.map_or(1, span)).max(1)
@@ -407,7 +408,13 @@ impl CimApp {
     /// at timeline position `k` (`frame_disp`'s rule, and the export's).
     pub(super) fn binary_input_frame(&self, j: usize, k: usize) -> usize {
         let p = &self.panes[j];
-        crate::tone::synced_index(k, p.media.frame_count(), p.sync_temporal, p.frame)
+        crate::tone::synced_index(
+            k,
+            p.media.frame_count(),
+            p.sync_temporal,
+            p.frame,
+            self.time_map(j).map(|m| &**m),
+        )
     }
 
     /// Whether input pane `j` has discovered far enough for result frame `k`.
@@ -420,7 +427,7 @@ impl CimApp {
     /// upstream generated sequence has reached `k` when its own inputs have.
     fn binary_input_reaches(&self, j: usize, k: usize, depth: usize) -> bool {
         let p = &self.panes[j];
-        if !p.sync_temporal || k < p.media.frame_count() {
+        if !p.sync_temporal || self.timeline_frame(j, k) < p.media.frame_count() {
             return true;
         }
         match self.binary_inputs(j) {
@@ -446,7 +453,7 @@ impl CimApp {
                     self.discover_binary_input(j, k, depth + 1);
                 }
             }
-            None => self.walk_ahead(j, k + 1),
+            None => self.walk_ahead(j, self.timeline_frame(j, k) + 1),
         }
     }
 
@@ -655,6 +662,7 @@ impl CimApp {
                 let inputs = || std::iter::once(a).chain(b);
                 for k in (start..len).chain((0..start).rev()) {
                     if self.panes[i].media.computed_done(k)
+                        || self.blank_at(i, k)
                         || self.work.compute.in_flight((id, JobKey::Frame(k)))
                         || !inputs().all(|j| self.binary_input_reaches(j, k, 0))
                     {
@@ -878,6 +886,7 @@ impl CimApp {
             p.media.scale_to().hash(&mut h);
             if c.kind.is_generated() {
                 p.sync_temporal.hash(&mut h);
+                self.times.rev.hash(&mut h);
                 if !p.sync_temporal {
                     p.frame.hash(&mut h);
                 }

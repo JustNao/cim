@@ -46,7 +46,7 @@ pub(super) struct DaiPanel {
     window: native_window::NativeWindow,
     /// The rotation-column picker beside **with DAI**, while open: for which
     /// pane, and its search field.
-    rot_pick: Option<(u64, String)>,
+    pick: Option<((u64, &'static str), String)>,
     /// The column-name search field.
     query: String,
     /// The pinned columns, by name (see the module docs), in the order they
@@ -473,6 +473,7 @@ impl CimApp {
             let right = full.left() + list_w - gap;
             let rect = column(right - SIDE_W, right);
             let mut ui = child(ui, "dai_list", rect, column(full.left(), right));
+            self.draw_dai_time(&mut ui, i, &dai);
             self.draw_dai_columns(&mut ui, &dai);
         }
         let left = full.left() + list_w;

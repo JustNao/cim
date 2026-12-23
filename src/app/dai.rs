@@ -262,7 +262,7 @@ impl CimApp {
         }
         // Indexed as the export reads the pane's source: a generated Compute
         // pane by timeline position, over the span `export_timeline` gives it.
-        (0..self.export_timeline(i).0)
+        (0..self.export_timeline(i).0.count)
             .map(|f| self.dai_rotation_at(i, f).to_radians())
             .collect()
     }

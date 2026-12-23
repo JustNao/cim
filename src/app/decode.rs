@@ -220,7 +220,7 @@ impl CimApp {
     /// a second of playback, and never less than the decode prefetch's reach.
     pub(super) fn walk_lookahead(&self) -> usize {
         let ff = self.playback.stride();
-        let second = (self.playback.fps.max(1.0) * ff as f32).ceil() as usize;
+        let second = (self.play_fps().max(1.0) * ff as f32).ceil() as usize;
         second.max(ff * (PREFETCH_CAP + 1))
     }
 
@@ -508,7 +508,7 @@ impl CimApp {
         // would render but that isn't decoded yet is simply skipped.
         let depth = prefetch_depth(
             self.decode_ema_secs,
-            self.playback.fps,
+            self.play_fps(),
             self.resolve_decode_threads(),
             self.advancing_panes().len(),
         )
@@ -565,19 +565,8 @@ impl CimApp {
     /// frames shown; every step for `render_ahead` while renders are cheap
     /// (`ahead_stride`).
     fn upcoming(&self, panes: Vec<usize>, depth: usize, skip: usize) -> Vec<(usize, Vec<usize>)> {
-        let (tl, at_end) = self.playback_limit();
-        let (lo, hi) = self.loop_bounds(tl);
-        let full = self.loop_to_end();
         let ff = self.playback.stride() * skip.max(1);
-        let walk = super::input::Walk {
-            lo,
-            hi,
-            full,
-            at_end,
-            looping: self.playback.loop_playback,
-            reverse: self.playback.reverse,
-            pass: self.timeline_pass(),
-        };
+        let walk = self.walk();
         // Where playback is on the driven timeline — the shared one, or the
         // owning pane's own frame. Every pane advances along it (a synced pane
         // shorter than the window simply stops at its own `known`).
@@ -1169,7 +1158,7 @@ impl CimApp {
             return RENDER_AHEAD_MIN;
         }
         let skip = self.ahead_stride();
-        let interval = skip as f32 / self.playback.fps.max(0.1);
+        let interval = skip as f32 / self.play_fps();
         let mut need = (2.0 * ema / interval).ceil() as usize + 1;
         if skip == 1 {
             // Every step rendered: also cover the steps one commit takes, and
@@ -1206,7 +1195,7 @@ impl CimApp {
             .into_iter()
             .filter_map(|i| self.render_ema.get(&self.panes[i].id))
             .sum();
-        let load = 2.0 * secs * self.playback.fps;
+        let load = 2.0 * secs * self.play_fps();
         if stride > 1 && load <= RENDER_EVERY_STEP_LOAD {
             1
         } else {
@@ -1294,7 +1283,8 @@ impl CimApp {
     /// until the group flips, so on-screen panes stay in step.
     ///
     /// `None` for a Compute pane that hasn't computed yet: its media is only the
-    /// placeholder frame, and the pane shows just its config form until then.
+    /// placeholder frame, and the pane shows just its config form until then; and
+    /// for one that shows nothing at this time ([`blank`](Self::blank)).
     pub(super) fn pane_texture(&self, idx: usize) -> Option<TextureId> {
         let p = &self.panes[idx];
         // (A Surface pane draws its surface instead, never an image.)
@@ -1302,6 +1292,9 @@ impl CimApp {
             .as_ref()
             .is_some_and(|c| !c.computed || c.kind.is_surface())
         {
+            return None;
+        }
+        if self.blank(idx) {
             return None;
         }
         p.tex.id()
@@ -2032,6 +2025,9 @@ impl CimApp {
             .filter(|o| o.shown && o.src_id != self.panes[idx].id)?;
         let (src_id, color, opacity) = (ov.src_id, ov.color, ov.opacity);
         let src = self.panes.iter().position(|p| p.id == src_id)?;
+        if self.blank(src) || self.blank(idx) {
+            return None;
+        }
         let f = self.frame_disp(src);
         let Some(frame) = self.panes[src].media.resident(f) else {
             // Not decoded yet: request it and keep the previous overlay texture.

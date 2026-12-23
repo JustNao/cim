@@ -11,8 +11,7 @@ impl CimApp {
     /// along the image-space line `lp` (see [`samples_on`]); a frame that isn't
     /// decoded yet reads as all `NaN`.
     pub(super) fn line_samples(&self, idx: usize, lp: LineProfile, npts: usize) -> Vec<f32> {
-        let f = self.frame_disp(idx);
-        match self.panes[idx].media.resident(f) {
+        match self.shown_frame(idx) {
             Some(frame) => samples_on(&frame, lp, npts),
             None => vec![f32::NAN; npts],
         }

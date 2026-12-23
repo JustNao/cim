@@ -15,6 +15,7 @@
 use super::*;
 use crate::dai::categories;
 use crate::dai::{ColType, Dai};
+use crate::timeline::TimeMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -309,6 +310,9 @@ pub(super) struct DaiFilter {
     rows: HashMap<u64, (u64, Arc<Rows>)>,
     /// The pane playback follows the filter of, as of the last refresh.
     pane: Option<u64>,
+    /// On a timeline by time, the positions showing the frames that pass, with
+    /// the answer and the map they were made from.
+    placed: Option<(Arc<Pass>, Arc<TimeMap>, Arc<Pass>)>,
     /// When each pane's last answer landed: a sequence still being discovered
     /// grows the span every update, and re-testing every frame each time is
     /// O(span²) over a discovery — so growth alone asks again at most every
@@ -369,7 +373,33 @@ impl CimApp {
     /// The frames the filter lets playback and the steps stop on; `None` while
     /// it is off or keeps nothing out.
     pub(super) fn timeline_pass(&self) -> Option<Arc<Pass>> {
-        self.dai_filter.live(self.dai_filter.pane?)
+        let id = self.dai_filter.pane?;
+        let pass = self.dai_filter.live(id)?;
+        match &self.dai_filter.placed {
+            Some(p) if self.times.map(id).is_some() => Some(Arc::clone(&p.2)),
+            _ => Some(pass),
+        }
+    }
+
+    /// Turn the frames that pass into the positions showing them, when they
+    /// aren't the same.
+    fn place_pass(&mut self) {
+        let f = &mut self.dai_filter;
+        let of = f
+            .pane
+            .and_then(|id| Some((f.live(id)?, self.times.map(id)?)));
+        let Some((pass, map)) = of else {
+            f.placed = None;
+            return;
+        };
+        let made =
+            |p: &(Arc<Pass>, Arc<TimeMap>, _)| Arc::ptr_eq(&p.0, &pass) && Arc::ptr_eq(&p.1, map);
+        if !f.placed.as_ref().is_some_and(made) {
+            let ok: Vec<bool> = (0..map.len())
+                .map(|t| !map.blank(t) && pass.contains(map.frame(t)))
+                .collect();
+            f.placed = Some((pass, Arc::clone(map), Arc::new(Pass::new(&ok))));
+        }
     }
 
     /// The pane whose filter the timeline follows, once it has an active
@@ -457,6 +487,7 @@ impl CimApp {
         self.dai_filter.done.retain(|id, _| asked.contains(id));
         self.dai_filter.landed.retain(|id, _| asked.contains(id));
         self.dai_filter.rows.retain(|id, _| asked.contains(id));
+        self.place_pass();
         // A playback step under way to a frame the filter now keeps out.
         if let (Some(f), Some(pass)) = (self.playback.prefetch, self.timeline_pass()) {
             if !pass.contains(f) {

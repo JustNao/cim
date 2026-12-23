@@ -66,6 +66,10 @@ the parameters over the default; §7),
   preview is not emitted) + `--dai-filter K=SPEC` (repeatable, `K` indexing those:
   `inside|outside:LO:HI`, `value:TEXT` per value kept, `text:TEXT` — `cli::DaiCond`;
   emitted only while the filter is on, and replaying one switches it on),
+  `--sync-time 1|0|auto` (the timeline by time, §20.7; `auto` is written while it is on by
+  itself, so that `--frame` and `--loop` are read as its positions), `--time-ref N`,
+  `--time-column [N=]NAME[:UNIT]` (`cli::TimeColumn`; `:UNIT` alone for the default column),
+  `--time-offset [N=]SECONDS`, `--recorded-timing 1|0`,
   `--stats-region X,Y,W,H` + `--region-tone 1|0`, `--dock SPEC` (repeatable, `cli::DockSpec`:
   `SIDE=THICK:WIN[/WEIGHT],…` for a side's windows in order, or `view=AT:WIN` for a cell of the
   view; replayed by `apply_docks`, which replaces the config's docks and opens the windows;

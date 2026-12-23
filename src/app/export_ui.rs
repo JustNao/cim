@@ -8,6 +8,7 @@ use std::thread;
 
 use super::canvas::paint_rotated_about;
 use super::*;
+use crate::export::Span;
 
 /// An in-progress export: a worker thread that owns the encoder + snapshotted
 /// plan and composites/encodes every frame off the UI thread. The UI polls
@@ -26,7 +27,7 @@ pub(super) struct ExportRun {
 /// stretch, region, (rotation, flip, DAI angle per frame))`.
 type ControlSnapshot = (
     ExportSource,
-    usize,
+    Span,
     bool,
     usize,
     crate::tone::Stretch,
@@ -262,7 +263,7 @@ impl CimApp {
             let video = self
                 .export_participants()
                 .into_iter()
-                .any(|i| self.panes[i].media.is_sequence() || self.export_timeline(i).0 > 1);
+                .any(|i| self.panes[i].media.is_sequence() || self.export_timeline(i).0.count > 1);
             self.export.name = name_for_format(&self.export.name, video);
         } else {
             // Panel closed mid-selection: abandon it and restore the view.
@@ -385,30 +386,34 @@ impl CimApp {
     /// and always follows `t` (each input's own sync flag then decides whether it
     /// moves). Without this a Compute pane would map every `t` to frame 0 and the
     /// exported video would hold one image.
-    pub(super) fn export_timeline(&self, idx: usize) -> (usize, bool) {
+    pub(super) fn export_timeline(&self, idx: usize) -> (Span, bool) {
         let p = &self.panes[idx];
         let Some(c) = p
             .compute
             .as_ref()
             .filter(|c| c.computed && (c.kind.is_generated() || c.kind.is_surface()))
         else {
-            return (p.media.frame_count(), p.sync_temporal);
+            let span = Span {
+                count: p.media.frame_count(),
+                map: self.time_map(idx).cloned(),
+            };
+            return (span, p.sync_temporal);
         };
         let span = |id: Option<u64>| -> usize {
             let Some(i) = id.and_then(|id| self.panes.iter().position(|p| p.id == id)) else {
                 return 1;
             };
             // A pinned (unsynced) input never advances, so it spans one frame.
-            let (count, sync) = self.export_timeline(i);
-            if sync {
-                count
-            } else {
-                1
+            let (span, sync) = self.export_timeline(i);
+            match &span.map {
+                _ if !sync => 1,
+                Some(m) => m.reach(span.count).min(m.len()),
+                None => span.count,
             }
         };
         // (A B left over from the form doesn't count for FFT, which reads A.)
         let b = c.source_b.filter(|_| c.kind.is_binary());
-        (span(c.source_id).max(span(b)).max(1), true)
+        (span(c.source_id).max(span(b)).max(1).into(), true)
     }
 
     /// Snapshot a participating pane for the export plan, including its mask
@@ -825,7 +830,11 @@ impl CimApp {
             let m = &self.panes[i].media;
             // No `frame_count() > 1` test: a still is always `at_end`, and a
             // TIFF that has found only its first page is a sequence all the same.
-            !m.at_end() && m.frame_count() <= end
+            let last = match self.panes[i].sync_temporal {
+                true => self.timeline_frame(i, end),
+                false => end,
+            };
+            !m.at_end() && m.frame_count() <= last
         })
     }
 
@@ -1671,6 +1680,7 @@ impl CimApp {
             }
             // A Surface: its drawing, mapped from the cell the export draws
             // it into (clipped to the box, as the A/B half clips it).
+            None if self.blank(idx) => {}
             None if self.is_surface(idx) => {
                 let (cell, shift) = self.surface_export_cell(idx);
                 let to = egui::emath::TSTransform::new(
@@ -1694,7 +1704,7 @@ impl CimApp {
         // output's pixels per unit) — so outlines and tags keep their size
         // relative to the image — through the same turn as the image, then
         // scaled into the box, as a Surface's drawing is.
-        if !self.is_surface(idx) && !self.panes[idx].layers.is_empty() {
+        if !self.is_surface(idx) && !self.panes[idx].layers.is_empty() && !self.blank(idx) {
             let to_comp = |x: f32, y: f32| {
                 let q = orient.apply(img_to_prev(Pos2::new(x, y)), pivot);
                 g.label.min + (q - rect.min) / k.x

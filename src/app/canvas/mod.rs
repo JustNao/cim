@@ -828,6 +828,7 @@ impl CimApp {
         self.draw_cursor_dot(&painter, idx, img_area, img_area);
         self.draw_probe(&painter, idx, img_area, img_area);
         self.draw_pane_error(ui, idx, img_area);
+        self.draw_blank(ui, idx, img_area);
 
         // Right-drag statistics region (selection + outline + stats panel) — not
         // while a crop selection owns the right button, nor on a Compute pane
@@ -842,7 +843,9 @@ impl CimApp {
             self.region_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
             self.line_overlay_for_pane(ui, ctx, idx, img_area, img_area, here);
             self.draw_layers(ui, idx, img_area, img_area, here);
-            self.draw_kept_probes(ui, idx, img_area, img_area);
+            if !self.blank(idx) {
+                self.draw_kept_probes(ui, idx, img_area, img_area);
+            }
         }
 
         // Compute-pane controls (source / kind / recompute, then its status) —
@@ -883,7 +886,7 @@ impl CimApp {
     /// Texel `(ox, oy)` shows source pixel `origin + [ox, oy] * step`, so the
     /// rect is `[origin * step, (origin + dims) * step)`.
     pub(in crate::app) fn region_of(&self, idx: usize) -> Option<(TextureId, Rect)> {
-        let k = self.panes[idx].region_show?;
+        let k = self.panes[idx].region_show.filter(|_| !self.blank(idx))?;
         let tex = self.work.regions.get(&k)?;
         let s = k.step as f32;
         let rect = Rect::from_min_max(

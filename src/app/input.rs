@@ -234,7 +234,7 @@ impl CimApp {
             .last_tick
             .map_or(0.0, |t| ((now - t) as f32).clamp(0.0, 0.25));
         self.playback.last_tick = Some(now);
-        let step = 1.0 / self.playback.fps.max(0.1);
+        let step = self.step_secs();
         // Playback is render-gated: a step is pre-rendered into `playback.prefetch`,
         // and the timeline only advances once every on-screen pane has that frame
         // ready (`refresh_textures` clears it on commit). While one is in flight,
@@ -292,10 +292,8 @@ impl CimApp {
         // *slowest* on-screen synced sequence's (`playback_limit`), so a newly
         // added, still-discovering pane paces playback instead of being left
         // behind on an older frame while the discovered one races ahead.
-        let (tl, at_end) = self.playback_limit();
-        let (lo, hi) = self.loop_bounds(tl);
-        let full = self.loop_to_end();
-        if hi <= lo && at_end {
+        let walk = self.walk();
+        if walk.hi <= walk.lo && walk.at_end {
             return;
         }
         self.playback.accum += dt;
@@ -311,23 +309,15 @@ impl CimApp {
         // time of a normal update interval counts (`MAX_SKIP_SECS`): a longer
         // stall (a dragged window, a slow gate) must not leap the playhead.
         let due_secs = self.playback.accum;
-        let (n, carry) = steps_due(due_secs, step);
-        self.playback.accum = carry;
 
         // Fast-forward: advance by `ff` frames per step, skimming the ones in
         // between (they're never staged, and the frontier is discovered by header
         // only — see `ensure_lookahead`). `1` = play every frame.
         let ff = self.playback.stride();
         let f = self.transport_frame();
-        let walk = Walk {
-            lo,
-            hi,
-            full,
-            at_end,
-            looping: self.playback.loop_playback,
-            reverse: self.playback.reverse,
-            pass: self.timeline_pass(),
-        };
+        let secs = |k: usize| self.nth_step_secs(&walk, f, k);
+        let (n, carry) = steps_due(due_secs, secs);
+        let owed = |m: usize| (m + 1..=n).map(secs).sum::<f32>();
         let land = |steps: usize| walk.land(f, ff * steps);
         // Several steps due: land on the furthest of them already rendered
         // (`render_ahead` renders the frames the commits have been taking,
@@ -336,9 +326,10 @@ impl CimApp {
         // and wait for that frame as before.
         let ready = |m: usize| matches!(land(m), Land::To(nf) if self.step_ready(ctx, nf));
         let mut steps = n;
+        let mut accum = carry;
         match (1..=n).rev().find(|&m| ready(m)) {
             Some(m) => {
-                self.playback.accum += (n - m) as f32 * step;
+                accum += owed(m);
                 steps = m;
             }
             // None of the due frames is rendered, but the one a step further
@@ -358,6 +349,7 @@ impl CimApp {
             }
             None => {}
         }
+        self.playback.accum = accum;
         self.playback.held = false;
         match land(steps) {
             Land::To(nf) => {
@@ -375,7 +367,7 @@ impl CimApp {
                 // never let it grow — nor the steps due here, which a hold
                 // inflates to the stride it held for, keeping a stride once
                 // reached (25 fps then showed every other frame for good).
-                let per = (self.playback.present_secs / step).max(1.0);
+                let per = (self.playback.present_secs * self.play_fps()).max(1.0);
                 let avg = &mut self.playback.steps_per_commit;
                 *avg += (per - *avg) / 8.0;
             }
@@ -679,18 +671,98 @@ pub(super) enum Land {
     Stop,
 }
 
-/// How many playback steps of `step` seconds are due after `accum` seconds have
-/// accumulated (`accum >= step`), and the time carried into the next interval.
-/// The overshoot is carried (else per-frame lateness — the wake landing a few ms
-/// past due — compounds into a rate error) but capped at one step, and only
-/// `MAX_SKIP_SECS` of backlog counts, so a stall can't leap the playhead.
-fn steps_due(accum: f32, step: f32) -> (usize, f32) {
-    let due = accum.min(step.max(MAX_SKIP_SECS));
-    let n = ((due / step) as usize).max(1);
-    (n, (due - n as f32 * step).clamp(0.0, step))
+/// How many playback steps are due after `accum` seconds have accumulated (at
+/// least the first's), the `k`-th lasting `secs(k)`, and the time carried into the
+/// next interval. The overshoot is carried (else per-frame lateness — the wake
+/// landing a few ms past due — compounds into a rate error) but capped at one
+/// step, and only `MAX_SKIP_SECS` of backlog counts, so a stall can't leap the
+/// playhead.
+fn steps_due(accum: f32, secs: impl Fn(usize) -> f32) -> (usize, f32) {
+    let first = secs(1);
+    let mut left = accum.min(first.max(MAX_SKIP_SECS)) - first;
+    let mut n = 1;
+    loop {
+        // (A hair short is due: the sum of the steps is rounded.)
+        let next = secs(n + 1);
+        if left < next * 0.999 {
+            return (n, left.clamp(0.0, first));
+        }
+        left -= next;
+        n += 1;
+    }
 }
 
+/// The least a recorded step lasts: frames with one time follow at once.
+const MIN_STEP_SECS: f32 = 1e-3;
+
 impl CimApp {
+    /// How playback steps along the timeline the transport drives.
+    pub(super) fn walk(&self) -> Walk {
+        let (tl, at_end) = self.playback_limit();
+        let (lo, hi) = self.loop_bounds(tl);
+        Walk {
+            lo,
+            hi,
+            full: self.loop_to_end(),
+            at_end,
+            looping: self.playback.loop_playback,
+            reverse: self.playback.reverse,
+            pass: self.timeline_pass(),
+        }
+    }
+
+    /// The clock of the media the transport drives, while playback follows it
+    /// (the frame bar's **Recorded** toggle).
+    pub(super) fn recorded_clock(&self) -> Option<&Arc<crate::timeline::Clock>> {
+        let p = self.panes.get(self.transport())?;
+        self.times.clock(p.id).filter(|_| self.times.recorded)
+    }
+
+    /// The steps a second playback usually takes: the fps set, or the rate the
+    /// frames were recorded at.
+    pub(super) fn play_fps(&self) -> f32 {
+        match self.recorded_clock() {
+            Some(c) => {
+                let secs = c.interval as f64 / 1e9 * self.playback.stride() as f64;
+                (1.0 / secs).min(1.0 / MIN_STEP_SECS as f64) as f32
+            }
+            None => self.playback.fps.max(0.1),
+        }
+    }
+
+    /// How long the frame shown, or the one about to be, stays before the next.
+    pub(super) fn step_secs(&self) -> f32 {
+        if self.recorded_clock().is_none() {
+            return 1.0 / self.play_fps();
+        }
+        let from = self.playback.prefetch.unwrap_or(self.transport_frame());
+        self.nth_step_secs(&self.walk(), from, 1)
+    }
+
+    /// How long the `k`-th step from position `f` lasts. Recorded, it is the time
+    /// between its two frames — the usual one where they don't follow each other
+    /// (back to the loop's start, over what the DAI filter keeps out).
+    fn nth_step_secs(&self, walk: &Walk, f: usize, k: usize) -> f32 {
+        let usual = 1.0 / self.play_fps();
+        let Some(clock) = self.recorded_clock() else {
+            return usual;
+        };
+        let ff = self.playback.stride();
+        let at = |m: usize| match m {
+            0 => Some(f),
+            _ => match walk.land(f, ff * m) {
+                Land::To(g) => Some(g),
+                _ => None,
+            },
+        };
+        match (at(k - 1), at(k)) {
+            (Some(a), Some(b)) if (b < a) == walk.reverse && a.abs_diff(b) <= ff => {
+                (clock.between(a, b) as f32).max(MIN_STEP_SECS)
+            }
+            _ => usual,
+        }
+    }
+
     /// Show or hide every UI bar (`Action::ToggleChrome`). Hiding also puts
     /// an image-only fullscreen window over this one, its images on the very
     /// pixels they had (`overlay::Overlay`); showing takes it down.
@@ -713,7 +785,7 @@ mod tests {
         for _ in 0..600 {
             accum += dt;
             if accum >= step {
-                let (n, carry) = steps_due(accum, step);
+                let (n, carry) = steps_due(accum, |_| step);
                 frames += n;
                 accum = carry;
             }
@@ -802,15 +874,30 @@ mod tests {
         assert_eq!(w(&[], false, false, true).land(5, 1), Land::Hold);
     }
 
+    /// Steps of their own lengths: as many as fit, the rest carried.
+    #[test]
+    fn recorded_steps_each_take_their_time() {
+        let secs = |k: usize| [0.02, 0.02, 0.06, 0.02][k - 1];
+        assert_eq!(steps_due(0.03, secs).0, 1);
+        let (n, carry) = steps_due(0.05, secs);
+        assert_eq!(n, 2);
+        assert!((carry - 0.01).abs() < 1e-6);
+        // A long pause is waited out: nothing is skipped after it.
+        assert_eq!(
+            steps_due(3.0, |k| if k == 1 { 3.0 } else { 0.02 }),
+            (1, 0.0)
+        );
+    }
+
     /// A display that keeps up still steps one frame at a time, and a stall
     /// skips at most `MAX_SKIP_SECS` worth.
     #[test]
     fn playback_steps_singly_when_on_time_and_caps_a_stall() {
-        assert_eq!(steps_due(1.0 / 25.0 + 0.001, 1.0 / 25.0).0, 1);
-        let (n, carry) = steps_due(5.0, 0.01);
+        assert_eq!(steps_due(1.0 / 25.0 + 0.001, |_| 1.0 / 25.0).0, 1);
+        let (n, carry) = steps_due(5.0, |_| 0.01);
         assert_eq!(n, (MAX_SKIP_SECS / 0.01).round() as usize);
         assert!(carry <= 0.01);
         // Slower than the skip window: a single step, as before.
-        assert_eq!(steps_due(0.3, 0.2), (1, 0.0));
+        assert_eq!(steps_due(0.3, |_| 0.2), (1, 0.0));
     }
 }

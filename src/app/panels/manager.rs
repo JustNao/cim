@@ -21,7 +21,7 @@ impl CimApp {
     pub(in crate::app) fn draw_manager(&mut self, ctx: &egui::Context) {
         let mut open = self.show_manager;
         let shared_view = self.shared_view;
-        let shared_frame = self.shared_frame;
+        let shown: Vec<usize> = (0..self.panes.len()).map(|i| self.frame_disp(i)).collect();
         let shared_visual = self.shared_visual;
         let shared_rotation = self.shared_rotation;
         let shared_flip = self.shared_flip;
@@ -128,9 +128,9 @@ impl CimApp {
                                             .checkbox(&mut all_time, t!("manager.sync_time"))
                                             .changed()
                                         {
-                                            for p in &mut self.panes {
+                                            for (p, &shown) in self.panes.iter_mut().zip(&shown) {
                                                 if !all_time && p.sync_temporal {
-                                                    p.frame = shared_frame;
+                                                    p.frame = shown;
                                                 }
                                                 p.sync_temporal = all_time;
                                             }
@@ -296,7 +296,7 @@ impl CimApp {
                                         let mut st = self.panes[i].sync_temporal;
                                         if ui.checkbox(&mut st, t!("manager.sync_time")).changed() {
                                             if !st {
-                                                self.panes[i].frame = shared_frame;
+                                                self.panes[i].frame = shown[i];
                                             }
                                             self.panes[i].sync_temporal = st;
                                         }

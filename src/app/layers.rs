@@ -277,6 +277,9 @@ impl CimApp {
         clip: Rect,
         here: bool,
     ) {
+        if self.blank(idx) {
+            return;
+        }
         let on_item = self.paint_layers(ui, idx, coord_area, clip, here);
         let within = |q: Pos2| clip.contains(q);
         if here && !on_item && ui.ctx().pointer_hover_pos().is_some_and(within) {

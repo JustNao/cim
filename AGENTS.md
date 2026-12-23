@@ -30,7 +30,7 @@ names the same text:
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
 | 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks) — design & roadmap | `docs/arch/layers.md` |
-| 20 | Plugins (formats, layers; to come: measurements, DAI sources), the timeline by time | `docs/arch/plugins.md` |
+| 20 | Plugins (formats, layers, DAI sources; to come: measurements), the timeline by time | `docs/arch/plugins.md` |
 
 ---
 
@@ -201,6 +201,9 @@ src/
                  (§10's parity rule, made structural): frame_bounds,
                  stretch, uses_colormap, synced_index. Borrows only a frame plus
                  plain parameters, so both sides can call it without either's state.
+  timeline.rs    The timeline by time (§20.7), pure and unit-tested: a media's Clock
+                 (when each frame was taken), the TimeMap (which one each position
+                 shows, or none), units and dates.
   view.rs        ViewTransform: zoom/pan/fit math (screen <-> image space).
   palette.rs     Colour palettes (viridis/turbo/diverging) for the Colormap tone.
   curve.rs       Curve: the piecewise-linear tone curve (value -> 0..=255 level)
@@ -271,6 +274,9 @@ src/
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the
                  rotation-column picker (columns.rs), the lanes (graph.rs), the
                  table and dai_jump (table.rs), the filter side (filter_ui.rs).
+    times.rs     The timeline by time (§20.7): the panes' clocks and maps (made on
+                 a worker), the reference, what shows nothing (`blank`), the frame
+                 bar's controls.
     dai_filter.rs The DAI filter: a condition per pinned column, the frames
                  passing them (Pass, computed on a worker), which pane's apply.
     watch.rs     Auto-reload file watching (poll_watches / rebaseline_watch):

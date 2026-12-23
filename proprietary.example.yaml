@@ -14,6 +14,11 @@ dai:
   # yaml keys holding the camera rotation (radians); nested keys as `a.b`.
   yaml_rotation:
     - camera_roll
+  # csv columns holding each frame's time, in order of preference: the timeline by
+  # time follows them. Their numbers are in time_unit (s, ms, us or ns; s without
+  # it); a date and time (2026-12-23 14:05:06.25) is read as it is.
+  time: [timestamp, time]
+  time_unit: us
   # The extensions --dai's argument completes to (Tab), and the only files a
   # `--dai FOLDER` reads; without the list, the DAI files cim reads (csv, yaml,
   # dai, dai2). One cim doesn't know is read as a csv, else a yaml.

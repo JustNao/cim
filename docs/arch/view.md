@@ -59,6 +59,12 @@ playback prefetch to the driven pane(s) only. `pending_seek`/`drive_seek` stay a
 instead of riding it. Export is unchanged — it still composes on the shared
 timeline (`timeline_len`, `shared_frame`, per-pane `synced_index`).
 
+**A position of the shared timeline isn't a frame of every media.** With times it counts the
+frames of a reference, and the others show the one of that time, or nothing: §20.7. So
+whatever turns one into the other goes through `timeline_frame` / `timeline_position`
+(`frame_at_timeline` when clamped to what is known), and whatever shows a pane's frame asks
+`shown_frame`, or `blank` first.
+
 The **Control** pane (manager's **Control** selector) has two roles: it is the shared
 **clip-bounds source** for any *Share clip* pane (§7) — so it may be **any** media — and,
 when it's a sequence, it also **drives the loop**. Because a still can now be the Control,
@@ -161,7 +167,7 @@ window (its `[` / `]` are buttons putting that end on the playhead — `loop_her
 `Action::LoopStartHere` / `LoopEndHere`, default `I` / `P`; the other end is kept unless
 the playhead is past it, then it goes to the sequence's end; `[` with no end set leaves it
 open — `loop_range`'s `hi == usize::MAX`, `loop_to_end` — so it follows the last frame as
-it is discovered, `--loop LO,`), then `fps` slider · **Step** toggle · its value · **Reverse** · Load all / Load
+it is discovered, `--loop LO,`), then `fps` slider (greyed while **Recorded** is on) · **Recorded**, **Time**, its reference and the time, each while there are times (§20.7) · **Step** toggle · its value · **Reverse** · Load all / Load
 offset (the media's name is in its header, not here). On the right, **`(N Hz)`** — the rate new frames
 actually reach the screen (`Playback.shown`, a `ShownRate` fed by each lock-step commit
 over the last second; a re-render of the same frame doesn't count), against the `fps`

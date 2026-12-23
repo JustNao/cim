@@ -182,7 +182,8 @@ impl Screen {
         // Open.
         loop {
             self.pass(app, |_, _| {});
-            if app.opening.is_empty() && app.pending_open.is_none() {
+            // With the times: on a timeline by time, the range is another.
+            if app.opening.is_empty() && app.pending_open.is_none() && app.times_settled() {
                 break;
             }
             pause();
@@ -251,7 +252,7 @@ impl CimApp {
             && self.work.compute.idle()
             && self.surfaces_settled()
             // The DAI rotation is part of the view being exported.
-            && self.panes.iter().all(|p| !self.work.dai.in_flight(p.id))
+            && self.times_settled()
             // As are the layers (§19).
             && self.panes.iter().all(|p| !self.work.layers.in_flight(p.id))
             && (0..self.panes.len()).all(|i| !self.catching_up(i))

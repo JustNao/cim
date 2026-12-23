@@ -158,6 +158,10 @@ impl CimApp {
         let Some(idx) = self.preview_pane() else {
             return;
         };
+        if self.blank_at(idx, t) {
+            self.preview.decoding = None;
+            return;
+        }
         let f = self.frame_at_timeline(idx, t);
         // Restart the dwell whenever the cursor moves to another frame.
         let now = ctx.input(|i| i.time);
@@ -216,7 +220,7 @@ impl CimApp {
             .resident(f)
             .is_some_and(|fr| self.preview_substitutes(idx, &fr));
         let key = self.preview_key(idx, f, subst);
-        let tex = self.work.thumb_cache.get(&key).cloned();
+        let tex = (self.work.thumb_cache.get(&key).cloned()).filter(|_| !self.blank_at(idx, t));
         // The plate: the shape this pane's thumbnails come out at, reserved
         // whether or not this one has landed, so nothing resizes when it does.
         let size = self.preview_plate(idx);
@@ -269,7 +273,10 @@ impl CimApp {
                                 // plate that fills in when it lands.
                                 ui.painter().rect_filled(r, 0.0, self.pane_bg());
                             }
-                            ui.monospace(format!("{t}"));
+                            ui.monospace(match self.time_at(t).filter(|_| !self.transport_own()) {
+                                Some(time) => format!("{t}  {}", times::time_text(time)),
+                                None => format!("{t}"),
+                            });
                             if subst {
                                 ui.weak(t!("preview.linear"));
                             }

@@ -29,6 +29,7 @@ mod surface;
 #[cfg(test)]
 mod testutil;
 mod thumbs;
+mod timeline;
 mod tone;
 mod view;
 mod watcher;

@@ -24,6 +24,18 @@ pub enum Media {
 /// A concatenation's frame files and its discovered `frame → (file, page)` map.
 pub type ConcatLayout = (Vec<PathBuf>, Vec<(usize, usize)>);
 
+/// How a media's frames lie in its files ([`Media::pages`]).
+pub enum Pages {
+    /// Every frame is a page of its only file.
+    OneFile,
+    /// One frame a file.
+    PerFile,
+    /// Each frame's (file, page).
+    Map(Vec<(usize, usize)>),
+    /// Several files, their pages not all counted yet.
+    Unknown,
+}
+
 /// How the background pool should decode one frame of a sequence.
 pub enum DecodeReq {
     /// Seek `page` of the multi-page TIFF at `path`, via a reader keyed by
@@ -324,6 +336,8 @@ pub struct PluginSeq {
     pub(super) hi_depth: bool,
     /// One instance reads every frame, in order (`cim_plugin::MediaInfo::serial`).
     pub(super) serial: bool,
+    /// When each frame was taken, when the file says so.
+    pub(super) clock: Option<Arc<crate::timeline::Clock>>,
     pub(super) frames: SeqCache,
 }
 
@@ -635,6 +649,24 @@ impl Media {
                 .map
                 .get(idx)
                 .map(|&(file, page)| (c.files[file].as_path(), page)),
+            _ => None,
+        }
+    }
+
+    /// Which file and page each frame is, for a worker that has no media to ask.
+    pub fn pages(&self) -> Pages {
+        match self {
+            Media::FileSeq(_) => Pages::PerFile,
+            Media::ConcatSeq(c) if c.at_end => Pages::Map(c.map.clone()),
+            Media::ConcatSeq(_) => Pages::Unknown,
+            _ => Pages::OneFile,
+        }
+    }
+
+    /// When each frame was taken, as the file itself says (a plugin's format).
+    pub fn clock(&self) -> Option<&Arc<crate::timeline::Clock>> {
+        match self {
+            Media::Plugin(p) => p.clock.as_ref(),
             _ => None,
         }
     }

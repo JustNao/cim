@@ -128,7 +128,8 @@ impl CimApp {
             cam.reset();
         }
 
-        if have {
+        self.draw_blank(ui, idx, cell);
+        if have && !self.blank(idx) {
             self.paint_surface(&painter, idx, plot);
             let probe =
                 hover.filter(|p| resp.hovered() && !over_chrome && !dragging && plot.contains(*p));
@@ -227,7 +228,7 @@ impl CimApp {
         // The DAI rotation of each of the source's frames (degrees), in the
         // index space the export reads it in; past its end, the one shown.
         let dai: Vec<f32> = if self.panes[idx].dai_rotate {
-            (0..self.export_timeline(src).0)
+            (0..self.export_timeline(src).0.count)
                 .map(|f| self.dai_rotation_at(src, f))
                 .collect()
         } else {
@@ -285,7 +286,7 @@ impl CimApp {
         let src_flip = self.flip_of(src);
         let src_rot = self.rotation_of(src).to_radians();
         let src_dai: Vec<f32> = if self.panes[src].dai_rotate {
-            (0..self.export_timeline(src).0)
+            (0..self.export_timeline(src).0.count)
                 .map(|f| self.dai_rotation_at(src, f).to_radians())
                 .collect()
         } else {

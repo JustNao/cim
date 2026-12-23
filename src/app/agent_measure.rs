@@ -78,6 +78,9 @@ impl PaneJob {
     /// The pane's own frame `f` shown at timeline frame `t`, from memory
     /// while it is there.
     fn frame(&mut self, t: usize, f: usize) -> Option<Arc<FrameData>> {
+        if self.input.blank_at(t) {
+            return None;
+        }
         let held = self.held.get(&f).and_then(Weak::upgrade);
         held.or_else(|| self.input.frame_at(t))
     }
@@ -88,7 +91,10 @@ impl PaneJob {
         let (f, over) = self.over[0];
         let mut out = json!({"pane": self.pane, "name": self.name, "frame": f});
         let Some(frame) = self.frame(t, f) else {
-            out["error"] = json!("this frame couldn't be decoded");
+            out["error"] = json!(match self.input.blank_at(t) {
+                true => "this media has no frame at this time",
+                false => "this frame couldn't be decoded",
+            });
             return out;
         };
         out["dtype"] = json!(frame.kind_label());

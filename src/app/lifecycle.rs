@@ -300,6 +300,33 @@ impl CimApp {
             }
             self.dai_filter.off = false;
         }
+        for (pane, column) in &vs.time_columns {
+            for (_, p) in
+                (self.panes.iter_mut().enumerate()).filter(|(i, _)| pane.is_none_or(|n| n == *i))
+            {
+                p.time_column = column.name.clone();
+                p.time_unit = column.unit;
+            }
+        }
+        for (pane, secs) in &vs.time_offsets {
+            for (_, p) in
+                (self.panes.iter_mut().enumerate()).filter(|(i, _)| pane.is_none_or(|n| n == *i))
+            {
+                p.time_offset = *secs;
+            }
+        }
+        if let Some(on) = vs.sync_time {
+            self.times.on = on;
+        }
+        if let Some(i) = vs.time_ref {
+            self.times.reference = self.panes.get(i).map(|p| p.id);
+        }
+        if let Some(on) = vs.recorded_timing {
+            self.times.recorded = on;
+        }
+        // On a timeline by time still to come, `--frame` is a position of it.
+        let to_come = vs.sync_time.is_some_and(|on| on != Some(false)) && !self.times.active();
+        self.times.restored = vs.frame.filter(|_| to_come);
         if let Some(f) = vs.frame {
             // The sequence length isn't discovered yet, so we can't land on `f`
             // now — record it and let `drive_seek` walk discovery up to it.
@@ -648,6 +675,7 @@ impl CimApp {
                 }
             }
         }
+        parts.extend(self.time_args());
         // Layer files, per pane in layer order: one `--layer PATH`
         // per file every media has (in the same place), then per pane the rest.
         // An agent's layers live in memory: nothing a replay could read.
@@ -1211,6 +1239,9 @@ impl CimApp {
             mirror_of: None,
             dai_rotate: true,
             dai_column: None,
+            time_column: None,
+            time_unit: None,
+            time_offset: 0.0,
             overlay_tex: None,
             region_tone: false,
             probe_stats: HashMap::new(),

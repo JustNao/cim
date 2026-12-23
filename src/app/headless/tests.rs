@@ -6470,3 +6470,198 @@ fn a_plugin_s_layer_shows_with_its_frame_and_exports_as_shown() {
     };
     assert_eq!(open(view).1.layer_opts, app.layer_opts, "{cmd}");
 }
+
+/// Two media recorded at 50 and 25 Hz, a TIFF each with its times in a csv
+/// beside it: opened with `args`, their times landed.
+fn timed_pair(tag: &str, slow: &str, args: &[&str]) -> (Screen, CimApp) {
+    let dir = testutil::fixture_dir(tag);
+    let media = |name: &str, times: String, n: usize| {
+        testutil::write_multipage_tiff_u16(
+            &dir.join(name).with_extension("tif"),
+            &vec![[16, 8]; n],
+        );
+        std::fs::write(dir.join(name).with_extension("csv"), times).unwrap();
+        dir.join(name).with_extension("tif").display().to_string()
+    };
+    let fast: String = (0..8).map(|k| format!("{};\n", k * 20_000)).collect();
+    let n = slow.lines().count();
+    let mut cmd = vec![
+        media("slow", format!("stampUs;\n{slow}"), n),
+        media("fast", format!("stampUs;\n{fast}"), 8),
+    ];
+    cmd.extend(args.iter().map(|a| a.to_string()));
+    let cli::Cli::Run { inputs, view } = cli::parse(cmd) else {
+        panic!("a run");
+    };
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    (screen, app)
+}
+
+const SLOW: &str = "0;\n40000;\n80000;\n";
+
+/// The frame each position shows of the first pane, `None` for nothing.
+fn positions(app: &mut CimApp) -> Vec<Option<usize>> {
+    let len = app.timeline_len();
+    let at = |app: &mut CimApp, t| {
+        app.shared_frame = t;
+        (!app.blank(0)).then(|| app.frame_disp(0))
+    };
+    (0..len).map(|t| at(app, t)).collect()
+}
+
+/// With times, the timeline counts the faster media's frames by itself, and the
+/// other shows its last one at each time, then nothing; by number once off.
+#[test]
+fn two_rates_line_up_by_time() {
+    let (screen, mut app) = timed_pair("times_rates", SLOW, &["--export-frames", "all"]);
+    assert_eq!((app.loop_control(), app.timeline_len()), (1, 8));
+    let by_time = [
+        Some(0),
+        Some(0),
+        Some(1),
+        Some(1),
+        Some(2),
+        Some(2),
+        None,
+        None,
+    ];
+    assert_eq!(positions(&mut app), by_time);
+    // The export maps the same.
+    let input = app.export_input(app.panes[0].id).unwrap();
+    let shown = |t: usize| (!input.blank_at(t)).then(|| input.index_at(t));
+    assert_eq!((0..8).map(shown).collect::<Vec<_>>(), by_time);
+
+    // The slow one is drawn while it has a frame, and not past its end.
+    app.shared_frame = 4;
+    let from = Instant::now();
+    while app.shown_frame(0).is_none() {
+        assert!(from.elapsed() < Duration::from_secs(10), "not decoded");
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(app.pane_texture(0).is_some() && app.shown_frame(0).is_some());
+    app.shared_frame = 6;
+    screen.pass(&mut app, |_, _| {});
+    assert!(app.pane_texture(0).is_none() && app.shown_frame(0).is_none());
+
+    // An offset moves it; the position stays on the frame shown.
+    app.panes[0].time_offset = 0.04;
+    app.shared_frame = 5;
+    while !app.times.idle() || app.blank_at(0, 6) {
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(app.shared_frame, 5);
+    assert_eq!(positions(&mut app)[..4], [None, None, Some(0), Some(0)]);
+
+    app.shared_frame = 4;
+    app.times.on = Some(false);
+    screen.pass(&mut app, |_, _| {});
+    assert_eq!((app.loop_control(), app.timeline_len()), (0, 3));
+    assert!(!app.blank(0) && app.time_map(0).is_none());
+}
+
+/// An exported frame where a media has none leaves its half empty, as on screen.
+#[test]
+fn nothing_shown_is_exported_as_nothing() {
+    let (screen, mut app) = timed_pair("times_export", SLOW, &["--mode", "single"]);
+    app.config.export.labels_on = false;
+    let mut lit = |t: usize| {
+        app.shared_frame = t;
+        for _ in 0..3 {
+            screen.pass(&mut app, |_, _| {});
+        }
+        app.export.mode = Mode::Single;
+        let mut plan = app.build_export_plan(&screen.ctx).unwrap();
+        plan.start = t;
+        plan.compose(0).chunks(4).any(|p| p[3] != 0)
+    };
+    assert!(lit(5));
+    assert!(!lit(6), "past its end");
+    assert!(lit(2));
+}
+
+/// A sum of the two is what they show at each time, and nothing once one is.
+#[test]
+fn a_compute_pane_follows_its_inputs_by_time() {
+    let (screen, mut app) = timed_pair("times_compute", SLOW, &["compute:add:0,1"]);
+    assert_eq!(app.panes[2].media.frame_count(), 8);
+    app.shared_frame = 3;
+    let from = Instant::now();
+    while app.shown_frame(2).is_none() {
+        assert!(from.elapsed() < Duration::from_secs(10), "not computed");
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let v = |f: &media::FrameData| f.intensity_at(3, 2);
+    let (a, b) = (app.shown_frame(0).unwrap(), app.shown_frame(1).unwrap());
+    assert_eq!((app.frame_disp(0), app.frame_disp(1)), (1, 3));
+    assert_eq!(v(&app.shown_frame(2).unwrap()), v(&a) + v(&b));
+    assert!(!app.blank_at(2, 5) && app.blank_at(2, 6));
+}
+
+/// Media whose times never meet go on by number, unless the time is asked for.
+#[test]
+fn times_that_never_meet_are_left_alone() {
+    let far = "900000000;\n900040000;\n";
+    let (_, app) = timed_pair("times_apart", far, &[]);
+    assert!(!app.times.active() && app.times.apart(app.panes[0].id));
+    assert!(!app.blank(0));
+    let (_, mut app) = timed_pair("times_forced", far, &["--sync-time", "1"]);
+    assert!(app.times.active());
+    assert_eq!(positions(&mut app), [None; 8]);
+    // Backwards: no clock, and nothing to line up.
+    let (_, app) = timed_pair("times_back", "5;\n9;\n7;\n", &[]);
+    let why = app.times.refused(app.panes[0].id);
+    assert_eq!(why, Some(crate::timeline::NoClock::Backwards(2)));
+    assert!(!app.times.active());
+}
+
+/// The view command puts the timeline back: its position, reference, columns,
+/// offsets and pace.
+#[test]
+fn the_timeline_by_time_round_trips() {
+    let args = "--frame 6 --sync-time auto --time-offset 0=0.02 --recorded-timing 1 \
+                --time-column 0=stampUs:us --loop 2,6";
+    let args: Vec<&str> = args.split_whitespace().collect();
+    let (_, app) = timed_pair("times_round", SLOW, &args);
+    assert_eq!((app.shared_frame, app.loop_control()), (6, 1));
+    assert_eq!(app.playback.loop_range, Some((2, 6)));
+    assert_eq!(app.panes[0].time_unit, Some("us"));
+    assert!((app.step_secs() - 0.02).abs() < 1e-6, "the recorded pace");
+    let cmd = app.view_command();
+    for want in [
+        "--frame 6",
+        "--sync-time auto",
+        "--time-offset 0=0.02",
+        "--recorded-timing 1",
+        "--time-column \"0=stampUs:us\"",
+        "--loop 2,6",
+    ] {
+        assert!(cmd.contains(want), "{want}: {cmd}");
+    }
+    let (_, mut app) = timed_pair("times_ref", SLOW, &["--time-ref", "0"]);
+    assert_eq!((app.loop_control(), app.timeline_len()), (0, 3));
+    assert!(app.view_command().contains("--time-ref 0"));
+    assert_eq!(positions(&mut app), [Some(0), Some(1), Some(2)]);
+    assert_eq!((app.shared_frame, app.frame_disp(1)), (2, 4));
+}
+
+/// The bar and the DAI window draw all of it, whichever state it is in.
+#[test]
+fn the_time_controls_draw() {
+    let (screen, mut app) = timed_pair("times_draw", SLOW, &["--recorded-timing", "1"]);
+    app.dai_panel.show = true;
+    app.show_chrome = true;
+    for on in [None, Some(true), Some(false)] {
+        app.times.on = on;
+        app.shared_frame = app.timeline_len() - 1;
+        for _ in 0..4 {
+            screen.pass(&mut app, |_, _| {});
+        }
+    }
+}

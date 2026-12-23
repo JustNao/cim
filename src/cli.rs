@@ -169,6 +169,18 @@ pub struct ViewState {
     pub dai_files: Vec<(usize, PathBuf)>,
     /// DAI files for every media (`--dai PATH`, no `N=`).
     pub dai_all: Vec<PathBuf>,
+    /// The timeline by time (`--sync-time 1|0|auto`, §20.7): `Some(None)` is
+    /// auto, said so that `--frame` counts the reference's frames.
+    pub sync_time: Option<Option<bool>>,
+    /// The pane whose frames that timeline counts (`--time-ref N`).
+    pub time_ref: Option<usize>,
+    /// The DAI column of the frames' times and its unit
+    /// (`--time-column [N=]NAME[:UNIT]`), the pane or every one.
+    pub time_columns: Vec<(Option<usize>, TimeColumn)>,
+    /// Seconds added to a media's times (`--time-offset [N=]SECONDS`).
+    pub time_offsets: Vec<(Option<usize>, f64)>,
+    /// Play at the recorded pace (`--recorded-timing`).
+    pub recorded_timing: Option<bool>,
     /// Layer files (`--layer [N=]PATH`, repeatable, §19): the pane
     /// they are for, `None` for every media; a csv or a folder of per-image
     /// csv. A pane may take several, read in order as layers.
@@ -554,6 +566,44 @@ impl Rejected {
     }
 }
 
+/// A `--time-column`'s value: a DAI column and the unit of its numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimeColumn {
+    /// `None`: the default one.
+    pub name: Option<String>,
+    pub unit: Option<&'static str>,
+}
+
+impl TimeColumn {
+    /// `NAME`, `NAME:UNIT` or `:UNIT` — a name's own colon is kept.
+    fn parse(s: &str) -> TimeColumn {
+        let known = |u: &str| crate::timeline::UNITS.iter().find(|(n, _)| *n == u);
+        let (name, unit) = match s.rsplit_once(':') {
+            Some((name, u)) if known(u).is_some() => (name, known(u).map(|(n, _)| *n)),
+            _ => (s, None),
+        };
+        let name = (!name.is_empty()).then(|| name.to_string());
+        TimeColumn { name, unit }
+    }
+
+    pub fn token(&self) -> String {
+        let name = self.name.as_deref().unwrap_or("");
+        match self.unit {
+            Some(u) => format!("{name}:{u}"),
+            None => name.to_string(),
+        }
+    }
+}
+
+/// `N=REST` as pane `N` and the rest, else no pane and the whole argument.
+fn split_pane(s: &str) -> (Option<usize>, &str) {
+    let pane = s.split_once('=');
+    match pane.and_then(|(n, rest)| Some((n.trim().parse().ok()?, rest))) {
+        Some((n, rest)) => (Some(n), rest),
+        None => (None, s),
+    }
+}
+
 /// Every view / export flag [`parse_flag`] reads, with the value it takes
 /// (`""`: none) — the grammar a rejected value is told, and what an agent's
 /// `capabilities` lists. Guarded against [`parse_flag`] by
@@ -592,6 +642,11 @@ pub const VIEW_FLAGS: &[(&str, &str)] = &[
     ("--name", "N=TEXT"),
     ("--op-params", "N=OP[PRESET]:KEY=v/v,KEY=v"),
     ("--dai", "PATH or N=PATH"),
+    ("--sync-time", "1|0|auto"),
+    ("--time-ref", "N (pane index)"),
+    ("--time-column", "NAME[:UNIT] or N=NAME[:UNIT] (s|ms|us|ns)"),
+    ("--time-offset", "SECONDS or N=SECONDS"),
+    ("--recorded-timing", "1|0"),
     ("--replicate", "[X]"),
     ("--layer", "PATH or N=PATH"),
     ("--layer-off", "N=K (pane N's K-th layer)"),
@@ -731,6 +786,38 @@ fn parse_flag(args: &[String], i: &mut usize, view: &mut ViewState) -> bool {
             }
             value.is_some()
         }
+        // The timeline by time (§20.7).
+        "--sync-time" => set(
+            &mut view.sync_time,
+            value.and_then(|s| match s.trim() {
+                "auto" => Some(None),
+                s => parse_switch(s).map(Some),
+            }),
+        ),
+        "--time-ref" => set(
+            &mut view.time_ref,
+            value.and_then(|s| s.trim().parse().ok()),
+        ),
+        "--time-column" => {
+            let column = value.map(|s| {
+                let (pane, s) = split_pane(s);
+                (pane, TimeColumn::parse(s))
+            });
+            let ok = column.is_some();
+            view.time_columns.extend(column);
+            ok
+        }
+        "--time-offset" => {
+            let offset = value.and_then(|s| {
+                let (pane, s) = split_pane(s);
+                let secs = s.trim().parse::<f64>().ok()?;
+                secs.is_finite().then_some((pane, secs))
+            });
+            let ok = offset.is_some();
+            view.time_offsets.extend(offset);
+            ok
+        }
+        "--recorded-timing" => set(&mut view.recorded_timing, value.and_then(parse_switch)),
         // Layers (§19).
         "-r" | "--replicate" => {
             // An optional count: the next argument, when it is a number.

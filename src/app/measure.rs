@@ -338,6 +338,7 @@ impl CimApp {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (key, metric as u8, len, p.render_gen, p.media.residency()).hash(&mut h);
             (p.media.frame_count(), p.sync_temporal, p.frame).hash(&mut h);
+            self.times.rev.hash(&mut h);
             (self.transport_own() && idx == self.transport()).hash(&mut h);
             self.measure.series[&id].rev.hash(&mut h);
             h.finish()
@@ -353,6 +354,11 @@ impl CimApp {
         let mut wanted = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for t in 0..len {
+            if self.blank_at(idx, t) {
+                out.push(f32::NAN);
+                fresh += 1;
+                continue;
+            }
             let f = self.frame_at_timeline(idx, t);
             let resident = self.panes[idx].media.resident(f);
             let series = &self.measure.series[&id];

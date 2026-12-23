@@ -179,7 +179,9 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   it (`draw_rotation_column_button`) — a search field over the DAI's numeric columns ranked
   by `dai::fuzzy_score`, a few rows at a time, the default first; Enter takes the best
   match, Escape or a click elsewhere closes it. The row shows whenever the DAI has a numeric
-  column, so a build without `proprietary.yaml` can still pick one. `Dai::rotation_deg` /
+  column, so a build without `proprietary.yaml` can still pick one. The frames' **time**
+  column is named and picked alike, over the column list (`draw_dai_time`; `column_picker`
+  is both buttons'), with its unit and the media's offset (§20.7). `Dai::rotation_deg` /
   `has_rotation` take the column (`None` = the default), so the pane, the Compute panes
   turning with it, Measure (its zone key) and the export all read the same one. A picked
   column the DAI doesn't have (another media's, a reload's new file) falls back to the

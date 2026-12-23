@@ -546,7 +546,10 @@ impl CimApp {
         // Until the real end is found, show the known count with a "+" so it's
         // clear more frames may still be discovered.
         let more = if pane.media.at_end() { "" } else { "+" };
-        let at = format!("{}/{count}{more}", util::frame_label(self.frame_disp(idx)));
+        let at = match self.blank(idx) {
+            true => format!("—/{count}{more}"),
+            false => format!("{}/{count}{more}", util::frame_label(self.frame_disp(idx))),
+        };
         let resident = t!("pane.in_memory", n = pane.media.resident_count());
         let mut full = format!("{at}  ({resident})");
         if !pane.sync_spatial {
@@ -653,6 +656,20 @@ impl CimApp {
         painter.galley(pos, galley, col);
     }
 
+    /// Over `rect`, why pane `idx` shows nothing at this time, when it doesn't.
+    pub(super) fn draw_blank(&self, ui: &egui::Ui, idx: usize, rect: Rect) {
+        if !self.blank(idx) {
+            return;
+        }
+        ui.painter_at(rect).text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            self.blank_why(idx),
+            FontId::proportional(15.0),
+            MUTED,
+        );
+    }
+
     /// The native pixel value at the shared image cursor for pane `idx`: the
     /// value string when on a resident pixel, `…` when the frame isn't loaded,
     /// or `—` when the cursor falls outside this pane's image.
@@ -669,9 +686,9 @@ impl CimApp {
         if x < 0 || y < 0 || x as usize >= w || y as usize >= h {
             return "—".into();
         }
-        let f = self.frame_disp(idx);
-        match self.panes[idx].media.resident(f) {
+        match self.shown_frame(idx) {
             Some(frame) => frame.pixel_string(x as usize, y as usize),
+            None if self.blank(idx) => "—".into(),
             None => "…".into(),
         }
     }

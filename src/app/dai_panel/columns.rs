@@ -2,6 +2,7 @@
 //! picker for the camera rotation.
 
 use super::*;
+use crate::timeline::NoClock;
 
 impl CimApp {
     /// The searchable column list: a click previews a column, Ctrl + click,
@@ -403,55 +404,122 @@ impl CimApp {
     }
 
     /// The button beside **with DAI** naming the column pane `idx`'s rotation
-    /// is read from; a click opens a small picker under it — a search field
-    /// over the numeric columns (`dai::fuzzy_rank`) in a list a
-    /// few rows tall, the default (`proprietary.yaml`'s) first.
+    /// is read from; a click opens [`Self::column_picker`] under it, over the
+    /// numeric columns, the default (`proprietary.yaml`'s) first.
     pub(in crate::app) fn draw_rotation_column_button(&mut self, ui: &mut egui::Ui, idx: usize) {
-        let id = self.panes[idx].id;
         let default = self.panes[idx]
             .dai
             .as_ref()
             .and_then(|d| d.rotation_name().map(String::from));
         let current = super::dai::dai_column(&self.panes[idx]).map(String::from);
-        let label = match (&current, &default) {
+        let names = self.dai_rotation_columns(idx);
+        let hover = |column: &str| t!("transform.dai_column_hover", column = column).into_owned();
+        if let Some(c) = self.column_picker(ui, idx, "rot", (&default, &current), names, hover) {
+            self.panes[idx].dai_column = c;
+        }
+    }
+
+    /// Pane `idx`'s time, over the column list: the column it is read from, its
+    /// unit, and the offset that lines its clock up with the others' (§20.7).
+    pub(super) fn draw_dai_time(&mut self, ui: &mut egui::Ui, idx: usize, dai: &Dai) {
+        let id = self.panes[idx].id;
+        let default = dai.time_name(None).map(String::from);
+        let has = |c: &&String| dai.columns.iter().any(|k| k.name == **c);
+        let current = self.panes[idx].time_column.as_ref().filter(has).cloned();
+        ui.horizontal(|ui| {
+            ui.label(t!("times.column"));
+            let names = dai.columns.iter().map(|c| c.name.clone()).collect();
+            let hover = |column: &str| t!("times.column_hover", column = column).into_owned();
+            let picked = self.column_picker(ui, idx, "time", (&default, &current), names, hover);
+            if let Some(c) = picked {
+                self.panes[idx].time_column = c;
+            }
+            if current.is_none() && default.is_none() {
+                return;
+            }
+            let unit = &mut self.panes[idx].time_unit;
+            egui::ComboBox::from_id_salt(("time_unit", id))
+                .width(48.0)
+                .selected_text(unit.map_or(t!("times.unit_auto"), |u| u.into()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(unit, None, t!("times.unit_auto"));
+                    for (name, _) in crate::timeline::UNITS {
+                        ui.selectable_value(unit, Some(name), name);
+                    }
+                })
+                .response
+                .on_hover_text(t!("times.unit_hover"));
+        });
+        match self.times.refused(id) {
+            Some(NoClock::Backwards(f)) => {
+                ui.colored_label(WARN, t!("times.backwards", n = f));
+            }
+            Some(NoClock::None) => {
+                ui.colored_label(WARN, t!("times.unread"));
+            }
+            None if self.times.clock(id).is_some() => {
+                ui.horizontal(|ui| {
+                    ui.label(t!("times.offset"));
+                    ui.add(
+                        egui::DragValue::new(&mut self.panes[idx].time_offset)
+                            .speed(0.01)
+                            .max_decimals(6)
+                            .suffix(" s"),
+                    )
+                    .on_hover_text(t!("times.offset_hover"));
+                });
+            }
+            None => {}
+        }
+        if self.times.apart(id) {
+            ui.colored_label(WARN, t!("times.apart_here"));
+        }
+        ui.separator();
+    }
+
+    /// The button naming the column pane `idx` reads something from — `what`:
+    /// the one picked (`current`), else the `default` — and, once clicked, a
+    /// small picker under it: a search field over `names` (`dai::fuzzy_rank`) in
+    /// a list a few rows tall, the default first. Returns what was picked
+    /// (`None` = the default, unnamed, so a file whose default column moves keeps
+    /// following it).
+    fn column_picker(
+        &mut self,
+        ui: &mut egui::Ui,
+        idx: usize,
+        what: &'static str,
+        (default, current): (&Option<String>, &Option<String>),
+        names: Vec<String>,
+        hover: impl Fn(&str) -> String,
+    ) -> Option<Option<String>> {
+        let key = (self.panes[idx].id, what);
+        let label = match (current, default) {
             (Some(c), _) => c.clone(),
             (None, Some(d)) => d.clone(),
             (None, None) => t!("transform.dai_column_none").into_owned(),
         };
-        let open = self
-            .dai_panel
-            .rot_pick
-            .as_ref()
-            .is_some_and(|(p, _)| *p == id);
+        let open = self.dai_panel.pick.as_ref().is_some_and(|(k, _)| *k == key);
         let button = ui
             .add(egui::Button::new(ellipsize(&label, 18)).selected(open))
-            .on_hover_text(t!("transform.dai_column_hover", column = label));
+            .on_hover_text(hover(&label));
         if button.clicked() {
-            self.dai_panel.rot_pick = (!open).then(|| (id, String::new()));
+            self.dai_panel.pick = (!open).then(|| (key, String::new()));
         }
-        if !self
-            .dai_panel
-            .rot_pick
-            .as_ref()
-            .is_some_and(|(p, _)| *p == id)
-        {
-            return;
+        if !self.dai_panel.pick.as_ref().is_some_and(|(k, _)| *k == key) {
+            return None;
         }
         // Best match first; ties keep the file's column order.
         let columns = {
-            let names = self.dai_rotation_columns(idx);
-            let query = self.dai_panel.rot_pick.as_ref().map_or("", |(_, q)| q);
+            let query = self.dai_panel.pick.as_ref().map_or("", |(_, q)| q);
             crate::dai::fuzzy_rank(query, names.iter().map(String::as_str))
                 .into_iter()
                 .map(|(_, k)| names[k].clone())
                 .collect::<Vec<_>>()
         };
-        let Some((_, query)) = self.dai_panel.rot_pick.as_mut() else {
-            return;
-        };
+        let (_, query) = self.dai_panel.pick.as_mut()?;
         let mut pick: Option<Option<String>> = None;
         let mut close = false;
-        let area = egui::Area::new(egui::Id::unique(("cim_dai_rot_pick", id)))
+        let area = egui::Area::new(egui::Id::unique(("cim_dai_pick", key)))
             .order(egui::Order::Foreground)
             .fixed_pos(button.rect.left_bottom() + Vec2::new(0.0, 2.0))
             .fade_in(false)
@@ -473,7 +541,7 @@ impl CimApp {
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             if query.is_empty() {
-                                let text = match &default {
+                                let text = match default {
                                     Some(d) => t!("transform.dai_column_default", column = d),
                                     None => t!("transform.dai_column_off"),
                                 };
@@ -508,15 +576,10 @@ impl CimApp {
         if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             close = true;
         }
-        if let Some(c) = pick {
-            // The default stays unnamed, so a file whose default column moves
-            // keeps following it.
-            self.panes[idx].dai_column = c.filter(|c| Some(c) != default.as_ref());
-            close = true;
+        if close || pick.is_some() {
+            self.dai_panel.pick = None;
         }
-        if close {
-            self.dai_panel.rot_pick = None;
-        }
+        Some(pick?.filter(|c| Some(c) != default.as_ref()))
     }
 }
 
