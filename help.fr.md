@@ -87,6 +87,7 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Légende (une ligne par média, les valeurs de la sonde sélectionnée) : cliquez un média pour masquer / afficher ses courbes, **Tous** pour toutes les réafficher.
 - La Pipette épingle le pixel cliqué (une nouvelle sonde) ; une épingle reste sur son pixel de l'image à chaque image.
 - Avec Déplacer, glissez une ligne (ou tout près) pour la déplacer ; sa longueur s'affiche tant que le pointeur est dessus.
+- Avec une extension qui mesure : **Mesure** (Image) montre ses valeurs dans la légende, et sa courbe ; dans le temps, ses valeurs sont listées à côté des statistiques.
 - Légende : survoler une ligne fait ressortir ses courbes. La référence des Δ est le média sélectionné.
 
 ## Fenêtre DAI
@@ -94,6 +95,8 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 - Clic sur une colonne : aperçu. **Ctrl+clic** ou double-clic : l'épingler (colonne du tableau et courbe).
 - **Filtre** (bord droit) : une condition par colonne épinglée ; Lire / Suiv. / Préc. ne s'arrêtent que sur les images qui passent. Le bouton **Filtre** de la barre des images le coupe sans le perdre.
 - Les colonnes de texte sont tracées en catégories ; les valeurs « vides » (`NONE`, `0`, `FALSE`…) en bas.
+- **Temps** : la colonne qui donne le temps de chaque image, son unité, et un **Décalage** en secondes qui s'y ajoute, pour aligner deux horloges (voir la barre des images).
+- `~` devant une valeur : une extension l'a déduite des lignes voisines, elle n'a pas été enregistrée pour cette image.
 
 ## Fenêtre Calques
 
@@ -122,6 +125,9 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 | Cliquer / glisser la piste | Aller à une image |
 | Glisser `[` ou `]` | Régler la boucle (la lecture et l'export la suivent) |
 
+- **Temps** : dès que deux médias synchronisés ont des temps, ils s'alignent dessus, quelles que soient leurs cadences : la barre compte les images du média à la cadence la plus haute (ou de celui choisi à côté), les autres montrent leur dernière image à cet instant, ou rien avant leur début et après leur fin. Désactivé : par numéro d'image. Les temps d'un média viennent de son DAI (Temps, dans sa fenêtre) ou de son fichier.
+- **Enregistré**, à côté du réglage des i/s : lire au rythme de l'enregistrement.
+
 ## Courbe de tons (Transformations)
 
 | Geste | Action |
@@ -132,6 +138,11 @@ Touches par défaut ; toutes se changent dans **Réglages → Raccourcis clavier
 
 - Modifiée, la ligne d'écrêtage affiche **Manuel** ; **Réinit.** rend la courbe automatique.
 - Les réglages s'enregistrent d'eux-mêmes peu après un changement.
+
+## Extensions
+
+- Une extension ajoute un format de fichier, un calque, une façon de trouver et de joindre le DAI, ou une mesure. C'est un dossier, à placer dans `~/.config/cim/plugins/` (Windows : `%APPDATA%\cim\cim\config\plugins\`), trouvé au démarrage suivant.
+- Les **Réglages** les listent, avec un interrupteur chacune, et disent pourquoi l'une n'est pas chargée. Une extension s'exécute dans cim : n'installez que celles en qui vous avez confiance.
 
 ## Profils (Réglages)
 

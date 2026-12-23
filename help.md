@@ -87,6 +87,7 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - Legend (one row per media, the selected probe's numbers): click a media to hide / show its curves, **All** to show them all again.
 - The Pipette pins the pixel clicked (a new probe); a pin stays on its image pixel on every frame.
 - With Pan, drag a line (or near it) to move it; its length shows while the pointer is on it.
+- With a plugin that measures: **Measurement** (Frame) shows its values in the legend, and its curve; over time, its values are listed beside the statistics.
 - Legend: hover a row to pick out its curves. The Δ reference is the selected media.
 
 ## DAI window
@@ -94,6 +95,8 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 - Click a column: preview it. **Ctrl+click** or double-click: pin it (table column and curve).
 - **Filter** (right edge): a condition per pinned column; Play / Next / Prev stop only on frames that pass. The frame bar's **Filter** toggle switches it off without losing it.
 - Text columns plot as categories; "nothing" values (`NONE`, `0`, `FALSE`…) at the bottom.
+- **Time**: the column holding each frame's time, its unit, and an **Offset** in seconds added to it, to line two clocks up (see the frame bar).
+- `~` before a value: a plugin worked it out from the rows around it, it wasn't recorded for this frame.
 
 ## Layers window
 
@@ -122,6 +125,9 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 | Click / drag the track | Seek |
 | Drag `[` or `]` | Set the loop range (Play and Export follow it) |
 
+- **Time**: once two synced media have times, they line up by them, whatever their rates: the timeline counts the frames of the media with the highest rate (or the one picked beside), the others show their last frame at that time, or nothing before they start and after they end. Off: by frame number. A media's times come from its DAI (Time, in its window) or its file.
+- **Recorded**, beside the fps slider: play at the pace the frames were recorded at.
+
 ## Tone curve (Transformations)
 
 | Gesture | Action |
@@ -132,6 +138,11 @@ Keys are the defaults; all are rebindable in **Settings → Keyboard shortcuts**
 
 - Edited, the clip row shows **Manual**; **Reset** brings back the automatic curve.
 - Settings save themselves a moment after a change.
+
+## Plugins
+
+- A plugin adds a file format, a layer, a way to find and join DAI, or a measurement. It is a folder, put in `~/.config/cim/plugins/` (Windows: `%APPDATA%\cim\cim\config\plugins\`) and found at the next start.
+- **Settings** lists them, with a switch each, and says why one isn't loaded. A plugin runs inside cim: install only those you trust.
 
 ## Profiles (Settings)
 
