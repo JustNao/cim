@@ -144,8 +144,8 @@ build_utils/build.sh windows    # Windows only
 build_utils/build.sh --both     # with the plugins (--plugins: them alone)
 ```
 
-It asks for the version to show in `cim --help` (Enter keeps `Cargo.toml`'s;
-`CIM_VERSION=1.5.0` in the environment answers in advance).
+It asks for cim's version and writes it to `Cargo.toml` and `Cargo.lock` (Enter keeps the
+current one; `CIM_VERSION=1.5.0` in the environment answers in advance).
 
 Binaries land in `target/docker/linux/release/cim` and
 `target/docker/windows/x86_64-pc-windows-gnu/release/cim.exe`, kept apart from your

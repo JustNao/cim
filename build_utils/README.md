@@ -91,9 +91,9 @@ build_utils/build.sh linux --both       # cim and the plugins
 ```
 
 Building cim first asks **which version it is**, shown by `cim --help`, `cim --version` and
-the `.exe`'s properties. Enter keeps `Cargo.toml`'s; no file is changed either way. To
-answer in advance, set it in the environment (without a terminal to ask on, `Cargo.toml`'s
-is used):
+the `.exe`'s properties. The answer is written to `Cargo.toml` and `Cargo.lock`, to be
+committed; Enter keeps the current one. To answer in advance, set it in the environment
+(without a terminal to ask on, the version is left as it is):
 
 ```sh
 CIM_VERSION=1.5.0 build_utils/build.sh linux
@@ -123,7 +123,7 @@ The image names can be overridden with `CIM_BUILD_IMAGE_LINUX` /
 
 An image snapshots the dependency set, so rebuild it (online) only when:
 
-- **`Cargo.lock` changes** (added/updated/removed crates) — otherwise an
+- **`Cargo.lock` changes** (added/updated/removed crates; not cim's own version) — otherwise an
   air-gapped build fails on a crate missing from the image, or
 - you **bump the Rust toolchain** (change `1.96.0` in the Dockerfiles).
 

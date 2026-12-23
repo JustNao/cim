@@ -16,8 +16,9 @@
 #   --both      cim and the plugins
 #
 # Building cim asks which version it is: what `cim --help` and `cim --version`
-# show. Enter keeps Cargo.toml's, and no file is changed. CIM_VERSION=1.5.0 in the
-# environment answers in advance; with no terminal to ask on, Cargo.toml's is used.
+# show. The answer is written to Cargo.toml and Cargo.lock (to be committed); Enter
+# keeps the current one. CIM_VERSION=1.5.0 in the environment answers in advance; with
+# no terminal to ask on, the version is left as it is.
 #
 # There is **one image per target**: they need opposite toolchains (an old
 # glibc for Linux, a recent mingw-w64/binutils for Windows), so they sit on
@@ -72,7 +73,6 @@ run() {
   docker run --rm \
     -v "$repo":/work -w /work \
     -e CARGO_TARGET_DIR="$2" -e CIM="$cim" -e PLUGINS="$plugins" \
-    -e CIM_VERSION="$version" \
     "$1" bash -euo pipefail -c "$3"
 }
 
@@ -80,32 +80,49 @@ run() {
 cim=1
 plugins=0
 
-# The version cim shows, set by ask_version; empty = Cargo.toml's (see build.rs).
-version=
-
-# ask_version: set `version` from CIM_VERSION, else by asking, when cim is built.
+# ask_version: when cim is built, take its version from CIM_VERSION, else ask for it,
+# and write it to Cargo.toml and Cargo.lock.
 ask_version() {
   [ "$cim" = 1 ] || return 0
-  local default re='^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$'
-  default="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$repo/Cargo.toml" | head -n 1)"
+  local n='(0|[1-9][0-9]*)' current version
+  local re="^$n\.$n\.$n(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?\$"
+  current="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$repo/Cargo.toml" | head -n 1)"
   if [ -n "${CIM_VERSION:-}" ]; then
     version="${CIM_VERSION#v}"
   elif [ -t 0 ]; then
     while :; do
-      read -r -p "Version of cim to build [$default]: " version || { echo; exit 1; }
+      read -r -p "Version of cim to build [$current]: " version || { echo; exit 1; }
       version="${version#v}"
-      version="${version:-$default}"
+      version="${version:-$current}"
       [[ "$version" =~ $re ]] && break
       echo "'$version' isn't a version such as 1.5.0 or 1.5.0-rc1." >&2
     done
   else
-    version="$default"
+    version="$current"
   fi
   if ! [[ "$version" =~ $re ]]; then
     echo "error: '$version' isn't a version such as 1.5.0 or 1.5.0-rc1." >&2
     exit 2
   fi
   echo ">> cim $version"
+  [ "$version" = "$current" ] || write_version "$version"
+}
+
+# write_version <version>: set the cim package's version in Cargo.toml and Cargo.lock,
+# together, as the builds run with --locked. Nothing else in them changes.
+write_version() {
+  local toml lock
+  toml="$(awk -v v="$1" '
+    /^\[/ { package = /^\[package\]/ }
+    package && /^version *=/ { sub(/"[^"]*"/, "\"" v "\"") }
+    { print }' "$repo/Cargo.toml")"
+  lock="$(awk -v v="$1" '
+    /^name = / { cim = /^name = "cim"/ }
+    cim && /^version = / { sub(/"[^"]*"/, "\"" v "\""); cim = 0 }
+    { print }' "$repo/Cargo.lock")"
+  printf '%s\n' "$toml" >"$repo/Cargo.toml"
+  printf '%s\n' "$lock" >"$repo/Cargo.lock"
+  echo "   written to Cargo.toml and Cargo.lock"
 }
 
 # The container's part, shared by both targets. $1 = the system as plugin.json

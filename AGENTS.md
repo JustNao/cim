@@ -60,9 +60,8 @@ names the same text:
 - **Proprietary names:** put a `proprietary.yaml` at the crate root (or point
   `CIM_PROPRIETARY` at one) and the build embeds it (§12.2); without one the build is
   generic. CI has none, so its artifacts are generic.
-- **Version:** what cim shows is `env!("CIM_VERSION")`, never `CARGO_PKG_VERSION`: `build.rs`
-  sets it from the environment's `CIM_VERSION` (`build_utils/build.sh` asks for it), else
-  from `Cargo.toml`.
+- **Version:** `Cargo.toml`'s, the one place. `build_utils/build.sh` asks for it and writes
+  it there and in `Cargo.lock`.
 - **CI:** `.github/workflows/build.yml` builds Windows + Linux (glibc 2.28 via
   Debian buster) release artifacts on `v*` tags. Each job then tries the example
   plugins with the binary it built (`ci/check-plugins.sh`): this tree's, and those of the

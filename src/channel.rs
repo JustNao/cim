@@ -411,7 +411,7 @@ fn handle(
             return json!({
                 "ok": true,
                 "app": "cim",
-                "version": env!("CIM_VERSION"),
+                "version": env!("CARGO_PKG_VERSION"),
                 "pid": std::process::id(),
             })
         }

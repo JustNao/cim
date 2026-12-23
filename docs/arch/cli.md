@@ -21,7 +21,7 @@ If the command line named media and **none** of them opened (every input failed)
 quits once the error popup is dismissed (`startup_open` → `quit_on_dismiss`, set by
 `poll_opening` for the first open to land); a bare `cim` with no inputs still starts empty.
 
-- `-h/--help`, `-V/--version`: both show `env!("CIM_VERSION")`, the build's version (§1).
+- `-h/--help`, `-V/--version`.
 - `--mcp` (`mcp::run`, §19.4): the agent's MCP server on stdio, a bridge to this
   user's running cim; it never opens a window itself and exits when stdin closes.
   `cli::parse_args` reads an agent's `open` / `set_view` arguments as a launch does.

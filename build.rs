@@ -24,9 +24,6 @@
 //! points — so a build made with it needs no file shipped beside it. Without
 //! one the embedded text is empty and the build is the generic one. The file is
 //! git-ignored, so the names it holds never reach the repository.
-//!
-//! And it sets **the version** cim shows (`env!("CIM_VERSION")`): the environment's
-//! `CIM_VERSION`, which `build_utils/build.sh` asks for, else `Cargo.toml`'s.
 
 /// Sizes Windows actually renders an icon at, largest first (largest is also the
 /// resize source when a dedicated per-size export is absent).
@@ -39,31 +36,11 @@ fn main() {
         println!("cargo:rerun-if-changed=assets/icon-{n}.png");
     }
 
-    let version = version();
-    println!("cargo:rustc-env=CIM_VERSION={version}");
-
     embed_proprietary();
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_windows_resource(&version);
+        embed_windows_icon();
     }
-}
-
-/// The version this build shows.
-fn version() -> String {
-    println!("cargo:rerun-if-env-changed=CIM_VERSION");
-    std::env::var("CIM_VERSION")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").expect("set by cargo"))
-}
-
-/// `1.4.0-rc1` as the four 16-bit numbers of a Windows version resource.
-fn windows_version(version: &str) -> u64 {
-    let core = version.split(['-', '+']).next().unwrap_or_default();
-    let mut parts = core.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
-    (0..4).fold(0, |v, _| v << 16 | u64::from(parts.next().unwrap_or(0)))
 }
 
 /// Copy the build's `proprietary.yaml` (or nothing) to `OUT_DIR`, where
@@ -85,7 +62,7 @@ fn embed_proprietary() {
     }
 }
 
-fn embed_windows_resource(version: &str) {
+fn embed_windows_icon() {
     use image::{imageops::FilterType, RgbaImage};
     use std::path::{Path, PathBuf};
 
@@ -131,17 +108,5 @@ fn embed_windows_resource(version: &str) {
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon(ico_path.to_str().expect("utf-8 OUT_DIR path"));
-    // The file's properties: winresource would take Cargo.toml's version.
-    res.set("FileVersion", version);
-    res.set("ProductVersion", version);
-    res.set_version_info(
-        winresource::VersionInfo::FILEVERSION,
-        windows_version(version),
-    );
-    res.set_version_info(
-        winresource::VersionInfo::PRODUCTVERSION,
-        windows_version(version),
-    );
-    res.compile()
-        .expect("compile Windows resource (icon, version)");
+    res.compile().expect("compile Windows resource (icon)");
 }
