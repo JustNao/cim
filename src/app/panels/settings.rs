@@ -305,11 +305,26 @@ impl CimApp {
     }
 
     /// Settings' Plugins section (§20): each one found, its switch and where it
-    /// stands. Switching applies to what opens from then on.
+    /// stands. Switching applies to what opens from then on. Folded at first — the
+    /// window must fit the screen however many there are — its title then saying
+    /// how many, and in the warnings' colour when one has a problem.
     fn draw_plugins_section(&mut self, ui: &mut egui::Ui) {
         use crate::plugins::State;
-        ui.heading(t!("settings.plugins"));
         let all = crate::plugins::all();
+        let wrong =
+            |p: &&crate::plugins::Plugin| matches!(p.state(), State::Crashed | State::Failed(_));
+        let mut title =
+            egui::RichText::new(format!("{} ({})", t!("settings.plugins"), all.len())).heading();
+        if all.iter().any(wrong) {
+            title = title.color(WARN);
+        }
+        egui::CollapsingHeader::new(title)
+            .id_salt("cim_settings_plugins")
+            .show(ui, |ui| self.plugin_rows(ui, &all));
+    }
+
+    fn plugin_rows(&mut self, ui: &mut egui::Ui, all: &[&'static crate::plugins::Plugin]) {
+        use crate::plugins::State;
         if all.is_empty() {
             let dir = crate::settings::config_dir().map(|d| d.join("plugins"));
             let path = dir.unwrap_or_default().display().to_string();
