@@ -144,6 +144,7 @@ src/
     manifest.rs  plugin.json. library.rs: loading, the host's functions, the
                  marker by which a load that crashed cim is known next time.
     format.rs    FormatReader: one open file of a plugin's format, checked.
+    dai.rs       A plugin's DAI (§20.6): its table, asked before cim's own lookup.
     layer.rs     PluginLayer: one open layer file, its frames' data cached, a
                  frame drawn as plain data (Drawing).
     check.rs     `cim --plugin-check DIR [FILE]`.

@@ -1532,6 +1532,46 @@ fn several_dai_files_are_kept_for_a_media() {
     assert_eq!(cmd.matches("--dai ").count(), 2, "shared: {cmd}");
 }
 
+/// A plugin joining the DAI files named for a media gives the pane its DAI: every
+/// frame's rotation, whichever file it is in, and what was worked out marked.
+#[test]
+fn a_plugin_joins_the_dai_files_of_a_media() {
+    testutil::example_plugins();
+    let dir = testutil::fixture_dir("dai_plugin");
+    let tif = dir.join("seq.tif");
+    testutil::write_multipage_tiff_u16(&tif, &[[16, 8]; 3]);
+    let (frames, turns) = (dir.join("frames.csv"), dir.join("turns.csv"));
+    std::fs::write(&frames, "time;n\n0;0\n1;1\n2;2\n").unwrap();
+    std::fs::write(&turns, "time;camRotation\n0;0,1\n2;0,3\n").unwrap();
+    let args = [&tif, &frames, &turns].map(|p| p.display().to_string());
+    let args = [&args[0], "--dai", &args[1], "--dai", &args[2]].map(String::from);
+    let cli::Cli::Run { inputs, view } = cli::parse(args.to_vec()) else {
+        panic!("a run");
+    };
+    let screen = Screen::new(DEFAULT_CANVAS, 1.0);
+    let mut app =
+        CimApp::with_context(&screen.ctx, Config::default(), Preload::start(inputs), view);
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    let from = Instant::now();
+    while app.panes[0].dai.is_none() {
+        assert!(from.elapsed() < Duration::from_secs(10), "no DAI");
+        screen.pass(&mut app, |_, _| {});
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!((app.dai_rotation_at(0, 1) - 0.2_f32.to_degrees()).abs() < 1e-3);
+    let (dai, media) = (app.panes[0].dai.clone().unwrap(), &app.panes[0].media);
+    let c = dai.columns.iter().position(|c| c.name == "camRotation");
+    let marked: Vec<bool> = (0..3).map(|f| dai.filled(media, f, c.unwrap())).collect();
+    assert_eq!(marked, [false, true, false]);
+    // The window draws it, in the graph and in the table.
+    app.dai_panel.show = true;
+    app.dai_panel.columns = vec!["camRotation".into(), "n".into()];
+    for _ in 0..3 {
+        screen.pass(&mut app, |_, _| {});
+    }
+}
+
 /// `-r` shows one sequence in a pane per layer: each pane its own layer, the
 /// frames decoded once — the replica's are its media pane's very frames —
 /// and the view command replays the replica as `mirror:0`.

@@ -51,6 +51,7 @@ impl CimApp {
         let mut user_scrolled = false;
         let scroll_to = self.dai_panel.scroll_to.take();
         let media = &self.panes[i].media;
+        let any_filled = dai.any_filled();
         egui::ScrollArea::horizontal()
             .id_salt("dai_table_h")
             .auto_shrink([false, false])
@@ -126,15 +127,20 @@ impl CimApp {
                             }
                             for (&c, &w) in cols.iter().zip(&widths) {
                                 ui.separator();
-                                let text = dai
+                                let mut text = dai
                                     .value(media, f, c)
                                     .map_or_else(|| "—".into(), |v| v.display());
-                                ui.add_sized(
-                                    [w, row_h],
-                                    egui::Label::new(dim(egui::RichText::new(&text).monospace()))
-                                        .truncate(),
-                                )
-                                .on_hover_text(text);
+                                let filled = any_filled && dai.filled(media, f, c);
+                                if filled {
+                                    text.insert(0, '~');
+                                }
+                                let mut cell = dim(egui::RichText::new(&text).monospace());
+                                if filled {
+                                    cell = cell.italics();
+                                    text = format!("{text}\n{}", t!("dai.filled_hover"));
+                                }
+                                ui.add_sized([w, row_h], egui::Label::new(cell).truncate())
+                                    .on_hover_text(text);
                             }
                         });
                     }

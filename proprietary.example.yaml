@@ -89,5 +89,6 @@ operators:
 plugins:
   # Settings for the plugins (docs/arch/plugins.md), by plugin name: what each
   # reads with `host().setting("key")`.
-  format-raw:
-    some_key: some value
+  dai-join: # one of the examples
+    time: [time, timestamp]
+    unit: s

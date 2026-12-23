@@ -1,4 +1,4 @@
-//! `cim --plugin-check DIR [FILE]`: load a plugin and try it, without a window —
+//! `cim --plugin-check DIR [FILE]...`: load a plugin and try it, without a window —
 //! what its author (or an agent) runs before installing it. Protocol text, in
 //! English like the rest of what a plugin's author reads.
 
@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::{FormatReader, FrameAt, Manifest, PluginId, PluginLayer, View};
+use crate::dai::Value;
 use crate::media::{FrameData, Samples};
 
 /// Run it; the exit code: 0 when everything passed, 1 when something failed, 2
 /// for a wrong command line.
 pub fn run(args: &[PathBuf]) -> i32 {
     let Some(dir) = args.first() else {
-        eprintln!("usage: cim --plugin-check DIR [FILE]");
+        eprintln!("usage: cim --plugin-check DIR [FILE]...");
         return 2;
     };
-    match check(dir, args.get(1).map(PathBuf::as_path)) {
+    match check(dir, &args[1..]) {
         Ok(()) => {
             println!("ok");
             0
@@ -27,7 +28,7 @@ pub fn run(args: &[PathBuf]) -> i32 {
     }
 }
 
-fn check(dir: &Path, file: Option<&Path>) -> Result<(), String> {
+fn check(dir: &Path, files: &[PathBuf]) -> Result<(), String> {
     let m = Manifest::read(dir)?;
     println!("{} {}: {}", m.name, m.version, m.description);
     // The one in DIR, whatever is installed under its name.
@@ -35,35 +36,48 @@ fn check(dir: &Path, file: Option<&Path>) -> Result<(), String> {
     let api = id.get().api()?;
     println!("library loaded");
     let formats = !m.images.is_empty() || !m.sequences.is_empty();
-    agree(
-        "format",
-        "images / sequences",
-        formats,
-        api.format.is_some(),
-    )?;
+    let listed = "lists extensions (images / sequences)";
+    agree("format", listed, formats, api.format.is_some())?;
     let layers = !m.layers.is_empty();
-    agree("layer", "layers", layers, api.layer.is_some())?;
-    match file {
-        Some(file) if layers && super::layer_ext(&m, file) => check_layer(id, file),
-        Some(file) if formats => check_format(id, file),
-        Some(_) => Err("nothing in this plugin reads that file".into()),
-        None => {
-            if formats || layers {
-                println!("no FILE given: what reads one was not tried");
-            }
-            Ok(())
+    agree(
+        "layer",
+        "lists extensions (layers)",
+        layers,
+        api.layer.is_some(),
+    )?;
+    agree("DAI source", "says \"dai\": true", m.dai, api.dai.is_some())?;
+    let Some(file) = files.first() else {
+        if formats || layers || m.dai {
+            println!("no FILE given: what reads one was not tried");
         }
+        return Ok(());
+    };
+    let own = |l: &[String]| {
+        let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase());
+        ext.is_some_and(|e| l.contains(&e))
+    };
+    let layer = layers && super::layer_ext(&m, file);
+    let format = formats && (own(&m.images) || own(&m.sequences));
+    if layer {
+        check_layer(id, file)?;
+    } else if format {
+        check_format(id, file)?;
+    }
+    if m.dai {
+        check_dai(id, files)
+    } else if layer || format {
+        Ok(())
+    } else {
+        Err("nothing in this plugin reads that file".into())
     }
 }
 
 /// Whether plugin.json and the library agree on providing `kind`.
-fn agree(kind: &str, list: &str, listed: bool, provided: bool) -> Result<(), String> {
+fn agree(kind: &str, says: &str, listed: bool, provided: bool) -> Result<(), String> {
     match (listed, provided) {
-        (true, false) => Err(format!(
-            "plugin.json lists extensions ({list}), the library has no {kind}"
-        )),
+        (true, false) => Err(format!("plugin.json {says}, the library has no {kind}")),
         (false, true) => Err(format!(
-            "the library has a {kind}, plugin.json lists no extension ({list})"
+            "the library has a {kind}, which plugin.json must say: it {says}"
         )),
         _ => Ok(()),
     }
@@ -147,6 +161,60 @@ fn check_layer(id: PluginId, file: &Path) -> Result<(), String> {
             .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
     })?;
     println!("same drawings from 4 threads at once");
+    Ok(())
+}
+
+/// Ask for the DAI of the media among `files`, the others being named as `--dai`
+/// does — twice, and from several threads at once — and compare.
+fn check_dai(id: PluginId, files: &[PathBuf]) -> Result<(), String> {
+    let is_media = |f: &PathBuf| crate::media::Format::of(f).is_some();
+    let (media, named): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(is_media);
+    if media.is_empty() {
+        return Err("DAI is a media's: give its FILE too".into());
+    }
+    let sequence = media.len() > 1 || crate::media::load(&media[0]).is_ok_and(|m| m.is_sequence());
+    let ask = || super::dai::ask(id.get(), &media, &named, sequence);
+    let began = Instant::now();
+    let Some(t) = ask()? else {
+        println!(
+            "declined in {:?}: cim would look by itself",
+            began.elapsed()
+        );
+        return Ok(());
+    };
+    println!(
+        "{} columns of {} rows in {:?}",
+        t.columns.len(),
+        t.rows.len(),
+        began.elapsed()
+    );
+    for (c, name) in t.columns.iter().enumerate() {
+        let count = |f: &dyn Fn(usize) -> bool| (0..t.rows.len()).filter(|&r| f(r)).count();
+        let empty = count(&|r| t.rows[r][c] == Value::Empty);
+        let filled = count(&|r| t.filled(r, c));
+        let unit = match t.time {
+            Some((k, ns)) if k == c => format!(", the time ({ns} ns a unit)"),
+            _ => String::new(),
+        };
+        println!(
+            "column {name:?}: {empty} empty, {filled} worked out, first {:?}{unit}",
+            t.rows[0][c]
+        );
+    }
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..4)
+            .map(|_| {
+                s.spawn(|| match ask()? {
+                    // As text: a NaN is itself.
+                    Some(u) if format!("{u:?}") == format!("{t:?}") => Ok(()),
+                    _ => Err("asked twice, not the same table".to_string()),
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
+    })?;
+    println!("same table from 4 threads at once");
     Ok(())
 }
 

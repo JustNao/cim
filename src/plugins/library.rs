@@ -14,6 +14,7 @@ use super::Plugin;
 pub struct Api {
     pub format: Option<abi::FormatApi>,
     pub layer: Option<abi::LayerApi>,
+    pub dai: Option<abi::DaiApi>,
 }
 
 // SAFETY: function pointers only.
@@ -63,6 +64,7 @@ pub unsafe fn api_of(table: *const abi::PluginApi) -> Result<Api, String> {
     Ok(Api {
         format: abi::read(table.format),
         layer: abi::read(table.layer),
+        dai: abi::read(table.dai),
     })
 }
 

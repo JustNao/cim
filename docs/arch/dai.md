@@ -208,7 +208,7 @@ the transient `status` note (`status.dai_read_failed`), nothing more.
   A named file that can't be read is reported, unlike the lookup's silence. The
   view command emits `--dai PATH` when every media shares it, else per pane.
   **Several** may be named for one media (repeat the flag; a pane's own replace those
-  given for all), for a plugin to join (§20.6); without one the first is read and a status
+  given for all), for a plugin to join (§20.6: asked before any of this); without one the first is read and a status
   note says the others aren't (`DaiDone::ignored`).
 - **Directory:** `dai_dir` — the file's own folder, or `.` for a bare file name, whose
   parent is the *empty* path, which `read_dir` refuses (`cim seq.tif` from the file's own

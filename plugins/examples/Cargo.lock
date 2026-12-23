@@ -7,6 +7,13 @@ name = "cim-plugin"
 version = "0.1.0"
 
 [[package]]
+name = "dai-join"
+version = "0.1.0"
+dependencies = [
+ "cim-plugin",
+]
+
+[[package]]
 name = "format-raw"
 version = "0.1.0"
 dependencies = [

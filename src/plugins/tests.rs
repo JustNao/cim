@@ -219,6 +219,53 @@ fn a_plugin_s_layer_loads_and_draws() {
     assert!(why.contains("not a VMAP file"), "{why}");
 }
 
+/// A plugin's DAI: the csv beside a media joined by time at half its rate, the
+/// cells in between marked, and cim's own lookup for what the plugin declines.
+#[test]
+fn a_plugin_s_dai_is_a_row_per_frame() {
+    use crate::dai::Value;
+    example_plugins();
+    let dir = fixture_dir("dai_join");
+    let tif = dir.join("seq.tif");
+    crate::testutil::write_multipage_tiff_u16(&tif, &[[8, 8]; 4]);
+    let frames = dir.join("seq.csv");
+    std::fs::write(&frames, "time;n\n0,00;0\n0,02;1\n0,04;2\n0,06;3\n").unwrap();
+    let ask = |named: &[PathBuf]| dai_table(std::slice::from_ref(&tif), named, true);
+    assert!(ask(&[]).0.is_none(), "declined: nothing to join");
+
+    let sensors = dir.join("seq_sensors.csv");
+    let text = "time;camRotation;state\n0,00;1,0;a\n0,04;2,0;b\n";
+    std::fs::write(&sensors, text).unwrap();
+    let (t, errors) = ask(&[]);
+    let t = t.expect("a table");
+    assert!(errors.is_empty());
+    assert_eq!(t.columns, ["time", "n", "camRotation", "state"]);
+    assert_eq!(t.time, Some((0, 1e9)));
+    assert_eq!(t.rows.len(), 4);
+    assert_eq!(t.rows[1][2], Value::Float(1.5));
+    assert_eq!(t.rows[1][3], Value::Text("a".into()));
+    assert_eq!(t.rows[3][2], Value::Empty, "past the last one");
+    let marked: Vec<_> = (0..16).filter(|k| t.filled(k / 4, k % 4)).collect();
+    assert_eq!(marked, [6, 7]);
+
+    // Named: the same join, or why not.
+    let named = [frames.clone(), sensors.clone()];
+    assert_eq!(ask(&named).0.unwrap().rows, t.rows);
+    assert!(ask(&named[..1]).0.is_none(), "one file is cim's to read");
+    let check_args = |files: &[&PathBuf]| {
+        let mut args = vec![example_plugins().join("dai-join")];
+        args.extend(files.iter().map(|f| f.to_path_buf()));
+        check(&args)
+    };
+    assert_eq!(check_args(&[&tif]), 0);
+    assert_eq!(check_args(&[&tif, &frames, &sensors]), 0);
+    assert_eq!(check_args(&[&frames]), 1, "no media");
+    std::fs::write(&sensors, "clock;v\n0;1\n").unwrap();
+    let (t, errors) = ask(&named);
+    assert!(t.is_none());
+    assert!(errors[0].contains("dai-join") && errors[0].contains("no time column"));
+}
+
 const VIEW: View = View {
     area: [0.0, 0.0, 8.0, 8.0],
     scale: 1.0,

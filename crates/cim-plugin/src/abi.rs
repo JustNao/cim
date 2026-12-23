@@ -183,6 +183,7 @@ pub struct PluginApi {
     pub reserved: u32,
     pub format: *const FormatApi,
     pub layer: *const LayerApi,
+    pub dai: *const DaiApi,
 }
 unsafe impl Sized_ for PluginApi {}
 // SAFETY: it only points to tables that never change.
@@ -195,6 +196,7 @@ impl PluginApi {
         reserved: 0,
         format: std::ptr::null(),
         layer: std::ptr::null(),
+        dai: std::ptr::null(),
     };
 }
 
@@ -441,3 +443,76 @@ pub struct LayerApi {
     pub close: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 unsafe impl Sized_ for LayerApi {}
+
+// ---- DAI (auxiliary per-image information) ----
+
+/// Several frames, one file each or all in a few; otherwise a single image.
+pub const DAI_SEQUENCE: u32 = 1;
+
+/// The media whose DAI is asked for.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DaiRequest {
+    pub size: usize,
+    /// Its files, in order: one file, or one per frame of a numbered run, or
+    /// several sequences end to end.
+    pub files: *const Str,
+    pub n_files: usize,
+    /// What the user named for it (`--dai`), in order: files or folders. Empty
+    /// when cim is looking by itself.
+    pub named: *const Str,
+    pub n_named: usize,
+    /// `DAI_*`.
+    pub flags: u32,
+    pub reserved: u32,
+}
+unsafe impl Sized_ for DaiRequest {}
+
+/// [`Cell::kind`]: which field holds the value.
+pub const CELL_EMPTY: u32 = 0;
+pub const CELL_INT: u32 = 1;
+pub const CELL_FLOAT: u32 = 2;
+pub const CELL_TEXT: u32 = 3;
+/// [`Cell::flags`]: worked out from the values around it, not recorded for this
+/// frame. cim shows it as such.
+pub const CELL_FILLED: u32 = 1;
+
+/// One value of a column.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Cell {
+    /// `CELL_EMPTY`...
+    pub kind: u32,
+    /// `CELL_FILLED`.
+    pub flags: u32,
+    pub int: i64,
+    pub float: f64,
+    pub text: Str,
+}
+
+/// Where a media's DAI goes. All data is copied.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DaiOut {
+    pub size: usize,
+    pub ctx: *mut c_void,
+    /// Add a column: its name, then a cell per frame, from the media's first. A
+    /// column shorter than the others ends with empty cells.
+    pub column: Option<unsafe extern "C" fn(*mut c_void, Str, *const Cell, usize)>,
+    /// Name the column holding each frame's time, and how many nanoseconds its
+    /// unit is.
+    pub time: Option<unsafe extern "C" fn(*mut c_void, Str, f64)>,
+}
+unsafe impl Sized_ for DaiOut {}
+
+/// Finds and reads the DAI of a media, before cim looks for it itself. Called
+/// from several threads at once, for different media.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DaiApi {
+    pub size: usize,
+    /// [`END`] when this media isn't its business: the next plugin is asked,
+    /// then cim looks.
+    pub load: Option<unsafe extern "C" fn(*const DaiRequest, *const DaiOut, TextOut) -> i32>,
+}
+unsafe impl Sized_ for DaiApi {}

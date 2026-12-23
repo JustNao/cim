@@ -1,0 +1,12 @@
+{
+  "name": "dai-join",
+  "version": "0.1.0",
+  "description": "Example: DAI in several csv, at different rates, joined by time",
+  "abi": 0,
+  "library": {
+    "linux": "libdai_join.so",
+    "macos": "libdai_join.dylib",
+    "windows": "dai_join.dll"
+  },
+  "dai": true
+}

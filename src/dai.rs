@@ -172,6 +172,12 @@ pub struct Table {
     pub kind: Kind,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
+    /// The column of each row's time and how many nanoseconds its unit is, when
+    /// a plugin's table says so.
+    pub time: Option<(usize, f64)>,
+    /// Cell by cell, row after row: worked out from the rows around it, not
+    /// recorded ([`Self::filled`]). Empty when all were recorded.
+    filled: Vec<bool>,
     /// Index of the rotation column, resolved once (it is read every paint).
     rotation_col: Option<usize>,
 }
@@ -195,8 +201,31 @@ impl Table {
             kind,
             columns,
             rows,
+            time: None,
+            filled: Vec::new(),
             rotation_col,
         }
+    }
+
+    /// A plugin's table, a row per frame: from any kind of file, so its rotation
+    /// goes by either's names.
+    pub fn joined(
+        path: PathBuf,
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+        filled: Vec<bool>,
+    ) -> Table {
+        let yaml = Table::new(PathBuf::new(), Kind::Yaml, columns.clone(), Vec::new());
+        let mut t = Table::new(path, Kind::Csv, columns, rows);
+        t.rotation_col = t.rotation_col.or(yaml.rotation_col);
+        t.filled = filled;
+        t
+    }
+
+    /// Whether cell `(row, col)` was worked out from the rows around it.
+    pub fn filled(&self, row: usize, col: usize) -> bool {
+        let at = row * self.columns.len() + col;
+        self.filled.get(at).copied().unwrap_or(false)
     }
 
     /// Cell `(row, col)`, if the table has it.
@@ -582,6 +611,23 @@ impl Dai {
         dai
     }
 
+    /// One table for the whole media: a csv's rows are its frames from the first,
+    /// a yaml describes them all.
+    fn of_table(paths: &[PathBuf], table: Table) -> Dai {
+        let binding = match table.kind {
+            Kind::Yaml => Binding::Record(0),
+            Kind::Csv => Binding::Rows {
+                table: 0,
+                first_file: 0,
+            },
+        };
+        Dai::new(
+            paths.to_vec(),
+            vec![binding; paths.len().max(1)],
+            vec![table],
+        )
+    }
+
     /// Add `table`, merging its columns into [`Self::columns`]; its index.
     fn push_table(&mut self, table: Arc<Table>) -> usize {
         let t = self.tables.len();
@@ -635,6 +681,20 @@ impl Dai {
     /// them.
     pub fn cell(&self, (t, row): (usize, usize), col: usize) -> Option<&Value> {
         self.tables[t].get(row, self.columns.get(col)?.in_table[t]?)
+    }
+
+    /// Whether that cell was worked out from the rows around it rather than
+    /// recorded for `frame` (a plugin joining data of another rate).
+    pub fn filled(&self, media: &Media, frame: usize, col: usize) -> bool {
+        self.locate(media, frame).is_some_and(|(t, row)| {
+            let c = self.columns.get(col).and_then(|c| c.in_table[t]);
+            c.is_some_and(|c| self.tables[t].filled(row, c))
+        })
+    }
+
+    /// Whether any cell is ([`Self::filled`]).
+    pub fn any_filled(&self) -> bool {
+        self.tables.iter().any(|t| !t.filled.is_empty())
     }
 
     /// How many frames the DAI panel spans: the media's known length — or, for a
@@ -1344,23 +1404,10 @@ pub fn load_file(dai: &Path, paths: &[PathBuf]) -> Loaded {
         return load_run(&files, paths);
     }
     match read_table(dai) {
-        Ok(t) => {
-            let binding = match t.kind {
-                Kind::Yaml => Binding::Record(0),
-                Kind::Csv => Binding::Rows {
-                    table: 0,
-                    first_file: 0,
-                },
-            };
-            Loaded {
-                dai: Some(Dai::new(
-                    paths.to_vec(),
-                    vec![binding; paths.len().max(1)],
-                    vec![t],
-                )),
-                errors: Vec::new(),
-            }
-        }
+        Ok(t) => Loaded {
+            dai: Some(Dai::of_table(paths, t)),
+            errors: Vec::new(),
+        },
         Err(e) => Loaded {
             dai: None,
             errors: vec![format!("{}: {e}", dai.display())],
@@ -1467,6 +1514,23 @@ pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
     KeyedWorker::pool(ctx, LOOKUPS_AT_ONCE, move |job: LoadJob| {
         let progress = &job.progress;
         progress.total.store(job.paths.len(), Ordering::Relaxed);
+        // A plugin's first: finding or joining it in a way of its own.
+        let expanded: Vec<PathBuf> = job
+            .named
+            .iter()
+            .flat_map(|f| {
+                let run = f.to_str().and_then(crate::cli::expand_sequence_token);
+                run.unwrap_or_else(|| vec![f.clone()])
+            })
+            .collect();
+        let (table, mut failed) = crate::plugins::dai_table(&job.paths, &expanded, job.sequence);
+        if let Some(t) = table {
+            return DaiDone {
+                dai: Some(Arc::new(Dai::of_table(&job.paths, t))),
+                errors: failed,
+                ignored: 0,
+            };
+        }
         // Joining several is a plugin's work: without one, the first is read.
         let named = job.named.first();
         let folder = named.map(PathBuf::as_path).filter(|f| f.is_dir());
@@ -1484,9 +1548,10 @@ pub fn loader(ctx: eframe::egui::Context) -> DaiLoader {
                 true
             }),
         };
+        failed.extend(errors);
         DaiDone {
             dai: dai.map(Arc::new),
-            errors,
+            errors: failed,
             ignored: job.named.len().saturating_sub(1),
         }
     })

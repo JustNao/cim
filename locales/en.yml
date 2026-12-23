@@ -250,6 +250,7 @@ dai.too_many_categories: "More than %{n} different texts: in the table only"
 dai.list_hide: Hide the column list
 dai.list_show: Show the column list
 dai.jump_hover: Go to this frame
+dai.filled_hover: "Worked out between the recorded rows, not measured for this frame"
 dai.multi_hint: "Click: preview. Ctrl+click, double-click or the pin: keep"
 dai.search_hover: "Up / Down: preview the next / previous column. Enter: preview the best match, Ctrl+Enter: pin it"
 dai.pin_hover: "Pin: keep this column whatever is clicked next (Ctrl+click, double-click)"
@@ -694,6 +695,8 @@ plugins.library_missing: "no library at %{path}"
 plugins.not_a_plugin: the library is not a cim plugin
 plugins.no_format: it provides no file format
 plugins.no_layer: it draws no layer
+plugins.no_dai: it provides no DAI
+plugins.empty_table: the DAI table it gave is empty
 plugins.no_frames: the file holds no frame
 plugins.no_reason: failed without saying why
 plugins.bad_frame: "frame %{frame} has a shape cim can't show (%{shape})"
@@ -796,7 +799,7 @@ status.libs_loaded: "Operators loaded: %{libs}"
 status.cache_full: Frame cache full — continuing with offsets only (headers) for the rest
 status.view_command_copied: View command copied to clipboard
 status.dai_ignored: "Only the first DAI file is read: no plugin joins the others (%{n})"
-status.dai_read_failed: "Could not read DAI file %{err}"
+status.dai_read_failed: "DAI not read: %{err}"
 status.op_preset_unknown: "No %{op} preset named %{name}: its parameters apply over the default"
 status.dai_loading_one: "Loading DAI (%{name})…"
 status.dai_loading: "Loading DAI (%{n} media)…"

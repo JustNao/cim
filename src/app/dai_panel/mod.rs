@@ -210,6 +210,9 @@ fn pass_tint() -> Color32 {
 /// text column, the categories those numbers index.
 struct Series {
     values: Vec<f64>,
+    /// The frames whose value was worked out ([`crate::dai::Dai::filled`]);
+    /// empty when the DAI has none.
+    filled: Vec<bool>,
     /// Whole numbers only.
     int: bool,
     /// `Some` for a text column: its categories in axis order (see
@@ -257,6 +260,7 @@ impl Series {
         let text = dai.columns[column].ty == ColType::Text;
         let mut s = Series {
             values: Vec::new(),
+            filled: Vec::new(),
             int: dai.columns[column].ty == ColType::Int,
             cats: text.then(Vec::new),
             range: Default::default(),
@@ -271,6 +275,7 @@ impl Series {
                 s.values = Self::indices(&texts, &cats).expect("every text is a category");
                 s.cats = Some(cats);
             }
+            s.mark_filled(dai, media, column, span);
         } else {
             s.extend(dai, media, column, span);
         }
@@ -309,6 +314,22 @@ impl Series {
             .collect()
     }
 
+    /// Read which of the frames up to `span` were worked out.
+    fn mark_filled(
+        &mut self,
+        dai: &crate::dai::Dai,
+        media: &media::Media,
+        column: usize,
+        span: usize,
+    ) {
+        if dai.any_filled() {
+            self.filled.truncate(span);
+            let new = self.filled.len()..span;
+            self.filled
+                .extend(new.map(|f| dai.filled(media, f, column)));
+        }
+    }
+
     /// Grow the series to `span` frames, reading only the new ones. False
     /// when it can't be extended — a text column meeting a category it hasn't
     /// got, which moves the others on the axis — and must be built afresh.
@@ -322,6 +343,7 @@ impl Series {
         let from = self.values.len();
         if span <= from {
             self.values.truncate(span);
+            self.filled.truncate(span);
             return true;
         }
         match &self.cats {
@@ -340,6 +362,7 @@ impl Series {
                 }
             }
         }
+        self.mark_filled(dai, media, column, span);
         true
     }
 }
@@ -698,6 +721,7 @@ mod tests {
                 &painter,
                 plot,
                 &values,
+                &[],
                 None,
                 0,
                 n - 1,

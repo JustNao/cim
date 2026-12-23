@@ -24,7 +24,8 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
   executable (shared); the user's wins on the same name. **Never** the working directory
   or a media's folder: that would run whatever sits beside the images.
 - `plugin.json` (`plugins/manifest.rs`): `name`, `version`, `description`, `abi`,
-  `library` (a file name, or one per OS), `images` / `sequences` (extensions). Startup and shell
+  `library` (a file name, or one per OS), `images` / `sequences` / `layers` (extensions),
+  `dai` (true when it provides some). Startup and shell
   completion read only this; the library is loaded at its first use.
 - Not loaded (missing dependency or symbol, wrong OS, ABI too new): skipped, the reason in
   Settings, where each plugin can be switched off.
@@ -33,7 +34,7 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
   **locked** during the load and removed after. One found unlocked at startup is a load
   that never returned: that plugin stays off until switched on again. Opening its files
   then says so (`plugins::unused_for`).
-- `cim --plugin-check DIR [FILE]` (`plugins/check.rs`) loads the plugin in DIR, whatever
+- `cim --plugin-check DIR [FILE]...` (`plugins/check.rs`) loads the plugin in DIR, whatever
   is installed under its name, and tries it: shapes, times, the same samples backwards
   and from several readers at once, the time per frame.
 - Never unloaded (as the operators: function pointers live in running jobs).
@@ -118,19 +119,29 @@ For finding, reading and joining DAI in ways too particular for §9.1 (user): se
 for one media, joined by row or by a key (a time), of different lengths (50 Hz video, 25 Hz
 data).
 
-- Asked **before** the built-in lookup, on the DAI worker, with the media's files and those
-  named with `--dai` (which must take several); it may decline, and the built-in one runs.
-- It returns **one table, a row per frame**, which is `Binding::Rows` as it is: the window,
-  graphs, filter, rotation and export need nothing new. The video's own DAI gives the rows,
-  so a frame count not discovered yet doesn't matter.
-- It may name a **time column** and its unit (§20.7).
-- The join is in the SDK, so each plugin only says what to join: by index or key, a clock
-  offset, a largest gap, and **a rule per column** — linear for a measure, *nearest* or
-  *previous* for a flag, a counter or a text, and *angle* for a rotation (a linear mean
-  across ±π points the wrong way). Nothing is extrapolated: outside the data, or in too
-  long a gap, a cell is empty.
-- An interpolated cell is **marked** and shown as such: cim shows values as they were
-  recorded, and this one wasn't.
+- `Dai::load(request)`, stateless, is asked **before** the built-in lookup, on the DAI
+  worker (`plugins::dai_table`, from `dai::loader`), with the media's files and those named
+  with `--dai` (repeatable for one media, runs expanded). It may **decline**: the next
+  plugin is asked, then cim looks. One that fails says why in the status line, and cim
+  looks as well. As a `"dai": true` plugin is asked for **every media opened**, it must
+  decline on names alone.
+- It returns **one table, a row per frame** (`Table::joined`, bound as `Binding::Rows`):
+  the window, graphs, filter, rotation and export need nothing new. The video's own DAI
+  gives the rows, so a frame count not discovered yet doesn't matter. The table goes by
+  the plugin's folder name where a DAI file's would show; its rotation column is found by
+  the csv names, then the yaml ones.
+- It may name a **time column** and its unit (`Table::time`, for §20.7).
+- **The join is in the SDK** (`Join`), so a plugin only says what to join: by key or by
+  rank (`by_row(2.0)`: 25 rows onto 50), a clock offset, a largest gap, and **a rule per
+  column**: `Linear`, `Nearest`, `Previous`, `Angle(turn)` (a linear mean across a half-turn
+  points the wrong way) or `Skip`. Without one, a column with decimals is linear, whole
+  numbers and texts take the previous. Nothing is extrapolated: outside the data, or in
+  too long a gap, a cell is empty. Whole-number keys are compared as such, a clock in
+  nanoseconds not fitting in a float.
+- A cell not taken on its own row is **marked** (`Dai::filled`) and shown as such, as cim
+  shows values as they were recorded and this one wasn't: `~` and italics in the table, `~`
+  in the graph's readout and a hollow dot where dots are drawn.
+- Example: `plugins/examples/dai-join`, by time, its column names from `proprietary.yaml`.
 
 ## 20.7 The timeline by time
 
@@ -154,7 +165,7 @@ before its first frame (its first frame, or nothing).
 |---|---|---|
 | 1 | ABI, SDK, loader, Settings list, `cim --plugin-check DIR`; formats, one example | done |
 | 2 | Layers, a vector map as the example | done |
-| 3 | DAI sources and the SDK's join, an example joining two rates | todo |
+| 3 | DAI sources and the SDK's join, an example joining two rates | done |
 | 4 | The timeline by time (no plugin needed) | todo |
 | 5 | Measurements | todo |
 | 6 | The skill (`.skills/cim-plugin/`), from the examples, which CI builds | todo |

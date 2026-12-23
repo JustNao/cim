@@ -29,6 +29,9 @@ pub struct Manifest {
     /// Extensions of the layers it draws (`--layer`).
     #[serde(default)]
     pub layers: Vec<String>,
+    /// It provides DAI: asked for every media opened.
+    #[serde(default)]
+    pub dai: bool,
 }
 
 /// The library's file name in the plugin's folder: per system, or one for all.

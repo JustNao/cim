@@ -310,7 +310,7 @@ impl CimApp {
         let draw_lane = |k: usize, lifted: bool| {
             let lane = lane_rect(k);
             let plot = plot_in(lane);
-            painter.rect_filled(lane, 0.0, Color32::from_gray(16));
+            painter.rect_filled(lane, 0.0, LANE_BG);
             // The gutter is the lane's handle: lit under the pointer, with its
             // grip at the left edge.
             if n > 1 {
@@ -407,6 +407,7 @@ impl CimApp {
                         &lane_painter,
                         plot,
                         values,
+                        &series.filled,
                         env,
                         from,
                         to,
@@ -461,8 +462,10 @@ impl CimApp {
                 );
             }
             let v = values[read_f];
+            let filled = series.filled.get(read_f) == Some(&true);
             if v.is_finite() && hover.is_some() && !selecting && dragging.is_none() {
-                painter.circle_filled(Pos2::new(sx(read_f as f64), sy(v)), 3.5, LINE);
+                let at = Pos2::new(sx(read_f as f64), sy(v));
+                draw_mark(&painter, at, 3.5, filled, LINE);
             }
             // The pin at the top of the gutter; the head strip: the name at
             // the left, the readout at the right. The preview's lane is
@@ -491,7 +494,8 @@ impl CimApp {
                 dashed_rect(&painter, lane.shrink(0.5), PREVIEW_LINE);
             }
             let text = format!(
-                "#{read_f}  {}",
+                "#{read_f}  {}{}",
+                if filled { "~" } else { "" },
                 match cats {
                     Some(c) if v.is_finite() => c[v as usize].clone(),
                     _ if v.is_finite() => crate::dai::fmt_float(v),
@@ -544,6 +548,9 @@ impl CimApp {
         out
     }
 }
+
+/// A lane's background.
+const LANE_BG: Color32 = Color32::from_gray(16);
 
 /// What a graph draw asks of its caller.
 #[derive(Default)]
@@ -599,6 +606,7 @@ pub(super) fn draw_series(
     painter: &egui::Painter,
     plot: Rect,
     values: &[f64],
+    filled: &[bool],
     env: Option<&EnvCache>,
     first: usize,
     last: usize,
@@ -667,11 +675,12 @@ pub(super) fn draw_series(
         };
         // By the whole view's frames: a part of it is drawn like the rest.
         let dots = ((hi - lo) as f32) < plot.width() / 6.0;
+        let mut marks = Vec::new();
         for (f, &v) in values.iter().enumerate().take(last + 1).skip(first) {
             if v.is_finite() {
                 let p = Pos2::new(sx(f as f64), sy(v));
                 if dots {
-                    painter.circle_filled(p, 2.5, color);
+                    marks.push((p, filled.get(f) == Some(&true)));
                 }
                 run.push(p);
             } else {
@@ -679,7 +688,19 @@ pub(super) fn draw_series(
             }
         }
         flush(&mut run);
+        // Over the line, which a hollow one hides.
+        for (p, filled) in marks {
+            draw_mark(painter, p, 2.5, filled, color);
+        }
     }
+}
+
+/// A frame's value: a dot, hollow when it was worked out rather than recorded.
+fn draw_mark(painter: &egui::Painter, p: Pos2, radius: f32, filled: bool, color: Color32) {
+    match filled {
+        true => painter.circle(p, radius - 0.5, LANE_BG, (1.0_f32, color)),
+        false => painter.circle_filled(p, radius, color),
+    };
 }
 
 /// The envelope's `(min, max)` per pixel column, each column covering frames
