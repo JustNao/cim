@@ -5921,7 +5921,7 @@ fn capabilities_say_what_cim_can_do() {
     let mut rig = AgentRig::new(&dir, vec![cli::Input::Single(a)]);
     let caps = rig.ask(json!({"op": "capabilities"}));
     assert_eq!(caps["ok"], true, "{caps}");
-    assert_eq!(caps["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(caps["version"], env!("CIM_VERSION"));
     assert!(caps["tools"]["ffmpeg"].is_boolean(), "{caps}");
     assert!(caps["opens"]["images"]
         .as_array()

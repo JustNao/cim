@@ -15,6 +15,10 @@
 #               workspace of them (plugins/examples)
 #   --both      cim and the plugins
 #
+# Building cim asks which version it is: what `cim --help` and `cim --version`
+# show. Enter keeps Cargo.toml's, and no file is changed. CIM_VERSION=1.5.0 in the
+# environment answers in advance; with no terminal to ask on, Cargo.toml's is used.
+#
 # There is **one image per target**: they need opposite toolchains (an old
 # glibc for Linux, a recent mingw-w64/binutils for Windows), so they sit on
 # different Debian bases — see the header of each Dockerfile.
@@ -68,12 +72,41 @@ run() {
   docker run --rm \
     -v "$repo":/work -w /work \
     -e CARGO_TARGET_DIR="$2" -e CIM="$cim" -e PLUGINS="$plugins" \
+    -e CIM_VERSION="$version" \
     "$1" bash -euo pipefail -c "$3"
 }
 
 # What to build in the container, as `cim` / `plugins` set to 1 (see `case` below).
 cim=1
 plugins=0
+
+# The version cim shows, set by ask_version; empty = Cargo.toml's (see build.rs).
+version=
+
+# ask_version: set `version` from CIM_VERSION, else by asking, when cim is built.
+ask_version() {
+  [ "$cim" = 1 ] || return 0
+  local default re='^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$'
+  default="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$repo/Cargo.toml" | head -n 1)"
+  if [ -n "${CIM_VERSION:-}" ]; then
+    version="${CIM_VERSION#v}"
+  elif [ -t 0 ]; then
+    while :; do
+      read -r -p "Version of cim to build [$default]: " version || { echo; exit 1; }
+      version="${version#v}"
+      version="${version:-$default}"
+      [[ "$version" =~ $re ]] && break
+      echo "'$version' isn't a version such as 1.5.0 or 1.5.0-rc1." >&2
+    done
+  else
+    version="$default"
+  fi
+  if ! [[ "$version" =~ $re ]]; then
+    echo "error: '$version' isn't a version such as 1.5.0 or 1.5.0-rc1." >&2
+    exit 2
+  fi
+  echo ">> cim $version"
+}
 
 # The container's part, shared by both targets. $1 = the system as plugin.json
 # names it, $2 = cim's file name, $3.. = extra cargo arguments. Expects $OUT, the
@@ -158,9 +191,9 @@ case "${1:-all}" in
                build_image "$IMAGE_WINDOWS" Dockerfile.windows ;;
       *) echo "usage: $0 image [all|linux|windows]" >&2; exit 2 ;;
     esac ;;
-  linux)   build_linux ;;
-  windows) build_windows ;;
-  all)     build_linux; build_windows ;;
+  linux)   ask_version; build_linux ;;
+  windows) ask_version; build_windows ;;
+  all)     ask_version; build_linux; build_windows ;;
   -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "${BASH_SOURCE[0]}" ;;
   *) echo "usage: $0 [all|linux|windows|image] [--cim|--plugins|--both]" >&2; exit 2 ;;
 esac

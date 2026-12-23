@@ -405,7 +405,7 @@ impl CimApp {
             .map(|(t, takes)| (t.to_string(), json!(takes)))
             .collect();
         json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": env!("CIM_VERSION"),
             "tools": body.get("tools").cloned().unwrap_or(Json::Null),
             "opens": {
                 "images": crate::media::image_exts(),

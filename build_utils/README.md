@@ -90,6 +90,15 @@ build_utils/build.sh linux --plugins    # the plugins only
 build_utils/build.sh linux --both       # cim and the plugins
 ```
 
+Building cim first asks **which version it is**, shown by `cim --help`, `cim --version` and
+the `.exe`'s properties. Enter keeps `Cargo.toml`'s; no file is changed either way. To
+answer in advance, set it in the environment (without a terminal to ask on, `Cargo.toml`'s
+is used):
+
+```sh
+CIM_VERSION=1.5.0 build_utils/build.sh linux
+```
+
 The plugins are every `plugins/*/Cargo.toml` of the repository: a crate, or a
 workspace of them such as `plugins/examples`. Put your own in `plugins/<name>/`,
 with its `plugin.json` and `Cargo.lock`. One that uses crates cim doesn't needs them

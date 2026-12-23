@@ -460,7 +460,7 @@ pub fn parse(args: Vec<String>) -> Cli {
                 return Cli::Exit(crate::plugins::check(&rest));
             }
             "-V" | "--version" => {
-                println!("cim {}", env!("CARGO_PKG_VERSION"));
+                println!("cim {}", env!("CIM_VERSION"));
                 return Cli::Exit(0);
             }
             "--complete" | "--complete-dai" | "--complete-file" => {
@@ -1309,7 +1309,7 @@ fn parse_switch(s: &str) -> Option<bool> {
 fn help_text() -> String {
     t!(
         "cli.help",
-        ver = env!("CARGO_PKG_VERSION"),
+        ver = env!("CIM_VERSION"),
         exts = crate::media::image_exts().join(", "),
         vexts = crate::media::video_exts().join(", ")
     )

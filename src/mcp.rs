@@ -144,7 +144,7 @@ impl Bridge {
                     .and_then(Json::as_str)
                     .unwrap_or(PROTOCOL),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "cim", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "cim", "version": env!("CIM_VERSION")},
                 "instructions": INSTRUCTIONS,
             })),
             "ping" => Ok(json!({})),
