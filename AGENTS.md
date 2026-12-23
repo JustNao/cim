@@ -29,7 +29,8 @@ names the same text:
 | 15 | Performance notes, network mounts | `docs/arch/performance.md` |
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
-| 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks), plugins — design & roadmap | `docs/arch/layers.md` |
+| 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks) — design & roadmap | `docs/arch/layers.md` |
+| 20 | Plugins (formats, layers, measurements, DAI sources), the timeline by time — design, not built | `docs/arch/plugins.md` |
 
 ---
 

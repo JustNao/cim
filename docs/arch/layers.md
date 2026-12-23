@@ -1,4 +1,4 @@
-# cim — Layers: annotations, algorithm outputs, agent marks; plugins (§19) — design & roadmap
+# cim — Layers: annotations, algorithm outputs, agent marks (§19) — design & roadmap
 
 > Part of the architecture reference split out of `AGENTS.md`. This file is
 > both the **design** decided with the user (Dec 2026) and the **roadmap** for
@@ -28,10 +28,11 @@ Two wishes that share one core:
 
 The common core is the **layer** (*calque*): a declarative list of
 geometric items in **image coordinates**, per frame, that **cim draws itself**.
-Plugins and agents never draw: they *supply data*. Reasons:
+Agents never draw: they *supply data* (a plugin returns shapes, §20.4, which cim
+paints). Reasons:
 
 - Rust has **no stable ABI**: a separately built library cannot exchange `Vec`,
-  `String` or egui types with cim; only plain C, WASM or another process can.
+  `String` or egui types with cim; only plain C or another process can.
 - The **export parity rule** (§10): whatever is on screen must come out the same
   in the export. cim can redraw data; it could not replay a plugin's own drawing.
 
@@ -326,20 +327,11 @@ radius, an empty text) is skipped like an unknown type:
 
 ## 19.3 Plugins
 
-- **Data plugins (annotations, metadata)** — most needs are covered **without
-  code**: a format is a yaml description (19.2), as portable as the binary.
-  When code is needed: **WASM through `wasmi`** (pure Rust, no C toolchain, same
-  spirit as `hayro-jpeg2000`): one `.wasm` runs unchanged on Windows and Linux,
-  sandboxed — a crashing plugin doesn't take cim down. Python only later, as an
-  external process speaking the same JSON protocol as the agent (19.4).
-- **Plugin folder**: `plugins/<name>/plugin.json` beside the executable (name,
-  API version, kind, entry); listed at startup, enabled one by one in Settings
-  (persisted in the config).
-- **Pixel plugins (new tones / LUT kinds)** — later, the heavy part: generalise
-  the existing C ABI (`imageproc.rs`, `INTEGRATION_CPP.md`) with a
-  `cim_plugin_info()` describing the operator. Costly because operators are a
-  fixed set today (`imageproc::Op`, `ContrastMode::is_operator`, `--tone`,
-  profiles, `op_params`).
+Moved to `docs/arch/plugins.md` (§20): `cdylib`s over a C ABI, which replaces the WASM
+planned here first. A new *file format* for items still needs no plugin most of the time: a
+yaml description (19.2) does. **Pixel plugins** (new tones / LUT kinds) stay set aside:
+operators are a fixed set today (`imageproc::Op`, `ContrastMode::is_operator`, `--tone`,
+profiles, `op_params`).
 
 ## 19.4 The agent
 
@@ -627,6 +619,6 @@ first entry of `input.txt` takes the annotations of the first entry of
 | 8a | The endpoint (`channel.rs`): per user and host, private, the lock, a crashed cim's taken back; `hello` | **done** (Dec 2026) |
 | 8b | The messages: `state`, `open`, `goto_frame`, `set_view`, `set_layer`, `capture` | **done** (Dec 2026) |
 | 8c | `cim --mcp`: the stdio bridge, starting cim when none answers | **done** (Dec 2026) |
-| 9 | Plugin folder + WASM data plugins | todo |
-| 10 | Pixel plugins (generalised C ABI) | todo |
+| 9 | Plugins | §20.8 |
+| 10 | Pixel plugins (generalised C ABI) | set aside |
 | — | Raster layer / instance masks; one "Layers" list with the overlay | set aside |
