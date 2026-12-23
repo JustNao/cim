@@ -4,7 +4,15 @@ version = "1.3.0"
 edition = "2021"
 description = "Compare Images & Sequences — lossless side-by-side viewer for images and sequences"
 
+# The plugin SDK (docs/arch/plugins.md) lives here, its ABI shared with cim. The
+# examples stay out: they build on their own, as anybody's plugin does.
+[workspace]
+members = ["crates/cim-plugin"]
+exclude = ["plugins/examples"]
+
 [dependencies]
+# The C interface of the plugins (src/plugins). No dependency of its own.
+cim-plugin = { path = "crates/cim-plugin" }
 # Both renderer backends are compiled in and the choice is made at startup from
 # the config (see main.rs / settings::RenderBackend): **glow** (OpenGL) stays the
 # default and the only backend a CPU-mode or GPU-less machine ever touches, while

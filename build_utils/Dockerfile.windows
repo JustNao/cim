@@ -65,7 +65,9 @@ RUN printf '[target.x86_64-pc-windows-gnu]\nlinker = "x86_64-w64-mingw32-gcc"\n'
 # leave the offline build short a crate.
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+COPY crates/cim-plugin/Cargo.toml crates/cim-plugin/
+RUN mkdir -p src crates/cim-plugin/src \
+ && echo 'fn main() {}' > src/main.rs && touch crates/cim-plugin/src/lib.rs \
  && cargo fetch --locked \
  && cd / && rm -rf /build
 

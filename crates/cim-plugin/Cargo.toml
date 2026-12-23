@@ -1,0 +1,9 @@
+[package]
+name = "cim-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Write plugins for cim: file formats, layers, DAI sources, measurements"
+
+# No dependency on purpose: a plugin built against this crate has only what its
+# author adds, and cim's own build gains no package.
+[dependencies]

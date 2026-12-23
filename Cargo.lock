@@ -730,6 +730,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "bytemuck",
+ "cim-plugin",
  "directories",
  "eframe",
  "hayro-jpeg2000",
@@ -751,6 +752,10 @@ dependencies = [
  "winresource",
  "x11rb",
 ]
+
+[[package]]
+name = "cim-plugin"
+version = "0.1.0"
 
 [[package]]
 name = "clipboard-win"

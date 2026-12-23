@@ -51,7 +51,9 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 # transitive deps (e.g. zbus → async-recursion) and breaks the offline build.
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+COPY crates/cim-plugin/Cargo.toml crates/cim-plugin/
+RUN mkdir -p src crates/cim-plugin/src \
+ && echo 'fn main() {}' > src/main.rs && touch crates/cim-plugin/src/lib.rs \
  && cargo fetch --locked \
  && cd / && rm -rf /build
 
