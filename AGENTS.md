@@ -61,7 +61,9 @@ names the same text:
   `CIM_PROPRIETARY` at one) and the build embeds it (§12.2); without one the build is
   generic. CI has none, so its artifacts are generic.
 - **CI:** `.github/workflows/build.yml` builds Windows + Linux (glibc 2.28 via
-  Debian buster) release artifacts on `v*` tags.
+  Debian buster) release artifacts on `v*` tags. Each job then tries the example
+  plugins with the binary it built (`ci/check-plugins.sh`): this tree's, and those of the
+  commit that froze the plugins' ABI (§20.2).
 - **Deps (`Cargo.toml`):** `eframe` 0.38 (glow + wgpu, default features off — see the comments there), `wgpu` 30, `image` 0.25 (only the `png`/`jpeg`/`bmp`/`webp`
   features — TIFF and JPEG 2000 have their own decoders), `tiff` 0.11, `rfd` 0.14,
   `serde`/`serde_json`, `directories` 5, `anyhow`, `libloading` 0.8 (runtime load
@@ -377,6 +379,9 @@ crates/
 plugins/
   examples/      One example per kind, a workspace of its own: built as an outside
                  plugin is (the tests build them too).
+.skills/
+  cim-plugin/    SKILL.md: how to write a plugin, for any agent. **Read it before writing
+                 one**, and keep it true when a trait or --plugin-check changes.
 harness/
   opencode/      cim-chat.ts: an opencode plugin taking the user's chat messages
                  into the session that drives cim (§19.4); its README.

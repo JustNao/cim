@@ -13,8 +13,9 @@ them; then read exact values, plot histograms/profiles/region stats, compute
 mean/median/std/add/sub/FFT compute panes, and export the comparison as an MP4 or a still.
 
 Also: lazy discovery of huge TIFF sequences (with an O(1) fast scan for regularly
-laid out files), a bounded frame cache, auto-reload on file change, and optional
-proprietary C++ image operators loaded at runtime (see `INTEGRATION_CPP.md`).
+laid out files), a bounded frame cache, auto-reload on file change, media recorded at
+different rates lined up by time, plugins, and optional proprietary C++ image operators
+loaded at runtime (see `INTEGRATION_CPP.md`).
 
 ## Usage
 
@@ -48,6 +49,17 @@ changing it re-levels the open images immediately.
 `--tone` / … _view-state_ flags. You normally don't type those by hand: the in-app
 **View cmd** panel copies a ready-made command line that reopens exactly the
 session you're looking at.
+
+### Plugins
+
+A plugin adds a file format, a new kind of layer over the images, a source of
+per-frame information (DAI) or a measurement, without touching cim: a Rust library and
+a `plugin.json` in a folder of `~/.config/cim/plugins/`. It is built once and keeps
+working when cim is updated; one that can't be loaded is skipped, and Settings says why.
+
+To write one, start from `plugins/examples/` and follow
+[`.skills/cim-plugin/SKILL.md`](.skills/cim-plugin/SKILL.md), a guide for people and a skill
+for coding agents. `cim --plugin-check DIR FILE` tries it without a window.
 
 ### Shell autocompletion
 
@@ -100,6 +112,7 @@ src/
   imageproc.rs  runtime loader for the optional C++ operators
 crates/cim-plugin/   the SDK plugins are written with
 plugins/examples/    example plugins
+.skills/        skills for coding agents: writing a plugin
 cpp/            those optional operators (built separately)
 build_utils/    offline Docker build environment (Linux + Windows)
 ci/             CI build helpers
