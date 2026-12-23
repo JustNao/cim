@@ -84,7 +84,16 @@ docker load < cim-build-windows.tar.gz
 build_utils/build.sh            # both targets
 build_utils/build.sh linux      # Linux only
 build_utils/build.sh windows    # Windows only
+
+# cim alone is built by default; the plugins are asked for:
+build_utils/build.sh linux --plugins    # the plugins only
+build_utils/build.sh linux --both       # cim and the plugins
 ```
+
+The plugins are every `plugins/*/Cargo.toml` of the repository: a crate, or a
+workspace of them such as `plugins/examples`. Put your own in `plugins/<name>/`,
+with its `plugin.json` and `Cargo.lock`. One that uses crates cim doesn't needs them
+in the image, or a machine with network.
 
 Outputs land under the repo (kept separate from your host `target/` so they
 never clobber a local dev build):
@@ -93,6 +102,7 @@ never clobber a local dev build):
 |---------|-------------------------------------------------------------|
 | Linux   | `target/docker/linux/release/cim`                           |
 | Windows | `target/docker/windows/x86_64-pc-windows-gnu/release/cim.exe` |
+| Plugins | `plugins/<name>/` beside that executable, where cim finds them |
 
 Editing code and re-running `build.sh` recompiles without network; only changed crates
 are rebuilt (the `target/docker/…` dirs persist between runs).

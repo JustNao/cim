@@ -92,11 +92,14 @@ src/
                 loading, tone rendering, stats, fast page scan
   app/          the GUI: state, update loop, panels, input, decode plumbing, export UI
     canvas/     the central image area (grid/single/A-B, overlays, region tools)
+  plugins/      plugins: finding, loading and checking them
   decoder.rs    background decode thread pool
   renderer.rs   off-thread tone-render pool
   export.rs     export engine (compose + ffmpeg encode)
   settings.rs   config, keybindings, persistence
   imageproc.rs  runtime loader for the optional C++ operators
+crates/cim-plugin/   the SDK plugins are written with
+plugins/examples/    example plugins
 cpp/            those optional operators (built separately)
 build_utils/    offline Docker build environment (Linux + Windows)
 ci/             CI build helpers
@@ -125,6 +128,7 @@ build_utils/build.sh image      # build the image (needs internet, run from repo
 build_utils/build.sh            # both targets
 build_utils/build.sh linux      # Linux only
 build_utils/build.sh windows    # Windows only
+build_utils/build.sh --both     # with the plugins (--plugins: them alone)
 ```
 
 Binaries land in `target/docker/linux/release/cim` and

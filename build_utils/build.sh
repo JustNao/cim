@@ -5,8 +5,15 @@
 # build_utils/Dockerfile.windows.
 #
 # Usage (run from anywhere in the repo):
-#   build_utils/build.sh [all|linux|windows]         build the target(s)  (default: all)
+#   build_utils/build.sh [all|linux|windows] [--cim|--plugins|--both]
+#                                                    build the target(s)  (default: all)
 #   build_utils/build.sh image [all|linux|windows]   (re)build the image(s) (needs internet)
+#
+# What is built:
+#   --cim       cim alone (the default)
+#   --plugins   the plugins alone: every plugins/*/Cargo.toml, a lone crate or a
+#               workspace of them (plugins/examples)
+#   --both      cim and the plugins
 #
 # There is **one image per target**: they need opposite toolchains (an old
 # glibc for Linux, a recent mingw-w64/binutils for Windows), so they sit on
@@ -21,6 +28,9 @@
 # Outputs (under the repo's target/docker/ so they never clobber the host build):
 #   Linux    target/docker/linux/release/cim
 #   Windows  target/docker/windows/x86_64-pc-windows-gnu/release/cim.exe
+#   Plugins  plugins/<name>/ beside that executable, where cim looks for them: its
+#            plugin.json and its library. Copy one to ~/.config/cim/plugins/ (or
+#            Windows' equivalent) to install it for one user.
 #
 set -euo pipefail
 
@@ -57,35 +67,87 @@ build_image() {
 run() {
   docker run --rm \
     -v "$repo":/work -w /work \
-    -e CARGO_TARGET_DIR="$2" \
+    -e CARGO_TARGET_DIR="$2" -e CIM="$cim" -e PLUGINS="$plugins" \
     "$1" bash -euo pipefail -c "$3"
 }
+
+# What to build in the container, as `cim` / `plugins` set to 1 (see `case` below).
+cim=1
+plugins=0
+
+# The container's part, shared by both targets. $1 = the system as plugin.json
+# names it, $2 = cim's file name, $3.. = extra cargo arguments. Expects $OUT, the
+# folder cargo leaves cim in, and $CIM / $PLUGINS.
+BUILD='
+  build() {
+    os=$1; bin=$2; shift 2
+    if [ "$CIM" = 1 ]; then
+      cargo build --release --locked "$@"
+      echo "=== built $OUT/$bin ==="
+      file "$OUT/$bin"
+    fi
+    [ "$PLUGINS" = 1 ] || return 0
+    # Their own cargo output: cim and a plugin may lock different versions.
+    base=$CARGO_TARGET_DIR/plugins
+    for manifest in plugins/*/Cargo.toml; do
+      [ -f "$manifest" ] || continue
+      cargo build --release --locked --manifest-path "$manifest" --target-dir "$base" "$@"
+    done
+    built=$base${OUT#"$CARGO_TARGET_DIR"}
+    # Each plugin.json beside the library it names for this system.
+    find plugins -name plugin.json -not -path "*/target/*" | sort | while read -r json; do
+      name=$(sed -n "s/^ *\"name\": *\"\([^\"]*\)\".*/\1/p" "$json" | head -n 1)
+      lib=$(sed -n "s/.*\"\(library\|$os\)\": *\"\([^\"]*\)\".*/\2/p" "$json" | head -n 1)
+      if [ -z "$name" ] || [ -z "$lib" ] || [ ! -f "$built/$lib" ]; then
+        echo "error: $json: no library built for $os (${lib:-none named})" >&2
+        exit 1
+      fi
+      dest=$OUT/plugins/$name
+      mkdir -p "$dest"
+      # Renamed into place: a library overwritten while a cim uses it crashes it.
+      for f in "$json" "$built/$lib"; do
+        cp "$f" "$dest/.new" && mv -f "$dest/.new" "$dest/$(basename "$f")"
+      done
+      echo "=== plugin $dest ==="
+    done
+  }
+'
 
 build_linux() {
   require_image "$IMAGE_LINUX" linux
   echo ">> Linux (x86_64, glibc 2.28)"
-  run "$IMAGE_LINUX" /work/target/docker/linux '
-    cargo build --release --locked
-    bin="$CARGO_TARGET_DIR/release/cim"
-    echo "=== built $bin ==="
-    file "$bin"
+  run "$IMAGE_LINUX" /work/target/docker/linux "$BUILD"'
+    OUT=$CARGO_TARGET_DIR/release
+    build linux cim
+    [ "$CIM" = 1 ] || exit 0
+    bin=$OUT/cim
     echo "highest glibc symbol required:"
     { objdump -T "$bin" | grep -oE "GLIBC_[0-9.]+" | sort -uV | tail -1; } || true
   '
-  echo "   -> target/docker/linux/release/cim"
+  echo "   -> target/docker/linux/release/"
 }
 
 build_windows() {
   require_image "$IMAGE_WINDOWS" windows
   echo ">> Windows (x86_64, mingw-w64 / GNU ABI)"
-  run "$IMAGE_WINDOWS" /work/target/docker/windows '
-    cargo build --release --locked --target x86_64-pc-windows-gnu
-    bin="$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/cim.exe"
-    echo "=== built $bin ==="
-    file "$bin"
+  run "$IMAGE_WINDOWS" /work/target/docker/windows "$BUILD"'
+    OUT=$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release
+    build windows cim.exe --target x86_64-pc-windows-gnu
   '
-  echo "   -> target/docker/windows/x86_64-pc-windows-gnu/release/cim.exe"
+  echo "   -> target/docker/windows/x86_64-pc-windows-gnu/release/"
 }
+
+# The --options may come anywhere; the rest is the command.
+args=()
+for a in "$@"; do
+  case "$a" in
+    --cim)     cim=1; plugins=0 ;;
+    --plugins) cim=0; plugins=1 ;;
+    --both)    cim=1; plugins=1 ;;
+    *)         args+=("$a") ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
 
 case "${1:-all}" in
   image)
@@ -100,5 +162,5 @@ case "${1:-all}" in
   windows) build_windows ;;
   all)     build_linux; build_windows ;;
   -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "${BASH_SOURCE[0]}" ;;
-  *) echo "usage: $0 [all|linux|windows|image]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|linux|windows|image] [--cim|--plugins|--both]" >&2; exit 2 ;;
 esac
