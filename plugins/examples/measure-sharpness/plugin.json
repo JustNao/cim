@@ -2,7 +2,7 @@
   "name": "measure-sharpness",
   "version": "0.1.0",
   "description": "Example: how sharp what a probe covers is, and its gradients' distribution",
-  "abi": 0,
+  "abi": 1,
   "library": {
     "linux": "libmeasure_sharpness.so",
     "macos": "libmeasure_sharpness.dylib",

@@ -17,8 +17,8 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 /// The version both sides must share. It moves only if a struct's existing
-/// fields change; `0` = still being designed, no promise yet.
-pub const ABI_VERSION: u32 = 0;
+/// fields change, which would leave every plugin already built behind: append.
+pub const ABI_VERSION: u32 = 1;
 
 /// The one symbol a plugin exports ([`EntryFn`]).
 pub const ENTRY: &[u8] = b"cim_plugin_entry\0";
@@ -617,3 +617,62 @@ pub struct MeasureApi {
     pub curve: Option<unsafe extern "C" fn(*const Area, CurveOut, TextOut) -> i32>,
 }
 unsafe impl Sized_ for MeasureApi {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Version 1 as it was frozen: where each struct's fields are, and its size.
+    /// Plugins already built rely on it, so **no line here is ever changed**. A
+    /// struct starting with its `size` may grow after the fields listed.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn version_1_never_moves() {
+        macro_rules! at {
+            ($t:ident $($f:ident)+) => {
+                [$(std::mem::offset_of!($t, $f)),+]
+            };
+        }
+        macro_rules! grows {
+            ($t:ident { $($f:ident)+ } $at:tt $size:literal) => {
+                assert_eq!(at!($t $($f)+), $at, stringify!($t));
+                assert!(std::mem::size_of::<$t>() >= $size, stringify!($t));
+            };
+        }
+        macro_rules! fixed {
+            ($t:ident { $($f:ident)+ } $at:tt $size:literal) => {
+                assert_eq!(at!($t $($f)+), $at, stringify!($t));
+                assert_eq!(std::mem::size_of::<$t>(), $size, stringify!($t));
+            };
+        }
+        assert_eq!(ABI_VERSION, 1);
+        fixed!(Str { ptr len } [0, 8] 16);
+        fixed!(TextOut { ctx put } [0, 8] 16);
+        grows!(HostApi { size abi threads ctx setting log } [0, 8, 12, 16, 24, 32] 40);
+        grows!(PluginApi { size abi reserved format layer dai measure } [0, 8, 12, 16, 24, 32, 40] 48);
+        grows!(MediaInfo { size frames fps flags reserved } [0, 8, 16, 24, 28] 32);
+        grows!(FrameInfo { size width height channels sample } [0, 8, 12, 16, 20] 24);
+        grows!(FormatApi { size open frame_info decode times close } [0, 8, 16, 24, 32, 40] 48);
+        grows!(LayerInfo { size flags reserved } [0, 8, 12] 16);
+        grows!(FrameRef { size frame image page } [0, 8, 16, 32] 40);
+        grows!(LayerView { size area scale pixels } [0, 8, 24, 28] 32);
+        fixed!(Line { a b width head color } [0, 8, 16, 20, 24] 28);
+        fixed!(Dot { at radius width color } [0, 8, 12, 16] 20);
+        fixed!(Polygon { points n width color fill } [0, 8, 16, 20, 24] 32);
+        fixed!(Image { rect width height rgba } [0, 16, 20, 24] 32);
+        grows!(Canvas { size ctx lines dots polygon image } [0, 8, 16, 24, 32, 40] 48);
+        grows!(OptionSpec { size kind reserved key label hover default min max choices } [0, 8, 12, 16, 32, 48, 64, 72, 80, 88] 104);
+        fixed!(OptionOut { ctx put } [0, 8] 16);
+        grows!(LayerApi { size options open load unload draw value close } [0, 8, 16, 24, 32, 40, 48, 56] 64);
+        grows!(DaiRequest { size files n_files named n_named flags reserved } [0, 8, 16, 24, 32, 40, 44] 48);
+        fixed!(Cell { kind flags int float text } [0, 4, 8, 16, 24] 40);
+        grows!(DaiOut { size ctx column time } [0, 8, 16, 24] 32);
+        grows!(DaiApi { size load } [0, 8] 16);
+        grows!(MeasureInfo { size probes reserved curve unit } [0, 8, 12, 16, 32] 48);
+        grows!(ValueSpec { size label hover } [0, 8, 24] 40);
+        grows!(MeasureOut { size ctx info value } [0, 8, 16, 24] 32);
+        grows!(Area { size probe sample width height channels reserved x y ends data stride mask } [0, 8, 12, 16, 20, 24, 28, 32, 36, 40, 56, 64, 72] 80);
+        fixed!(CurveOut { ctx put } [0, 8] 16);
+        grows!(MeasureApi { size describe measure curve } [0, 8, 16, 24] 32);
+    }
+}

@@ -2,7 +2,7 @@
   "name": "format-raw",
   "version": "0.1.0",
   "description": "Example: an uncompressed sequence behind a small text header (.cimraw)",
-  "abi": 0,
+  "abi": 1,
   "library": {
     "linux": "libformat_raw.so",
     "macos": "libformat_raw.dylib",

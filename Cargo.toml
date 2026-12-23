@@ -5,10 +5,10 @@ edition = "2021"
 description = "Compare Images & Sequences — lossless side-by-side viewer for images and sequences"
 
 # The plugin SDK (docs/arch/plugins.md) lives here, its ABI shared with cim. The
-# examples stay out: they build on their own, as anybody's plugin does.
+# plugins stay out: they build on their own, as anybody's does.
 [workspace]
 members = ["crates/cim-plugin"]
-exclude = ["plugins/examples"]
+exclude = ["plugins"]
 
 [dependencies]
 # The C interface of the plugins (src/plugins). No dependency of its own.

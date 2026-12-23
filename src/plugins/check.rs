@@ -241,9 +241,11 @@ fn check_measure(id: PluginId, file: Option<&Path>) -> Result<(), String> {
             let took = began.elapsed();
             let c = m.curve(f, &over);
             let c = c.map_err(|e| format!("the curve of {what}, {name}: {e}"))?;
+            let drawn = c.as_ref().map_or(String::new(), |c| {
+                format!(", a curve of {} points", c.values.len())
+            });
             if v.iter().any(|v| !v.is_nan()) || c.is_some() {
-                let points = c.as_ref().map_or(0, |c| c.values.len());
-                println!("{name}, {what}: {v:.4?}, a curve of {points} points, in {took:?}");
+                println!("{name}, {what}: {v:.4?}{drawn}, in {took:?}");
             }
             first.push((f, over, v, c));
         }

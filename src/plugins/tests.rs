@@ -98,17 +98,17 @@ fn a_bad_plugin_is_refused_and_no_more() {
         r#"{"name": "x", "abi": 9999, "library": "lib.bin"}"#,
         Some(b"x"),
     );
-    refused(r#"{"name": "x", "abi": 0, "library": "lib.bin"}"#, None);
+    refused(r#"{"name": "x", "abi": 1, "library": "lib.bin"}"#, None);
     refused(
-        r#"{"name": "x", "abi": 0, "library": {"plan9": "lib.bin"}}"#,
+        r#"{"name": "x", "abi": 1, "library": {"plan9": "lib.bin"}}"#,
         None,
     );
     refused(
-        r#"{"name": "x", "abi": 0, "library": "lib.bin"}"#,
+        r#"{"name": "x", "abi": 1, "library": "lib.bin"}"#,
         Some(b"not a library"),
     );
     // Only what its own folder holds.
-    refused(r#"{"name": "x", "abi": 0, "library": "../lib.bin"}"#, None);
+    refused(r#"{"name": "x", "abi": 1, "library": "../lib.bin"}"#, None);
 }
 
 /// A table of another ABI, and one shorter than ours (an older plugin): the
@@ -145,7 +145,7 @@ fn a_plugin_that_crashed_cim_stays_off() {
     let home = fixture_dir("crasher");
     manifest(
         &home,
-        r#"{"name": "crasher", "abi": 0, "library": "lib.bin", "images": [".CRSH"]}"#,
+        r#"{"name": "crasher", "abi": 1, "library": "lib.bin", "images": [".CRSH"]}"#,
     );
     std::fs::write(home.join("lib.bin"), "x").unwrap();
     let id = add(&home, &[], &crashed);
