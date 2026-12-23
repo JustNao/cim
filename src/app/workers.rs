@@ -89,6 +89,10 @@ pub(super) struct Workers {
     >,
     /// The Measure window's frame statistics, by `(pane id, frame)`.
     pub measure: super::measure::MeasureWorker,
+    /// The same, by a plugin (§20.5).
+    pub plugin_measure: super::measure::MeasureWorker,
+    /// The plugins' measurements of the frames shown, and which there are.
+    pub plugin_readings: super::plugin_measures::Worker,
 }
 
 impl Workers {
@@ -139,6 +143,15 @@ impl Workers {
             compute: crate::worker::KeyedWorker::new(ctx.clone(), super::compute::run_compute),
             stats: crate::worker::KeyedWorker::new(ctx.clone(), super::stats::run),
             measure: crate::worker::KeyedWorker::new(ctx.clone(), super::measure::run_measure),
+            plugin_measure: crate::worker::KeyedWorker::pool(
+                ctx.clone(),
+                decode_threads.min(4),
+                super::measure::run_measure,
+            ),
+            plugin_readings: crate::worker::KeyedWorker::new(
+                ctx.clone(),
+                super::plugin_measures::run,
+            ),
         }
     }
 
@@ -181,6 +194,9 @@ impl Workers {
         self.compute.cancel_where(|&(p, _)| p == id);
         self.stats.cancel_where(|&(p, _)| p == id);
         self.measure.cancel_where(|&(p, _, _)| p == id);
+        self.plugin_measure.cancel_where(|&(p, _, _)| p == id);
+        self.plugin_readings
+            .cancel_where(|k| matches!(k, super::plugin_measures::Key::Reading(p, _) if *p == id));
     }
 
     /// Forget every render queued, in flight or waiting to upload: their

@@ -3,11 +3,15 @@
 //! English like the rest of what a plugin's author reads.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
-use super::{FormatReader, FrameAt, Manifest, PluginId, PluginLayer, View};
+use super::{Curve, FormatReader, FrameAt, Manifest, Over, PluginId, PluginLayer, View};
+use cim_plugin::abi;
+use eframe::egui::{Pos2, Rect};
+
 use crate::dai::Value;
-use crate::media::{FrameData, Samples};
+use crate::media::{FrameData, Samples, Zone};
 
 /// Run it; the exit code: 0 when everything passed, 1 when something failed, 2
 /// for a wrong command line.
@@ -46,6 +50,11 @@ fn check(dir: &Path, files: &[PathBuf]) -> Result<(), String> {
         api.layer.is_some(),
     )?;
     agree("DAI source", "says \"dai\": true", m.dai, api.dai.is_some())?;
+    let says = "says \"measure\": true";
+    agree("measurement", says, m.measure, api.measure.is_some())?;
+    if m.measure {
+        check_measure(id, files.first().map(|f| f.as_path()))?;
+    }
     let Some(file) = files.first() else {
         if formats || layers || m.dai {
             println!("no FILE given: what reads one was not tried");
@@ -65,7 +74,7 @@ fn check(dir: &Path, files: &[PathBuf]) -> Result<(), String> {
     }
     if m.dai {
         check_dai(id, files)
-    } else if layer || format {
+    } else if layer || format || m.measure {
         Ok(())
     } else {
         Err("nothing in this plugin reads that file".into())
@@ -141,27 +150,137 @@ fn check_layer(id: PluginId, file: &Path) -> Result<(), String> {
         l.value(&at(0), [100.0; 2], &values)?
     );
     // Loaded again by others, side by side.
-    std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..4)
-            .map(|t| {
-                let (first, values, at) = (&first, &values, &at);
-                s.spawn(move || {
-                    let l = PluginLayer::open(id, file)?;
-                    for k in 0..first.len() {
-                        let (frame, view, d) = &first[(k + t * 5) % first.len()];
-                        if l.draw(&at(*frame), view, values)? != *d {
-                            return Err(format!("frame {frame}: drawn twice, not the same"));
-                        }
-                    }
-                    Ok(())
-                })
-            })
-            .collect();
-        jobs.into_iter()
-            .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
+    side_by_side(|t| {
+        let l = PluginLayer::open(id, file)?;
+        for k in 0..first.len() {
+            let (frame, view, d) = &first[(k + t * 5) % first.len()];
+            if l.draw(&at(*frame), view, &values)? != *d {
+                return Err(format!("frame {frame}: drawn twice, not the same"));
+            }
+        }
+        Ok(())
     })?;
     println!("same drawings from 4 threads at once");
     Ok(())
+}
+
+/// Measure frames of every sample type — `file`'s first when it is an image cim
+/// opens — over each kind of probe, down to the smallest and off the image's edge:
+/// twice, and from several threads at once.
+fn check_measure(id: PluginId, file: Option<&Path>) -> Result<(), String> {
+    let m = super::measure::describe(id)?;
+    for (name, hover) in &m.values {
+        println!("value {name}: {hover}");
+    }
+    if let Some((name, unit)) = &m.curve {
+        println!("curve {name}, by {unit}");
+    }
+    let kinds = [
+        (abi::PROBE_PIXEL, "a pixel"),
+        (abi::PROBE_ZONE, "a zone"),
+        (abi::PROBE_LINE, "a line"),
+    ];
+    let taken: Vec<&str> = kinds.iter().filter(|k| m.takes(k.0)).map(|k| k.1).collect();
+    if taken.is_empty() {
+        return Err("it can be taken on no probe".into());
+    }
+    println!("taken on {}", taken.join(", "));
+
+    let (w, h) = (96, 64);
+    let at = |k: usize| (k * 7919 % 251) as u8;
+    let new = |ch, samples| Arc::new(FrameData::new([w, h], ch, samples));
+    let grey = (0..w * h).map(at).collect();
+    let rgb = (0..w * h * 3).map(|k| at(k) as u16 * 257).collect();
+    let holes = (0..w * h).map(|k| if k % 50 == 0 { f32::NAN } else { at(k) as f32 });
+    let mut frames = vec![
+        ("u8 grey", new(1, Samples::U8(grey))),
+        ("u16 RGB", new(3, Samples::U16(rgb))),
+        ("f32 with NaN", new(1, Samples::F32(holes.collect()))),
+        ("all black", new(1, Samples::U8(vec![0; w * h]))),
+    ];
+    if let Some(f) = file.filter(|f| crate::media::Format::of(f).is_some()) {
+        let media = crate::media::load_ready(f).map_err(|e| format!("{e:#}"))?;
+        if let Some(f) = media.resident(0) {
+            frames.insert(0, ("the file's", f));
+        }
+    }
+    let mut first = Vec::new();
+    for (name, f) in &frames {
+        let [w, h] = f.size.map(|n| n as f32);
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1));
+        let zone = |r| Over::Zone(Some(Zone::plain(r)));
+        let turned = Zone::composed(
+            rect(w * 0.25, h * 0.25, w * 0.75, h * 0.75),
+            Default::default(),
+            0.4,
+            0.0,
+        );
+        let line = |a, b, n| Over::Line([a, b], n);
+        let overs = [
+            ("the whole frame", Over::Zone(None)),
+            ("a pixel", zone(rect(3.0, 3.0, 4.0, 4.0))),
+            ("a zone", zone(rect(4.0, 4.0, w / 2.0, h / 2.0))),
+            (
+                "a zone past the edge",
+                zone(rect(w - 5.0, h - 5.0, w + 9.0, h + 9.0)),
+            ),
+            ("a zone of 2 x 1", zone(rect(4.0, 4.0, 6.0, 5.0))),
+            ("a turned zone", Over::Zone(Some(turned))),
+            ("a line", line([0.0, 0.0], [w - 1.0, h - 1.0], w as usize)),
+            ("a line of 2 samples", line([2.0, 2.0], [3.0, 2.0], 2)),
+            (
+                "a line off the image",
+                line([-9.0, 5.0], [w + 9.0, 5.0], w as usize + 18),
+            ),
+        ];
+        for (what, over) in overs {
+            let began = Instant::now();
+            let v = m
+                .measure(f, &over)
+                .map_err(|e| format!("{what}, {name}: {e}"))?;
+            let took = began.elapsed();
+            let c = m.curve(f, &over);
+            let c = c.map_err(|e| format!("the curve of {what}, {name}: {e}"))?;
+            if v.iter().any(|v| !v.is_nan()) || c.is_some() {
+                let points = c.as_ref().map_or(0, |c| c.values.len());
+                println!("{name}, {what}: {v:.4?}, a curve of {points} points, in {took:?}");
+            }
+            first.push((f, over, v, c));
+        }
+    }
+    if first
+        .iter()
+        .all(|(_, _, v, _)| v.iter().all(|v| v.is_nan()))
+    {
+        return Err("not one value on any probe".into());
+    }
+    // Bit for bit, so a NaN is itself.
+    let bits = |v: &[f64]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let curve = |c: &Option<Curve>| {
+        let of = |c: &Curve| (c.values.iter().map(|v| v.to_bits()).collect(), c.end);
+        c.as_ref().map(of) as Option<(Vec<u32>, f32)>
+    };
+    side_by_side(|t| {
+        for k in 0..first.len() {
+            let (f, over, v, c) = &first[(k + t * 5) % first.len()];
+            if bits(&m.measure(f, over)?) != bits(v) || curve(&m.curve(f, over)?) != curve(c) {
+                return Err("measured twice, not the same".into());
+            }
+        }
+        Ok(())
+    })?;
+    println!("same values from 4 threads at once");
+    Ok(())
+}
+
+/// `job` from 4 threads at once, given its rank.
+fn side_by_side(job: impl Fn(usize) -> Result<(), String> + Sync) -> Result<(), String> {
+    std::thread::scope(|s| {
+        let job = &job;
+        let jobs: Vec<_> = (0..4).map(|t| s.spawn(move || job(t))).collect();
+        jobs.into_iter()
+            .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
+    })
 }
 
 /// Ask for the DAI of the media among `files`, the others being named as `--dai`
@@ -201,18 +320,10 @@ fn check_dai(id: PluginId, files: &[PathBuf]) -> Result<(), String> {
             t.rows[0][c]
         );
     }
-    std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..4)
-            .map(|_| {
-                s.spawn(|| match ask()? {
-                    // As text: a NaN is itself.
-                    Some(u) if format!("{u:?}") == format!("{t:?}") => Ok(()),
-                    _ => Err("asked twice, not the same table".to_string()),
-                })
-            })
-            .collect();
-        jobs.into_iter()
-            .try_for_each(|j| j.join().map_err(|_| "a thread panicked".to_string())?)
+    side_by_side(|_| match ask()? {
+        // As text: a NaN is itself.
+        Some(u) if format!("{u:?}") == format!("{t:?}") => Ok(()),
+        _ => Err("asked twice, not the same table".to_string()),
     })?;
     println!("same table from 4 threads at once");
     Ok(())
@@ -285,22 +396,13 @@ fn check_format(id: PluginId, file: &Path) -> Result<(), String> {
     }
     println!("same frames read backwards");
     if !r.serial() {
-        std::thread::scope(|s| {
-            let jobs: Vec<_> = (0..4)
-                .map(|t| {
-                    let (picks, first, same) = (&picks, &first, &same);
-                    s.spawn(move || {
-                        let mut r = FormatReader::open(id, file).map_err(text)?;
-                        for i in 0..picks.len() {
-                            let i = (i + t) % picks.len();
-                            same(picks[i], &first[i], &r.decode(picks[i]).map_err(text)?)?;
-                        }
-                        Ok::<(), String>(())
-                    })
-                })
-                .collect();
-            jobs.into_iter()
-                .try_for_each(|j| j.join().map_err(|_| "a reader panicked".to_string())?)
+        side_by_side(|t| {
+            let mut r = FormatReader::open(id, file).map_err(text)?;
+            for i in 0..picks.len() {
+                let i = (i + t) % picks.len();
+                same(picks[i], &first[i], &r.decode(picks[i]).map_err(text)?)?;
+            }
+            Ok(())
         })?;
         println!("same frames from 4 readers at once");
     }

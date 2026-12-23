@@ -30,7 +30,7 @@ names the same text:
 | 16 | Testing | `docs/arch/testing.md` |
 | 17, 18 | Conventions, UI design | here |
 | 19 | Layers (boxes / points from csv: annotations, algorithm outputs, agent marks) — design & roadmap | `docs/arch/layers.md` |
-| 20 | Plugins (formats, layers, DAI sources; to come: measurements), the timeline by time | `docs/arch/plugins.md` |
+| 20 | Plugins (formats, layers, DAI sources, measurements), the timeline by time | `docs/arch/plugins.md` |
 
 ---
 
@@ -147,6 +147,8 @@ src/
     dai.rs       A plugin's DAI (§20.6): its table, asked before cim's own lookup.
     layer.rs     PluginLayer: one open layer file, its frames' data cached, a
                  frame drawn as plain data (Drawing).
+    measure.rs   PluginMeasure (§20.5): what a plugin measures of a probe's pixels,
+                 handed over in place.
     check.rs     `cim --plugin-check DIR [FILE]`.
   op_params.rs   Operator construction parameters (§7): the library's Schema
                  (parameters + presets), interned value sets (ParamsRef), a
@@ -269,6 +271,8 @@ src/
     plugin_layers.rs  The layers plugins draw (§20.4): asked per frame and zoom on a
                  worker, gating the commit when playback waits for them, painted
                  and exported by the same mark_shapes.
+    plugin_measures.rs  Plugins' measurements on the Probe panel (§20.5): the list,
+                 the Frame tab's readings.
     dai.rs       A pane's DAI: request on open/reload, apply on landing, and the
                  camera rotation it adds (dai_rotation / dai_rotation_track).
     dai_panel/   The DAI window: state and layout (mod.rs), the column list and the

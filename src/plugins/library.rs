@@ -15,6 +15,7 @@ pub struct Api {
     pub format: Option<abi::FormatApi>,
     pub layer: Option<abi::LayerApi>,
     pub dai: Option<abi::DaiApi>,
+    pub measure: Option<abi::MeasureApi>,
 }
 
 // SAFETY: function pointers only.
@@ -65,6 +66,7 @@ pub unsafe fn api_of(table: *const abi::PluginApi) -> Result<Api, String> {
         format: abi::read(table.format),
         layer: abi::read(table.layer),
         dai: abi::read(table.dai),
+        measure: abi::read(table.measure),
     })
 }
 

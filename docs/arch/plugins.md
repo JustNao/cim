@@ -25,7 +25,7 @@ Kinds: a **format** (§20.3), a **layer** (§20.4), a **measurement** of a probe
   or a media's folder: that would run whatever sits beside the images.
 - `plugin.json` (`plugins/manifest.rs`): `name`, `version`, `description`, `abi`,
   `library` (a file name, or one per OS), `images` / `sequences` / `layers` (extensions),
-  `dai` (true when it provides some). Startup and shell
+  `dai` / `measure` (true when it provides some). Startup and shell
   completion read only this; the library is loaded at its first use.
 - Not loaded (missing dependency or symbol, wrong OS, ABI too new): skipped, the reason in
   Settings, where each plugin can be switched off.
@@ -109,9 +109,29 @@ boxes and points, which §19.2 covers.
 
 ## 20.5 Measurements
 
-A figure over the existing pixel, zone or line: the pixels in, named values and an optional
-curve out. `measure::Metric` opens up from its four values; a worker of their own, so a
-slow one doesn't hold the built-in ones. A new *geometry* belongs in cim.
+A figure over cim's own probes (pixel, zone, line): the pixels in, named values and an
+optional curve out. A new *geometry* belongs in cim.
+
+- `Measure` is stateless and called from several threads at once: `info()` (the probes it
+  is for, its values' names, its curve), `measure(area)`, `curve(area)`, the last asked only
+  when the curve is on screen. `"measure": true` in `plugin.json`; the names come from the
+  library, loaded on a worker when the Probe panel is open (`plugins::measures`).
+- **An area is not a copy** (`plugins/measure.rs`, speed): a zone is its bounding rectangle
+  read in the frame through a stride, native samples and channels; a turned zone comes with
+  a mask of its pixels. A line is one row of samples, the ones `profile::line_points` plots.
+  A pinned pixel is `PROBE_PIXEL`, the whole frame a zone. `Area::intensity` is cim's own
+  colour rule (Rec. 709).
+- NaN is "nothing to say here", also what cim gives where a probe isn't one it is for.
+- **Over time** (`app/measure.rs`): `Metric::Plugin(id, rank)`, picked beside the built-in
+  statistics; the same series as theirs (frames in memory, the shown one first), kept by
+  plugin, on `Workers::plugin_measure`.
+- **Frame** (`app/plugin_measures.rs`, `probe_graph::plugin_graph`): picked under
+  **Measurement**, its values are the legend's columns for the selected probe, and its curve
+  replaces the graph, every probe of that kind on it. Curves of other lengths or spacings
+  are read on one axis (`on_one_axis`). A plugin without a curve leaves cim's graph.
+- Both workers are apart from cim's statistics, which a slow plugin doesn't hold.
+- Not saved, as the panel's other choices; the agent's `measure` gives cim's own only.
+- Example: `plugins/examples/measure-sharpness`.
 
 ## 20.6 DAI sources
 
@@ -195,5 +215,5 @@ frame for two positions.
 | 2 | Layers, a vector map as the example | done |
 | 3 | DAI sources and the SDK's join, an example joining two rates | done |
 | 4 | The timeline by time (no plugin needed) | done |
-| 5 | Measurements | todo |
+| 5 | Measurements | done |
 | 6 | The skill (`.skills/cim-plugin/`), from the examples, which CI builds | todo |

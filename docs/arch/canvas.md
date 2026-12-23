@@ -739,6 +739,9 @@ legend names each media with its index (`legend_name`). A tag (and the hit test)
 measured. **Clear all** under it. No Keep / Ctrl + click (decided with the user). Hover is shared:
 a row, a tag or a graph line sets `hover_now`, read next pass as `hovered`.
 
+**A plugin's measurement** (§20.5) can take either tab: under **Measurement** on Frame, beside
+the built-in statistics on Over time.
+
 **Over time** (`measure.rs::probe_time_graph`): every shown probe of every measured media
 on **one graph, in raw values** (no Δ mode, decided with the user), through
 `canvas::draw_line_plot_styled` — a `LineStyle` per line (its `Dash`, the group it belongs to —

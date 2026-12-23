@@ -20,20 +20,12 @@ use crate::app::probes::{ColourBy, Dash, Shape};
 use crate::app::profile::{line_cells, line_points};
 use crate::app::*;
 use crate::histo::{fmt_delta, fmt_value, ZoneAxis};
+use crate::plugins::Curve;
 
 /// The legend of a Probe graph: its columns and one row per media.
-pub(in crate::app) enum Legend {
-    Four(MediaColumns<4>, Vec<MediaRow<4>>),
-    Two(MediaColumns<2>, Vec<MediaRow<2>>),
-}
-
-impl Legend {
-    pub(in crate::app) fn len(&self) -> usize {
-        match self {
-            Legend::Four(_, r) => r.len(),
-            Legend::Two(_, r) => r.len(),
-        }
-    }
+pub(in crate::app) struct Legend {
+    pub cols: MediaColumns,
+    pub rows: Vec<MediaRow>,
 }
 
 /// The height of a legend of `rows` rows, its **All** row included.
@@ -184,7 +176,10 @@ impl CimApp {
         // cursor that left clears the green marker on the images.
         let prev_hover = self.line_hover;
         self.line_hover = None;
+        let mut size = size;
+        let measured = self.plugin_graph(ui, &mut size);
         let legend = match self.frame_graph() {
+            _ if matches!(measured, Some((_, true))) => None,
             None => {
                 ui.label(egui::RichText::new(t!("probe.empty")).color(MUTED));
                 None
@@ -198,7 +193,110 @@ impl CimApp {
         if self.line_hover != prev_hover {
             ui.ctx().request_repaint();
         }
-        legend
+        measured.map(|(l, _)| l).or(legend)
+    }
+
+    /// The picked plugin's measurement (§20.5) of the probes on the graph: its
+    /// curves, when it draws any, and the legend of the selected probe's values;
+    /// whether the curves are the graph, cim's own staying otherwise. `None` with
+    /// no plugin picked, or one that isn't for this probe: said on a line, taken
+    /// from `size` as any here is.
+    fn plugin_graph(&mut self, ui: &mut egui::Ui, size: &mut Vec2) -> Option<(Legend, bool)> {
+        let mut note = |ui: &mut egui::Ui, text: &str, ink| {
+            let text = egui::RichText::new(text).size(11.0).color(ink);
+            let r = ui.add(egui::Label::new(text).truncate());
+            size.y -= r.rect.height() + ui.spacing().item_spacing.y;
+        };
+        for why in self.measures.errors() {
+            note(ui, why, WARN);
+        }
+        let m = match self.frame_measure()? {
+            Ok(m) => m,
+            Err(why) => {
+                note(ui, &why, MUTED);
+                return None;
+            }
+        };
+        let probes = self.graph_probes(self.frame_graph()?);
+        let media = self.frame_media();
+        let sel = self.probes.selected;
+        let mut curves: Vec<(Color32, Curve)> = Vec::new();
+        let mut styles: Vec<LineStyle> = Vec::new();
+        let mut legend = Vec::new();
+        let mut failed = None;
+        for (n, shape) in &probes {
+            for &i in &media {
+                let mut values = Vec::new();
+                match self.plugin_reading(i, *n, shape, &m).map(|r| &r.got) {
+                    None => {}
+                    Some(Err(why)) => {
+                        failed = Some(t!("plugins.failed", plugin = m.name(), why = why))
+                    }
+                    Some(Ok((v, curve))) => {
+                        values = v.clone();
+                        if let Some(c) = curve.clone().filter(|_| self.graph_shows(i)) {
+                            curves.push((self.graph_tint(i, self.probe_style(*n, i).0), c));
+                            styles.push(self.graph_style(*n, i, media.len()));
+                        }
+                    }
+                }
+                if Some(*n) == sel {
+                    values.resize(m.values.len(), f64::NAN);
+                    let cells = values.iter().map(|&v| fmt_value(v as f32, false));
+                    legend.push(MediaRow {
+                        idx: i,
+                        name: self.legend_name(i),
+                        color: media_color(i),
+                        cells: cells.collect(),
+                        selected: i == self.current,
+                        dash: self.legend_dash(i),
+                        dimmed: !self.graph_shows(i),
+                    });
+                }
+            }
+        }
+        if let Some(why) = failed {
+            note(ui, &why, WARN);
+        }
+        if let Some((name, unit)) = &m.curve {
+            note(ui, name, MUTED);
+            let (series, end) = on_one_axis(&curves);
+            let series: Vec<(Color32, &[f32])> = (curves.iter().zip(&series))
+                .map(|((c, _), v)| (*c, v.as_slice()))
+                .collect();
+            let mut zoom = self.measures.zoom;
+            let (_, hit) = draw_line_plot_styled(
+                ui,
+                Vec2::new(size.x, size.y.max(GRAPH_MIN_H)),
+                &series,
+                &styles,
+                sel.map(|n| n as usize),
+                self.probes.hovered.map(|n| n as usize),
+                XAxis {
+                    max: end,
+                    unit: XUnit::Named(unit),
+                    marker: None,
+                },
+                &mut zoom,
+            );
+            self.measures.zoom = zoom;
+            if let Some(s) = hit {
+                self.probes.hover_now = Some(styles[s].group as u32);
+                if ui.input(|i| i.pointer.primary_clicked()) {
+                    self.activate_probe(styles[s].group as u32);
+                }
+            }
+        }
+        let n = m.values.len();
+        let legend = Legend {
+            cols: MediaColumns {
+                heads: m.values.iter().map(|v| v.0.clone()).collect(),
+                widths: vec![46.0; n],
+                muted_from: n,
+            },
+            rows: legend,
+        };
+        Some((legend, m.curve.is_some()))
     }
 
     /// The pins of one pixel: each one's value in each media on one value
@@ -254,7 +352,7 @@ impl CimApp {
                 idx: i,
                 name: self.legend_name(i),
                 color: media_color(i),
-                cells: [
+                cells: vec![
                     z.flatten()
                         .map_or_else(dash, |z| fmt_value(z.mean as f32, z.integer)),
                     match (z.flatten(), reference) {
@@ -268,14 +366,14 @@ impl CimApp {
             })
             .collect();
         let cols = MediaColumns {
-            heads: [
+            heads: vec![
                 t!("pipette.value").into_owned(),
                 t!("pipette.delta").into_owned(),
             ],
-            widths: [64.0, 56.0],
+            widths: vec![64.0, 56.0],
             muted_from: 1,
         };
-        Some(Legend::Two(cols, rows))
+        Some(Legend { cols, rows })
     }
 
     /// The zones (and the pins of a square): each one's histogram in each
@@ -414,16 +512,16 @@ impl CimApp {
             })
             .collect();
         let cols = MediaColumns {
-            heads: [
+            heads: vec![
                 t!("zone.mu").into_owned(),
                 t!("zone.sigma").into_owned(),
                 t!("zone.dmu").into_owned(),
                 t!("zone.dsigma").into_owned(),
             ],
-            widths: [46.0, 42.0, 42.0, 42.0],
+            widths: vec![46.0, 42.0, 42.0, 42.0],
             muted_from: 2,
         };
-        Some(Legend::Four(cols, rows))
+        Some(Legend { cols, rows })
     }
 
     /// The lines: each one's profile in each media (x the distance along
@@ -505,7 +603,10 @@ impl CimApp {
                 }
             })
             .collect();
-        Some(Legend::Four(MediaColumns::series_stats(), rows))
+        Some(Legend {
+            cols: MediaColumns::series_stats(),
+            rows,
+        })
     }
 
     /// The legend, `w` wide and at most `max_h` tall (it scrolls past
@@ -535,16 +636,13 @@ impl CimApp {
                 );
             },
         );
-        let table_h = media_table_height(legend.len());
+        let table_h = media_table_height(legend.rows.len());
         let (clicked, hovered) = egui::ScrollArea::vertical()
             .id_salt("probe_legend")
             .max_height((max_h - ALL_ROW_H).max(media_table_height(1)))
             .min_scrolled_height(table_h.min(max_h - ALL_ROW_H))
             .auto_shrink([false, true])
-            .show(ui, |ui| match &legend {
-                Legend::Four(cols, rows) => media_table(ui, w, cols, rows),
-                Legend::Two(cols, rows) => media_table(ui, w, cols, rows),
-            })
+            .show(ui, |ui| media_table(ui, w, &legend.cols, &legend.rows))
             .inner;
         if let Some(i) = clicked {
             let id = self.panes[i].id;
@@ -560,12 +658,44 @@ impl CimApp {
     }
 }
 
+/// `curves` as series the line plot takes, their values spread evenly over the same
+/// axis, whose end is returned: as they are when they all have the same points, else
+/// read between them, a curve stopping where it ends.
+fn on_one_axis(curves: &[(Color32, Curve)]) -> (Vec<Vec<f32>>, f32) {
+    let end = curves.iter().map(|(_, c)| c.end).fold(0.0, f32::max);
+    // The points the finest one needs over the whole axis.
+    let n = curves
+        .iter()
+        .map(|(_, c)| ((c.values.len() - 1) as f32 * end / c.end).ceil() as usize + 1)
+        .max()
+        .map_or(0, |n| n.min(4096));
+    let spread = |c: &Curve| -> Vec<f32> {
+        if c.end == end && c.values.len() == n {
+            return c.values.clone();
+        }
+        let last = c.values.len() - 1;
+        (0..n)
+            .map(|k| {
+                let x = k as f32 / (n - 1) as f32 * end / c.end * last as f32;
+                let (a, t) = (x.floor() as usize, x.fract());
+                match a {
+                    _ if x > last as f32 + 1e-3 => f32::NAN,
+                    a if a >= last => c.values[last],
+                    a if t == 0.0 => c.values[a],
+                    a => c.values[a] * (1.0 - t) + c.values[a + 1] * t,
+                }
+            })
+            .collect()
+    };
+    (curves.iter().map(|(_, c)| spread(c)).collect(), end)
+}
+
 /// A row's four numbers: μ, σ, then Δμ, Δσ against the reference (dashes on
 /// the reference itself, and wherever a side has no statistics yet).
-fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [String; 4] {
+fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> Vec<String> {
     let dash = || "—".to_owned();
     let Some(z) = z else {
-        return [dash(), dash(), dash(), dash()];
+        return vec![dash(); 4];
     };
     let (dm, ds) = match r.filter(|_| !is_ref) {
         Some(r) => (
@@ -574,7 +704,7 @@ fn zone_cells(z: Option<ZoneStats>, is_ref: bool, r: Option<ZoneStats>) -> [Stri
         ),
         None => (dash(), dash()),
     };
-    [
+    vec![
         fmt_value(z.mean as f32, z.integer),
         fmt_value(z.std as f32, z.integer),
         dm,
@@ -640,5 +770,27 @@ fn draw_value_axis(ui: &mut egui::Ui, w: f32, dots: &[(Color32, String, bool, f3
             font.clone(),
             MUTED,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Curves of different lengths and spacings meet on one axis.
+    #[test]
+    fn curves_share_an_axis() {
+        let c = |values: &[f32], end| {
+            let values = values.to_vec();
+            (Color32::WHITE, Curve { values, end })
+        };
+        let (same, end) = on_one_axis(&[c(&[1.0, 2.0, 3.0], 2.0), c(&[0.0; 3], 2.0)]);
+        assert_eq!((same[0].as_slice(), end), (&[1.0, 2.0, 3.0][..], 2.0));
+        let (v, end) = on_one_axis(&[c(&[0.0, 4.0], 4.0), c(&[0.0, 1.0, 2.0], 2.0)]);
+        assert_eq!(end, 4.0);
+        assert_eq!(v[0], [0.0, 1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(v[1][..3], [0.0, 1.0, 2.0]);
+        assert!(v[1][3].is_nan() && v[1][4].is_nan(), "past its end");
+        assert_eq!(on_one_axis(&[]).0.len(), 0);
     }
 }

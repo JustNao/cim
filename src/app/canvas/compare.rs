@@ -23,11 +23,12 @@ const ROW_HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
 const TABLE_TEXT: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
 
 /// One media's row of a comparison table.
-pub(in crate::app) struct MediaRow<const N: usize = 4> {
+pub(in crate::app) struct MediaRow {
     pub idx: usize,
     pub name: String,
     pub color: Color32,
-    pub cells: [String; N],
+    /// One per column.
+    pub cells: Vec<String>,
     /// Highlighted: the selected media (the Zone statistics reference).
     pub selected: bool,
     /// The swatch is this dash in grey (the lines coloured by probe tell
@@ -37,12 +38,11 @@ pub(in crate::app) struct MediaRow<const N: usize = 4> {
     pub dimmed: bool,
 }
 
-/// A comparison table's columns: the number headers (four, unless said),
-/// their widths, and from which one on the numbers are muted (the deltas).
-pub(in crate::app) struct MediaColumns<const N: usize = 4> {
-    pub heads: [String; N],
+/// A comparison table's columns: the number headers, their widths, and from which one on the numbers are muted (the deltas).
+pub(in crate::app) struct MediaColumns {
+    pub heads: Vec<String>,
     /// The least each column takes; a wider value widens it.
-    pub widths: [f32; N],
+    pub widths: Vec<f32>,
     pub muted_from: usize,
 }
 
@@ -50,13 +50,13 @@ impl MediaColumns {
     /// μ / σ / min / max of a series — the Line profile's and Measure's table.
     pub(in crate::app) fn series_stats() -> Self {
         Self {
-            heads: [
+            heads: vec![
                 t!("zone.mu").into_owned(),
                 t!("zone.sigma").into_owned(),
                 t!("stats.min").into_owned(),
                 t!("stats.max").into_owned(),
             ],
-            widths: [46.0, 42.0, 46.0, 46.0],
+            widths: vec![46.0, 42.0, 46.0, 46.0],
             muted_from: 4,
         }
     }
@@ -72,27 +72,29 @@ pub(in crate::app) fn media_table_height(rows: usize) -> f32 {
 /// clickable row per media. Names are ellipsized to the width left once the
 /// numbers are placed, so widening the window shows more of them. Returns the
 /// clicked row's media and the one under the pointer.
-pub(in crate::app) fn media_table<const N: usize>(
+pub(in crate::app) fn media_table(
     ui: &mut egui::Ui,
     w: f32,
-    cols: &MediaColumns<N>,
-    rows: &[MediaRow<N>],
+    cols: &MediaColumns,
+    rows: &[MediaRow],
 ) -> (Option<usize>, Option<usize>) {
     let mut clicked = None;
     let mut hovered = None;
     // Each number column at least as wide as its widest value or header, so a
     // long value (`3299.0571`) pushes the name over instead of writing over
     // its neighbour.
-    let widths: [f32; N] = std::array::from_fn(|k| {
-        let text_w = |s: &str, font: FontId| {
-            ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font, MUTED).size().x)
-        };
-        rows.iter()
-            .map(|r| text_w(&r.cells[k], FontId::monospace(12.0)))
-            .fold(text_w(&cols.heads[k], FontId::proportional(12.0)), f32::max)
-            .max(cols.widths[k])
-            .ceil()
-    });
+    let text_w = |s: &str, font: FontId| {
+        ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font, MUTED).size().x)
+    };
+    let widths: Vec<f32> = (0..cols.heads.len())
+        .map(|k| {
+            rows.iter()
+                .map(|r| text_w(&r.cells[k], FontId::monospace(12.0)))
+                .fold(text_w(&cols.heads[k], FontId::proportional(12.0)), f32::max)
+                .max(cols.widths[k])
+                .ceil()
+        })
+        .collect();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, HEAD_H - ROW_GAP), Sense::hover());
@@ -128,11 +130,11 @@ pub(in crate::app) fn media_table<const N: usize>(
 }
 
 /// A row `rect`'s columns: swatch, name (what is left), the numbers.
-fn columns<const N: usize>(rect: Rect, widths: &[f32; N]) -> (Rect, Rect, [Rect; N]) {
+fn columns(rect: Rect, widths: &[f32]) -> (Rect, Rect, Vec<Rect>) {
     let inner = rect.shrink2(Vec2::new(ROW_PAD, 0.0));
     let mut right = inner.right();
-    let mut nums = [Rect::NOTHING; N];
-    for k in (0..N).rev() {
+    let mut nums = vec![Rect::NOTHING; widths.len()];
+    for k in (0..widths.len()).rev() {
         let left = right - widths[k];
         nums[k] = Rect::from_x_y_ranges(left..=right, inner.y_range());
         right = left - COL_GAP;
@@ -142,12 +144,12 @@ fn columns<const N: usize>(rect: Rect, widths: &[f32; N]) -> (Rect, Rect, [Rect;
     (swatch, name, nums)
 }
 
-fn table_row<const N: usize>(
+fn table_row(
     ui: &mut egui::Ui,
     w: f32,
-    cols: &MediaColumns<N>,
-    widths: &[f32; N],
-    row: &MediaRow<N>,
+    cols: &MediaColumns,
+    widths: &[f32],
+    row: &MediaRow,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -533,6 +535,12 @@ pub(in crate::app) fn draw_line_plot_styled(
                 value = value,
                 frame = crate::app::util::frame_label(xv.round().max(0.0) as usize)
             ),
+            XUnit::Named(name) => t!(
+                "measure.curve_tip",
+                value = value,
+                pos = fmt_tick(xv as f64, xt.step / 10.0),
+                unit = name
+            ),
         };
         paint_series_tip(ui, plot, dot, col, text.into_owned());
     }
@@ -561,20 +569,22 @@ pub(super) fn group_order(
 }
 
 /// The line plot's x axis: it spans `0..=max`, the samples spread evenly over it.
-pub(in crate::app) struct XAxis {
+pub(in crate::app) struct XAxis<'a> {
     pub max: f32,
-    pub unit: XUnit,
+    pub unit: XUnit<'a>,
     /// A position to mark with a vertical line (the shown frame).
     pub marker: Option<f32>,
 }
 
 /// What the x axis counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum XUnit {
+pub(in crate::app) enum XUnit<'a> {
     /// Pixels along a line, from 0.
     Px,
     /// Timeline frames, labelled from 0 like the frame bar (`util::frame_label`).
     Frame,
+    /// A plugin's own, by name.
+    Named(&'a str),
 }
 
 /// The shown-frame marker on a temporal plot.

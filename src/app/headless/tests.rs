@@ -6665,3 +6665,93 @@ fn the_time_controls_draw() {
         }
     }
 }
+
+/// A plugin's measurement on the Probe panel: its values and curve for the frame
+/// shown, following the frame, and a value of it along the timeline, broken where
+/// it doesn't measure the probe; closing the panel and coming back finishes it.
+#[test]
+fn a_plugin_s_measurement_shows_on_both_tabs() {
+    use super::measure::{Metric, Source};
+    testutil::example_plugins();
+    let dir = testutil::fixture_dir("headless_plugin_measure");
+    let files: Vec<PathBuf> = (0..5)
+        .map(|k| {
+            // Frame k climbs by k + 1 a pixel.
+            let path = dir.join(format!("f_{k}.png"));
+            image::GrayImage::from_fn(48, 32, |x, _| image::Luma([(x * (k + 1)) as u8]))
+                .save(&path)
+                .unwrap();
+            path
+        })
+        .collect();
+    let screen = Screen::new((1600.0, 900.0, 1.0), 1.0);
+    let mut app = CimApp::with_context(
+        &screen.ctx,
+        Config::default(),
+        Preload::start(vec![cli::Input::Sequence {
+            token: dir.display().to_string(),
+            files,
+        }]),
+        cli::ViewState::default(),
+    );
+    app.headless = true;
+    assert!(screen.prepare(&mut app, false));
+    app.load_all();
+    let until = |app: &mut CimApp, what: &str, done: &dyn Fn(&mut CimApp) -> bool| {
+        let from = Instant::now();
+        while !done(app) {
+            assert!(from.elapsed() < Duration::from_secs(10), "{what}");
+            screen.pass(app, |_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    until(&mut app, "load", &|a| {
+        a.panes[0].media.resident_count() == 5
+    });
+    app.show_chrome = true;
+    let zone = Rect::from_min_max(Pos2::new(4.0, 4.0), Pos2::new(30.0, 20.0));
+    app.stats_region = Some(zone);
+    screen.pass(&mut app, |_, _| {});
+    let n = app.probes.zone.expect("a probe");
+    app.probes.selected = Some(n);
+    app.open_probe(ProbeKind::Zone, ProbeTab::Frame);
+    until(&mut app, "no measurement", &|a| a.measures.any());
+    let id = crate::plugins::measuring()
+        .into_iter()
+        .find(|p| p.get().name() == "measure-sharpness")
+        .unwrap();
+    app.measures.frame = Some(id);
+    for f in [0, 3] {
+        app.seek_to(f);
+        until(&mut app, "no reading", &|a| {
+            let m = a.measures.get(id).unwrap().clone();
+            let shape = super::probes::Shape::Zone(zone);
+            let r = a.plugin_reading(0, n, &shape, &m);
+            r.is_some_and(|r| {
+                let (v, curve) = r.got.as_ref().unwrap();
+                v[0] == (f + 1) as f64 && curve.is_some()
+            })
+        });
+    }
+    // On a pixel it says it isn't for it, and cim's own graph is back.
+    let pixel = Rect::from_min_max(Pos2::new(4.0, 4.0), Pos2::new(5.0, 5.0));
+    app.stats_region = Some(pixel);
+    for _ in 0..3 {
+        screen.pass(&mut app, |_, _| {});
+    }
+    assert!(matches!(app.frame_measure(), Some(Err(_))));
+
+    app.probe.tab = ProbeTab::Time;
+    app.measure.set_metric(Metric::Plugin(id, 0), &mut app.work);
+    let series = |app: &mut CimApp, zone| app.measure_series(0, 9, Source::Zone(Some(zone)), 5);
+    assert!(series(&mut app, pixel).0.iter().all(|v| v.is_nan()));
+    // Asked, then the panel closed and opened again before it all landed.
+    series(&mut app, zone);
+    app.measure.stop(&mut app.work);
+    until(&mut app, "no series", &|a| {
+        a.measure.drain(&mut a.work.plugin_measure);
+        series(a, zone) == (vec![1.0, 2.0, 3.0, 4.0, 5.0], 5)
+    });
+    app.measure.set_metric(Metric::Mean, &mut app.work);
+    assert_eq!(series(&mut app, zone).1, 0, "cim's own, measured apart");
+}

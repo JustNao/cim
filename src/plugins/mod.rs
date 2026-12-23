@@ -1,6 +1,6 @@
 //! **Plugins** (docs/arch/plugins.md, §20): libraries built apart from cim that
-//! add a file format, a layer or a DAI source (and, later, measurements) over the C
-//! interface of `crates/cim-plugin`.
+//! add a file format, a layer, a DAI source or a measurement over the C interface
+//! of `crates/cim-plugin`.
 //!
 //! - [`init`] reads the `plugin.json` of every folder in the plugins folders,
 //!   once, at startup. No library is loaded then: the manifests alone say which
@@ -20,6 +20,7 @@ mod format;
 mod layer;
 mod library;
 mod manifest;
+mod measure;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +31,7 @@ pub use dai::dai_table;
 pub use format::FormatReader;
 pub use layer::{Drawing, FrameAt, Mark, OptionKind, OptionSpec, PluginLayer, View};
 pub use manifest::Manifest;
+pub use measure::{measures, measuring, Curve, Over, PluginMeasure};
 
 /// A plugin's rank in the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

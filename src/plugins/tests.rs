@@ -266,6 +266,52 @@ fn a_plugin_s_dai_is_a_row_per_frame() {
     assert!(errors[0].contains("dai-join") && errors[0].contains("no time column"));
 }
 
+/// A plugin measures what cim does: a zone where it is in the frame, a turned one
+/// without its corners, a line's samples; nothing where it says it doesn't.
+#[test]
+fn a_plugin_measures_what_a_probe_covers() {
+    use crate::media::{FrameData, Zone};
+    use eframe::egui::{Pos2, Rect};
+    example_plugins();
+    let (list, _) = measures();
+    let m = list
+        .iter()
+        .find(|m| m.name() == "measure-sharpness")
+        .expect("the example");
+    assert_eq!(m.values.len(), 2);
+    assert!(m.curve.is_some() && !m.takes(abi::PROBE_PIXEL));
+    // A step of 5 a pixel on the left half, 9 on the right.
+    let level = |x: usize| if x < 32 { x * 5 } else { 160 + (x - 32) * 9 };
+    let samples = (0..64 * 40).map(|k| level(k % 64) as u16).collect();
+    let f = FrameData::new([64, 40], 1, Samples::U16(samples));
+    let rect = |x0, y0, x1, y1| Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1));
+    let zone = |r| Over::Zone(Some(Zone::plain(r)));
+    let of = |over| m.measure(&f, &over).unwrap();
+    assert_eq!(of(zone(rect(2.0, 2.0, 20.0, 12.0))), [5.0, 5.0]);
+    assert_eq!(of(zone(rect(40.0, 2.0, 99.0, 99.0))), [9.0, 9.0], "cut");
+    let turned = Zone::composed(rect(6.0, 12.0, 24.0, 28.0), Default::default(), 0.5, 0.0);
+    let v = of(Over::Zone(Some(turned)));
+    assert!(v[0] == 5.0 || v[0] == 9.0, "one half only: {v:?}");
+    assert_eq!(of(Over::Line([[0.0, 3.0], [20.0, 3.0]], 21)), [5.0, 5.0]);
+    let off = of(Over::Line([[-9.0, 3.0], [10.0, 3.0]], 20));
+    assert_eq!(off, [5.0, 5.0], "the samples off the image left out");
+    assert!(of(zone(rect(3.0, 3.0, 4.0, 4.0)))[0].is_nan(), "a pixel");
+    assert!(of(zone(rect(90.0, 3.0, 99.0, 9.0)))[0].is_nan(), "outside");
+    let mean = of(Over::Zone(None))[0];
+    assert!(mean > 6.5 && mean < 7.5, "{mean}");
+    let c = m.curve(&f, &Over::Zone(None)).unwrap().unwrap();
+    assert_eq!(c.end, 9.0);
+    assert!((c.values.iter().sum::<f32>() - 100.0).abs() < 1e-2);
+
+    let png = fixture_dir("measure_check").join("a.png");
+    image::GrayImage::from_fn(80, 60, |x, y| image::Luma([(x * y % 256) as u8]))
+        .save(&png)
+        .unwrap();
+    let dir = example_plugins().join("measure-sharpness");
+    assert_eq!(check(std::slice::from_ref(&dir)), 0);
+    assert_eq!(check(&[dir, png]), 0);
+}
+
 const VIEW: View = View {
     area: [0.0, 0.0, 8.0, 8.0],
     scale: 1.0,

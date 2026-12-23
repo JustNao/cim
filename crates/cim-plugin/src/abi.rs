@@ -184,6 +184,7 @@ pub struct PluginApi {
     pub format: *const FormatApi,
     pub layer: *const LayerApi,
     pub dai: *const DaiApi,
+    pub measure: *const MeasureApi,
 }
 unsafe impl Sized_ for PluginApi {}
 // SAFETY: it only points to tables that never change.
@@ -197,6 +198,7 @@ impl PluginApi {
         format: std::ptr::null(),
         layer: std::ptr::null(),
         dai: std::ptr::null(),
+        measure: std::ptr::null(),
     };
 }
 
@@ -516,3 +518,102 @@ pub struct DaiApi {
     pub load: Option<unsafe extern "C" fn(*const DaiRequest, *const DaiOut, TextOut) -> i32>,
 }
 unsafe impl Sized_ for DaiApi {}
+
+// ---- measurements ----
+
+/// What a probe is, as [`Area::probe`] and, added together, as
+/// [`MeasureInfo::probes`]: one pixel; a rectangle, square to the image or turned
+/// (the whole frame too); a line.
+pub const PROBE_PIXEL: u32 = 1;
+pub const PROBE_ZONE: u32 = 2;
+pub const PROBE_LINE: u32 = 4;
+
+/// What a measurement is, beside its values.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MeasureInfo {
+    pub size: usize,
+    /// The probes it can be taken on (`PROBE_*`).
+    pub probes: u32,
+    pub reserved: u32,
+    /// Its curve's name, empty when it draws none, and the unit along its x axis.
+    pub curve: Str,
+    pub unit: Str,
+}
+unsafe impl Sized_ for MeasureInfo {}
+
+/// One value a measurement gives.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ValueSpec {
+    pub size: usize,
+    /// Short: it heads a column.
+    pub label: Str,
+    pub hover: Str,
+}
+unsafe impl Sized_ for ValueSpec {}
+
+/// Where a measurement describes itself: `info` once, `value` for each value, in
+/// the order [`MeasureApi::measure`] gives them. All data is copied.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MeasureOut {
+    pub size: usize,
+    pub ctx: *mut c_void,
+    pub info: Option<unsafe extern "C" fn(*mut c_void, *const MeasureInfo)>,
+    pub value: Option<unsafe extern "C" fn(*mut c_void, *const ValueSpec)>,
+}
+unsafe impl Sized_ for MeasureOut {}
+
+/// The pixels under a probe, for the call they are passed to. A zone's are read in
+/// the frame itself: its bounding rectangle, cut at the image's edges. A line's are
+/// one row, a sample a pixel along it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub size: usize,
+    /// `PROBE_*`: one of them.
+    pub probe: u32,
+    /// `SAMPLE_*`.
+    pub sample: u32,
+    pub width: u32,
+    pub height: u32,
+    /// 1 (grey), 3 (RGB) or 4 (RGBA), interleaved.
+    pub channels: u32,
+    pub reserved: u32,
+    /// Where the first pixel is in the image (0, 0 for a line).
+    pub x: u32,
+    pub y: u32,
+    /// A line's ends, x then y, in image pixels.
+    pub ends: [f32; 4],
+    /// The first sample, and how many there are from a row to the next.
+    pub data: *const c_void,
+    pub stride: usize,
+    /// `width * height` bytes, 0 for a pixel outside the probe (a turned zone's
+    /// corners, a line's end off the image). Null when all are inside.
+    pub mask: *const u8,
+}
+unsafe impl Sized_ for Area {}
+
+/// Where a curve goes: `put` copies its values, evenly spaced from 0 to the last
+/// argument. NaN breaks it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CurveOut {
+    pub ctx: *mut c_void,
+    pub put: Option<unsafe extern "C" fn(*mut c_void, *const f32, usize, f64)>,
+}
+
+/// A measurement of what a probe covers. Called from several threads at once.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MeasureApi {
+    pub size: usize,
+    pub describe: Option<unsafe extern "C" fn(*const MeasureOut, TextOut) -> i32>,
+    /// Fill as many values as `describe` named; NaN, which they hold already, for
+    /// one there is nothing to say of. [`END`] when that is all of them.
+    pub measure: Option<unsafe extern "C" fn(*const Area, *mut f64, usize, TextOut) -> i32>,
+    /// [`END`] when this area has none.
+    pub curve: Option<unsafe extern "C" fn(*const Area, CurveOut, TextOut) -> i32>,
+}
+unsafe impl Sized_ for MeasureApi {}

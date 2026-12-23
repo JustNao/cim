@@ -32,6 +32,9 @@ pub struct Manifest {
     /// It provides DAI: asked for every media opened.
     #[serde(default)]
     pub dai: bool,
+    /// It measures what a probe covers.
+    #[serde(default)]
+    pub measure: bool,
 }
 
 /// The library's file name in the plugin's folder: per system, or one for all.

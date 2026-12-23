@@ -127,6 +127,7 @@ impl CimApp {
         }
         if !self.probe.show || self.probe.tab != ProbeTab::Frame {
             self.zone_zoom = Default::default();
+            self.measures.zoom = Default::default();
         }
     }
 
@@ -136,6 +137,7 @@ impl CimApp {
     /// app's window, to another monitor) unless it is docked in the view or
     /// real windows don't exist.
     pub(super) fn draw_probe_panel(&mut self, ctx: &egui::Context) {
+        self.pump_plugin_measures();
         let mut open = true;
         let title = t!("probe.title").into_owned();
         let mut dock = self.dock(ctx, PanelKind::Probe, title.clone());
@@ -184,8 +186,7 @@ impl CimApp {
                 self.tool = Tool::Pan;
                 self.probe.last_tool = Tool::Pan;
             }
-            // Nothing waits on the queued frames any more.
-            self.work.measure.cancel_where(|_| true);
+            self.measure.stop(&mut self.work);
         }
     }
 
@@ -240,7 +241,7 @@ impl CimApp {
         let size = rui.available_size();
         if let Some(legend) = self.probe_graph(&mut rui, tab, size) {
             let room = lui.available_height();
-            let h = canvas::legend_height(legend.len()).min(half).min(room);
+            let h = canvas::legend_height(legend.rows.len()).min(half).min(room);
             lui.add_space((room - h).max(0.0));
             self.draw_legend(&mut lui, legend, h);
         }
@@ -325,15 +326,23 @@ impl CimApp {
             segmented(ui, &mut by, &opts);
         });
         self.probes.colour_by = by;
+        if tab == ProbeTab::Frame && graph.is_some() && self.measures.any() {
+            ui.separator();
+            let measures = &mut self.measures;
+            group(ui, t!("probe.opt_measure").into_owned(), &mut |ui| {
+                measures.frame_picker(ui)
+            });
+        }
+        let curves = self.shows_curves();
         match (tab, graph) {
             (ProbeTab::Time, _) => {
                 ui.separator();
-                let measure = &mut self.measure;
+                let (measure, plugins, work) = (&mut self.measure, &self.measures, &mut self.work);
                 group(ui, t!("probe.opt_statistic").into_owned(), &mut |ui| {
-                    measure.metric_buttons(ui);
+                    measure.metric_buttons(ui, plugins, work);
                 });
             }
-            (ProbeTab::Frame, Some(canvas::FrameGraph::Histograms)) => {
+            (ProbeTab::Frame, Some(canvas::FrameGraph::Histograms)) if !curves => {
                 ui.separator();
                 let log = &mut self.zone_log;
                 group(ui, t!("probe.opt_scale").into_owned(), &mut |ui| {
@@ -354,6 +363,7 @@ impl CimApp {
     ) {
         match (tab, graph) {
             (ProbeTab::Time, _) => self.measure.whole_button(ui),
+            _ if self.shows_curves() => self.measures.zoom.whole_button(ui),
             (ProbeTab::Frame, Some(canvas::FrameGraph::Profiles)) => {
                 self.line_zoom.whole_button(ui)
             }
@@ -364,6 +374,11 @@ impl CimApp {
                 plot_zoom::whole_button(ui, false);
             }
         }
+    }
+
+    /// Whether the Frame tab's graph is a plugin's curves.
+    fn shows_curves(&self) -> bool {
+        matches!(self.frame_measure(), Some(Ok(m)) if m.curve.is_some())
     }
 
     /// The tab's graph, `size` at most, and its legend.

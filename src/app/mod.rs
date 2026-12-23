@@ -50,6 +50,7 @@ mod notice;
 mod panels;
 mod plot_zoom;
 mod plugin_layers;
+mod plugin_measures;
 mod preview;
 mod profile;
 mod profiles;
@@ -1548,6 +1549,8 @@ pub struct CimApp {
     probes: probes::ProbeList,
     /// The Over time tab's per-frame measurements (`measure`).
     measure: measure::Measure,
+    /// The plugins' measurements (`plugin_measures`).
+    measures: plugin_measures::Measures,
     /// The Pipette tool's probe (`pipette`).
     pipette: pipette::Pipette,
     /// Its histogram's y scale (`Lin | Log`), view-only.
@@ -2053,6 +2056,7 @@ impl CimApp {
             opening: VecDeque::new(),
             work: workers::Workers::new(threads, ctx),
             measure: measure::Measure::new(),
+            measures: Default::default(),
             pipette: Default::default(),
             cpu_budget_active: cpu_budget,
             jp2_max_mp_active: jp2_max_mp,
@@ -2226,7 +2230,7 @@ impl CimApp {
     pub(super) fn forget_pane_work(&mut self, id: u64) {
         self.work.forget_pane(id);
         self.render_ema.remove(&id);
-        self.measure.forget_pane(&mut self.work.measure, id);
+        self.measure.forget_pane(&mut self.work, id);
         if let Some(g) = &mut self.gpu {
             g.forget_pane(id);
         }

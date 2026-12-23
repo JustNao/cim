@@ -391,6 +391,11 @@ plot.zoom_hint: "Wheel over the plot: zoom · right-drag: zoom to a part · drag
 profile.clear_line: Clear line
 profile.tip: "%{value} · %{pos} px"
 measure.tip: "%{value} · frame %{frame}"
+measure.curve_tip: "%{value} · at %{pos} %{unit}"
+measure.own: "cim's statistics"
+measure.plugins: "Plugins"
+measure.plugin_hover: "Values measured by a plugin"
+measure.not_taken: "%{name} doesn't measure this kind of probe"
 measure.zone: "Zone %{w} × %{h} px at (%{x}, %{y})"
 measure.whole: Whole frame
 measure.measuring: "measuring… %{done} / %{total} frames"
@@ -410,6 +415,7 @@ probe.hide: Hide
 probe.remove: Remove
 probe.opt_colour: Colour
 probe.opt_statistic: Statistic
+probe.opt_measure: Measurement
 probe.opt_scale: Scale
 probe.all: All
 probe.all_hover: Show every media's lines again
@@ -696,6 +702,8 @@ plugins.not_a_plugin: the library is not a cim plugin
 plugins.no_format: it provides no file format
 plugins.no_layer: it draws no layer
 plugins.no_dai: it provides no DAI
+plugins.no_measure: it measures nothing
+plugins.no_values: it names no value it measures
 plugins.empty_table: the DAI table it gave is empty
 plugins.no_frames: the file holds no frame
 plugins.no_reason: failed without saying why

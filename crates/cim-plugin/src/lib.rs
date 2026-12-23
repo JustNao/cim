@@ -8,6 +8,7 @@
 //! - a **layer** drawn over the images: [`Layer`]
 //! - a **DAI source** (auxiliary per-image information, one row per frame), which
 //!   may join several files ([`Join`]): [`Dai`]
+//! - a **measurement** of what a probe covers (a pixel, a zone, a line): [`Measure`]
 //!
 //! It is built on its own and keeps working when cim is updated: both sides meet
 //! at a small C interface ([`abi`]), which this crate hides.
@@ -20,10 +21,12 @@ pub mod abi;
 pub mod dai;
 pub mod format;
 pub mod layer;
+pub mod measure;
 
 pub use dai::{Cell, Column, Dai, Join, Request, Rule, Table, Unit, Value};
 pub use format::{Format, FrameInfo, MediaInfo, Pixels, Sample};
 pub use layer::{Canvas, Dot, Frame, Layer, LayerInfo, Line, Opt, Options, View};
+pub use measure::{Area, Curve, Measure, MeasureInfo, Probe, Samples};
 
 use std::sync::OnceLock;
 
@@ -122,7 +125,7 @@ pub unsafe fn set_host(api: *const abi::HostApi) {
 /// Export a library's plugin, by kind:
 ///
 /// ```ignore
-/// cim_plugin::export_plugin! { format: MyFormat, layer: MyLayer, dai: MyDai }
+/// cim_plugin::export_plugin! { format: MyFormat, layer: MyLayer, dai: MyDai, measure: MyMeasure }
 /// ```
 #[macro_export]
 macro_rules! export_plugin {

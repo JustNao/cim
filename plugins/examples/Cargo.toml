@@ -2,4 +2,4 @@
 #   cargo build --release --manifest-path plugins/examples/Cargo.toml
 [workspace]
 resolver = "2"
-members = ["format-raw", "layer-vectors", "dai-join"]
+members = ["format-raw", "layer-vectors", "dai-join", "measure-sharpness"]

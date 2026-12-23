@@ -48,14 +48,14 @@ pub(super) fn samples_on(
 
 /// A media's row along the line: μ, σ, min, max of its finite samples
 /// (dashes when the line misses its frame).
-pub(super) fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
+pub(super) fn line_cells(vals: &[f32], integer: bool) -> Vec<String> {
     let finite: Vec<f64> = vals
         .iter()
         .filter(|v| v.is_finite())
         .map(|&v| v as f64)
         .collect();
     if finite.is_empty() {
-        return std::array::from_fn(|_| "—".to_owned());
+        return vec!["—".to_owned(); 4];
     }
     let n = finite.len() as f64;
     let mean = finite.iter().sum::<f64>() / n;
@@ -65,7 +65,9 @@ pub(super) fn line_cells(vals: &[f32], integer: bool) -> [String; 4] {
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
             (a.min(v), b.max(v))
         });
-    [mean, var.sqrt(), lo, hi].map(|v| fmt_value(v as f32, integer))
+    [mean, var.sqrt(), lo, hi]
+        .map(|v| fmt_value(v as f32, integer))
+        .into()
 }
 
 /// Axis ticks: the values (multiples of `step`) and the step itself, which

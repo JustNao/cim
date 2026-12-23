@@ -9,45 +9,50 @@
 //! Only frames **in memory** are measured, like Compute: a frame that is not
 //! resident breaks the line, and fills in once playback or a scrub brings it
 //! in. Each frame is measured once per zone, off the UI thread, on one keyed
-//! worker; what a frame measured outlives its eviction.
+//! worker; what a frame measured outlives its eviction. A plugin's value (§20.5) is
+//! one more metric, on a worker of its own.
 
 use std::sync::{Arc, Weak};
 
 use super::canvas::{draw_line_plot_styled, LineStyle, MediaColumns, MediaRow, XAxis, XUnit};
 use super::profile::line_cells;
+use super::workers::Workers;
 use super::*;
 use crate::media::{FrameData, Zone};
+use crate::plugins::{PluginId, PluginMeasure};
 
 /// The statistic plotted over time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Metric {
     #[default]
     Mean,
     Std,
     Min,
     Max,
+    /// A plugin's value, by its rank.
+    Plugin(PluginId, usize),
 }
 
 impl Metric {
-    const ALL: [Metric; 4] = [Metric::Mean, Metric::Std, Metric::Min, Metric::Max];
-
-    fn of(self, z: &ZoneStats) -> f32 {
-        match self {
-            Metric::Mean => z.mean as f32,
-            Metric::Std => z.std as f32,
-            Metric::Min => z.min,
-            Metric::Max => z.max,
+    fn of(self, m: &Values) -> f32 {
+        match (self, m) {
+            (Metric::Plugin(_, k), Values::Plugin(_, Ok(v))) => {
+                v.get(k).map_or(f32::NAN, |&v| v as f32)
+            }
+            (Metric::Mean, Values::Stats(Some(z))) => z.mean as f32,
+            (Metric::Std, Values::Stats(Some(z))) => z.std as f32,
+            (Metric::Min, Values::Stats(Some(z))) => z.min,
+            (Metric::Max, Values::Stats(Some(z))) => z.max,
+            _ => f32::NAN,
         }
     }
 
-    fn label(self) -> String {
+    /// The plugin it is a value of.
+    fn plugin(self) -> Option<PluginId> {
         match self {
-            Metric::Mean => t!("measure.mean"),
-            Metric::Std => t!("measure.std"),
-            Metric::Min => t!("measure.min"),
-            Metric::Max => t!("measure.max"),
+            Metric::Plugin(id, _) => Some(id),
+            _ => None,
         }
-        .into_owned()
     }
 }
 
@@ -80,6 +85,8 @@ pub(super) enum Source {
 pub(super) struct MeasureJob {
     frame: Arc<FrameData>,
     over: Over,
+    /// The plugin measuring it, cim's own statistics without one.
+    plugin: Option<Arc<PluginMeasure>>,
     /// The pane's zone key it was asked for, handed back with the result.
     key: ZoneKey,
 }
@@ -93,7 +100,23 @@ pub(super) struct MeasureJob {
 pub(super) type MeasureWorker =
     crate::worker::KeyedWorker<MeasureJob, MeasureDone, (u64, u32, usize)>;
 
-pub(super) type MeasureDone = (Weak<FrameData>, Option<ZoneStats>, ZoneKey);
+pub(super) type MeasureDone = (Weak<FrameData>, Values, ZoneKey);
+
+/// What a frame measured.
+pub(super) enum Values {
+    Stats(Option<ZoneStats>),
+    Plugin(PluginId, Result<Vec<f64>, String>),
+}
+
+impl Values {
+    /// The plugin that measured it.
+    fn plugin(&self) -> Option<PluginId> {
+        match self {
+            Values::Stats(_) => None,
+            Values::Plugin(id, _) => Some(*id),
+        }
+    }
+}
 
 /// The most measurements queued per pane at once. A zone being dragged asks
 /// for its whole series again on every move; capping the queue keeps each
@@ -102,7 +125,17 @@ const MAX_QUEUED: usize = 256;
 
 pub(super) fn run_measure(job: MeasureJob) -> MeasureDone {
     let src = Arc::downgrade(&job.frame);
-    (src, stats_over(&job.frame, &job.over), job.key)
+    let values = match &job.plugin {
+        None => Values::Stats(stats_over(&job.frame, &job.over)),
+        Some(m) => {
+            let over = match job.over {
+                Over::Zone(z) => crate::plugins::Over::Zone(z),
+                Over::Line(lp, _) => plugin_measures::over_line(lp),
+            };
+            Values::Plugin(m.id, m.measure(&job.frame, &over))
+        }
+    };
+    (src, values, job.key)
 }
 
 /// `frame`'s statistics over `over` (`None` when it covers no finite pixel).
@@ -170,7 +203,7 @@ pub(super) enum ZoneKey {
 /// reused while the entry lives).
 struct Measured {
     src: Weak<FrameData>,
-    stats: Option<ZoneStats>,
+    values: Values,
     /// The zone it was measured over. One measured over an earlier zone stays
     /// shown until the current zone's lands, so a zone being dragged updates
     /// the plot as it goes instead of blanking it.
@@ -190,15 +223,19 @@ struct PaneSeries {
     /// update that changed none of it (a still view, nothing landing) reuses
     /// it instead of walking the whole timeline again.
     memo: Option<(u64, Vec<f32>, usize)>,
+    /// Why the plugin failed on a frame.
+    failed: Option<String>,
 }
 
 pub(super) struct Measure {
     metric: Metric,
     /// The plot's x-axis zoom, in timeline frames.
     zoom: super::plot_zoom::PlotZoom,
-    /// Each pane's series, by probe slot.
-    series: HashMap<(u64, u32), PaneSeries>,
+    /// Each pane's series, by probe slot and the plugin measuring it.
+    series: HashMap<SeriesId, PaneSeries>,
 }
+
+type SeriesId = (u64, u32, Option<PluginId>);
 
 impl Measure {
     pub fn new() -> Self {
@@ -214,10 +251,50 @@ impl Measure {
         self.zoom.whole_button(ui);
     }
 
-    /// The metric's buttons.
-    pub fn metric_buttons(&mut self, ui: &mut egui::Ui) {
-        let opts: Vec<(Metric, String)> = Metric::ALL.iter().map(|&m| (m, m.label())).collect();
-        segmented(ui, &mut self.metric, &opts);
+    /// The metric's buttons, and the plugins' values when there are any.
+    pub fn metric_buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        plugins: &plugin_measures::Measures,
+        work: &mut Workers,
+    ) {
+        let opts = [
+            (Metric::Mean, t!("measure.mean").into_owned()),
+            (Metric::Std, t!("measure.std").into_owned()),
+            (Metric::Min, t!("measure.min").into_owned()),
+            (Metric::Max, t!("measure.max").into_owned()),
+        ];
+        let mut metric = self.metric;
+        segmented(ui, &mut metric, &opts);
+        if plugins.any() {
+            let before = match metric {
+                Metric::Plugin(id, k) => Some((id, k)),
+                _ => None,
+            };
+            let mut picked = before;
+            plugins.value_picker(ui, &mut picked);
+            if let Some((id, k)) = picked.filter(|_| picked != before) {
+                metric = Metric::Plugin(id, k);
+            }
+        }
+        self.set_metric(metric, work);
+    }
+
+    pub fn set_metric(&mut self, metric: Metric, work: &mut Workers) {
+        if metric.plugin() != self.metric.plugin() {
+            self.stop(work);
+        }
+        self.metric = metric;
+    }
+
+    /// Drop every measurement queued: nothing waits for them any more.
+    pub fn stop(&mut self, work: &mut Workers) {
+        work.measure.cancel_where(|_| true);
+        work.plugin_measure.cancel_where(|_| true);
+        for s in self.series.values_mut() {
+            s.asked.clear();
+            s.memo = None; // or what isn't measured is never asked again
+        }
     }
 
     /// The plot shows a part of the timeline only.
@@ -229,31 +306,43 @@ impl Measure {
     /// The (pane id, probe slot) series measured so far.
     #[cfg(test)]
     pub fn measured_slots(&self) -> Vec<(u64, u32)> {
-        let mut v: Vec<_> = self.series.keys().copied().collect();
+        let mut v: Vec<_> = self.series.keys().map(|&(p, n, _)| (p, n)).collect();
         v.sort_unstable();
         v
     }
 
-    /// Drop pane `id`'s measurements and the jobs queued for it on `worker`
-    /// (closed, or its frames changed).
-    pub fn forget_pane(&mut self, worker: &mut MeasureWorker, id: u64) {
-        self.series.retain(|&(p, _), _| p != id);
-        worker.cancel_where(|&(p, _, _)| p == id);
+    /// Drop pane `id`'s measurements and the jobs queued for it (closed, or its
+    /// frames changed).
+    pub fn forget_pane(&mut self, work: &mut Workers, id: u64) {
+        self.series.retain(|&(p, _, _), _| p != id);
+        work.measure.cancel_where(|&(p, _, _)| p == id);
+        work.plugin_measure.cancel_where(|&(p, _, _)| p == id);
     }
 
     /// File every landed measurement under its pane, with the zone it was
     /// measured over (an earlier zone's is still worth showing until the
     /// current one's lands).
     pub(super) fn drain(&mut self, worker: &mut MeasureWorker) {
-        for ((id, slot, f), (src, stats, zone)) in worker.drain() {
-            if let Some(s) = self.series.get_mut(&(id, slot)) {
+        for ((id, slot, f), (src, values, zone)) in worker.drain() {
+            if let Some(s) = self.series.get_mut(&(id, slot, values.plugin())) {
                 if zone == s.zone {
                     s.asked.remove(&f);
+                    if let Values::Plugin(_, Err(why)) = &values {
+                        s.failed = Some(why.clone());
+                    }
                 }
-                s.frames.insert(f, Measured { src, stats, zone });
+                s.frames.insert(f, Measured { src, values, zone });
                 s.rev += 1;
             }
         }
+    }
+}
+
+/// The worker of cim's own statistics, or the plugins'.
+fn worker_of(work: &mut Workers, plugin: Option<PluginId>) -> &mut MeasureWorker {
+    match plugin {
+        None => &mut work.measure,
+        Some(_) => &mut work.plugin_measure,
     }
 }
 
@@ -280,7 +369,19 @@ impl CimApp {
         len: usize,
     ) -> (Vec<f32>, usize) {
         let pane = self.panes[idx].id;
-        let id = (pane, slot);
+        let plugin = self.measure.metric.plugin();
+        if let Some(p) = plugin {
+            use cim_plugin::abi::{PROBE_LINE, PROBE_PIXEL, PROBE_ZONE};
+            let kind = match src {
+                Source::Line(_) => PROBE_LINE,
+                Source::Zone(z) if one_pixel(z) => PROBE_PIXEL,
+                Source::Zone(_) => PROBE_ZONE,
+            };
+            if self.measures.get(p).is_none_or(|m| !m.takes(kind)) {
+                return (vec![f32::NAN; len], len);
+            }
+        }
+        let id = (pane, slot, plugin);
         let zone = match src {
             Source::Zone(z) => z,
             Source::Line(_) => None,
@@ -306,7 +407,7 @@ impl CimApp {
             Source::Line(lp) => ZoneKey::Line([lp.a.x, lp.a.y, lp.b.x, lp.b.y].map(f32::to_bits)),
             Source::Zone(_) => zone_key.unwrap_or(ZoneKey::Whole),
         };
-        let metric = if one_pixel(zone) {
+        let metric = if one_pixel(zone) && plugin.is_none() {
             Metric::Mean
         } else {
             self.measure.metric
@@ -316,8 +417,9 @@ impl CimApp {
             Some(s) if s.zone != key => {
                 // What is queued is for a zone gone by: drop it, keep the
                 // values until the new zone's land.
-                self.work.measure.cancel_where(|&(p, s, _)| (p, s) == id);
+                worker_of(&mut self.work, plugin).cancel_where(|&(p, s, _)| (p, s) == (pane, slot));
                 s.zone = key;
+                s.failed = None;
                 s.asked.clear();
                 s.rev += 1;
             }
@@ -336,7 +438,7 @@ impl CimApp {
         let memo_key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (key, metric as u8, len, p.render_gen, p.media.residency()).hash(&mut h);
+            (key, metric, len, p.render_gen, p.media.residency()).hash(&mut h);
             (p.media.frame_count(), p.sync_temporal, p.frame).hash(&mut h);
             self.times.rev.hash(&mut h);
             (self.transport_own() && idx == self.transport()).hash(&mut h);
@@ -368,11 +470,7 @@ impl CimApp {
                 Some(fr) => m.src.ptr_eq(&Arc::downgrade(fr)),
                 None => true,
             });
-            out.push(
-                known
-                    .and_then(|m| m.stats.as_ref())
-                    .map_or(f32::NAN, |z| metric.of(z)),
-            );
+            out.push(known.map_or(f32::NAN, |m| metric.of(&m.values)));
             let current = known.is_some_and(|m| m.zone == key);
             if current {
                 fresh += 1;
@@ -400,11 +498,17 @@ impl CimApp {
                 Source::Zone(z) => Over::Zone(z.map(|r| self.zone_at(idx, r, f))),
                 Source::Line(lp) => Over::Line(lp, super::profile::line_points(lp)),
             };
-            let job = MeasureJob { frame, over, key };
+            let job = MeasureJob {
+                frame,
+                over,
+                plugin: plugin.and_then(|p| self.measures.get(p).cloned()),
+                key,
+            };
+            let worker = worker_of(&mut self.work, plugin);
             if f == shown {
-                self.work.measure.request_urgent((pane, slot, f), job);
+                worker.request_urgent((pane, slot, f), job);
             } else {
-                self.work.measure.request((pane, slot, f), job);
+                worker.request((pane, slot, f), job);
             }
             self.measure.series.get_mut(&id).unwrap().asked.insert(f);
         }
@@ -441,6 +545,8 @@ impl CimApp {
         size: Vec2,
     ) -> Option<canvas::Legend> {
         self.measure.drain(&mut self.work.measure);
+        self.measure.drain(&mut self.work.plugin_measure);
+        let plugin = self.measure.metric.plugin();
         let kept = self.kept_sources();
         let whole = kept.is_empty();
         let sources = if whole {
@@ -463,7 +569,7 @@ impl CimApp {
         let mut styles: Vec<LineStyle> = Vec::new();
         let mut legend: Vec<(usize, Vec<f32>, bool)> = Vec::new();
         for &(n, src) in &sources {
-            let single = matches!(src, Source::Zone(z) if one_pixel(z));
+            let single = plugin.is_none() && matches!(src, Source::Zone(z) if one_pixel(z));
             for &i in &panes {
                 let (vals, fresh) = self.measure_series(i, n, src, len);
                 done += fresh;
@@ -486,7 +592,7 @@ impl CimApp {
             }
         }
         let total = sources.len() * panes.len() * len;
-        let status = if self.work.measure.in_flight_where(|_| true) > 0 {
+        let status = if !worker_of(&mut self.work, plugin).idle() {
             t!("measure.measuring", done = done, total = total)
         } else {
             t!("measure.measured", done = done, total = total)
@@ -496,12 +602,21 @@ impl CimApp {
         } else {
             status.into_owned()
         };
+        let failed = |(k, s): (&SeriesId, &PaneSeries)| {
+            let why = s.failed.as_ref().filter(|_| k.2 == plugin)?;
+            Some(t!("plugins.failed", plugin = k.2?.get().name(), why = why).into_owned())
+        };
+        let failed = plugin.and_then(|_| self.measure.series.iter().find_map(failed));
+        let (status, ink) = match failed {
+            Some(why) => (why, WARN),
+            None => (status, MUTED),
+        };
         ui.add(
             egui::Label::new(
                 egui::RichText::new(status)
                     .monospace()
                     .size(11.0)
-                    .color(MUTED),
+                    .color(ink),
             )
             .truncate(),
         );
@@ -552,7 +667,10 @@ impl CimApp {
                 }
             })
             .collect();
-        Some(canvas::Legend::Four(MediaColumns::series_stats(), rows))
+        Some(canvas::Legend {
+            cols: MediaColumns::series_stats(),
+            rows,
+        })
     }
 }
 
